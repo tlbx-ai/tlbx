@@ -1,5 +1,6 @@
 import type { AppServerControlHistoryRequestSummary, MidTermSettingsPublic } from '../../api/types';
 import { $currentSettings } from '../../stores';
+import { getHistoryChangedFiles } from './historyContent';
 import type { AppServerControlHistoryEntry } from './types';
 
 export function areAgentTechnicalDetailsEnabled(
@@ -30,6 +31,14 @@ export function hasMcpParameters(parameters: string | null | undefined): boolean
   return !!parameters?.trim() && !/^(?:\{\s*\}|null)$/.test(parameters.trim());
 }
 
+function hasVisibleFileChangeContent(entry: AppServerControlHistoryEntry): boolean {
+  return (
+    isHistoryError(entry) ||
+    getHistoryChangedFiles(entry).length > 0 ||
+    (entry.kind === 'diff' && entry.body.trim().length > 0)
+  );
+}
+
 export function filterReadingHistory(
   entries: readonly AppServerControlHistoryEntry[],
   requests: readonly AppServerControlHistoryRequestSummary[],
@@ -47,12 +56,11 @@ export function filterReadingHistory(
     if (entry.kind === 'user' || entry.kind === 'assistant' || entry.busyIndicator) {
       return true;
     }
-    if (
-      entry.toolPresentation?.mcp ||
-      isFileChangeHistoryEntry(entry) ||
-      entry.sourceItemType === 'proposed_plan'
-    ) {
+    if (entry.toolPresentation?.mcp || entry.sourceItemType === 'proposed_plan') {
       return true;
+    }
+    if (isFileChangeHistoryEntry(entry)) {
+      return hasVisibleFileChangeContent(entry);
     }
     return (
       entry.id === 'midterm-status' ||
@@ -60,7 +68,58 @@ export function filterReadingHistory(
       isHistoryError(entry)
     );
   });
-  return summarizeHiddenTools(entries, visible);
+  return coalesceConsecutiveFileChanges(summarizeHiddenTools(entries, visible));
+}
+
+function canCoalesceFileChangeEntry(entry: AppServerControlHistoryEntry): boolean {
+  return (
+    isFileChangeHistoryEntry(entry) &&
+    !isHistoryError(entry) &&
+    getHistoryChangedFiles(entry).length > 0
+  );
+}
+
+function mergeFileChangeEntries(
+  base: AppServerControlHistoryEntry,
+  next: AppServerControlHistoryEntry,
+): AppServerControlHistoryEntry {
+  const combinedPaths = [
+    ...getHistoryChangedFiles(base).map((file) => file.path),
+    ...getHistoryChangedFiles(next).map((file) => file.path),
+  ];
+  const mergedBody = [base.body.trim(), next.body.trim()].filter(Boolean).join('\n');
+  const presentation = base.toolPresentation ??
+    next.toolPresentation ?? {
+      category: 'edit' as const,
+      label: 'Changed files',
+      totalLineCount: 0,
+      omittedLineCount: 0,
+      paths: [],
+    };
+  return {
+    ...base,
+    body: mergedBody,
+    toolPresentation: {
+      ...presentation,
+      category: 'edit',
+      paths: combinedPaths,
+    },
+  };
+}
+
+function coalesceConsecutiveFileChanges(
+  entries: readonly AppServerControlHistoryEntry[],
+): AppServerControlHistoryEntry[] {
+  const result: AppServerControlHistoryEntry[] = [];
+  for (const entry of entries) {
+    const previous = result[result.length - 1];
+    if (previous && canCoalesceFileChangeEntry(previous) && canCoalesceFileChangeEntry(entry)) {
+      result[result.length - 1] = mergeFileChangeEntries(previous, entry);
+      continue;
+    }
+    result.push(entry);
+  }
+  return result;
 }
 
 function summarizeHiddenTools(
