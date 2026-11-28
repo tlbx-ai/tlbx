@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { renderMarkdown } from '../../utils/markdown';
 import { scanAssistantTextEnrichment } from './assistantEnrichment';
+import { getHistoryChangedFiles } from './historyContent';
 import { resolveHistoryEstimatedEntryHeight } from './historyMeasurements';
 import { buildAppServerControlHistoryEntries } from './historyProcessing';
+import { filterReadingHistory } from './historyVisibility';
 import { resolveToolCommandScript } from './toolActivityView';
 import { selectProjectedToolEvidenceLines } from './toolOutput';
 import {
@@ -241,5 +243,62 @@ describe('ACP UI and markdown regressions', () => {
       },
     } as unknown as AppServerControlHistoryEntry;
     expect(resolveHistoryEstimatedEntryHeight(fileChangeEntry, 954)).toBeLessThan(60);
+  });
+
+  it('extracts Antigravity edit paths from toolName, normalizes /Q:/ prefixes, and coalesces consecutive Changed files', () => {
+    const editA = {
+      id: 'edit-1',
+      order: 1,
+      kind: 'tool',
+      tone: 'positive',
+      label: 'Tool',
+      title: 'Changed files',
+      body: '',
+      meta: '',
+      toolPresentation: {
+        category: 'edit',
+        label: 'Changed files',
+        toolName: 'File /Q:/repos/tlbx-1/src/static/css/app.css',
+        totalLineCount: 0,
+        omittedLineCount: 0,
+        paths: [],
+      },
+    } as unknown as AppServerControlHistoryEntry;
+    const editADup = { ...editA, id: 'edit-2', order: 2 };
+    const editB = {
+      ...editA,
+      id: 'edit-3',
+      order: 3,
+      toolPresentation: {
+        ...editA.toolPresentation,
+        toolName: 'File /Q:/repos/tlbx-1/src/ts/utils/markdown.ts',
+      },
+    } as unknown as AppServerControlHistoryEntry;
+    const emptyEdit = {
+      ...editA,
+      id: 'edit-empty',
+      order: 4,
+      toolPresentation: {
+        category: 'edit',
+        label: 'Changed files',
+        toolName: '',
+        totalLineCount: 0,
+        omittedLineCount: 0,
+        paths: [],
+      },
+    } as unknown as AppServerControlHistoryEntry;
+
+    expect(getHistoryChangedFiles(editA).map((file) => file.path)).toEqual([
+      'Q:\\repos\\tlbx-1\\src\\static\\css\\app.css',
+    ]);
+
+    const filtered = filterReadingHistory([editA, editADup, editB, emptyEdit], [], false);
+    const fileChanges = filtered.filter((entry) => entry.toolPresentation?.category === 'edit');
+    expect(fileChanges).toHaveLength(1);
+    expect(getHistoryChangedFiles(fileChanges[0]!).map((file) => file.path)).toEqual([
+      'Q:\\repos\\tlbx-1\\src\\static\\css\\app.css',
+      'Q:\\repos\\tlbx-1\\src\\ts\\utils\\markdown.ts',
+    ]);
+    expect(filtered.some((entry) => entry.id === 'edit-empty')).toBe(false);
   });
 });

@@ -14707,18 +14707,26 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--accent-blue);
+  color: color-mix(in srgb, var(--accent-cyan) 76%, white 18%);
   font-family: var(--agent-history-mono-font-family, var(--font-mono));
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   line-height: 1.5;
   text-align: left;
   text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent-cyan) 36%, transparent);
+  text-underline-offset: 2px;
   overflow: hidden;
   white-space: nowrap;
   user-select: text;
   cursor: pointer;
 }
-.agent-file-path-start { flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
+.agent-file-path-start {
+  flex: 0 1 auto;
+  min-width: 4ch;
+  color: color-mix(in srgb, var(--text-secondary) 78%, transparent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .agent-file-path-end { display: flex; justify-content: flex-end; flex: 0 0 auto; max-width: calc(100% - 4ch); overflow: hidden; }
 .agent-file-path-end > span { flex: 0 0 auto; }
 .agent-history-file-change-link:hover { color: var(--text-primary); background: transparent; }

@@ -353,6 +353,15 @@ export interface HistoryChangedFile {
   diff: string;
 }
 
+function extractToolNameFilePath(toolName: string | null | undefined): string {
+  const trimmed = (toolName ?? '').trim();
+  if (!trimmed) return '';
+  const prefixed = trimmed.match(/^(?:File|Edit|Write|Create|Delete|Update)\s+(.+)$/i);
+  const candidate = (prefixed?.[1] ?? '').trim();
+  if (!candidate || !/[\\/]/.test(candidate)) return '';
+  return candidate;
+}
+
 export function getHistoryChangedFiles(
   entry: AppServerControlHistoryEntry,
   sessionCwd?: string | null,
@@ -378,6 +387,10 @@ export function getHistoryChangedFiles(
       );
   }
   for (const path of entry.toolPresentation?.paths ?? []) add(path);
+  if (entry.toolPresentation?.category === 'edit') {
+    const toolPath = extractToolNameFilePath(entry.toolPresentation.toolName);
+    if (toolPath) add(toolPath);
+  }
   // Inline mentions describe text, including paths inside added/removed source.
   // Only patch headers and structured change paths establish a changed file.
   return [...files.values()];
@@ -595,11 +608,16 @@ function resolveDisplayDiffPath(path: string, sessionCwd?: string | null): strin
     return normalizedPath;
   }
 
-  if (
-    /^[A-Za-z]:[\\/]/.test(normalizedPath) ||
-    normalizedPath.startsWith('/') ||
-    normalizedPath.startsWith('\\\\')
-  ) {
+  const posixWinMatch = normalizedPath.match(/^\/([A-Za-z]:[\\/].*)$/);
+  if (posixWinMatch?.[1]) {
+    return posixWinMatch[1].replace(/\//g, '\\');
+  }
+
+  if (/^[A-Za-z]:[\\/]/.test(normalizedPath)) {
+    return normalizedPath.replace(/\//g, '\\');
+  }
+
+  if (normalizedPath.startsWith('/') || normalizedPath.startsWith('\\\\')) {
     return normalizedPath;
   }
 
