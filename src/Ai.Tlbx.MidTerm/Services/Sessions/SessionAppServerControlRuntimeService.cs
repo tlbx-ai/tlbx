@@ -163,13 +163,28 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
         remove => _hostRuntime.TextActivity -= value;
     }
 
+    public event Action<string>? StateChanged
+    {
+        add => _hostRuntime.StateChanged += value;
+        remove => _hostRuntime.StateChanged -= value;
+    }
+
+    public event Action<TerminalNotificationMessage>? NotificationRequested
+    {
+        add => _hostRuntime.NotificationRequested += value;
+        remove => _hostRuntime.NotificationRequested -= value;
+    }
+
     public SessionAppServerControlHeatSnapshot GetHeatSnapshot(string sessionId)
     {
-        var activityAt = _hostRuntime.GetLastActivityAt(sessionId);
+        var isBusy = _hostRuntime.IsBusy(sessionId);
+        var now = DateTimeOffset.UtcNow;
+        var activityAt = isBusy ? now : _hostRuntime.GetLastActivityAt(sessionId);
         return new SessionAppServerControlHeatSnapshot
         {
             IsDedicatedSession = _sessionManager.IsAppServerControlOnly(sessionId),
-            CurrentHeat = TerminalHeat.FromTextOutput(activityAt, DateTimeOffset.UtcNow),
+            IsBusy = isBusy,
+            CurrentHeat = isBusy ? 1.0 : TerminalHeat.FromTextOutput(activityAt, now),
             LastActivityAt = activityAt
         };
     }

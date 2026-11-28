@@ -152,7 +152,8 @@ public sealed class SessionSupervisorService
                     return (BlockedState, "approval-required");
                 }
 
-                if (string.Equals(history.CurrentTurn.State, "running", StringComparison.OrdinalIgnoreCase) ||
+                var turnState = history.CurrentTurn.State?.Trim().ToLowerInvariant();
+                if (turnState is "running" or "in_progress" or "started" or "submitted" ||
                     history.Session.State is "running" or "starting" or "connecting")
                 {
                     return (BusyTurnState, null);

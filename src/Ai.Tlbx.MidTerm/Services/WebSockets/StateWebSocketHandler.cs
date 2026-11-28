@@ -426,14 +426,16 @@ public sealed class StateWebSocketHandler
                     var lastTextOutputAt = snapshot.LastTextOutputAt;
                     var agentHeat = _appServerControlRuntime.GetHeatSnapshot(sessionId);
                     if (agentHeat.IsDedicatedSession) lastTextOutputAt = null;
-                    var activityAt = agentHeat.LastActivityAt;
+                    var activityAt = agentHeat.IsBusy ? DateTimeOffset.UtcNow : agentHeat.LastActivityAt;
                     if (activityAt is not null && (lastTextOutputAt is null || activityAt > lastTextOutputAt))
                         lastTextOutputAt = activityAt;
                     await SendJsonAsync(new TerminalTextActivityMessage
                     {
                         SessionId = sessionId,
                         LastTextOutputAt = lastTextOutputAt,
-                        TextActivityAgeMs = lastTextOutputAt is { } at ? Math.Max(0, (DateTimeOffset.UtcNow - at).TotalMilliseconds) : null
+                        TextActivityAgeMs = agentHeat.IsBusy
+                            ? 0
+                            : lastTextOutputAt is { } at ? Math.Max(0, (DateTimeOffset.UtcNow - at).TotalMilliseconds) : null
                     }, AppJsonContext.Default.TerminalTextActivityMessage);
                 }
             }
@@ -453,8 +455,20 @@ public sealed class StateWebSocketHandler
             }
         }
 
+        void OnAppServerControlStateChanged(string sessionId)
+        {
+            if (isSizeControlOnly ||
+                (shareAccess is not null && !string.Equals(sessionId, shareAccess.SessionId, StringComparison.Ordinal)))
+            {
+                return;
+            }
+
+            RequestCoalescedStateSend();
+        }
+
         _telemetry.TextActivity += OnTextActivity;
         _appServerControlRuntime.TextActivity += OnTextActivity;
+        _appServerControlRuntime.StateChanged += OnAppServerControlStateChanged;
         var sessionListenerId = _sessionManager.AddStateListener(OnStateChange);
         var updateListenerId = _updateService.AddUpdateListener(OnUpdateAvailable);
         _sessionLayoutStateService.OnChanged += OnLayoutChanged;
@@ -705,6 +719,7 @@ public sealed class StateWebSocketHandler
         {
             _telemetry.TextActivity -= OnTextActivity;
             _appServerControlRuntime.TextActivity -= OnTextActivity;
+            _appServerControlRuntime.StateChanged -= OnAppServerControlStateChanged;
             stateSendCts.Cancel();
             Task? pendingTextTask;
             lock (textSendGate) { pendingTextTask = textSendTask; pendingTextSessions.Clear(); }

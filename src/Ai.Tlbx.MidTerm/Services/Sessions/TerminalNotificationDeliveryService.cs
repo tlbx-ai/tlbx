@@ -16,6 +16,7 @@ public sealed class TerminalNotificationDeliveryService : BackgroundService
     private readonly SessionTelemetryService _telemetry;
     private readonly TtyHostSessionManager _sessionManager;
     private readonly SettingsService _settingsService;
+    private readonly SessionAppServerControlRuntimeService? _appServerControlRuntime;
     private readonly Channel<TerminalNotificationMessage> _pending = Channel.CreateBounded<TerminalNotificationMessage>(
         new BoundedChannelOptions(256)
         {
@@ -29,12 +30,18 @@ public sealed class TerminalNotificationDeliveryService : BackgroundService
     public TerminalNotificationDeliveryService(
         SessionTelemetryService telemetry,
         TtyHostSessionManager sessionManager,
-        SettingsService settingsService)
+        SettingsService settingsService,
+        SessionAppServerControlRuntimeService? appServerControlRuntime = null)
     {
         _telemetry = telemetry;
         _sessionManager = sessionManager;
         _settingsService = settingsService;
+        _appServerControlRuntime = appServerControlRuntime;
         _telemetry.TerminalNotificationReceived += OnNotificationReceived;
+        if (_appServerControlRuntime is not null)
+        {
+            _appServerControlRuntime.NotificationRequested += OnNotificationReceived;
+        }
     }
 
     private void OnNotificationReceived(TerminalNotificationMessage notification)
@@ -120,6 +127,10 @@ public sealed class TerminalNotificationDeliveryService : BackgroundService
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         _telemetry.TerminalNotificationReceived -= OnNotificationReceived;
+        if (_appServerControlRuntime is not null)
+        {
+            _appServerControlRuntime.NotificationRequested -= OnNotificationReceived;
+        }
         _pending.Writer.TryComplete();
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
     }

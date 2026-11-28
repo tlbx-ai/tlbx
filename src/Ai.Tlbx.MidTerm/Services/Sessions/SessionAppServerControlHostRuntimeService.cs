@@ -39,6 +39,8 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(10);
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     public event Action<string>? TextActivity;
+    public event Action<string>? StateChanged;
+    public event Action<TerminalNotificationMessage>? NotificationRequested;
 
     private readonly ConcurrentDictionary<string, HostRuntimeState> _states = new(StringComparer.Ordinal);
     private readonly SettingsService _settingsService;
@@ -1313,6 +1315,76 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         lock (state.HistoryCacheSync) return state.CachedHistoryWindow?.Session.LastActivityAt;
     }
 
+    public bool IsBusy(string sessionId)
+    {
+        if (!_states.TryGetValue(sessionId, out var state) || !state.ProviderReady) return false;
+        lock (state.HistoryCacheSync)
+        {
+            return IsHistoryBusy(state.CachedHistoryWindow);
+        }
+    }
+
+    private static bool IsHistoryBusy(AppServerControlHistoryWindowResponse? history)
+    {
+        if (history is null) return false;
+        if (HasOpenRequest(history)) return false;
+        var turnState = history.CurrentTurn.State?.Trim().ToLowerInvariant();
+        if (turnState is "running" or "in_progress" or "started" or "submitted")
+        {
+            return true;
+        }
+
+        var sessionState = history.Session.State?.Trim().ToLowerInvariant();
+        return sessionState is "running" or "starting" or "connecting";
+    }
+
+    private static bool HasOpenRequest(AppServerControlHistoryWindowResponse? history)
+    {
+        return history?.Requests.Any(static request =>
+            string.Equals(request.State, "open", StringComparison.OrdinalIgnoreCase)) == true;
+    }
+
+    private static TerminalNotificationMessage BuildIdleNotification(
+        string sessionId,
+        AppServerControlHistoryWindowResponse history)
+    {
+        var agentName = string.IsNullOrWhiteSpace(history.Session.AgentName)
+            ? "Agent"
+            : history.Session.AgentName.Trim();
+        var body = !string.IsNullOrWhiteSpace(history.Session.LastError)
+            ? history.Session.LastError.Trim()
+            : string.Equals(history.CurrentTurn.State, "failed", StringComparison.OrdinalIgnoreCase)
+                ? "Turn failed"
+                : "Ready for next prompt";
+        return new TerminalNotificationMessage
+        {
+            SessionId = sessionId,
+            Protocol = "cli",
+            Title = agentName,
+            Body = body
+        };
+    }
+
+    private static TerminalNotificationMessage BuildApprovalNotification(
+        string sessionId,
+        AppServerControlHistoryWindowResponse history,
+        string? requestKindLabel)
+    {
+        var agentName = string.IsNullOrWhiteSpace(history.Session.AgentName)
+            ? "Agent"
+            : history.Session.AgentName.Trim();
+        var body = !string.IsNullOrWhiteSpace(requestKindLabel)
+            ? requestKindLabel.Trim()
+            : "Approval required";
+        return new TerminalNotificationMessage
+        {
+            SessionId = sessionId,
+            Protocol = "cli",
+            Title = agentName,
+            Body = body
+        };
+    }
+
     internal (string? ThreadId, string? PermissionMode) GetProviderResumeStateForUpdate(string sessionId)
     {
         if (_states.TryGetValue(sessionId, out var state) && state.ProviderReady &&
@@ -1874,6 +1946,8 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
     private void ApplyHistoryPatchToState(HostRuntimeState state, AppServerControlHistoryPatch patch)
     {
         var notifyActivity = false;
+        var notifyStateChanged = false;
+        TerminalNotificationMessage? notificationToSend = null;
         lock (state.HistoryCacheSync)
         {
             if (state.CachedHistoryWindow is not null &&
@@ -1882,8 +1956,41 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
                 return;
             }
 
-            var previousActivity = state.CachedHistoryWindow?.Session.LastActivityAt;
-            state.CachedHistoryWindow = ApplyCachedHistoryPatch(state.CachedHistoryWindow, patch);
+            var previousHistory = state.CachedHistoryWindow;
+            var wasBusy = IsHistoryBusy(previousHistory);
+            var hadOpenRequest = HasOpenRequest(previousHistory);
+            var previousOpenRequestIds = previousHistory?.Requests
+                .Where(static request => string.Equals(request.State, "open", StringComparison.OrdinalIgnoreCase))
+                .Select(static request => request.RequestId)
+                .ToHashSet(StringComparer.Ordinal);
+
+            var previousActivity = previousHistory?.Session.LastActivityAt;
+            var updatedHistory = ApplyCachedHistoryPatch(previousHistory, patch);
+            state.CachedHistoryWindow = updatedHistory;
+
+            var isBusy = IsHistoryBusy(updatedHistory);
+            var hasOpenRequest = HasOpenRequest(updatedHistory);
+            if (wasBusy != isBusy || hadOpenRequest != hasOpenRequest)
+            {
+                notifyStateChanged = true;
+                notifyActivity = true;
+            }
+
+            if (state.ProviderReady && updatedHistory is not null)
+            {
+                var newlyOpenedRequest = updatedHistory.Requests.FirstOrDefault(request =>
+                    string.Equals(request.State, "open", StringComparison.OrdinalIgnoreCase) &&
+                    (previousOpenRequestIds is null || !previousOpenRequestIds.Contains(request.RequestId)));
+                if (newlyOpenedRequest is not null)
+                {
+                    notificationToSend = BuildApprovalNotification(state.SessionId, updatedHistory, newlyOpenedRequest.KindLabel);
+                }
+                else if (wasBusy && !isBusy && !hasOpenRequest)
+                {
+                    notificationToSend = BuildIdleNotification(state.SessionId, updatedHistory);
+                }
+            }
+
             if (patch.Session.LastActivityAt is { } activityAt &&
                 (previousActivity is null || activityAt > previousActivity) &&
                 (state.LastActivityNotificationAt is not { } last || activityAt - last >= TimeSpan.FromMilliseconds(250)))
@@ -1893,7 +2000,9 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
             }
             RefreshRuntimeStatusFromHistory(state);
         }
+        if (notifyStateChanged) StateChanged?.Invoke(state.SessionId);
         if (notifyActivity) TextActivity?.Invoke(state.SessionId);
+        if (notificationToSend is not null) NotificationRequested?.Invoke(notificationToSend);
         FanOutHistoryPatch(state, patch);
     }
 

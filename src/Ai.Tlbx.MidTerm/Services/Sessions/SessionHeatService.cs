@@ -18,11 +18,17 @@ public sealed class SessionHeatService
 
     public SessionHeatSnapshot GetSnapshot(string sessionId)
     {
+        var now = _timeProvider.GetUtcNow();
         var telemetry = _telemetryService.GetSnapshot(sessionId);
         var appServerControlHeat = _appServerControlHeatSource.GetHeatSnapshot(sessionId);
         var lastOutputAt = appServerControlHeat.IsDedicatedSession ? null : telemetry.LastOutputAt;
         var lastTextOutputAt = appServerControlHeat.IsDedicatedSession ? null : telemetry.LastTextOutputAt;
-        if (appServerControlHeat.LastActivityAt is { } activityAt)
+        if (appServerControlHeat.IsBusy)
+        {
+            lastOutputAt = now;
+            lastTextOutputAt = now;
+        }
+        else if (appServerControlHeat.LastActivityAt is { } activityAt)
         {
             if (lastOutputAt is null || activityAt > lastOutputAt) lastOutputAt = activityAt;
             if (lastTextOutputAt is null || activityAt > lastTextOutputAt) lastTextOutputAt = activityAt;
@@ -38,7 +44,9 @@ public sealed class SessionHeatService
             LastTextOutputAt = lastTextOutputAt,
             LastBellAt = telemetry.LastBellAt,
             CurrentBytesPerSecond = telemetry.CurrentBytesPerSecond,
-            CurrentHeat = TerminalHeat.FromTextOutput(lastTextOutputAt, _timeProvider.GetUtcNow())
+            CurrentHeat = appServerControlHeat.IsBusy
+                ? 1.0
+                : TerminalHeat.FromTextOutput(lastTextOutputAt, now)
         };
     }
 }
