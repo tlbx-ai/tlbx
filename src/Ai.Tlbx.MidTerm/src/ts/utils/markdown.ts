@@ -513,7 +513,7 @@ function inferMarkdownTableColumnKinds(
     const numericLike = cells.length > 0 && cells.every(looksNumericMarkdownTableCell);
 
     if (
-      /^(notes?|details?|summary|reason|risk|benefit|description|output|message|comment)s?$/.test(
+      /^(notes?|details?|summary|reason|risk|benefit|description|output|message|comment|hinweis|hinweise|beschreibung|befund|verbesserung|kommentar|bemerkung|zusammenfassung)s?$/.test(
         normalizedHeader,
       )
     ) {

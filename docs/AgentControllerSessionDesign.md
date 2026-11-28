@@ -187,7 +187,7 @@ The canonical history contract must satisfy the following:
 - Avoid narrow bubble layouts that waste the center column.
 - Long assistant output should read like a document, not like a chat toy.
 - Tool activity should compress well and expand only when detail is useful.
-- Every provider shares one centered reading column, with a configurable maximum width (default `54rem`), for prose, code, tables, tool rows and the collapsed composer. Content is left-aligned inside that column. Narrow panes fill their available width; mobile/tablet portrait viewports up to 1100px use the full available width by default. Wide code and tables scroll within their own wrappers. Expanded composition retains the full workspace.
+- Every provider shares one centered reading column, with a configurable maximum width (default `54rem`), for prose, code, tables, tool rows and the collapsed composer. Content is left-aligned inside that column. Narrow panes fill their available width; mobile/tablet portrait viewports up to 1100px use the full available width by default. Standard markdown tables fit the reading column and wrap prose cells naturally (keeping numeric columns `nowrap`); wide code blocks and dense (`>= 7` column) data tables scroll within their own wrappers. Expanded composition retains the full workspace.
 - User and assistant rows share the same left edge and are distinguished by quiet role labels, a slim user rule and turn spacing rather than opposing alignment, bubbles or cards.
 
 ### 5. Clear hierarchy

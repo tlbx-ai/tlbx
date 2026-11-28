@@ -701,11 +701,27 @@ function estimateMcpHistoryHeight(entry: AppServerControlHistoryEntry): number {
   return hasMcpParameters(entry.toolPresentation?.mcp?.parameters) ? 56 : 36;
 }
 
+function estimateFileChangeHistoryHeight(
+  entry: AppServerControlHistoryEntry,
+  charsPerLine: number,
+): number {
+  const files = getHistoryChangedFiles(entry);
+  const fileLines = files.reduce(
+    (count, file) => count + Math.max(1, Math.ceil(file.path.length / charsPerLine)),
+    0,
+  );
+  const errorLines = isHistoryError(entry)
+    ? estimateWrappedTextLines(entry.toolPresentation?.evidence || entry.body, charsPerLine)
+    : 0;
+  // Only filenames occupy the timeline; diff hunks are mounted in the viewer on click.
+  return 17 + Math.max(1, fileLines) * 20 + Math.min(420, errorLines * 18);
+}
+
 export function estimateHistoryEntryHeight(
   entry: AppServerControlHistoryEntry,
   viewportWidth = 960,
 ): number {
-  if (entry.toolActivityCount != null) return 18;
+  if (entry.toolActivityCount != null) return 36;
   if (entry.toolPresentation?.mcp) return estimateMcpHistoryHeight(entry);
   if (entry.busyIndicator) {
     return 52;
@@ -717,22 +733,16 @@ export function estimateHistoryEntryHeight(
   const avgCharWidthPx = resolveHistoryAverageCharWidth(entry.kind);
   const charsPerLine = Math.max(18, Math.floor(contentWidth / avgCharWidthPx));
   if (isFileChangeHistoryEntry(entry)) {
-    const files = getHistoryChangedFiles(entry);
-    const fileLines = files.reduce(
-      (count, file) => count + Math.max(1, Math.ceil(file.path.length / charsPerLine)),
-      0,
-    );
-    const errorLines = isHistoryError(entry)
-      ? estimateWrappedTextLines(entry.toolPresentation?.evidence || entry.body, charsPerLine)
-      : 0;
-    // Only filenames occupy the timeline; diff hunks are mounted in the viewer on click.
-    return 17 + Math.max(1, fileLines) * 20 + Math.min(420, errorLines * 18);
+    return estimateFileChangeHistoryHeight(entry, charsPerLine);
+  }
+  const presentation = resolveHistoryBodyPresentation(entry);
+  if (presentation.collapsedByDefault && entry.kind === 'tool') {
+    return 40;
   }
   const textLines =
     entry.kind === 'diff'
       ? Math.max(1, buildRenderedDiffLines(entry.body).length)
       : estimateWrappedTextLines(entry.body, charsPerLine);
-  const presentation = resolveHistoryBodyPresentation(entry);
   const bodyHeight =
     presentation.mode === 'command'
       ? 24 + Math.min(MAX_TOOL_CALL_OUTPUT_LINES, entry.commandOutputTail?.length ?? 0) * 15
