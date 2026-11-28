@@ -21,6 +21,7 @@ import {
   type HistoryNavigatorMapping,
 } from './historyNavigator';
 import { resolveHistoryBadgeLabel } from './activationHelpers';
+import { resolveTurnModelDisplayLabel } from './runtimeStatsFormatting';
 import {
   retainHistoryMeasurementsAcrossWindowShift,
   recordHistoryMeasuredHeight,
@@ -1749,6 +1750,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       entry.kind,
       entry.tone,
       resolveHistoryBadgeLabel(entry.kind, state?.snapshot?.session.agentName),
+      resolveTurnModelDisplayLabel(entry, state, state?.snapshot?.sessionId ?? ''),
       entry.title,
       entry.body,
       entry.toolActivityEntries

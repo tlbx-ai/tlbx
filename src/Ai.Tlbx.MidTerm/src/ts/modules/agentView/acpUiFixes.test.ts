@@ -9,6 +9,7 @@ import {
   parseCompactToolRow,
   summarizeToolActivityGroup,
 } from './toolRowPresentation';
+import { formatModelDisplayLabel } from './runtimeStatsFormatting';
 import { $sessions } from '../../stores';
 import type { AppServerControlHistorySnapshot } from '../../api/types';
 import type { AppServerControlHistoryEntry } from './types';
@@ -150,5 +151,14 @@ describe('ACP UI and markdown regressions', () => {
     } as unknown as AppServerControlHistoryEntry;
     expect(selectProjectedToolEvidenceLines(cmdEntry, { expanded: true })).toHaveLength(7);
     expect(summarizeToolActivityGroup([mcpEntry, readEntry, cmdEntry])).toContain('MCP (tlbx)');
+  });
+
+  it('formats model display labels from catalog options and raw model slugs', () => {
+    expect(
+      formatModelDisplayLabel('gemini-4-neon', [{ value: 'gemini-4-neon', label: 'Gemini 4 Neon' }]),
+    ).toBe('Gemini 4 Neon');
+    expect(formatModelDisplayLabel('gemini-4-neon')).toBe('Gemini 4 Neon');
+    expect(formatModelDisplayLabel('gpt-6-astra')).toBe('GPT-6 Astra');
+    expect(formatModelDisplayLabel('claude-opus-4-6')).toBe('Claude Opus 4 6');
   });
 });

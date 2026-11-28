@@ -13796,30 +13796,30 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   --agent-appServerControl-machine-surface: transparent;
   --agent-appServerControl-machine-surface-strong: transparent;
   --agent-appServerControl-machine-border: color-mix(in srgb, var(--border-color) 72%, transparent);
-  --agent-appServerControl-assistant-text: var(--text-on-accent);
-  --agent-appServerControl-user-text: color-mix(
-    in srgb,
-    var(--accent-blue) 12%,
-    var(--text-primary) 88%
-  );
+  --agent-appServerControl-assistant-text: color-mix(in srgb, white 95%, var(--text-primary) 5%);
+  --agent-appServerControl-user-text: color-mix(in srgb, white 92%, var(--text-primary) 8%);
   --agent-appServerControl-user-label: color-mix(
     in srgb,
-    var(--text-primary) 90%,
-    var(--text-secondary) 10%
+    var(--accent-blue) 84%,
+    var(--text-primary) 16%
   );
   --agent-appServerControl-assistant-label: color-mix(
     in srgb,
-    var(--text-primary) 72%,
-    var(--text-secondary) 28%
+    var(--text-secondary) 76%,
+    var(--text-primary) 24%
   );
-  --agent-glass-column-bg: color-mix(in srgb, var(--bg-primary) 66%, transparent);
-  --agent-glass-user-bg: color-mix(in srgb, var(--text-primary) 5.5%, transparent);
-  --agent-glass-tool-bg: color-mix(in srgb, var(--bg-primary) 42%, transparent);
-  --agent-glass-tool-row-bg: color-mix(in srgb, var(--bg-surface) 48%, transparent);
-  --agent-glass-code-bg: color-mix(in srgb, var(--bg-primary) 88%, black 12%);
-  --agent-glass-border: color-mix(in srgb, var(--border-color) 56%, transparent);
-  --agent-ink-secondary: color-mix(in srgb, var(--text-primary) 80%, var(--text-secondary) 20%);
-  --agent-ink-meta: color-mix(in srgb, var(--text-primary) 66%, var(--text-secondary) 34%);
+  --agent-glass-column-bg: color-mix(in srgb, var(--bg-primary) 68%, transparent);
+  --agent-glass-user-bg: color-mix(
+    in srgb,
+    var(--accent-blue) 7%,
+    color-mix(in srgb, var(--bg-elevated) 30%, transparent)
+  );
+  --agent-glass-tool-bg: color-mix(in srgb, var(--bg-primary) 48%, transparent);
+  --agent-glass-tool-row-bg: transparent;
+  --agent-glass-code-bg: color-mix(in srgb, var(--bg-terminal) 84%, var(--bg-primary) 16%);
+  --agent-glass-border: color-mix(in srgb, var(--border-subtle) 64%, transparent);
+  --agent-ink-secondary: color-mix(in srgb, var(--text-secondary) 84%, var(--text-primary) 16%);
+  --agent-ink-meta: var(--text-secondary);
   --agent-history-message-font-family: var(--font-ui);
   --agent-history-user-font-family: var(--agent-history-message-font-family);
   --agent-history-prose-font-size: calc((1.0625rem - 1pt) * var(--agent-chat-font-scale, 1));
@@ -14029,7 +14029,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   border-radius: 6px;
   background: var(--agent-glass-column-bg);
   backdrop-filter: blur(12px) saturate(1.1);
-  border: 1px solid color-mix(in srgb, var(--border-color) 42%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-blue) 12%, var(--border-subtle) 48%);
 }
 
 .agent-history-canvas:empty {
@@ -14309,10 +14309,10 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 .agent-history-user {
   align-self: stretch;
   width: var(--agent-appServerControl-user-width);
-  gap: 3px;
+  gap: 4px;
   padding: 9px 18px 10px;
-  border-top: 1px solid color-mix(in srgb, var(--border-color) 40%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 48%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--accent-blue) 16%, var(--border-subtle) 45%);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent-blue) 20%, var(--border-subtle) 50%);
   border-radius: 0;
   background: var(--agent-glass-user-bg);
 }
@@ -14428,58 +14428,75 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 }
 
 .agent-history-entry.agent-history-tool-activity {
-  padding: 6px 18px 2px;
+  padding: 4px 18px 2px;
   border: 0;
-  color: var(--text-primary);
+  color: var(--agent-ink-secondary);
   font-size: 12px;
   line-height: 1.4;
 }
 
 .agent-tool-activity {
   border-radius: 4px;
-  background: var(--agent-glass-tool-bg);
-  border: 1px solid var(--agent-glass-border);
+  background: transparent;
+  border: 1px solid transparent;
   overflow: hidden;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.agent-tool-activity[open] {
+  background: var(--agent-glass-tool-bg);
+  border-color: color-mix(in srgb, var(--accent-blue) 18%, var(--border-subtle) 58%);
 }
 
 .agent-tool-activity > summary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
-  padding: 6px 10px;
+  padding: 5px 6px;
+  border-radius: 4px;
   cursor: pointer;
   list-style: none;
-  color: var(--text-primary);
-  transition: background-color 120ms ease;
+  color: var(--agent-ink-secondary);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.agent-tool-activity[open] > summary {
+  padding: 6px 10px;
+  border-radius: 0;
 }
 
 .agent-tool-activity > summary:hover {
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  background: color-mix(in srgb, var(--accent-blue) 8%, transparent);
+  color: var(--text-primary);
 }
 
 .agent-tool-activity > summary:focus-visible {
   outline: 2px solid var(--accent-blue);
   outline-offset: -2px;
-  border-radius: 9px;
+  border-radius: 4px;
 }
 
 .agent-tool-activity > summary::-webkit-details-marker { display: none; }
 .agent-tool-activity > summary::before {
   content: '▸';
   flex: 0 0 auto;
-  color: var(--agent-ink-secondary);
+  color: color-mix(in srgb, var(--accent-blue) 74%, var(--text-secondary) 26%);
   font-size: 11px;
 }
 .agent-tool-activity[open] > summary::before { content: '▾'; }
-.agent-tool-activity-label { flex: 0 0 auto; font-weight: 600; color: var(--text-primary); }
+.agent-tool-activity-label {
+  flex: 0 0 auto;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--text-primary) 76%, var(--text-secondary) 24%);
+}
 .agent-tool-activity-count {
   flex: 0 0 auto;
   padding: 0 5px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent);
-  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-blue) 30%, transparent);
+  color: color-mix(in srgb, var(--accent-blue) 78%, white 22%);
   font-size: 10.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -14490,15 +14507,15 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--agent-ink-secondary);
-  font-size: 11.5px;
+  color: var(--agent-ink-meta);
+  font-size: 11px;
 }
 .agent-tool-activity-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 8px 10px 10px;
-  border-top: 1px solid color-mix(in srgb, var(--border-color) 55%, transparent);
+  gap: 0;
+  padding: 2px 6px 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 58%, transparent);
   min-width: 0;
 }
 .agent-tool-activity-list > .agent-history-entry {
@@ -14506,6 +14523,9 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   border: 0;
   padding: 0;
   background: transparent;
+}
+.agent-tool-activity-list > .agent-history-entry + .agent-history-entry {
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 42%, transparent);
 }
 .agent-history-compact-tool {
   padding: 0;
@@ -14517,13 +14537,17 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   gap: 8px;
   min-height: 26px;
   min-width: 0;
-  padding: 3px 8px;
-  border-radius: 4px;
+  padding: 4px 6px;
+  border-radius: 3px;
   background: var(--agent-glass-tool-row-bg);
-  border: 1px solid color-mix(in srgb, var(--border-color) 42%, transparent);
-  color: var(--text-primary);
+  border: 0;
+  color: color-mix(in srgb, white 88%, var(--text-primary) 12%);
   font-size: 12px;
   line-height: 1.35;
+  transition: background-color 100ms ease;
+}
+.agent-tool-row:hover {
+  background: color-mix(in srgb, var(--accent-blue) 7%, transparent);
 }
 .agent-tool-row-disclosure > .agent-tool-row-summary {
   padding: 0;
@@ -14633,19 +14657,22 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 }
 .agent-tool-activity-list .agent-history-title { font-size: 12px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; color: var(--text-primary); }
 .agent-tool-activity-list .agent-history-command-disclosure {
-  border-radius: 4px;
-  background: var(--agent-glass-tool-row-bg);
-  border: 1px solid color-mix(in srgb, var(--border-color) 42%, transparent);
+  border-radius: 3px;
+  background: transparent;
+  border: 0;
   overflow: hidden;
 }
 .agent-tool-activity-list .agent-history-command-disclosure[open] {
-  border-color: color-mix(in srgb, var(--accent-gold) 42%, var(--border-color));
+  margin: 3px 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg-terminal) 52%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-gold) 34%, var(--border-subtle));
 }
 .agent-tool-activity-list .agent-history-command-disclosure > .agent-history-disclosure-summary {
-  padding: 5px 10px;
+  padding: 4px 6px;
 }
 .agent-tool-activity-list .agent-history-command-disclosure > .agent-history-disclosure-summary:hover {
-  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  background: color-mix(in srgb, var(--accent-blue) 7%, transparent);
 }
 .agent-tool-activity-list .agent-history-command-disclosure > .agent-history-disclosure-summary:focus-visible {
   outline: 2px solid var(--accent-blue);
@@ -14653,9 +14680,9 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 }
 .agent-tool-activity-list .agent-history-command-disclosure pre {
   padding: 8px 10px;
-  color: var(--text-primary);
+  color: color-mix(in srgb, white 92%, var(--text-primary) 8%);
   background: var(--agent-glass-code-bg);
-  border-radius: 6px;
+  border-radius: 4px;
 }
 
 @media (pointer: coarse) {
@@ -14740,8 +14767,8 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 .agent-history-header {
   display: flex;
-  gap: 8px;
-  align-items: baseline;
+  gap: 6px;
+  align-items: center;
   min-width: 0;
 }
 
@@ -14785,6 +14812,37 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 .agent-history-badge-assistant[data-visible='true'] {
   color: var(--agent-appServerControl-assistant-label);
+}
+
+.agent-history-model-tag {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-family: var(--agent-history-mono-font-family, var(--font-mono));
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: 0.01em;
+  border: 1px solid transparent;
+}
+
+.agent-history-model-tag-user {
+  color: color-mix(in srgb, var(--accent-cyan) 54%, var(--text-secondary) 46%);
+  background: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent-blue) 22%, transparent);
+}
+
+.agent-history-model-tag-assistant {
+  color: color-mix(in srgb, var(--accent-violet) 72%, var(--text-primary) 28%);
+  background: color-mix(in srgb, var(--accent-violet) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent-violet) 26%, transparent);
 }
 
 .agent-history-badge-tool {
@@ -14882,9 +14940,10 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 .agent-history-user .agent-history-meta,
 .agent-history-assistant .agent-history-meta {
-  margin-left: 0;
+  margin-left: auto;
   font-size: 10px;
-  color: color-mix(in srgb, var(--text-muted) 88%, transparent);
+  font-variant-numeric: tabular-nums;
+  color: var(--agent-ink-meta);
 }
 
 .agent-history-body {
@@ -14909,7 +14968,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 }
 
 .agent-history-user .agent-history-body {
-  color: color-mix(in srgb, var(--agent-appServerControl-user-text) 92%, var(--text-secondary) 8%);
+  color: var(--agent-appServerControl-user-text);
   font-family: var(--agent-history-user-font-family);
 }
 
@@ -15440,7 +15499,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 .agent-history-markdown ol > li::before {
   position: absolute;
   top: 0;
-  color: color-mix(in srgb, var(--text-muted) 84%, var(--text-secondary) 16%);
+  color: color-mix(in srgb, var(--accent-blue) 66%, var(--text-secondary) 34%);
   font-family: var(--agent-history-assistant-font-family);
 }
 
@@ -15534,12 +15593,13 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 }
 
 .agent-history-markdown code {
-  padding: 0.08em 0.36em;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-  color: color-mix(in srgb, var(--text-primary) 96%, white 4%);
+  padding: 0.04em 0.34em;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent-blue) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-cyan) 18%, transparent);
+  color: color-mix(in srgb, var(--accent-cyan) 40%, var(--text-primary) 60%);
   font-family: var(--agent-history-mono-font-family, var(--font-mono));
-  font-size: 0.88em;
+  font-size: 0.87em;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
@@ -15548,9 +15608,9 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   margin: 0.35em 0 0.6em;
   overflow: auto hidden;
   padding: 10px 14px;
-  border: 1px solid color-mix(in srgb, var(--text-primary) 7%, transparent);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-blue) 14%, var(--border-subtle) 58%);
+  border-radius: 5px;
+  background: var(--agent-glass-code-bg);
   scrollbar-width: thin;
 }
 
@@ -15559,9 +15619,10 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   inline-size: max-content;
   min-inline-size: 100%;
   padding: 0;
+  border: 0;
   border-radius: 0;
   background: transparent;
-  color: color-mix(in srgb, var(--text-primary) 90%, transparent);
+  color: color-mix(in srgb, white 92%, var(--text-primary) 8%);
   font-size: 0.86rem;
   line-height: 1.55;
   white-space: pre;
@@ -22727,7 +22788,7 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 }
 .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-row {
   padding: 2px;
-  border: 1px solid color-mix(in srgb, var(--border-color) 72%, var(--text-primary) 10%);
+  border: 1px solid color-mix(in srgb, var(--accent-blue) 18%, var(--border-subtle) 64%);
   border-radius: 6px;
   background: color-mix(in srgb, var(--bg-primary) 78%, transparent);
   backdrop-filter: blur(12px) saturate(1.1);

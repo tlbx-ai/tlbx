@@ -3,6 +3,7 @@ import {
   anchorDisclosureToggleInViewport,
   buildRuntimeStatLabels,
   formatPercent,
+  resolveTurnModelDisplayLabel,
 } from './runtimeStatsFormatting';
 import { createAttachmentControl } from './attachmentView';
 import {
@@ -638,16 +639,25 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
     const header = document.createElement('div');
     header.className = 'agent-history-header';
 
+    const state = deps.getState(sessionId);
     const badge = document.createElement('span');
     badge.className = `agent-history-badge agent-history-badge-${entry.kind}`;
-    badge.textContent = resolveHistoryBadgeTextForEntry(
-      entry,
-      deps.getState(sessionId)?.snapshot?.session.agentName,
-    );
+    badge.textContent = resolveHistoryBadgeTextForEntry(entry, state?.snapshot?.session.agentName);
     if (entry.kind === 'assistant' && showAssistantBadge) {
       badge.dataset.visible = 'true';
     }
     header.appendChild(badge);
+
+    const modelLabel =
+      entry.kind === 'user' || (entry.kind === 'assistant' && showAssistantBadge)
+        ? resolveTurnModelDisplayLabel(entry, state, sessionId)
+        : '';
+    if (modelLabel) {
+      const modelTag = document.createElement('span');
+      modelTag.className = `agent-history-model-tag agent-history-model-tag-${entry.kind}`;
+      modelTag.textContent = modelLabel;
+      header.appendChild(modelTag);
+    }
 
     if (entry.meta.trim()) {
       const meta = document.createElement('div');
