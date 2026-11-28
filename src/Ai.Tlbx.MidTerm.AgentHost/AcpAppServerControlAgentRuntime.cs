@@ -45,6 +45,8 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
     private string? _providerThreadId;
     private string? _activeTurnId;
     private string? _antigravityBackgroundReplyId;
+    private readonly Dictionary<string, int> _assistantSegmentIndexByTurn = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _openAssistantSegmentItemIdByTurn = new(StringComparer.Ordinal);
 
     private bool SupportsAntigravityBackgroundReplies => _protocolGeneration == 1 && Provider == "antigravity";
     private string? _cancellingTurnId;
@@ -988,15 +990,17 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         switch (updateType)
         {
             case "agent_message_chunk":
-                EmitContentDelta(turnId, "assistant_text", ExtractContentText(updateElement), "acp", updateType, root, rawLine);
+                EmitAssistantSegmentChunk(turnId, ExtractContentText(updateElement), updateType, root, rawLine);
                 break;
             case "agent_thought_chunk":
                 EmitContentDelta(turnId, "reasoning_text", ExtractContentText(updateElement), "acp", updateType, root, rawLine);
                 break;
             case "plan":
+                CloseOpenAssistantSegment(turnId, updateType, root, rawLine);
                 EmitPlan(turnId, updateElement, root, rawLine);
                 break;
             case "tool_call":
+                CloseOpenAssistantSegment(turnId, updateType, root, rawLine);
                 HandleToolCall(turnId, updateElement, root, rawLine);
                 break;
             case "tool_call_update":
@@ -1010,6 +1014,39 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
 
                 break;
         }
+    }
+
+    private void EmitAssistantSegmentChunk(string turnId, string delta, string method, JsonElement root, string rawLine)
+    {
+        if (string.IsNullOrEmpty(delta))
+        {
+            return;
+        }
+
+        if (!_openAssistantSegmentItemIdByTurn.TryGetValue(turnId, out var itemId))
+        {
+            var segmentIndex = _assistantSegmentIndexByTurn.TryGetValue(turnId, out var existing) ? existing + 1 : 1;
+            _assistantSegmentIndexByTurn[turnId] = segmentIndex;
+            itemId = $"acp-msg:{turnId}:{segmentIndex.ToString(CultureInfo.InvariantCulture)}";
+            _openAssistantSegmentItemIdByTurn[turnId] = itemId;
+        }
+
+        EmitContentDelta(turnId, "assistant_text", delta, "acp", method, root, rawLine, itemId);
+    }
+
+    private void CloseOpenAssistantSegment(string turnId, string method, JsonElement root, string rawLine)
+    {
+        if (!_openAssistantSegmentItemIdByTurn.Remove(turnId, out var itemId))
+        {
+            return;
+        }
+
+        _emit(CreateEvent("item.completed", turnId, itemId, null, "acp", method, root.ValueKind == JsonValueKind.Undefined ? null : root,
+            appServerControlEvent => appServerControlEvent.Item = new AppServerControlProviderItemPayload
+            {
+                ItemType = "assistant_message",
+                Status = "completed"
+            }, rawLine));
     }
 
     private bool HandleAntigravityBackgroundUpdate(string? type, JsonElement update, JsonElement root, string rawLine, string? turnId)
@@ -1417,6 +1454,8 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
 
     private void CompleteTurn(string turnId, string state, string stateLabel, string? stopReason, string? errorMessage, string rawLine)
     {
+        CloseOpenAssistantSegment(turnId, "session/prompt", default, rawLine);
+        _assistantSegmentIndexByTurn.Remove(turnId);
         TaskCompletionSource? completion = null;
         if (string.Equals(_activeTurnId, turnId, StringComparison.Ordinal))
         {
@@ -2832,7 +2871,13 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
     {
         var completion = _activeTurnCompletion;
         _activeTurnCompletion = null;
+        var previousTurnId = _activeTurnId;
         _activeTurnId = null;
+        if (!string.IsNullOrWhiteSpace(previousTurnId))
+        {
+            _openAssistantSegmentItemIdByTurn.Remove(previousTurnId);
+            _assistantSegmentIndexByTurn.Remove(previousTurnId);
+        }
         _cancellingTurnId = null;
         _activeTurnModel = null;
         _activeTurnEffort = null;
