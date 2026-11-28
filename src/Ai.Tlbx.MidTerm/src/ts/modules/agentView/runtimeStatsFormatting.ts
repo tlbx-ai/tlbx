@@ -1,5 +1,116 @@
-import type { AppServerControlRuntimeStatsSummary } from './types';
+import type { AppServerControlQuickSettingsOption } from '../../api/types';
+import {
+  getAppServerControlQuickSettingsDraft,
+  getAppServerControlQuickSettingsEffective,
+} from '../appServerControl/quickSettings';
 import { getCurrentLocale, t } from '../i18n';
+import type {
+  AppServerControlHistoryEntry,
+  AppServerControlRuntimeStatsSummary,
+  SessionAppServerControlViewState,
+} from './types';
+
+const turnModelsBySession = new Map<string, Map<string, string>>();
+
+function recordCurrentTurnModel(
+  sessionId: string,
+  state: SessionAppServerControlViewState | undefined,
+): void {
+  const turnId = state?.snapshot?.currentTurn.turnId?.trim();
+  const model = state?.snapshot?.currentTurn.model?.trim();
+  if (!sessionId || !turnId || !model) return;
+  let sessionMap = turnModelsBySession.get(sessionId);
+  if (!sessionMap) {
+    sessionMap = new Map();
+    turnModelsBySession.set(sessionId, sessionMap);
+  }
+  sessionMap.set(turnId, model);
+  if (sessionMap.size > 128) {
+    const oldest = sessionMap.keys().next().value;
+    if (oldest !== undefined) sessionMap.delete(oldest);
+  }
+}
+
+export function formatModelDisplayLabel(
+  rawModel: string | null | undefined,
+  catalogOptions?: readonly AppServerControlQuickSettingsOption[] | null,
+): string {
+  const value = rawModel?.trim();
+  if (!value) return '';
+  const lower = value.toLowerCase();
+  const match = catalogOptions?.find((opt) => opt.value.trim().toLowerCase() === lower);
+  if (match?.label.trim()) return match.label.trim();
+  if (/[A-Z]/.test(value) && value.includes(' ')) return value;
+  const gptMatch = value.match(/^gpt-(.+)$/i);
+  if (gptMatch?.[1]) {
+    const suffix = gptMatch[1]
+      .split('-')
+      .map((part) => (/^\d/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1)))
+      .join(' ');
+    return `GPT-${suffix}`;
+  }
+  if (/^(?:gemini|claude|grok|o\d|sonnet|opus|haiku)-/i.test(value)) {
+    return value
+      .split('-')
+      .map((part) => (/^\d/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1)))
+      .join(' ');
+  }
+  return value;
+}
+
+function readCachedTurnModel(sessionId: string, turnId: string | undefined): string | undefined {
+  if (!sessionId || !turnId) return undefined;
+  return turnModelsBySession.get(sessionId)?.get(turnId);
+}
+
+function readQuickSettingsFallback(sessionId: string): {
+  model: string | null | undefined;
+  catalog: readonly AppServerControlQuickSettingsOption[] | undefined;
+} {
+  if (!sessionId) return { model: undefined, catalog: undefined };
+  const effective = getAppServerControlQuickSettingsEffective(sessionId);
+  const draft = getAppServerControlQuickSettingsDraft(sessionId);
+  return {
+    model: effective.model ?? draft.model,
+    catalog: effective.modelOptions ?? draft.modelOptions,
+  };
+}
+
+function resolveRawSessionModel(
+  turnId: string | undefined,
+  state: SessionAppServerControlViewState | undefined,
+  sessionId: string,
+): {
+  rawModel: string | null;
+  catalog: readonly AppServerControlQuickSettingsOption[] | undefined;
+} {
+  const snapshot = state?.snapshot;
+  const fallback = readQuickSettingsFallback(sessionId);
+  const candidates = [
+    readCachedTurnModel(sessionId, turnId),
+    snapshot?.currentTurn.model,
+    snapshot?.quickSettings.model,
+    fallback.model,
+  ];
+  const rawModel = candidates.find((item): item is string => Boolean(item?.trim())) ?? null;
+  const catalog = snapshot?.quickSettings.modelOptions ?? fallback.catalog;
+  return { rawModel, catalog };
+}
+
+export function resolveTurnModelDisplayLabel(
+  entry: Pick<AppServerControlHistoryEntry, 'kind' | 'sourceTurnId'>,
+  state: SessionAppServerControlViewState | undefined,
+  sessionId: string,
+): string {
+  if (entry.kind !== 'user' && entry.kind !== 'assistant') return '';
+  recordCurrentTurnModel(sessionId, state);
+  const { rawModel, catalog } = resolveRawSessionModel(
+    entry.sourceTurnId?.trim(),
+    state,
+    sessionId,
+  );
+  return formatModelDisplayLabel(rawModel, catalog);
+}
 
 function appServerControlText(key: string, fallback: string): string {
   const translated = t(key);
