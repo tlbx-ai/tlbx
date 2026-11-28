@@ -408,6 +408,7 @@ public sealed partial class WebPreviewProxyMiddleware
             return u===p||u.indexOf(p+"/")===0||u.indexOf(p+"?")===0||u.indexOf(p+"#")===0;
           }
           function r(u){
+            if(u instanceof URL)u=u.href;
             if(typeof u!=="string")return u;
             // Non-network schemes must not recurse through relative URL resolution.
             if(u.startsWith("#")||(/^[a-z][a-z0-9+.-]*:/i.test(u)&&!/^https?:|^wss?:/i.test(u)))return u;
@@ -511,7 +512,7 @@ public sealed partial class WebPreviewProxyMiddleware
             return p.then(function(v){qrc();return v;},function(err){qrc();throw err;});
           }
           function proxyFetch(self,u,o){
-            if(typeof u==="string")return wrapCookieRefresh(F.call(self,r(u),o));
+            if(typeof u==="string"||u instanceof URL)return wrapCookieRefresh(F.call(self,r(u),o));
             if(u&&typeof u==="object"&&u.url){try{return wrapCookieRefresh(rfq(self,u,o));}catch(e){}}
             return wrapCookieRefresh(F.call(self,u,o));
           }

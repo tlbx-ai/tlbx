@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Ai.Tlbx.MidTerm.Common.Protocol;
+using Ai.Tlbx.MidTerm.Services.Sessions;
 using Xunit;
 
 namespace Ai.Tlbx.MidTerm.AgentHost.UnitTests;
@@ -963,6 +964,106 @@ rl.on('line', (line) => {
             {
                 foreach (var doc in rpcLines) doc.Dispose();
             }
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task V1AssistantSegmentsPreserveChronologicalOrderAroundToolCalls()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Path.Combine(Path.GetTempPath(), "tlbx-acp-seg-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var scriptPath = Path.Combine(tempDir, "fake-acp-seg.mjs");
+
+        var fakeServerJs = """
+import readline from 'node:readline';
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+function send(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
+
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'Fake Antigravity', version: '1.0.0' }, agentCapabilities: {} } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'ses-seg-1' } });
+  } else if (msg.method === 'session/prompt') {
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-seg-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Step 1 progress' } } } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-seg-1', update: { sessionUpdate: 'tool_call', toolCallId: 'tc-edit-1', kind: 'edit', title: 'File /Q:/repos/tlbx-1/a.ts', status: 'in_progress' } } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-seg-1', update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-edit-1', status: 'completed' } } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-seg-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Step 2 progress' } } } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-seg-1', update: { sessionUpdate: 'tool_call', toolCallId: 'tc-cmd-2', kind: 'execute', title: 'dotnet build', status: 'in_progress' } } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-seg-1', update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-cmd-2', status: 'completed' } } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-seg-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Final completion summary' } } } });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  }
+});
+""";
+
+        await File.WriteAllTextAsync(scriptPath, fakeServerJs, Encoding.UTF8, ct);
+        var node = ResolveNodeExecutable();
+        try
+        {
+            var events = new ConcurrentQueue<AppServerControlProviderEvent>();
+            var history = new SessionAppServerControlHistoryService();
+            await using var runtime = new AcpAppServerControlAgentRuntime(
+                "antigravity",
+                "Fake Antigravity",
+                [scriptPath],
+                evt =>
+                {
+                    events.Enqueue(evt);
+                    history.Append(evt);
+                });
+
+            await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
+            {
+                CommandId = "seg-attach",
+                SessionId = "s-seg",
+                Type = "runtime.attach",
+                AttachRuntime = new AppServerControlAttachRuntimeRequest
+                {
+                    SessionId = "s-seg",
+                    Provider = "antigravity",
+                    RuntimeKind = "acp-v1",
+                    WorkingDirectory = tempDir,
+                    ExecutablePath = node,
+                    ExecutableArguments = [scriptPath]
+                }
+            }, ct);
+
+            await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
+            {
+                CommandId = "seg-turn",
+                SessionId = "s-seg",
+                Type = "turn.start",
+                StartTurn = new AppServerControlTurnRequest { Text = "Do multi-step work" }
+            }, ct);
+
+            await WaitUntilAsync(() => events.Any(e => e.Type == "turn.completed" && e.TurnCompleted?.State == "completed"), ct);
+
+            var window = history.GetSnapshot("s-seg");
+            Assert.NotNull(window);
+            var ordered = window!.History.OrderBy(static item => item.Order).ToList();
+            var idxStep1 = ordered.FindIndex(static item => item.Kind == "assistant" && item.Body.Contains("Step 1 progress", StringComparison.Ordinal));
+            var idxEdit1 = ordered.FindIndex(static item => item.Kind == "tool" && item.ItemId == "tc-edit-1");
+            var idxStep2 = ordered.FindIndex(static item => item.Kind == "assistant" && item.Body.Contains("Step 2 progress", StringComparison.Ordinal));
+            var idxCmd2 = ordered.FindIndex(static item => item.Kind == "tool" && item.ItemId == "tc-cmd-2");
+            var idxFinal = ordered.FindIndex(static item => item.Kind == "assistant" && item.Body.Contains("Final completion summary", StringComparison.Ordinal));
+
+            Assert.True(idxStep1 >= 0);
+            Assert.True(idxEdit1 > idxStep1);
+            Assert.True(idxStep2 > idxEdit1);
+            Assert.True(idxCmd2 > idxStep2);
+            Assert.True(idxFinal > idxCmd2);
+            Assert.Equal("completed", ordered[idxStep1].Status);
+            Assert.Equal("completed", ordered[idxStep2].Status);
+            Assert.Equal("completed", ordered[idxFinal].Status);
         }
         finally
         {
