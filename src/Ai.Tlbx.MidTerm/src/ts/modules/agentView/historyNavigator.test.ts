@@ -790,4 +790,203 @@ describe('navigator rendering across passive layout and hydration', () => {
     expect(attributes.get('aria-valuemax')).toBe('0');
     expect(resolveHistoryNavigatorTarget({ state, clientY: 412 })).toBeNull();
   });
+
+  it('prevents row overlap after a single maximize jump when canvas stays capped or resizes', () => {
+    const heightsByWidth = (width: number) => ({
+      'user-1': 60,
+      'assistant-1': width < 700 ? 740 : 520,
+      'user-2': 60,
+    });
+    let currentCanvasWidth = 864;
+    const createdNodes = new Map<string, HTMLElement>();
+    const makeNode = (id: string) => {
+      const node = {
+        dataset: { appServerControlEntryId: id },
+        style: { top: '', bottom: '' },
+        isConnected: true,
+        parentElement: null as unknown,
+        nextSibling: null as unknown,
+        getBoundingClientRect: () => ({
+          height: heightsByWidth(currentCanvasWidth)[id as 'user-1' | 'assistant-1' | 'user-2'],
+          top: Number.parseFloat(node.style.top) || 0,
+          bottom:
+            (Number.parseFloat(node.style.top) || 0) +
+            heightsByWidth(currentCanvasWidth)[id as 'user-1' | 'assistant-1' | 'user-2'],
+        }),
+      } as unknown as HTMLElement;
+      createdNodes.set(id, node);
+      return node;
+    };
+
+    const children: HTMLElement[] = [];
+    const canvas = {
+      className: 'agent-history-canvas',
+      isConnected: true,
+      parentElement: null as unknown,
+      style: { height: '' },
+      get clientWidth() {
+        return currentCanvasWidth;
+      },
+      get firstChild() {
+        return children[0] ?? null;
+      },
+      get lastChild() {
+        return children[children.length - 1] ?? null;
+      },
+      get childNodes() {
+        return children;
+      },
+      insertBefore(node: HTMLElement, ref: HTMLElement | null) {
+        const existingIndex = children.indexOf(node);
+        if (existingIndex >= 0) children.splice(existingIndex, 1);
+        const targetIndex = ref ? children.indexOf(ref) : -1;
+        if (targetIndex >= 0) children.splice(targetIndex, 0, node);
+        else children.push(node);
+        for (let i = 0; i < children.length; i += 1) {
+          const item = children[i] as unknown as { nextSibling: unknown; parentElement: unknown };
+          item.parentElement = canvas;
+          item.nextSibling = children[i + 1] ?? null;
+        }
+        return node;
+      },
+      removeChild(node: HTMLElement) {
+        const idx = children.indexOf(node);
+        if (idx >= 0) children.splice(idx, 1);
+        return node;
+      },
+    } as unknown as HTMLDivElement;
+
+    const viewport = {
+      clientWidth: 1000,
+      clientHeight: 700,
+      scrollTop: 0,
+      get scrollHeight() {
+        return Number.parseFloat(canvas.style.height) || 0;
+      },
+      ownerDocument: { createElement: () => canvas },
+      replaceChildren(next: HTMLElement) {
+        (next as unknown as { parentElement: unknown }).parentElement = viewport;
+      },
+      scrollTo({ top }: { top: number }) {
+        this.scrollTop = Math.max(0, Math.min(top, this.scrollHeight - this.clientHeight));
+      },
+      getBoundingClientRect: () => ({ top: 0, bottom: 700 }),
+    } as unknown as HTMLDivElement;
+
+    const panel = {
+      querySelector: (selector: string) =>
+        selector === '[data-agent-field="history"]' ? viewport : null,
+    } as unknown as HTMLDivElement;
+
+    const entries = [
+      {
+        id: 'user-1',
+        order: 1,
+        kind: 'user',
+        tone: 'neutral',
+        title: '',
+        body: 'was war im neusten tlbx update?',
+        meta: '',
+        estimatedHeightPx: 60,
+      },
+      {
+        id: 'assistant-1',
+        order: 2,
+        kind: 'assistant',
+        tone: 'neutral',
+        title: '',
+        body: 'long markdown answer',
+        meta: '',
+        estimatedHeightPx: 180,
+      },
+      {
+        id: 'user-2',
+        order: 3,
+        kind: 'user',
+        tone: 'neutral',
+        title: '',
+        body: 'follow-up',
+        meta: '',
+        estimatedHeightPx: 60,
+      },
+    ] as unknown as SessionAppServerControlViewState['historyEntries'];
+
+    class MockResizeObserver {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+    vi.stubGlobal('window', { getSelection: () => null });
+    vi.stubGlobal('getComputedStyle', () => ({ paddingTop: '0px', paddingBottom: '0px' }));
+
+    const state = {
+      panel,
+      historyViewport: viewport,
+      historyCanvas: null,
+      historyViewportSize: { width: 1000, height: 700 },
+      historyReaderAnchor: null,
+      historyReaderResizeMeasurementPending: false,
+      historyAutoScrollPinned: true,
+      historyScrollMode: 'follow',
+      historyPendingJumpTargetIndex: null,
+      pendingHistoryPrependAnchor: null,
+      pendingHistoryLayoutAnchor: null,
+      historyEntries: entries,
+      historyRenderedNodes: new Map(),
+      historyLeadingPlaceholders: [],
+      historyTrailingPlaceholders: [],
+      historyObservedHeights: new Map(),
+      historyMeasuredHeights: new Map(),
+      historyMeasuredHeightsByBucket: new Map(),
+      historyObservedHeightsByBucket: new Map(),
+      historyObservedHeightSamplesByBucket: new Map(),
+      historyMeasuredWidthBucket: 0,
+      historyLastVirtualWindowKey: null,
+      historyProgressNav: null,
+      historyProgressThumb: null,
+      historyNavigatorMode: 'follow-live',
+      historyNavigatorDragTargetIndex: null,
+      historyNavigatorDragMapping: null,
+      historyNavigatorAnchorIndex: null,
+      historyNavigatorVisibleCount: null,
+      requestBusyIds: new Set(),
+      requestQuestionIndexById: {},
+      snapshot: null,
+    } as unknown as SessionAppServerControlViewState;
+
+    const render = createAgentHistoryRender({
+      getState: () => state,
+      scheduleHistoryRender: vi.fn(),
+      syncAgentViewPresentation: vi.fn(),
+      createHistoryEntry: (entry) => makeNode(entry.id),
+      createRequestActionBlock: vi.fn(),
+      pruneHistoryMarkdownCache: vi.fn(),
+      renderRuntimeStats: vi.fn(),
+    });
+
+    // Initial full mount at 1000px viewport / 864px capped reading column.
+    render.renderHistory(panel, entries, 'session', false);
+    expect(createdNodes.get('user-2')?.style.top).toBe('580px');
+    expect(canvas.style.height).toBe('640px');
+    expect(state.historyMeasuredWidthBucket).toBe(880);
+
+    // Case A: Single Maximize jump 1000px -> 1920px while canvas stays capped at 864px.
+    (viewport as unknown as { clientWidth: number }).clientWidth = 1920;
+    render.renderHistory(panel, entries, 'session', true);
+    expect(state.historyMeasuredWidthBucket).toBe(880);
+    expect(createdNodes.get('user-2')?.style.top).toBe('580px');
+    expect(canvas.style.height).toBe('640px');
+
+    // Case B: Single Unmaximize jump 1920px -> 600px where canvas narrows 864px -> 564px
+    // and assistant-1 grows to 740px, rendered via viewportOnly=true before any row RO callback.
+    (viewport as unknown as { clientWidth: number }).clientWidth = 600;
+    currentCanvasWidth = 564;
+    render.renderHistory(panel, entries, 'session', true);
+    expect(state.historyMeasuredWidthBucket).toBe(560);
+    expect(createdNodes.get('user-2')?.style.top).toBe('800px');
+    expect(canvas.style.height).toBe('860px');
+
+    vi.unstubAllGlobals();
+  });
 });
