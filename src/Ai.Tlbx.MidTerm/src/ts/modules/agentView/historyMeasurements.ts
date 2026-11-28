@@ -1,4 +1,5 @@
-import { estimateHistoryEntryHeight } from './historyContent';
+import { estimateHistoryEntryHeight, resolveHistoryBodyPresentation } from './historyContent';
+import { isFileChangeHistoryEntry } from './historyVisibility';
 import type { AppServerControlHistoryEntry, SessionAppServerControlViewState } from './types';
 import {
   activateVirtualizerMeasurementBucket,
@@ -119,7 +120,14 @@ export function resolveHistoryEstimatedEntryHeight(
   entry: AppServerControlHistoryEntry,
   clientWidth: number,
 ): number {
-  if (entry.toolPresentation?.mcp) return estimateHistoryEntryHeight(entry, clientWidth);
+  if (
+    entry.toolPresentation?.mcp ||
+    entry.toolActivityCount != null ||
+    isFileChangeHistoryEntry(entry) ||
+    (entry.kind === 'tool' && resolveHistoryBodyPresentation(entry).collapsedByDefault)
+  ) {
+    return estimateHistoryEntryHeight(entry, clientWidth);
+  }
   return (
     normalizeEstimatedHeight(entry.estimatedHeightPx) ??
     estimateHistoryEntryHeight(entry, clientWidth)

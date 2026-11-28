@@ -15705,8 +15705,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 .agent-history-markdown table {
   display: table;
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
   border-collapse: separate;
   border-spacing: 0;
   margin: 0;
@@ -15715,10 +15714,16 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   background: transparent;
 }
 
+.agent-history-markdown table[data-table-density='dense'] {
+  width: max-content;
+  min-width: 100%;
+}
+
 .agent-history-markdown table[data-table-density='dense'] th,
 .agent-history-markdown table[data-table-density='dense'] td {
   padding: 7px 8px;
   font-size: 0.8rem;
+  white-space: nowrap;
 }
 
 .agent-history-markdown .agent-markdown-th-short {
@@ -15761,7 +15766,8 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   border-right: 1px solid color-mix(in srgb, var(--text-primary) 5%, transparent);
   text-align: left;
   vertical-align: top;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .agent-history-markdown th:last-child,
@@ -15779,7 +15785,6 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   color: var(--text-primary);
   font-size: 0.84rem;
   font-weight: 600;
-  white-space: nowrap;
 }
 
 .agent-history-markdown th:has(> .agent-markdown-table-header-shell) {
@@ -15851,7 +15856,12 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   font-size: 0.9rem;
   line-height: 1.45;
   word-break: normal;
-  overflow-wrap: normal;
+  overflow-wrap: break-word;
+}
+
+.agent-history-markdown th code,
+.agent-history-markdown td code {
+  overflow-wrap: anywhere;
 }
 
 .agent-history-markdown th[data-col-kind='key'],
@@ -15863,6 +15873,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 .agent-history-markdown td[data-col-kind='numeric'] {
   min-width: 4.25rem;
   text-align: right;
+  white-space: nowrap;
   font-family: var(--agent-history-mono-font-family, var(--font-mono));
   font-variant-numeric: tabular-nums;
 }
@@ -15878,6 +15889,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 .agent-history-markdown table[data-table-density='dense'] td[data-col-kind='notes'] {
   min-width: 10rem;
   max-width: 24rem;
+  white-space: normal;
 }
 
 .agent-history-markdown th[data-align='center'],

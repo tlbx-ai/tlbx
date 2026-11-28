@@ -338,7 +338,11 @@ function collectProvidedFileMatches(
   for (const mention of sortedMentions) {
     const displayText = mention.displayText.trim();
     const filePath = mention.path.trim();
-    if (!displayText || !filePath) {
+    if (!displayText || !filePath || displayText === '/' || displayText === '\\') {
+      continue;
+    }
+
+    if (!mention.exists) {
       continue;
     }
 
@@ -350,20 +354,11 @@ function collectProvidedFileMatches(
       }
 
       const tokenEnd = tokenStart + displayText.length;
-      const followingChar = text[tokenEnd] ?? '';
-      const looksLikeCodeMember =
-        !mention.exists &&
-        !/[\\/]/.test(filePath) &&
-        (followingChar === '<' ||
-          followingChar === '(' ||
-          /^[A-Z][A-Za-z0-9_]*\.[A-Z][A-Za-z0-9_]*$/.test(displayText));
-      if (!looksLikeCodeMember) {
-        addMatch(
-          matches,
-          createProvidedFileToken(mention, displayText, filePath, tokenStart, tokenEnd),
-        );
-        addProvidedImageCandidate(imageCandidates, mention, displayText);
-      }
+      addMatch(
+        matches,
+        createProvidedFileToken(mention, displayText, filePath, tokenStart, tokenEnd),
+      );
+      addProvidedImageCandidate(imageCandidates, mention, displayText);
 
       searchStart = tokenEnd;
     }

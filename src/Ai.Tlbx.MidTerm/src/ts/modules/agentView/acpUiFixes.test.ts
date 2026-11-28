@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderMarkdown } from '../../utils/markdown';
 import { scanAssistantTextEnrichment } from './assistantEnrichment';
+import { resolveHistoryEstimatedEntryHeight } from './historyMeasurements';
 import { buildAppServerControlHistoryEntries } from './historyProcessing';
 import { resolveToolCommandScript } from './toolActivityView';
 import { selectProjectedToolEvidenceLines } from './toolOutput';
@@ -160,5 +161,85 @@ describe('ACP UI and markdown regressions', () => {
     expect(formatModelDisplayLabel('gemini-4-neon')).toBe('Gemini 4 Neon');
     expect(formatModelDisplayLabel('gpt-6-astra')).toBe('GPT-6 Astra');
     expect(formatModelDisplayLabel('claude-opus-4-6')).toBe('Claude Opus 4 6');
+  });
+
+  it('skips non-existent file mentions and bare root slashes while keeping verified file links', () => {
+    const result = scanAssistantTextEnrichment(
+      'Prüfe ui / code struktur, JS-/CSS-Dateien, student-task.ts und Q:\\repos\\Jpa\\.memory\\dai-project.md.',
+      [
+        {
+          field: 'body',
+          displayText: '/',
+          path: '/',
+          pathKind: 'absolute',
+          resolvedPath: 'C:\\',
+          exists: true,
+          isDirectory: true,
+        },
+        {
+          field: 'body',
+          displayText: 'JS-/',
+          path: 'JS-/',
+          pathKind: 'relative',
+          exists: false,
+          isDirectory: false,
+        },
+        {
+          field: 'body',
+          displayText: 'student-task.ts',
+          path: 'student-task.ts',
+          pathKind: 'relative',
+          exists: false,
+          isDirectory: false,
+        },
+        {
+          field: 'body',
+          displayText: 'Q:\\repos\\Jpa\\.memory\\dai-project.md',
+          path: 'Q:\\repos\\Jpa\\.memory\\dai-project.md',
+          pathKind: 'absolute',
+          resolvedPath: 'Q:\\repos\\Jpa\\.memory\\dai-project.md',
+          exists: true,
+          isDirectory: false,
+        },
+      ],
+    );
+
+    expect(result.tokens.filter((token) => token.kind === 'file').map((t) => t.text)).toEqual([
+      'Q:\\repos\\Jpa\\.memory\\dai-project.md',
+    ]);
+  });
+
+  it('estimates compact heights for collapsed tool-activity, command, and file-change rows', () => {
+    const activityEntry = {
+      id: 'activity-1',
+      kind: 'tool',
+      body: '',
+      toolActivityCount: 2,
+      estimatedHeightPx: 18,
+    } as unknown as AppServerControlHistoryEntry;
+    expect(resolveHistoryEstimatedEntryHeight(activityEntry, 954)).toBe(36);
+
+    const commandEntry = {
+      id: 'cmd-1',
+      kind: 'tool',
+      body: 'git status\n' + 'line\n'.repeat(40),
+      commandText: 'git status',
+      estimatedHeightPx: 504,
+      toolPresentation: { category: 'command', label: 'Ran command', paths: [] },
+    } as unknown as AppServerControlHistoryEntry;
+    expect(resolveHistoryEstimatedEntryHeight(commandEntry, 954)).toBe(40);
+
+    const fileChangeEntry = {
+      id: 'diff-1',
+      kind: 'diff',
+      body: '--- a/file.md\n+++ b/file.md\n@@ -1 +1 @@\n-old\n+new',
+      estimatedHeightPx: 480,
+      toolPresentation: {
+        category: 'edit',
+        label: 'Edited file',
+        paths: ['Q:\\repos\\Jpa\\.memory\\dai-project.md'],
+      },
+    } as unknown as AppServerControlHistoryEntry;
+    expect(resolveHistoryEstimatedEntryHeight(fileChangeEntry, 954)).toBeLessThan(60);
   });
 });
