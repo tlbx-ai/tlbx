@@ -7,6 +7,7 @@ const COOL_MS = 30_000;
 interface HeatState {
   stamp: string | null;
   activityAt: number | null;
+  busy: boolean;
   element: HTMLElement | null;
   cycle: boolean;
 }
@@ -15,16 +16,26 @@ let unsubscribe: (() => void) | null = null;
 function stateFor(id: string): HeatState {
   let state = sessions.get(id);
   if (!state) {
-    state = { stamp: null, activityAt: null, element: null, cycle: false };
+    state = { stamp: null, activityAt: null, busy: false, element: null, cycle: false };
     sessions.set(id, state);
   }
   return state;
 }
 function ageOf(state: HeatState): number {
+  if (state.busy) return 0;
   return state.activityAt === null ? COOL_MS : Math.max(0, Date.now() - state.activityAt);
 }
 function render(state: HeatState): void {
   if (!state.element) return;
+  if (state.busy && !document.hidden) {
+    state.element.dataset.heatBusy = 'true';
+    state.element.style.removeProperty('--heat-age');
+    state.element.style.setProperty('--heat-fade', 'none');
+    state.element.style.setProperty('--heat-red', 'none');
+    state.element.style.setProperty('--heat-blue', 'none');
+    return;
+  }
+  delete state.element.dataset.heatBusy;
   const age = ageOf(state);
   const active = age < COOL_MS && !document.hidden;
   state.cycle = !state.cycle;
@@ -53,22 +64,46 @@ export function recordTextActivity(id: string, stamp: string | null, ageMs: numb
   state.activityAt = activityAt;
   render(state);
 }
+function syncBusyState(id: string, isBusy: boolean): boolean {
+  if (isBusy) {
+    const state = stateFor(id);
+    const wasBusy = state.busy;
+    state.busy = true;
+    state.activityAt = Date.now();
+    if (!wasBusy) render(state);
+    return true;
+  }
+  const existing = sessions.get(id);
+  if (existing?.busy) {
+    existing.busy = false;
+    existing.activityAt = Date.now();
+    render(existing);
+  }
+  return false;
+}
+
+function syncSessionSnapshot(session: ReturnType<typeof $sessionList.get>[number]): void {
+  const isBusy = session.appServerControlOnly && session.supervisor?.state === 'busy-turn';
+  if (syncBusyState(session.id, isBusy)) return;
+  if (session.appServerControlOnly && !session.supervisor?.lastTextOutputAt) {
+    const state = sessions.get(session.id);
+    if (state?.stamp) {
+      state.stamp = null;
+      state.activityAt = null;
+      render(state);
+    }
+  }
+  recordTextActivity(
+    session.id,
+    session.supervisor?.lastTextOutputAt ?? null,
+    session.supervisor?.textActivityAgeMs ?? null,
+  );
+}
+
 function syncSnapshots(): void {
   const list = $sessionList.get();
   for (const session of list) {
-    if (session.appServerControlOnly && !session.supervisor?.lastTextOutputAt) {
-      const state = sessions.get(session.id);
-      if (state?.stamp) {
-        state.stamp = null;
-        state.activityAt = null;
-        render(state);
-      }
-    }
-    recordTextActivity(
-      session.id,
-      session.supervisor?.lastTextOutputAt ?? null,
-      session.supervisor?.textActivityAgeMs ?? null,
-    );
+    syncSessionSnapshot(session);
   }
   pruneHeatSessions(list.map((session) => session.id));
 }

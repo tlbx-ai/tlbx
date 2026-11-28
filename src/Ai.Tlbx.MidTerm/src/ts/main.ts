@@ -1147,7 +1147,7 @@ function shouldCreateBrowserTerminalNotification(
 function showTerminalNotification(sessionId: string, signal: TerminalNotificationSignal): void {
   const settings = $currentSettings.get();
   if (!settings) return;
-  if (bellNotificationsSuppressed) return;
+  if (bellNotificationsSuppressed && signal.protocol !== 'cli' && !signal.force) return;
 
   const bellStyle = settings.bellStyle;
   const session = getSession(sessionId);

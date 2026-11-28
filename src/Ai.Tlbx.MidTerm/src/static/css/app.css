@@ -1363,6 +1363,31 @@ body::before {
   animation-name: var(--heat-blue, none);
 }
 
+.heat-canvas[data-heat-busy='true'] {
+  opacity: 0.95;
+  animation: none;
+}
+
+.heat-canvas[data-heat-busy='true']::before {
+  opacity: 1;
+  animation: heat-busy-pulse 2.2s ease-in-out infinite;
+}
+
+.heat-canvas[data-heat-busy='true']::after {
+  opacity: 0;
+  animation: none;
+}
+
+@keyframes heat-busy-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.58;
+  }
+}
+
 @keyframes heat-red-a {
   0%,
   6.666667% {
@@ -14284,9 +14309,10 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   flex-direction: column;
   gap: 6px;
   position: relative;
+  box-sizing: border-box;
   width: var(--agent-appServerControl-content-width);
   max-width: min(100%, var(--agent-reading-column-width));
-  padding: 8px 0;
+  padding: 8px var(--agent-history-column-inset, 18px);
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -14374,7 +14400,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 .agent-history-system,
 .agent-history-notice {
   width: var(--agent-appServerControl-content-width);
-  padding: 8px 0;
+  padding: 8px var(--agent-history-column-inset, 18px);
   border-top: 1px solid color-mix(in srgb, var(--agent-appServerControl-rail) 44%, transparent);
   border-radius: 0;
   background: transparent;
@@ -14386,8 +14412,9 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 .agent-history-command-entry {
   gap: 2px;
-  padding: 4px 0;
+  padding: 4px var(--agent-history-column-inset, 18px);
   border-top: 0;
+  overflow: hidden;
 }
 
 .agent-history-command-entry .agent-history-header,
@@ -14428,7 +14455,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 }
 
 .agent-history-entry.agent-history-tool-activity {
-  padding: 4px 18px 2px;
+  padding: 3px var(--agent-history-column-inset, 18px);
   border: 0;
   color: var(--agent-ink-secondary);
   font-size: 12px;
@@ -14453,7 +14480,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   align-items: center;
   gap: 7px;
   min-width: 0;
-  padding: 5px 6px;
+  padding: 5px 0;
   border-radius: 4px;
   cursor: pointer;
   list-style: none;
@@ -14528,7 +14555,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   border-top: 1px solid color-mix(in srgb, var(--border-subtle) 42%, transparent);
 }
 .agent-history-compact-tool {
-  padding: 0;
+  padding: 3px var(--agent-history-column-inset, 18px);
   border: 0;
 }
 .agent-tool-row {
@@ -14691,7 +14718,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 .agent-history-entry.agent-history-file-changes {
   gap: 0;
-  padding: 2px 0;
+  padding: 4px var(--agent-history-column-inset, 18px);
   margin-top: 0;
   border: 0;
 }
@@ -15498,8 +15525,12 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 .agent-history-markdown li {
   margin: 0;
   position: relative;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
   padding-inline-start: 1.65rem;
   line-height: var(--agent-history-prose-line-height);
+  overflow-wrap: break-word;
   list-style: none;
 }
 
