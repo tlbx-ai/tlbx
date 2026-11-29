@@ -4,14 +4,23 @@ export interface ComposerMenuAction {
   disabled?: boolean;
 }
 
-export function positionComposerPopup(element: HTMLElement, x: number, y: number): void {
+export function positionComposerPopup(
+  element: HTMLElement,
+  x: number,
+  y: number,
+  options?: { maxHeight?: number },
+): void {
   const viewport = window.visualViewport;
   const left = viewport?.offsetLeft ?? 0;
   const top = viewport?.offsetTop ?? 0;
   const width = viewport?.width ?? window.innerWidth;
   const height = viewport?.height ?? window.innerHeight;
+  const maxHeight =
+    options?.maxHeight !== undefined
+      ? Math.min(options.maxHeight, Math.max(0, height - 12))
+      : Math.max(0, height - 12);
   element.style.maxWidth = `${Math.max(0, width - 12)}px`;
-  element.style.maxHeight = `${Math.max(0, height - 12)}px`;
+  element.style.maxHeight = `${maxHeight}px`;
   element.style.left = `${Math.max(left + 6, Math.min(x, left + width - element.offsetWidth - 6))}px`;
   element.style.top = `${Math.max(top + 6, Math.min(y, top + height - element.offsetHeight - 6))}px`;
 }

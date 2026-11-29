@@ -27,6 +27,7 @@ interface DetailRow {
   label: string;
   value: string;
   percent?: number | undefined;
+  tone?: 'ok' | 'warn' | 'low' | undefined;
 }
 const views = new Map<string, SessionView>();
 const triggers = new Map<string, HTMLButtonElement>();
@@ -327,9 +328,42 @@ function statusRows(view: SessionView): DetailRow[] {
   ];
 }
 
+function formatResetCountdown(isoDate: string): string {
+  const targetMs = Date.parse(isoDate);
+  if (!Number.isFinite(targetMs)) return isoDate;
+  const formatted = new Date(targetMs).toLocaleString();
+  const remainingMs = targetMs - Date.now();
+  if (remainingMs <= 0) return formatted;
+  const totalMinutes = Math.ceil(remainingMs / 60000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0 || days > 0) parts.push(`${hours}h`);
+  parts.push(`${minutes}m`);
+  return `${parts.join(' ')} · ${formatted}`;
+}
+
 function usageRows(usage: AppServerControlUsageSummary | null | undefined): DetailRow[] {
   const data = usage ?? {};
   const rows: DetailRow[] = [
+    {
+      key: 'account',
+      label: sessionToolText('account'),
+      value:
+        [data.accountLabel, data.accountPlan].filter(Boolean).join(' · ') ||
+        sessionToolText('notReported'),
+    },
+  ];
+  for (const limit of data.limits ?? []) rows.push(...limitRows(limit));
+  if (!data.limits?.length)
+    rows.push({
+      key: 'limits',
+      label: sessionToolText('limits'),
+      value: sessionToolText('notReported'),
+    });
+  rows.push(
     {
       key: 'context',
       label: sessionToolText('context'),
@@ -357,21 +391,7 @@ function usageRows(usage: AppServerControlUsageSummary | null | undefined): Deta
           ? `${new Intl.NumberFormat(undefined, { maximumSignificantDigits: 5 }).format(data.costAmount)} ${data.costCurrency} · ${sessionToolText('reported')}`
           : sessionToolText('notReported'),
     },
-    {
-      key: 'account',
-      label: sessionToolText('account'),
-      value:
-        [data.accountLabel, data.accountPlan].filter(Boolean).join(' · ') ||
-        sessionToolText('notReported'),
-    },
-  ];
-  for (const limit of data.limits ?? []) rows.push(...limitRows(limit));
-  if (!data.limits?.length)
-    rows.push({
-      key: 'limits',
-      label: sessionToolText('limits'),
-      value: sessionToolText('notReported'),
-    });
+  );
   if (data.limitsCheckedAt)
     rows.push({
       key: 'checked',
@@ -386,22 +406,27 @@ function limitRows(limit: AppServerControlUsageLimit): DetailRow[] {
   const duration = window ? (window >= 1440 ? `${window / 1440}d` : `${window / 60}h`) : '';
   const extra = limit.label !== limit.id && !['5h', '7d'].includes(limit.label) ? limit.label : '';
   const label = duration ? [duration, extra].filter(Boolean).join(' · ') : limit.label;
+  const remaining =
+    limit.usedPercent == null ? undefined : Math.max(0, Math.min(100, 100 - limit.usedPercent));
+  const tone: DetailRow['tone'] =
+    remaining === undefined ? undefined : remaining <= 10 ? 'low' : remaining <= 25 ? 'warn' : 'ok';
   const rows: DetailRow[] = [
     {
       key: `limit:${limit.id}`,
       label: `${sessionToolText('limit')} ${label}`,
       value:
-        limit.usedPercent == null
+        remaining === undefined
           ? sessionToolText('notReported')
-          : `${Math.max(0, 100 - limit.usedPercent).toFixed(0)}% ${sessionToolText('remaining')}`,
-      percent: limit.usedPercent ?? undefined,
+          : `${Number.isInteger(remaining) ? remaining.toFixed(0) : remaining.toFixed(1)}% ${sessionToolText('remaining')}`,
+      percent: remaining,
+      tone,
     },
   ];
   if (limit.resetsAt)
     rows.push({
       key: `reset:${limit.id}`,
       label: sessionToolText('resets'),
-      value: new Date(limit.resetsAt).toLocaleString(),
+      value: formatResetCountdown(limit.resetsAt),
     });
   return rows;
 }
@@ -412,6 +437,8 @@ function patchDetailRow(element: HTMLElement, row: DetailRow): void {
   if (label) label.textContent = row.label;
   if (value) value.textContent = row.value;
   element.dataset.field = row.key;
+  if (row.tone) element.dataset.tone = row.tone;
+  else delete element.dataset.tone;
   element.style.setProperty('--usage', `${Math.min(100, Math.max(0, row.percent ?? 0))}%`);
   element.classList.toggle('agent-session-meter', row.percent !== undefined);
 }
