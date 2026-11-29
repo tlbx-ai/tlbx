@@ -340,7 +340,7 @@ public static class FileEndpoints
                 { Name = entry.Name, IsDirectory = entry.IsDirectory, Size = entry.Size, Modified = entry.Modified,
                     MimeType = entry.MimeType, IsHidden = entry.IsHidden, IsIgnored = entry.IsIgnored }).ToArray();
 
-                if (!string.IsNullOrEmpty(sessionId)) fileService.RegisterPaths(sessionId, [Path.GetFullPath(path), fullPath]);
+                if (!string.IsNullOrEmpty(sessionId)) fileService.RegisterPaths(sessionId, [Path.GetFullPath(FileService.NormalizeRequestedPath(path)), fullPath]);
 
                 return Results.Json(
                     new DirectoryListResponse { Path = Path.GetFullPath(path), Entries = entries, Visibility = listing.Visibility },
@@ -519,7 +519,7 @@ public static class FileEndpoints
                 IsGitRepo = isGitRepo,
                 Visibility = listing.Visibility
             };
-            if (!string.IsNullOrEmpty(sessionId)) fileService.RegisterPaths(sessionId, [Path.GetFullPath(path), fullPath]);
+            if (!string.IsNullOrEmpty(sessionId)) fileService.RegisterPaths(sessionId, [Path.GetFullPath(FileService.NormalizeRequestedPath(path)), fullPath]);
 
             return Results.Json(response, AppJsonContext.Default.FileTreeResponse);
         });

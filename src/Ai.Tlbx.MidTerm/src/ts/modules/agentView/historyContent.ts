@@ -351,6 +351,59 @@ function parseDiffSections(lines: readonly string[]): ParsedDiffSection[] {
 export interface HistoryChangedFile {
   path: string;
   diff: string;
+  added?: number;
+  removed?: number;
+}
+
+export function countDiffLineStats(diff: string): { added: number; removed: number } | null {
+  if (!diff) return null;
+  let added = 0;
+  let removed = 0;
+  for (const line of diff.replace(/\r\n/g, '\n').split('\n')) {
+    if (line.startsWith('+') && !line.startsWith('+++')) added += 1;
+    else if (line.startsWith('-') && !line.startsWith('---')) removed += 1;
+  }
+  return added > 0 || removed > 0 ? { added, removed } : null;
+}
+
+interface DiffLineCounts {
+  added: number;
+  removed: number;
+}
+
+function extractInlineEditDiffCounts(
+  text: string,
+  sessionCwd?: string | null,
+): {
+  byPath: Map<string, DiffLineCounts>;
+  fallback: DiffLineCounts | null;
+} {
+  const byPath = new Map<string, { added: number; removed: number }>();
+  if (!text) return { byPath, fallback: null };
+  const addCount = (key: string, added: number, removed: number) => {
+    const prev = byPath.get(key);
+    byPath.set(key, { added: (prev?.added ?? 0) + added, removed: (prev?.removed ?? 0) + removed });
+  };
+  const withPath = /in\s+(.+?)\s+starting at line\s+\d+\s+\(\+(\d+)\/-(\d+)\s+lines?\)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = withPath.exec(text)) !== null) {
+    const rawPath = (match[1] ?? '').trim();
+    const absolute = resolveDisplayDiffPath(rawPath, sessionCwd);
+    if (!absolute) continue;
+    const key = /^[a-z]:/i.test(absolute) ? absolute.replace(/\\/g, '/').toLowerCase() : absolute;
+    addCount(key, Number(match[2] ?? 0), Number(match[3] ?? 0));
+  }
+  if (byPath.size > 0) return { byPath, fallback: null };
+  const generic = /\(\+(\d+)\/-(\d+)\s+lines?\)/gi;
+  let totalAdded = 0;
+  let totalRemoved = 0;
+  let found = false;
+  while ((match = generic.exec(text)) !== null) {
+    found = true;
+    totalAdded += Number(match[1] ?? 0);
+    totalRemoved += Number(match[2] ?? 0);
+  }
+  return { byPath, fallback: found ? { added: totalAdded, removed: totalRemoved } : null };
 }
 
 function extractToolNameFilePath(toolName: string | null | undefined): string {
@@ -362,35 +415,88 @@ function extractToolNameFilePath(toolName: string | null | undefined): string {
   return candidate;
 }
 
+function changedFileKey(absolutePath: string): string {
+  return /^[a-z]:/i.test(absolutePath)
+    ? absolutePath.replace(/\\/g, '/').toLowerCase()
+    : absolutePath;
+}
+
+function mergeChangedFile(
+  previous: HistoryChangedFile | undefined,
+  absolutePath: string,
+  diff: string,
+  stats?: DiffLineCounts | null,
+): HistoryChangedFile {
+  const nextEntry: HistoryChangedFile = {
+    path: absolutePath,
+    diff: diff || previous?.diff || '',
+  };
+  if (stats) {
+    nextEntry.added = (previous?.added ?? 0) + stats.added;
+    nextEntry.removed = (previous?.removed ?? 0) + stats.removed;
+  } else {
+    if (previous?.added !== undefined) nextEntry.added = previous.added;
+    if (previous?.removed !== undefined) nextEntry.removed = previous.removed;
+  }
+  return nextEntry;
+}
+
+function applyInlineDiffStats(
+  files: Map<string, HistoryChangedFile>,
+  entry: AppServerControlHistoryEntry,
+  sessionCwd?: string | null,
+): void {
+  const summaryText = [
+    entry.body,
+    entry.toolPresentation?.outcome ?? '',
+    entry.toolPresentation?.evidence ?? '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const inlineStats = extractInlineEditDiffCounts(summaryText, sessionCwd);
+  for (const [key, counts] of inlineStats.byPath) {
+    const existing = files.get(key);
+    if (existing && existing.added === undefined && existing.removed === undefined) {
+      existing.added = counts.added;
+      existing.removed = counts.removed;
+    }
+  }
+  if (inlineStats.fallback && files.size === 1) {
+    const only = [...files.values()][0];
+    if (only && only.added === undefined && only.removed === undefined) {
+      only.added = inlineStats.fallback.added;
+      only.removed = inlineStats.fallback.removed;
+    }
+  }
+}
+
 export function getHistoryChangedFiles(
   entry: AppServerControlHistoryEntry,
   sessionCwd?: string | null,
 ): HistoryChangedFile[] {
   const files = new Map<string, HistoryChangedFile>();
-  const add = (path: string, diff = '') => {
+  const add = (path: string, diff = '', stats?: DiffLineCounts | null) => {
     if (/[\\/]$/.test(path.trim())) return;
     const absolute = resolveDisplayDiffPath(path, sessionCwd);
     if (!absolute || absolute === '/dev/null') return;
-    const key = /^[a-z]:/i.test(absolute) ? absolute.replace(/\\/g, '/').toLowerCase() : absolute;
-    const previous = files.get(key);
-    files.set(key, { path: absolute, diff: diff || previous?.diff || '' });
+    const key = changedFileKey(absolute);
+    files.set(key, mergeChangedFile(files.get(key), absolute, diff, stats));
   };
   for (const section of parseDiffSections(entry.body.replace(/\r\n/g, '\n').split('\n'))) {
     const path =
       section.newPath && section.newPath !== '/dev/null' ? section.newPath : section.oldPath;
-    if (path)
-      add(
-        path,
-        section.lines.length
-          ? `--- ${section.oldPath}\n+++ ${section.newPath}\n${section.lines.join('\n')}`
-          : '',
-      );
+    if (!path) continue;
+    const diffText = section.lines.length
+      ? `--- ${section.oldPath}\n+++ ${section.newPath}\n${section.lines.join('\n')}`
+      : '';
+    add(path, diffText, countDiffLineStats(diffText));
   }
   for (const path of entry.toolPresentation?.paths ?? []) add(path);
   if (entry.toolPresentation?.category === 'edit') {
     const toolPath = extractToolNameFilePath(entry.toolPresentation.toolName);
     if (toolPath) add(toolPath);
   }
+  applyInlineDiffStats(files, entry, sessionCwd);
   // Inline mentions describe text, including paths inside added/removed source.
   // Only patch headers and structured change paths establish a changed file.
   return [...files.values()];

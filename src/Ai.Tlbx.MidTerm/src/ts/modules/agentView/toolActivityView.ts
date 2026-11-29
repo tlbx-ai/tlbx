@@ -96,7 +96,7 @@ export function createToolActivityDisclosure(
   const update = (next: AppServerControlHistoryEntry) => {
     entry = next;
     const entries = entry.toolActivityEntries ?? [];
-    label.textContent = text('label', 'Tool calls:').replace(/:\s*$/, '');
+    label.textContent = text('label', 'Tools').replace(/:\s*$/, '');
     countBadge.textContent = String(entries.length);
     summary.title = text(entries.length === 1 ? 'one' : 'many', '{count} tool calls').replace(
       '{count}',
