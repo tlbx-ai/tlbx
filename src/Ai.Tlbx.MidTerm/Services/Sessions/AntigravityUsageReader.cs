@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Ai.Tlbx.MidTerm.Common.Protocol;
-using Ai.Tlbx.MidTerm.Models.Sessions;
 
 namespace Ai.Tlbx.MidTerm.Services.Sessions;
 
@@ -15,17 +14,20 @@ internal static class AntigravityUsageReader
 {
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(12);
 
-    public static bool IsAntigravityProvider(string? provider) =>
-        !string.IsNullOrWhiteSpace(provider)
-        && provider.Contains("antigravity", StringComparison.OrdinalIgnoreCase);
+    public static bool IsAntigravitySession(string? profile, string? provider, string? agentName) =>
+        MatchesAntigravity(profile) || MatchesAntigravity(provider) || MatchesAntigravity(agentName);
+
+    private static bool MatchesAntigravity(string? value) =>
+        !string.IsNullOrWhiteSpace(value)
+        && (value.Contains("antigravity", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(value.Trim(), "agy", StringComparison.OrdinalIgnoreCase));
 
     public static async Task<bool> TryReadIntoAsync(
         AppServerControlUsageSummary target,
         string? workingDirectory,
         CancellationToken ct)
     {
-        var sessionStub = new SessionInfoDto { CurrentDirectory = workingDirectory ?? string.Empty };
-        var executable = AiCliCommandLocator.ResolveExecutablePath("antigravity", sessionStub) ?? "agy";
+        var executable = AiCliCommandLocator.FindExecutableInPath("agy") ?? "agy";
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(CommandTimeout);

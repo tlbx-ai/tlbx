@@ -649,7 +649,7 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
     header.appendChild(badge);
 
     const modelLabel =
-      entry.kind === 'user' || (entry.kind === 'assistant' && showAssistantBadge)
+      entry.kind === 'assistant' && showAssistantBadge
         ? resolveTurnModelDisplayLabel(entry, state, sessionId)
         : '';
     if (modelLabel) {
