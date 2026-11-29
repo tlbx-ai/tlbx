@@ -80,6 +80,25 @@ public sealed class UploadedFileEntry
     public long Size { get; set; }
 }
 
+public sealed class FileUploadInitRequest
+{
+    public string Directory { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public long TotalSize { get; set; }
+}
+
+public sealed class FileUploadInitResponse
+{
+    public string UploadId { get; set; } = string.Empty;
+    public int ChunkSize { get; set; }
+}
+
+public sealed class FileUploadChunkResponse
+{
+    public string UploadId { get; set; } = string.Empty;
+    public long BytesWritten { get; set; }
+}
+
 /// <summary>
 /// A single entry in a directory listing.
 /// </summary>

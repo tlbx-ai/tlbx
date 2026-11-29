@@ -438,8 +438,21 @@ export class BrowserNavigation {
     this.uploading = true;
     this.error.hidden = true;
     this.syncControls();
+    const label = this.uploadButton.querySelector<HTMLElement>('.file-toolbar-label');
+    const restoreLabel = (): void => {
+      if (label) label.textContent = t('fileBrowser.upload');
+      this.uploadButton.title = t('fileBrowser.upload');
+    };
     try {
-      const result = await uploadFilesToDirectory(directory, this.sessionId, files);
+      const result = await uploadFilesToDirectory(directory, this.sessionId, files, {
+        signal: this.eventsController.signal,
+        onProgress: ({ fileName, uploadedBytes, totalBytes }) => {
+          const pct =
+            totalBytes > 0 ? Math.min(100, Math.round((uploadedBytes / totalBytes) * 100)) : 100;
+          if (label) label.textContent = `${pct}%`;
+          this.uploadButton.title = `${t('fileBrowser.upload')}: ${fileName} (${pct}%)`;
+        },
+      });
       if (result.errors.length > 0) {
         this.error.textContent = result.errors.join(' · ');
         this.error.hidden = false;
@@ -448,10 +461,13 @@ export class BrowserNavigation {
         await this.refresh();
       }
     } catch (reason: unknown) {
-      this.error.textContent =
-        reason instanceof Error ? reason.message : t('fileBrowser.uploadFailed');
-      this.error.hidden = false;
+      if (!this.eventsController.signal.aborted) {
+        this.error.textContent =
+          reason instanceof Error ? reason.message : t('fileBrowser.uploadFailed');
+        this.error.hidden = false;
+      }
     } finally {
+      restoreLabel();
       this.uploading = false;
       this.syncControls();
     }
