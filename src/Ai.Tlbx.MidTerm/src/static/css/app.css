@@ -14467,6 +14467,8 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   background: transparent;
   border: 1px solid transparent;
   overflow: hidden;
+  font-size: 12px;
+  line-height: 1.4;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
@@ -14718,9 +14720,12 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 .agent-history-entry.agent-history-file-changes {
   gap: 0;
-  padding: 2px var(--agent-history-column-inset, 18px);
+  padding: 3px var(--agent-history-column-inset, 18px);
   margin-top: 0;
   border: 0;
+  color: var(--agent-ink-secondary);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .agent-file-changes-activity[open] {
@@ -14779,8 +14784,8 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   background: transparent;
   color: color-mix(in srgb, var(--accent-cyan) 76%, white 18%);
   font-family: var(--agent-history-mono-font-family, var(--font-mono));
-  font-size: 0.8rem;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.45;
   text-align: left;
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--accent-cyan) 36%, transparent);
