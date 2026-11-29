@@ -1443,7 +1443,9 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
             var result = await ReadHostStateAsync(sessionId, "usage.read", null, ct).ConfigureAwait(false);
             if (result.Usage is not null) return result.Usage;
         }
-        catch (InvalidOperationException ex) when (ex.Message.Contains("Unsupported ACP command", StringComparison.OrdinalIgnoreCase))
+        catch (InvalidOperationException ex) when (
+            ex.Message.Contains("Unsupported ACP command", StringComparison.OrdinalIgnoreCase)
+            || ex.Message.Contains("Update mtagenthost", StringComparison.OrdinalIgnoreCase))
         {
             // ACP providers such as Antigravity do not expose an account-quota RPC over ACP;
             // fall through to provider CLI / cached session usage cleanly instead of HTTP 409.
@@ -1451,14 +1453,18 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
 
         var state = GetRequiredState(sessionId);
         AppServerControlUsageSummary cached;
+        string? profile;
         string? provider;
+        string? agentName;
         lock (state.HistoryCacheSync)
         {
             cached = state.CachedHistoryWindow?.Session.Usage?.Clone() ?? new AppServerControlUsageSummary();
-            provider = state.Profile ?? state.CachedHistoryWindow?.Provider;
+            profile = state.Profile;
+            provider = state.CachedHistoryWindow?.Provider;
+            agentName = state.CachedHistoryWindow?.Session.AgentName;
         }
 
-        if (AntigravityUsageReader.IsAntigravityProvider(provider))
+        if (AntigravityUsageReader.IsAntigravitySession(profile, provider, agentName))
         {
             if (await AntigravityUsageReader.TryReadIntoAsync(cached, state.WorkingDirectory, ct).ConfigureAwait(false))
             {
