@@ -14718,13 +14718,56 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 .agent-history-entry.agent-history-file-changes {
   gap: 0;
-  padding: 4px var(--agent-history-column-inset, 18px);
+  padding: 2px var(--agent-history-column-inset, 18px);
   margin-top: 0;
   border: 0;
 }
 
-.agent-history-file-change-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.agent-history-file-change-label { color: var(--text-secondary); font-size: 10px; line-height: 1.3; }
+.agent-file-changes-activity[open] {
+  background: transparent;
+  border-color: transparent;
+}
+
+.agent-file-changes-activity[open] > summary {
+  padding: 5px 0;
+}
+
+.agent-file-changes-activity > .agent-history-file-change-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px 0 4px 16px;
+  border-top: 0;
+}
+
+.agent-history-file-change-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-file-diff-stats {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  flex: 0 0 auto;
+  font-family: var(--agent-history-mono-font-family, var(--font-mono));
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.agent-file-diff-added {
+  color: var(--accent-green, #8fd694);
+}
+
+.agent-file-diff-removed {
+  color: var(--accent-red, #f07a8d);
+}
+
 .agent-history-file-change-link {
   display: flex;
   width: fit-content;
