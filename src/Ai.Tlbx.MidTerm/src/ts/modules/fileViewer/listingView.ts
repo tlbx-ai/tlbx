@@ -1,4 +1,5 @@
 import { getCurrentLocale, t } from '../i18n';
+import { fileBrowserIcon, type FileBrowserIconName } from '../fileBrowser/icons';
 
 export type FileViewMode = 'tree' | 'details' | 'icons';
 export type FileSort = 'name' | 'modified' | 'type' | 'size';
@@ -76,12 +77,18 @@ export function createListingControls(
   root.setAttribute('role', 'search');
   root.setAttribute('aria-label', t('fileBrowser.viewOptions'));
 
+  const filterWrap = document.createElement('div');
+  filterWrap.className = 'file-listing-filter-wrap';
+  const searchIcon = document.createElement('span');
+  searchIcon.className = 'file-listing-filter-icon';
+  searchIcon.innerHTML = fileBrowserIcon('search', 13);
   const filter = document.createElement('input');
   filter.type = 'search';
   filter.className = 'file-listing-filter';
   filter.placeholder = t('fileBrowser.filterPlaceholder');
   filter.setAttribute('aria-label', t('fileBrowser.filterFiles'));
   filter.value = options.query;
+  filterWrap.append(searchIcon, filter);
 
   const sort = document.createElement('select');
   sort.className = 'file-listing-sort';
@@ -103,14 +110,19 @@ export function createListingControls(
   views.setAttribute('aria-label', t('fileBrowser.viewMode'));
   const modes: FileViewMode[] = allowTree ? ['tree', 'details', 'icons'] : ['details', 'icons'];
   const viewButtons = new Map<FileViewMode, HTMLButtonElement>();
-  const symbols: Record<FileViewMode, string> = { tree: '☷', details: '☰', icons: '▦' };
+  const modeIcons: Record<FileViewMode, FileBrowserIconName> = {
+    tree: 'viewTree',
+    details: 'viewDetails',
+    icons: 'viewIcons',
+  };
   for (const mode of modes) {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.mode = mode;
-    button.textContent = `${symbols[mode]} ${t(`fileBrowser.view${capitalize(mode)}`)}`;
-    button.title = t(`fileBrowser.view${capitalize(mode)}`);
-    button.setAttribute('aria-label', button.title);
+    const label = t(`fileBrowser.view${capitalize(mode)}`);
+    button.innerHTML = `${fileBrowserIcon(modeIcons[mode], 14)}<span>${label}</span>`;
+    button.title = label;
+    button.setAttribute('aria-label', label);
     button.addEventListener('click', () => {
       update({ mode });
     });
@@ -123,6 +135,13 @@ export function createListingControls(
   count.setAttribute('role', 'status');
   count.setAttribute('aria-live', 'polite');
 
+  const viewMenu = document.createElement('details');
+  viewMenu.className = 'file-listing-options';
+  const summary = document.createElement('summary');
+  summary.className = 'file-toolbar-dropdown-trigger';
+  summary.title = t('fileBrowser.viewOptions');
+  summary.setAttribute('aria-label', summary.title);
+
   const update = (patch: Partial<FileViewOptions>): void => {
     options = { ...options, ...patch };
     setListingView(context, options);
@@ -131,12 +150,13 @@ export function createListingControls(
   };
   const sync = (): void => {
     sort.value = options.sort;
-    direction.textContent = options.descending ? '↓' : '↑';
+    direction.innerHTML = fileBrowserIcon(options.descending ? 'sortDesc' : 'sortAsc', 14);
     direction.title = t(
       options.descending ? 'fileBrowser.sortDescending' : 'fileBrowser.sortAscending',
     );
     direction.setAttribute('aria-label', direction.title);
     direction.setAttribute('aria-pressed', String(options.descending));
+    summary.innerHTML = `${fileBrowserIcon(modeIcons[options.mode], 14)}<span class="file-toolbar-label">${t(`fileBrowser.view${capitalize(options.mode)}`)}</span>${fileBrowserIcon('chevronDown', 12)}`;
     for (const [mode, button] of viewButtons) {
       const active = mode === options.mode;
       button.classList.toggle('active', active);
@@ -153,17 +173,14 @@ export function createListingControls(
   direction.addEventListener('click', () => {
     update({ descending: !options.descending });
   });
-  const viewMenu = document.createElement('details');
-  viewMenu.className = 'file-listing-options';
-  const summary = document.createElement('summary');
-  summary.textContent = t('fileBrowser.viewMode');
-  summary.title = t('fileBrowser.viewOptions');
-  summary.setAttribute('aria-label', summary.title);
+  const sortRow = document.createElement('div');
+  sortRow.className = 'file-listing-sort-row';
+  sortRow.append(sort, direction);
   const optionsPanel = document.createElement('div');
   optionsPanel.className = 'file-listing-options-panel';
-  optionsPanel.append(sort, direction, views);
+  optionsPanel.append(views, sortRow);
   viewMenu.append(summary, optionsPanel);
-  root.append(filter, viewMenu, count);
+  root.append(filterWrap, viewMenu, count);
   sync();
 
   return {

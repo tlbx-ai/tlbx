@@ -237,6 +237,7 @@ namespace Ai.Tlbx.MidTerm.Services;
 [JsonSerializable(typeof(FileRecoveryResponse))]
 [JsonSerializable(typeof(FileRestoreRequest))]
 [JsonSerializable(typeof(FileNavigationResponse))]
+[JsonSerializable(typeof(DirectoryUploadResponse))]
 [JsonSerializable(typeof(FileDocumentErrorResponse))]
 [JsonSerializable(typeof(LauncherPathResponse))]
 [JsonSerializable(typeof(LauncherDirectoryEntry))]

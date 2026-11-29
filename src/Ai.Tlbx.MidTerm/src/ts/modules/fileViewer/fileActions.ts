@@ -12,6 +12,7 @@ import {
 } from './operationsApi';
 import type { SelectedFile } from './selectionToolbar';
 import { joinPath, getFileName } from './rendering';
+import { fileBrowserIcon } from '../fileBrowser/icons';
 
 export interface FileActionContext {
   owner: HTMLElement;
@@ -63,7 +64,8 @@ export class FileActions {
   public constructor(private context: FileActionContext) {
     this.root.className = 'file-actions-menu';
     const summary = document.createElement('summary');
-    summary.textContent = `${t('fileBrowser.actions')} ⌄`;
+    summary.className = 'file-toolbar-dropdown-trigger';
+    summary.innerHTML = `${fileBrowserIcon('actions', 14)}<span class="file-toolbar-label">${t('fileBrowser.actions')}</span>${fileBrowserIcon('chevronDown', 12)}`;
     summary.title = t('fileBrowser.actions');
     summary.setAttribute('aria-label', summary.title);
     this.root.append(summary);
@@ -140,7 +142,11 @@ export class FileActions {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.fileAction = action;
-    button.textContent = t(`fileBrowser.${action}`);
+    if (action === 'delete') button.classList.add('file-action-danger');
+    if (['createFile', 'rename', 'delete', 'undo'].includes(action)) {
+      button.classList.add('file-action-group-start');
+    }
+    button.innerHTML = `<span class="file-menu-icon">${fileBrowserIcon(action, 14)}</span><span>${t(`fileBrowser.${action}`)}</span>`;
     button.addEventListener('click', () => {
       this.root.open = false;
       this.closeContext?.();
