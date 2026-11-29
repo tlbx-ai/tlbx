@@ -727,7 +727,10 @@ function createWorkspaceNode(): HTMLElement {
       if (!activeSession) {
         return;
       }
-      callbacks?.onSelect(activeSession.id, { userInitiated: event.isTrusted });
+      callbacks?.onSelect(activeSession.id, {
+        userInitiated: event.isTrusted,
+        returnFromFiles: true,
+      });
       callbacks?.onCloseSidebar();
     }
   });
@@ -904,7 +907,7 @@ function createSidebarSessionNode(
   const item = document.createElement('div');
   configureSidebarSessionNode(item, entry, reorderScope, isReorderable);
   item.addEventListener('click', (event) => {
-    callbacks?.onSelect(entry.id, { userInitiated: event.isTrusted });
+    callbacks?.onSelect(entry.id, { userInitiated: event.isTrusted, returnFromFiles: true });
     callbacks?.onCloseSidebar();
   });
 

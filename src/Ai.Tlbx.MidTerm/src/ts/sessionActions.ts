@@ -104,6 +104,7 @@ export interface SessionSelectionOptions {
   userInitiated?: boolean;
   closeSettingsPanel?: boolean;
   focusTerminal?: boolean;
+  returnFromFiles?: boolean;
 }
 
 interface SessionActionsDeps {
@@ -512,12 +513,46 @@ export function createSessionActionHandlers({
     dom.emptyState?.classList.add('hidden');
   }
 
-  function selectSession(sessionId: string, options?: SessionSelectionOptions): void {
-    const previous = $activeSessionId.get();
+  function resolvePrimarySessionTab(sessionId: string): 'agent' | 'terminal' {
+    const sessionInfo = getSession(sessionId);
+    return isAppServerControlOnlySession(sessionInfo) || sessionInfo?.agentControlled === true
+      ? 'agent'
+      : 'terminal';
+  }
+
+  function shouldLeaveFilesTab(sessionId: string, options?: SessionSelectionOptions): boolean {
+    return (
+      options?.returnFromFiles === true &&
+      !isHubSessionId(sessionId) &&
+      getActiveTab(sessionId) === 'files'
+    );
+  }
+
+  function confirmPendingFilesBeforeSelect(
+    previous: string | null,
+    sessionId: string,
+    leavingFilesTab: boolean,
+    options?: SessionSelectionOptions,
+  ): boolean {
     if (previous && previous !== sessionId && hasDirtySessionFiles(previous)) {
       void confirmSessionFileNavigation(previous).then((accepted) => {
         if (accepted && $activeSessionId.get() === previous) selectSession(sessionId, options);
       });
+      return true;
+    }
+    if (leavingFilesTab && hasDirtySessionFiles(sessionId)) {
+      void confirmSessionFileNavigation(sessionId).then((accepted) => {
+        if (accepted) selectSession(sessionId, options);
+      });
+      return true;
+    }
+    return false;
+  }
+
+  function selectSession(sessionId: string, options?: SessionSelectionOptions): void {
+    const previous = $activeSessionId.get();
+    const leavingFilesTab = shouldLeaveFilesTab(sessionId, options);
+    if (confirmPendingFilesBeforeSelect(previous, sessionId, leavingFilesTab, options)) {
       return;
     }
     closeOverlayViews();
@@ -531,6 +566,10 @@ export function createSessionActionHandlers({
       selectHubSession(sessionId, focusTerminal);
       if (options?.userInitiated) requestSizeControlForCurrentInput(sessionId);
       return;
+    }
+
+    if (leavingFilesTab) {
+      switchTab(sessionId, resolvePrimarySessionTab(sessionId));
     }
 
     detachHubChannel();

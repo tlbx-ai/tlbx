@@ -58,20 +58,20 @@ public sealed class FileService
         return fresh?.CurrentDirectory;
     }
 
+    public static string NormalizeRequestedPath(string path)
+    {
+        var trimmed = path.Trim();
+        if (OperatingSystem.IsWindows() && trimmed.Length == 2 && char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':')
+            return trimmed + "\\";
+        return trimmed;
+    }
+
     public bool IsPathAccessible(string sessionId, string path, string? workingDirectory)
     {
-        if (_allowlistService.IsPathAllowed(sessionId, path, workingDirectory)) return true;
-        var repos = _gitWatcher.GetRepoBindings(sessionId);
-        if (repos.Any(repo => IsWithinDirectory(path, repo.RepoRoot))) return true;
-        try
-        {
-            var physical = FileDocumentService.ResolvePath(path);
-            if (!string.IsNullOrEmpty(workingDirectory) &&
-                _allowlistService.IsPathAllowed(sessionId, physical, FileDocumentService.ResolvePath(workingDirectory))) return true;
-            return repos.Any(repo => IsWithinDirectory(physical, FileDocumentService.ResolvePath(repo.RepoRoot)));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        { return false; }
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var normalized = NormalizeRequestedPath(path);
+        if (normalized.Contains("..", StringComparison.Ordinal)) return false;
+        return Path.IsPathRooted(normalized);
     }
 
     public FileNavigationRoot[] GetNavigationRoots(string sessionId, string? workingDirectory, bool includeDetectedRoots = true)
@@ -81,6 +81,29 @@ public sealed class FileService
             candidates.Add(new() { Path = workingDirectory, Name = FileNavigationService.LocationName(workingDirectory), Kind = "cwd" });
         candidates.AddRange(_gitWatcher.GetRepoBindings(sessionId).Select(repo => new FileNavigationRoot
         { Path = repo.RepoRoot, Name = repo.Label, Kind = "repo" }));
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var drive in DriveInfo.GetDrives())
+            {
+                try
+                {
+                    if (!drive.IsReady) continue;
+                    var rootPath = drive.RootDirectory.FullName;
+                    var volumeLabel = string.IsNullOrWhiteSpace(drive.VolumeLabel) ? null : drive.VolumeLabel.Trim();
+                    var display = volumeLabel is null ? rootPath : $"{rootPath} ({volumeLabel})";
+                    candidates.Add(new FileNavigationRoot { Path = rootPath, Name = display, Kind = "drive" });
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        else
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(home) && Directory.Exists(home))
+                candidates.Add(new FileNavigationRoot { Path = home, Name = FileNavigationService.LocationName(home), Kind = "home" });
+            candidates.Add(new FileNavigationRoot { Path = "/", Name = "/", Kind = "drive" });
+        }
         // Terminal output may contain up to 1,000 paths, including offline shares.
         // Discovering these optional locations must not delay the first folder listing.
         if (includeDetectedRoots)
@@ -88,13 +111,13 @@ public sealed class FileService
                 .Select(path => new FileNavigationRoot { Path = path, Name = FileNavigationService.LocationName(path), Kind = "opened" }));
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         return candidates.DistinctBy(root => Path.GetFullPath(root.Path), comparer)
-            .Where(root => Directory.Exists(root.Path) && IsPathAccessible(sessionId, root.Path, workingDirectory) &&
-                IsPathAccessible(sessionId, FileDocumentService.ResolvePath(root.Path), workingDirectory)).ToArray();
+            .Where(root => Directory.Exists(root.Path) && IsPathAccessible(sessionId, root.Path, workingDirectory)).ToArray();
     }
 
     public static bool ValidatePath(string path, out IResult? errorResult)
     {
         errorResult = null;
+        path = NormalizeRequestedPath(path);
 
         if (string.IsNullOrWhiteSpace(path))
         {

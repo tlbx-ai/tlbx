@@ -220,6 +220,48 @@ function ensureFileBrowserForSession(sessionId: string, panel: HTMLDivElement): 
       });
       navigators.set(sessionId, navigation);
       browser.prepend(navigation.root);
+
+      // Close open toolbar dropdowns when clicking elsewhere in the file browser or pressing Escape.
+      browser.addEventListener('pointerdown', (event) => {
+        const target = event.target as Node | null;
+        browser.querySelectorAll<HTMLDetailsElement>('details[open]').forEach((details) => {
+          if (!target || !details.contains(target)) {
+            details.open = false;
+          }
+        });
+      });
+
+      // Drag-and-drop file upload directly onto the file browser tree.
+      let dragDepth = 0;
+      const clearDropTarget = (): void => {
+        dragDepth = 0;
+        treeContainer.classList.remove('file-drop-active');
+      };
+      treeContainer.addEventListener('dragenter', (event) => {
+        if (!event.dataTransfer?.types.includes('Files')) return;
+        event.preventDefault();
+        dragDepth += 1;
+        treeContainer.classList.add('file-drop-active');
+      });
+      treeContainer.addEventListener('dragover', (event) => {
+        if (!event.dataTransfer?.types.includes('Files')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+      });
+      treeContainer.addEventListener('dragleave', () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) treeContainer.classList.remove('file-drop-active');
+      });
+      treeContainer.addEventListener('drop', (event) => {
+        if (!event.dataTransfer?.files.length) {
+          clearDropTarget();
+          return;
+        }
+        event.preventDefault();
+        const dropped = event.dataTransfer.files;
+        clearDropTarget();
+        void navigation.uploadFiles(dropped);
+      });
     }
 
     clearPreview(previewContainer);

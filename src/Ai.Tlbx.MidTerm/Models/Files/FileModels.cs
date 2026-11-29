@@ -66,6 +66,20 @@ public sealed class FileNavigationRoot
     public string Kind { get; set; } = string.Empty;
 }
 
+public sealed class DirectoryUploadResponse
+{
+    public string Directory { get; set; } = string.Empty;
+    public UploadedFileEntry[] Uploaded { get; set; } = [];
+    public string[] Errors { get; set; } = [];
+}
+
+public sealed class UploadedFileEntry
+{
+    public string Name { get; set; } = string.Empty;
+    public string Path { get; set; } = string.Empty;
+    public long Size { get; set; }
+}
+
 /// <summary>
 /// A single entry in a directory listing.
 /// </summary>
