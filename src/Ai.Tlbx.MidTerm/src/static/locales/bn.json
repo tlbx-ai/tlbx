@@ -258,6 +258,7 @@
   "settings.agentUi.chatFontScale": "চ্যাটের ফন্টের আকার",
   "settings.agentUi.chatPanelTransparency": "চ্যাট প্যানেলের স্বচ্ছতা",
   "settings.agentUi.chatColumnWidth": "চ্যাট কলামের প্রস্থ",
+  "settings.agentUi.promptBoxWidth": "প্রম্পট বক্সের প্রস্থ",
   "settings.agentUi.chatTransparencyAuto": "স্বয়ংক্রিয়",
   "settings.agentUi.chatAppearanceSaveFailed": "চ্যাটের চেহারার সেটিংস সংরক্ষণ করা যায়নি।",
   "settings.agentUi.agentImagePreviewWidth": "ছবির প্রিভিউয়ের সর্বোচ্চ প্রস্থ (px)",

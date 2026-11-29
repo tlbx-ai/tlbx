@@ -258,6 +258,7 @@
   "settings.agentUi.chatFontScale": "चैट के फ़ॉन्ट का आकार",
   "settings.agentUi.chatPanelTransparency": "चैट पैनल की पारदर्शिता",
   "settings.agentUi.chatColumnWidth": "चैट कॉलम की चौड़ाई",
+  "settings.agentUi.promptBoxWidth": "प्रॉम्प्ट बॉक्स की चौड़ाई",
   "settings.agentUi.chatTransparencyAuto": "स्वतः",
   "settings.agentUi.chatAppearanceSaveFailed": "चैट के दिखावट की सेटिंग्स सहेजी नहीं जा सकीं।",
   "settings.agentUi.agentImagePreviewWidth": "छवि पूर्वावलोकन की अधिकतम चौड़ाई (px)",

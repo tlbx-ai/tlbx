@@ -258,6 +258,7 @@
   "settings.agentUi.chatFontScale": "Taille du texte du chat",
   "settings.agentUi.chatPanelTransparency": "Transparence du panneau de chat",
   "settings.agentUi.chatColumnWidth": "Largeur de la colonne du chat",
+  "settings.agentUi.promptBoxWidth": "Largeur de la zone de prompt",
   "settings.agentUi.chatTransparencyAuto": "Auto",
   "settings.agentUi.chatAppearanceSaveFailed": "Impossible d’enregistrer l’apparence du chat.",
   "settings.agentUi.agentImagePreviewWidth": "Largeur maximale des aperçus d’image (px)",

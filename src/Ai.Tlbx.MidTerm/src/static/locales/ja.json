@@ -258,6 +258,7 @@
   "settings.agentUi.chatFontScale": "チャットの文字サイズ",
   "settings.agentUi.chatPanelTransparency": "チャットパネルの透明度",
   "settings.agentUi.chatColumnWidth": "チャットの列幅",
+  "settings.agentUi.promptBoxWidth": "プロンプトボックスの幅",
   "settings.agentUi.chatTransparencyAuto": "自動",
   "settings.agentUi.chatAppearanceSaveFailed": "チャットの表示設定を保存できませんでした。",
   "settings.agentUi.agentImagePreviewWidth": "画像プレビューの最大幅（px）",

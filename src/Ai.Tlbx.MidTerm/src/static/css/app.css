@@ -13801,12 +13801,12 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   flex-direction: column;
 }
 
-.agent-view-panel,
 .adaptive-footer-dock[data-surface='appServerControl'] {
-  --agent-reading-column-width: var(--agent-chat-column-width, 54rem);
+  --agent-prompt-column-width: var(--agent-prompt-box-width, 54rem);
 }
 
 .agent-view-panel {
+  --agent-reading-column-width: var(--agent-chat-column-width, 54rem);
   --agent-appServerControl-content-width: 100%;
   --agent-appServerControl-user-width: 100%;
   --agent-appServerControl-rail: color-mix(in srgb, var(--border-color) 82%, transparent);
@@ -13859,9 +13859,12 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 }
 
 @media (orientation: portrait) and (max-width: 1100px) {
-  .agent-view-panel,
-  .adaptive-footer-dock[data-surface='appServerControl'] {
+  .agent-view-panel {
     --agent-reading-column-width: var(--agent-chat-column-width, 100%);
+  }
+
+  .adaptive-footer-dock[data-surface='appServerControl'] {
+    --agent-prompt-column-width: var(--agent-prompt-box-width, 100%);
   }
 }
 
@@ -14249,7 +14252,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true'])
   > :is(.adaptive-footer-primary, .adaptive-footer-context) {
   width: 100%;
-  max-width: var(--agent-reading-column-width);
+  max-width: var(--agent-prompt-column-width);
   margin-inline: auto;
 }
 
@@ -19002,6 +19005,10 @@ button.agent-history-attachment-image {
      slot does not double-apply terminal transparency over the terminal pane. */
   background: var(--command-bay-background);
   pointer-events: none;
+}
+
+.adaptive-footer-reserve:has(+ .adaptive-footer-dock[data-surface='appServerControl']:not([hidden])) {
+  background: var(--agent-chat-background, var(--command-bay-background));
 }
 
 .adaptive-footer-dock {

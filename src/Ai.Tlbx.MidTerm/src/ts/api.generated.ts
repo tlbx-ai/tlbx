@@ -5069,6 +5069,8 @@ export interface components {
       /** Format: int32 */
       agentChatColumnWidth: number;
       /** Format: int32 */
+      agentPromptBoxWidth: number;
+      /** Format: int32 */
       fontSize: number;
       fontFamily: string;
       terminalLigaturesEnabled: boolean;

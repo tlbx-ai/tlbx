@@ -176,6 +176,7 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
       ['agentChatFontScale', 100, 'integer, 80-160%'],
       ['agentChatPanelTransparency', null, 'nullable integer, 0-100%'],
       ['agentChatColumnWidth', 54, 'integer, 24-100 rem'],
+      ['agentPromptBoxWidth', 54, 'integer, 24-100 rem'],
     ] as const
   ).map(([key, fallbackValue, validation]): SettingsRegistryEntry => ({
     key,

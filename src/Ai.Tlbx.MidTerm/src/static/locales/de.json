@@ -277,6 +277,7 @@
   "settings.agentUi.chatFontScale": "Schriftgröße im Chat",
   "settings.agentUi.chatPanelTransparency": "Transparenz des Chatpanels",
   "settings.agentUi.chatColumnWidth": "Spaltenbreite im Chat",
+  "settings.agentUi.promptBoxWidth": "Breite der Prompt-Box",
   "settings.agentUi.chatTransparencyAuto": "Auto",
   "settings.agentUi.chatAppearanceSaveFailed": "Die Chat-Darstellung konnte nicht gespeichert werden.",
   "settings.agentUi.agentImagePreviewWidth": "Maximale Breite der Bildvorschau (px)",

@@ -64,6 +64,7 @@ public sealed partial class MidTermSettingsPublic
             AgentChatFontScale = Math.Clamp(settings.AgentChatFontScale, 80, 160),
             AgentChatPanelTransparency = ClampAgentChatPanelTransparency(settings.AgentChatPanelTransparency),
             AgentChatColumnWidth = Math.Clamp(settings.AgentChatColumnWidth, 24, 100),
+            AgentPromptBoxWidth = Math.Clamp(settings.AgentPromptBoxWidth, 24, 100),
             FontSize = settings.FontSize,
             FontFamily = settings.FontFamily,
             TerminalLigaturesEnabled = settings.TerminalLigaturesEnabled,
@@ -177,6 +178,7 @@ public sealed partial class MidTermSettingsPublic
         settings.AgentChatFontScale = Math.Clamp(AgentChatFontScale, 80, 160);
         settings.AgentChatPanelTransparency = ClampAgentChatPanelTransparency(AgentChatPanelTransparency);
         settings.AgentChatColumnWidth = Math.Clamp(AgentChatColumnWidth, 24, 100);
+        settings.AgentPromptBoxWidth = Math.Clamp(AgentPromptBoxWidth, 24, 100);
         settings.FontSize = FontSize;
         settings.FontFamily = FontFamily;
         settings.TerminalLigaturesEnabled = TerminalLigaturesEnabled;

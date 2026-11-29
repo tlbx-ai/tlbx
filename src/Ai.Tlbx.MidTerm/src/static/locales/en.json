@@ -575,6 +575,7 @@
   "settings.agentUi.chatFontScale": "Chat font size",
   "settings.agentUi.chatPanelTransparency": "Chat panel transparency",
   "settings.agentUi.chatColumnWidth": "Chat column width",
+  "settings.agentUi.promptBoxWidth": "Prompt box width",
   "settings.agentUi.chatTransparencyAuto": "Auto",
   "settings.agentUi.chatAppearanceSaveFailed": "Could not save the chat appearance settings.",
   "settings.agentUi.agentImagePreviewWidth": "Maximum image preview width (px)",

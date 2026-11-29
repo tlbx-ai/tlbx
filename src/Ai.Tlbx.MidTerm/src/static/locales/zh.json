@@ -261,6 +261,7 @@
   "settings.agentUi.chatFontScale": "聊天字号",
   "settings.agentUi.chatPanelTransparency": "聊天面板透明度",
   "settings.agentUi.chatColumnWidth": "聊天栏宽度",
+  "settings.agentUi.promptBoxWidth": "提示框宽度",
   "settings.agentUi.chatTransparencyAuto": "自动",
   "settings.agentUi.chatAppearanceSaveFailed": "无法保存聊天外观设置。",
   "settings.agentUi.agentImagePreviewWidth": "图片预览最大宽度（像素）",

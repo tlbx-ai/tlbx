@@ -258,6 +258,7 @@
   "settings.agentUi.chatFontScale": "Размер текста чата",
   "settings.agentUi.chatPanelTransparency": "Прозрачность панели чата",
   "settings.agentUi.chatColumnWidth": "Ширина колонки чата",
+  "settings.agentUi.promptBoxWidth": "Ширина поля ввода",
   "settings.agentUi.chatTransparencyAuto": "Авто",
   "settings.agentUi.chatAppearanceSaveFailed": "Не удалось сохранить оформление чата.",
   "settings.agentUi.agentImagePreviewWidth": "Максимальная ширина предпросмотра изображения (пкс)",
