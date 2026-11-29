@@ -1466,7 +1466,8 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
 
         if (AntigravityUsageReader.IsAntigravitySession(profile, provider, agentName))
         {
-            if (await AntigravityUsageReader.TryReadIntoAsync(cached, state.WorkingDirectory, ct).ConfigureAwait(false))
+            var settings = _settingsService.Load();
+            if (await AntigravityUsageReader.TryReadIntoAsync(cached, settings, state.WorkingDirectory, ct).ConfigureAwait(false))
             {
                 lock (state.HistoryCacheSync)
                 {

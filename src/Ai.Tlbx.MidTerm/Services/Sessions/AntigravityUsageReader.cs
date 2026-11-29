@@ -1,7 +1,7 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Ai.Tlbx.MidTerm.Common.Protocol;
+using Ai.Tlbx.MidTerm.Settings;
 
 namespace Ai.Tlbx.MidTerm.Services.Sessions;
 
@@ -9,10 +9,14 @@ namespace Ai.Tlbx.MidTerm.Services.Sessions;
 /// Reads Antigravity account quota limits via the local non-interactive CLI
 /// built-in command (<c>agy -p /usage --output-format json</c>, zero model turns)
 /// because <c>agy acp</c> does not currently expose a quota RPC.
+/// Uses <see cref="TtyHostSpawner.TryStartRedirectedProcess"/> so Windows Service
+/// (<c>NT AUTHORITY\SYSTEM</c>) deployments run <c>agy</c> under the configured
+/// session user's token and profile directory.
 /// </summary>
 internal static class AntigravityUsageReader
 {
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(12);
+    private static readonly string[] UsageCommandArgs = ["-p", "/usage", "--output-format", "json", "--print-timeout", "10s"];
 
     public static bool IsAntigravitySession(string? profile, string? provider, string? agentName) =>
         MatchesAntigravity(profile) || MatchesAntigravity(provider) || MatchesAntigravity(agentName);
@@ -24,55 +28,94 @@ internal static class AntigravityUsageReader
 
     public static async Task<bool> TryReadIntoAsync(
         AppServerControlUsageSummary target,
+        MidTermSettings settings,
         string? workingDirectory,
         CancellationToken ct)
     {
-        var executable = AiCliCommandLocator.FindExecutableInPath("agy") ?? "agy";
+        var userProfileDirectory = ResolveUserProfileDirectory(settings);
+        var executable = AiCliCommandLocator.FindExecutableInPath("agy", userProfileDirectory) ?? "agy";
+        var effectiveWorkingDirectory = !string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory)
+            ? workingDirectory
+            : (!string.IsNullOrWhiteSpace(userProfileDirectory) && Directory.Exists(userProfileDirectory)
+                ? userProfileDirectory
+                : Environment.CurrentDirectory);
+
+        SessionAppServerControlHostRuntimeService.BuildLaunchEnvironment(
+            settings,
+            executable,
+            effectiveWorkingDirectory,
+            null,
+            out var environment,
+            out var pathPrepend);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(CommandTimeout);
 
-        var startInfo = new ProcessStartInfo
+        if (!TtyHostSpawner.TryStartRedirectedProcess(
+                executable,
+                UsageCommandArgs,
+                effectiveWorkingDirectory,
+                environment,
+                pathPrepend,
+                settings.RunAsUser,
+                settings.RunAsUserSid,
+                out var launchedHandle,
+                out _) || launchedHandle is null)
         {
-            FileName = executable,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = true,
-        };
-        startInfo.ArgumentList.Add("-p");
-        startInfo.ArgumentList.Add("/usage");
-        startInfo.ArgumentList.Add("--output-format");
-        startInfo.ArgumentList.Add("json");
-        startInfo.ArgumentList.Add("--print-timeout");
-        startInfo.ArgumentList.Add("10s");
-
-        if (!string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory))
-        {
-            startInfo.WorkingDirectory = workingDirectory;
-        }
-
-        using var process = new Process { StartInfo = startInfo };
-        try
-        {
-            if (!process.Start()) return false;
-            process.StandardInput.Close();
-
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
-            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-            var stdout = await stdoutTask.ConfigureAwait(false);
-            _ = await stderrTask.ConfigureAwait(false);
-
-            if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout)) return false;
-            return TryParseQuotaJson(stdout, target);
-        }
-        catch (Exception ex) when (ex is OperationCanceledException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception or JsonException)
-        {
-            TryKill(process);
+            launchedHandle?.Dispose();
             return false;
         }
+
+        using var handle = launchedHandle;
+        Task<string>? stderrTask = null;
+        try
+        {
+            handle.Input.Close();
+            stderrTask = handle.Error.ReadToEndAsync(timeoutCts.Token);
+            var stdoutTask = handle.Output.ReadToEndAsync(timeoutCts.Token);
+            await handle.Process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            var stdout = await stdoutTask.ConfigureAwait(false);
+            await stderrTask.ConfigureAwait(false);
+
+            if (handle.Process.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout)) return false;
+            return TryParseQuotaJson(stdout, target);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception or JsonException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+        finally
+        {
+            TryKill(handle.Process);
+            await timeoutCts.CancelAsync().ConfigureAwait(false);
+            if (stderrTask is not null)
+            {
+                try { await stderrTask.ConfigureAwait(false); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or OperationCanceledException) { }
+            }
+        }
+    }
+
+    private static void TryKill(System.Diagnostics.Process process)
+    {
+        try
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+            /* Best-effort process cleanup. */
+        }
+    }
+
+    private static string? ResolveUserProfileDirectory(MidTermSettings settings)
+    {
+        if (OperatingSystem.IsWindows()
+            && (!string.IsNullOrWhiteSpace(settings.RunAsUser) || !string.IsNullOrWhiteSpace(settings.RunAsUserSid)))
+        {
+            return AppServerControlHostEnvironmentResolver.ResolveWindowsProfileDirectory(settings.RunAsUser, settings.RunAsUserSid);
+        }
+        return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     }
 
     internal static bool TryParseQuotaJson(string stdout, AppServerControlUsageSummary target)
@@ -160,16 +203,4 @@ internal static class AntigravityUsageReader
         element.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String
             ? prop.GetString()
             : null;
-
-    private static void TryKill(Process process)
-    {
-        try
-        {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-        }
-        catch
-        {
-            /* Best-effort process cleanup. */
-        }
-    }
 }
