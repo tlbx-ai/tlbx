@@ -236,6 +236,7 @@ import {
 import type { ShellType } from './api/types';
 import {
   buildTerminalNotificationBody,
+  buildTerminalNotificationTitle,
   shouldShowDesktopTerminalNotification,
   type TerminalNotificationSignal,
 } from './modules/terminal/terminalNotifications';
@@ -1151,7 +1152,11 @@ function showTerminalNotification(sessionId: string, signal: TerminalNotificatio
 
   const bellStyle = settings.bellStyle;
   const session = getSession(sessionId);
-  const title = session ? getSessionDisplayName(session) : 'Terminal';
+  const notificationContext = {
+    sessionName: session ? getSessionDisplayName(session) : 'Terminal',
+    topic: session?.topic ?? null,
+  };
+  const title = buildTerminalNotificationTitle(notificationContext);
 
   if (shouldCreateBrowserTerminalNotification(sessionId, bellStyle, signal)) {
     // Close existing notification for this session (deduplication)
@@ -1163,7 +1168,7 @@ function showTerminalNotification(sessionId: string, signal: TerminalNotificatio
     let notification: Notification;
     try {
       notification = new Notification(title, {
-        body: buildTerminalNotificationBody(signal),
+        body: buildTerminalNotificationBody(signal, notificationContext),
         icon: '/favicon.ico',
         tag: `tlbx-terminal-${sessionId}`,
         requireInteraction: signal.priority === 'important',
