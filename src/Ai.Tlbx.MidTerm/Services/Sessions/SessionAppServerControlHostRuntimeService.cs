@@ -1438,8 +1438,25 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
 
     public async Task<AppServerControlUsageSummary> ReadUsageAsync(string sessionId, CancellationToken ct = default)
     {
-        var result = await ReadHostStateAsync(sessionId, "usage.read", null, ct).ConfigureAwait(false);
-        return result.Usage ?? throw new InvalidOperationException("Provider did not return usage information.");
+        try
+        {
+            var result = await ReadHostStateAsync(sessionId, "usage.read", null, ct).ConfigureAwait(false);
+            if (result.Usage is not null) return result.Usage;
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("Unsupported ACP command", StringComparison.OrdinalIgnoreCase))
+        {
+            // ACP providers such as Antigravity do not yet expose an account-quota RPC over ACP;
+            // return the latest cached session usage cleanly instead of failing with HTTP 409.
+        }
+
+        var state = GetRequiredState(sessionId);
+        lock (state.HistoryCacheSync)
+        {
+            var cached = state.CachedHistoryWindow?.Session.Usage?.Clone() ?? new AppServerControlUsageSummary();
+            cached.LimitsStatus ??= "unavailable";
+            cached.LimitsCheckedAt ??= DateTimeOffset.UtcNow;
+            return cached;
+        }
     }
 
     private async Task<AppServerControlHostCommandResultEnvelope> ReadHostStateAsync(
