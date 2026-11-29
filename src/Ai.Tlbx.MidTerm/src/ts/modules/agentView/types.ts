@@ -168,6 +168,7 @@ export interface AppServerControlActivationIssue {
     | 'missing-resume-history'
     | 'shell-recovery-failed'
     | 'native-runtime-unavailable'
+    | 'transport-disconnected'
     | 'readonly-history'
     | 'startup-failed';
   tone: HistoryTone;
