@@ -1445,18 +1445,37 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("Unsupported ACP command", StringComparison.OrdinalIgnoreCase))
         {
-            // ACP providers such as Antigravity do not yet expose an account-quota RPC over ACP;
-            // return the latest cached session usage cleanly instead of failing with HTTP 409.
+            // ACP providers such as Antigravity do not expose an account-quota RPC over ACP;
+            // fall through to provider CLI / cached session usage cleanly instead of HTTP 409.
         }
 
         var state = GetRequiredState(sessionId);
+        AppServerControlUsageSummary cached;
+        string? provider;
         lock (state.HistoryCacheSync)
         {
-            var cached = state.CachedHistoryWindow?.Session.Usage?.Clone() ?? new AppServerControlUsageSummary();
-            cached.LimitsStatus ??= "unavailable";
-            cached.LimitsCheckedAt ??= DateTimeOffset.UtcNow;
-            return cached;
+            cached = state.CachedHistoryWindow?.Session.Usage?.Clone() ?? new AppServerControlUsageSummary();
+            provider = state.Profile ?? state.CachedHistoryWindow?.Provider;
         }
+
+        if (AntigravityUsageReader.IsAntigravityProvider(provider))
+        {
+            if (await AntigravityUsageReader.TryReadIntoAsync(cached, state.WorkingDirectory, ct).ConfigureAwait(false))
+            {
+                lock (state.HistoryCacheSync)
+                {
+                    if (state.CachedHistoryWindow?.Session is { } cachedSession)
+                    {
+                        cachedSession.Usage = cached.Clone();
+                    }
+                }
+                return cached;
+            }
+        }
+
+        cached.LimitsStatus ??= "unavailable";
+        cached.LimitsCheckedAt ??= DateTimeOffset.UtcNow;
+        return cached;
     }
 
     private async Task<AppServerControlHostCommandResultEnvelope> ReadHostStateAsync(

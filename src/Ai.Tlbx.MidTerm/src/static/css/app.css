@@ -22864,6 +22864,7 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 .smart-input-rich-composer .ProseMirror th { background: var(--bg-hover); }
 .smart-input-rich-composer .ProseMirror .selectedCell::after { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--accent-blue) 18%, transparent); pointer-events: none; }
 .rich-composer-attachment { display: inline-flex; align-items: center; max-width: 100%; vertical-align: middle; border: 1px solid var(--border-subtle); border-radius: 5px; margin: 2px; }
+.rich-composer-attachment[data-attachment-kind='image'] { display: flex; width: fit-content; margin: 4px 0; }
 .rich-composer-attachment-preview { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; max-width: 100%; }
 .rich-composer-attachment img { display: block; max-width: min(180px, 38vw); max-height: 112px; width: auto; height: auto; object-fit: contain; }
 .rich-composer-attachment img[hidden] { display: none; }

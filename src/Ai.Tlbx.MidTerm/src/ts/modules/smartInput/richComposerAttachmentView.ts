@@ -49,16 +49,19 @@ export function richAttachmentView(
     if (position !== undefined) actions.remove(position, referenceId());
   });
   const refresh = (): void => {
-    dom.dataset.stagingRef = referenceId();
-    const attachment = actions.resolve(referenceId());
-    label.textContent =
-      attachment?.referenceLabel ?? attachment?.displayName ?? t('smartInput.fileBadge');
-    preview.title = attachment?.displayName ?? '';
+    const id = referenceId();
+    dom.dataset.stagingRef = id;
+    const attachment = actions.resolve(id);
+    const kind = attachment ? attachment.kind : '';
     const src = attachment?.previewUrl ?? '';
+    const displayName = attachment?.displayName ?? '';
+    dom.dataset.attachmentKind = kind;
+    label.textContent = attachment?.referenceLabel ?? (displayName || t('smartInput.fileBadge'));
+    preview.title = displayName;
     image.hidden = !src;
     if (src && image.getAttribute('src') !== src) image.src = src;
-    image.alt = attachment?.displayName ?? '';
-    pencil.hidden = attachment?.kind !== 'image';
+    image.alt = displayName;
+    pencil.hidden = kind !== 'image';
     pencil.disabled = !src;
   };
   actions.refreshers.add(refresh);
