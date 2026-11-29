@@ -113,6 +113,41 @@ export function describeError(error: unknown): string {
   return typeof error === 'string' ? error : JSON.stringify(error, null, 2);
 }
 
+const TRANSIENT_TRANSPORT_DISCONNECT_PATTERNS = [
+  'appservercontrol websocket disconnected',
+  'verbindung wird wiederhergestellt',
+  'verbindung getrennt',
+] as const;
+
+function isTransientTransportDisconnect(normalizedDetail: string): boolean {
+  return TRANSIENT_TRANSPORT_DISCONNECT_PATTERNS.some((pattern) =>
+    normalizedDetail.includes(pattern),
+  );
+}
+
+function createTransientTransportDisconnectIssue(
+  detail: string,
+  hasReadonlyHistory: boolean,
+  actions: AppServerControlHistoryAction[],
+): AppServerControlActivationIssue {
+  return {
+    kind: 'transport-disconnected',
+    tone: 'warning',
+    meta: hasReadonlyHistory
+      ? appServerControlText('appServerControl.issue.readonlyHistory', 'Read-only history')
+      : appServerControlText(
+          'appServerControl.issue.liveAttachUnavailable',
+          'Live attach unavailable',
+        ),
+    title: appServerControlText(
+      'appServerControl.issue.readonlyHistory.title',
+      'Live AppServerControl attach is unavailable right now',
+    ),
+    body: detail,
+    actions,
+  };
+}
+
 export function classifyAppServerControlActivationIssue(
   error: unknown,
   hasReadonlyHistory: boolean,
@@ -252,6 +287,10 @@ export function classifyAppServerControlActivationIssue(
       ),
       actions,
     };
+  }
+
+  if (isTransientTransportDisconnect(normalizedDetail)) {
+    return createTransientTransportDisconnectIssue(detail, hasReadonlyHistory, actions);
   }
 
   if (hasReadonlyHistory) {

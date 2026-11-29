@@ -128,6 +128,18 @@ describe('Agent Controller attach failures', () => {
     expect(result[1]).toBe(retained);
     expect(history).toEqual([retained]);
   });
+  it.each([
+    'AppServerControl WebSocket disconnected.',
+    'Verbindung wird wiederhergestellt.',
+    'Verbindung getrennt',
+  ])('suppresses the blocking dev error dialog for transient transport disconnect: %s', (detail) => {
+    const issue = classifyAppServerControlActivationIssue(
+      new AppServerControlHttpError(400, detail),
+      false,
+    );
+    expect(issue.kind).toBe('transport-disconnected');
+    expect(shouldShowAppServerControlDevErrorDialog(issue)).toBe(false);
+  });
   it('retains diagnostic reporting for an unknown startup failure', () => {
     const issue = classifyAppServerControlActivationIssue(
       new Error('Unexpected protocol invariant'),
