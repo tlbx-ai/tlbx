@@ -11191,10 +11191,20 @@ body.shared-session-mode .session-tab-bar {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
-  border-radius: 8px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   background: var(--overlay-bg-dark);
-  backdrop-filter: blur(4px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
+}
+
+.file-viewer-hud-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: rgba(255, 255, 255, 0.18);
+  flex-shrink: 0;
 }
 
 .file-viewer-zoom-btn,
@@ -11365,15 +11375,20 @@ body.shared-session-mode .session-tab-bar {
 }
 
 /* Fit image controls to the space left by the actual header and navigation. */
-.file-viewer-modal-content:has(.file-viewer-image-stage):not(.is-maximized) {
-  height: 85vh;
+.file-viewer-modal-content:has(.file-viewer-image-stage):not(.is-maximized),
+.file-viewer-modal-content:has(.file-viewer-pdf):not(.is-maximized) {
+  max-width: min(1160px, 95vw);
+  height: 88vh;
+  max-height: 88vh;
 }
 
-.file-viewer-modal-content:has(.file-viewer-image-stage) .modal-header {
+.file-viewer-modal-content:has(.file-viewer-image-stage) .modal-header,
+.file-viewer-modal-content:has(.file-viewer-pdf) .modal-header {
   flex-shrink: 0;
 }
 
-.file-viewer-body:has(> .file-viewer-image-stage) {
+.file-viewer-body:has(> .file-viewer-image-stage),
+.file-viewer-body:has(> .file-viewer-pdf) {
   display: flex;
   flex: 1;
   min-height: 0;
@@ -11381,7 +11396,8 @@ body.shared-session-mode .session-tab-bar {
   overflow: hidden;
 }
 
-.file-viewer-body > .file-viewer-image-stage {
+.file-viewer-body > .file-viewer-image-stage,
+.file-viewer-body > .file-viewer-pdf {
   flex: 1;
   min-height: 0;
   height: auto;
@@ -17528,6 +17544,15 @@ button.agent-history-attachment-image {
 .preview-text-body > .file-viewer-editor-shell,
 .preview-text-body > .file-viewer-readonly-shell,
 .preview-text-body > .file-viewer-code-stack,
+.preview-text-shell.is-maximized {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  width: 100vw;
+  height: 100dvh;
+  background: var(--workspace-pane-background);
+}
+
 .preview-text-body > .file-viewer-image-stage {
   flex: 1;
   min-height: 0;
