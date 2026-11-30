@@ -117,9 +117,11 @@ export async function submitAppServerControlComposerPrompt(
     sessionId: string,
     request: AppServerControlTurnRequest,
   ) => Promise<AppServerControlTurnStartResponse | null>,
+  existingOptimisticId?: string,
 ): Promise<void> {
   const normalizedRequest = normalizeAppServerControlTurnRequest(request);
-  const optimisticId = dispatchSubmittedAppServerControlTurn(sessionId, normalizedRequest);
+  const optimisticId =
+    existingOptimisticId ?? dispatchSubmittedAppServerControlTurn(sessionId, normalizedRequest);
   const state = getOrCreateAppServerControlTurnState(sessionId);
   state.submittingTurn = true;
   try {
@@ -148,6 +150,20 @@ export async function submitAppServerControlComposerPrompt(
   } finally {
     state.submittingTurn = false;
   }
+}
+
+export function failOptimisticAppServerControlTurn(
+  sessionId: string,
+  optimisticId: string,
+  request: AppServerControlTurnRequest,
+  errorMessage: string,
+): void {
+  dispatchAppServerControlTurnEvent(APP_SERVER_CONTROL_TURN_FAILED_EVENT, {
+    optimisticId,
+    sessionId,
+    request: normalizeAppServerControlTurnRequest(request),
+    errorMessage,
+  });
 }
 
 export async function handleAppServerControlEscape(sessionId: string): Promise<boolean> {
@@ -228,7 +244,7 @@ function normalizeAppServerControlTurnRequest(
   };
 }
 
-function dispatchSubmittedAppServerControlTurn(
+export function dispatchSubmittedAppServerControlTurn(
   sessionId: string,
   request: AppServerControlTurnRequest,
 ): string {

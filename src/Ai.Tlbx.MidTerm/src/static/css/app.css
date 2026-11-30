@@ -10974,19 +10974,19 @@ body.shared-session-mode .session-tab-bar {
 .file-viewer-navigation {
   display: flex;
   flex: 0 0 auto;
-  gap: 8px;
-  padding: 6px 12px;
+  gap: 6px;
+  padding: 3px 10px;
   border-bottom: 1px solid var(--border-color);
 }
 
 .file-viewer-navigation button {
-  min-height: 36px;
-  padding: 4px 10px;
+  min-height: 26px;
+  padding: 2px 8px;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
-  font: inherit;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 
@@ -11027,12 +11027,14 @@ body.shared-session-mode .session-tab-bar {
 
 .file-document-notice {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px;
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding: 4px 10px;
   border-bottom: 1px solid var(--border-color);
   color: var(--text-secondary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
 }
 
 .file-document-metadata {
@@ -11042,7 +11044,13 @@ body.shared-session-mode .session-tab-bar {
 .file-document-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
+}
+
+.file-document-actions button {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: var(--fs-xs);
 }
 
 .file-document-load-error {
@@ -11102,7 +11110,8 @@ body.shared-session-mode .session-tab-bar {
 
 .file-viewer-modal-content .modal-header {
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
+  padding: 8px 12px;
 }
 
 .file-viewer-header-info {
@@ -11112,7 +11121,7 @@ body.shared-session-mode .session-tab-bar {
 
 .file-viewer-title {
   margin: 0;
-  font-size: var(--fs-xl);
+  font-size: var(--fs-md);
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -11120,7 +11129,7 @@ body.shared-session-mode .session-tab-bar {
 }
 
 .file-viewer-path {
-  font-size: var(--fs-md);
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
   display: block;
   overflow: hidden;
@@ -11282,11 +11291,11 @@ body.shared-session-mode .session-tab-bar {
 }
 
 .file-viewer-line-gutter {
-  width: calc(var(--file-viewer-gutter-width, 2ch) + 28px);
-  padding: 16px 12px 16px 16px;
-  background: var(--workspace-pane-chrome-background);
-  border-right: 1px solid var(--border-color);
-  color: var(--text-muted);
+  width: calc(var(--file-viewer-gutter-width, 2ch) + 18px);
+  padding: 10px 8px 10px 10px;
+  background: transparent;
+  border-right: 1px solid color-mix(in srgb, var(--border-color) 35%, transparent);
+  color: color-mix(in srgb, var(--text-muted) 52%, transparent);
   overflow: hidden auto;
   user-select: none;
   box-sizing: border-box;
@@ -11301,10 +11310,11 @@ body.shared-session-mode .session-tab-bar {
   margin: 0;
   min-width: var(--file-viewer-gutter-width, 2ch);
   font-family: var(--file-viewer-font-family, var(--font-mono));
-  font-size: var(--file-viewer-font-size, 14px);
-  line-height: var(--file-viewer-line-height, 1.5);
+  font-size: var(--file-viewer-font-size, 11.5px);
+  line-height: var(--file-viewer-line-height, 1.45);
   text-align: right;
   white-space: pre;
+  opacity: 0.72;
 }
 
 .file-viewer-text-scroller {
@@ -11320,10 +11330,10 @@ body.shared-session-mode .session-tab-bar {
   min-width: 100%;
   min-height: 100%;
   margin: 0;
-  padding: 16px;
+  padding: 10px 12px;
   font-family: var(--file-viewer-font-family, var(--font-mono));
-  font-size: var(--file-viewer-font-size, 14px);
-  line-height: var(--file-viewer-line-height, 1.5);
+  font-size: var(--file-viewer-font-size, 11.5px);
+  line-height: var(--file-viewer-line-height, 1.45);
   color: var(--text-primary);
   background: transparent;
   white-space: pre;
@@ -11338,10 +11348,10 @@ body.shared-session-mode .session-tab-bar {
   min-height: 0;
   height: 100%;
   margin: 0;
-  padding: 16px;
+  padding: 10px 12px;
   font-family: var(--file-viewer-font-family, var(--font-mono));
-  font-size: var(--file-viewer-font-size, 14px);
-  line-height: var(--file-viewer-line-height, 1.5);
+  font-size: var(--file-viewer-font-size, 11.5px);
+  line-height: var(--file-viewer-line-height, 1.45);
   color: var(--text-primary);
   background: transparent;
   border: none;
@@ -13837,8 +13847,12 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   --agent-appServerControl-machine-surface: transparent;
   --agent-appServerControl-machine-surface-strong: transparent;
   --agent-appServerControl-machine-border: color-mix(in srgb, var(--border-color) 72%, transparent);
-  --agent-appServerControl-assistant-text: color-mix(in srgb, white 95%, var(--text-primary) 5%);
-  --agent-appServerControl-user-text: color-mix(in srgb, white 92%, var(--text-primary) 8%);
+  --agent-appServerControl-assistant-text: color-mix(
+    in srgb,
+    var(--text-primary) 88%,
+    var(--text-secondary) 12%
+  );
+  --agent-appServerControl-user-text: color-mix(in srgb, white 96%, var(--text-primary) 4%);
   --agent-appServerControl-user-label: color-mix(
     in srgb,
     var(--accent-blue) 84%,
@@ -13852,19 +13866,19 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   --agent-glass-column-bg: color-mix(in srgb, var(--bg-primary) 68%, transparent);
   --agent-glass-user-bg: color-mix(
     in srgb,
-    var(--accent-blue) 7%,
-    color-mix(in srgb, var(--bg-elevated) 30%, transparent)
+    var(--accent-blue) 16%,
+    color-mix(in srgb, var(--bg-elevated) 44%, transparent)
   );
-  --agent-glass-tool-bg: color-mix(in srgb, var(--bg-primary) 48%, transparent);
+  --agent-glass-tool-bg: color-mix(in srgb, var(--bg-primary) 42%, transparent);
   --agent-glass-tool-row-bg: transparent;
-  --agent-glass-code-bg: color-mix(in srgb, var(--bg-terminal) 84%, var(--bg-primary) 16%);
-  --agent-glass-border: color-mix(in srgb, var(--border-subtle) 64%, transparent);
+  --agent-glass-code-bg: color-mix(in srgb, var(--bg-terminal) 54%, transparent);
+  --agent-glass-border: transparent;
   --agent-ink-secondary: color-mix(in srgb, var(--text-secondary) 84%, var(--text-primary) 16%);
   --agent-ink-meta: var(--text-secondary);
   --agent-history-message-font-family: var(--font-ui);
   --agent-history-user-font-family: var(--agent-history-message-font-family);
   --agent-history-prose-font-size: calc((1.0625rem - 1pt) * var(--agent-chat-font-scale, 1));
-  --agent-history-prose-line-height: 1.7;
+  --agent-history-prose-line-height: 1.62;
   --agent-history-assistant-font-family: var(--agent-history-message-font-family);
   --agent-appServerControl-ready: color-mix(in srgb, var(--accent-green) 74%, white 10%);
   --agent-appServerControl-live: color-mix(in srgb, var(--accent-blue) 82%, white 10%);
@@ -14073,7 +14087,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   border-radius: 6px;
   background: var(--agent-glass-column-bg);
   backdrop-filter: blur(12px) saturate(1.1);
-  border: 1px solid color-mix(in srgb, var(--accent-blue) 12%, var(--border-subtle) 48%);
+  border: 0;
 }
 
 .agent-history-canvas:empty {
@@ -14355,9 +14369,8 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   align-self: stretch;
   width: var(--agent-appServerControl-user-width);
   gap: 4px;
-  padding: 9px 18px 10px;
-  border-top: 1px solid color-mix(in srgb, var(--accent-blue) 16%, var(--border-subtle) 45%);
-  border-bottom: 1px solid color-mix(in srgb, var(--accent-blue) 20%, var(--border-subtle) 50%);
+  padding: 10px 18px 11px;
+  border: 0;
   border-radius: 0;
   background: var(--agent-glass-user-bg);
 }
@@ -14493,7 +14506,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 .agent-tool-activity[open] {
   background: var(--agent-glass-tool-bg);
-  border-color: color-mix(in srgb, var(--accent-blue) 18%, var(--border-subtle) 58%);
+  border-color: transparent;
 }
 
 .agent-tool-activity > summary {
@@ -15695,17 +15708,17 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 .agent-history-markdown strong {
   color: var(--agent-appServerControl-assistant-text);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .agent-history-markdown code {
-  padding: 0.04em 0.34em;
+  padding: 0.06em 0.3em;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--accent-blue) 9%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent-cyan) 18%, transparent);
-  color: color-mix(in srgb, var(--accent-cyan) 40%, var(--text-primary) 60%);
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  border: 0;
+  color: color-mix(in srgb, var(--accent-cyan) 28%, var(--text-primary) 72%);
   font-family: var(--agent-history-mono-font-family, var(--font-mono));
-  font-size: 0.87em;
+  font-size: 0.88em;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
@@ -15714,8 +15727,8 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   margin: 0.35em 0 0.6em;
   overflow: auto hidden;
   padding: 10px 14px;
-  border: 1px solid color-mix(in srgb, var(--accent-blue) 14%, var(--border-subtle) 58%);
-  border-radius: 5px;
+  border: 0;
+  border-radius: 6px;
   background: var(--agent-glass-code-bg);
   scrollbar-width: thin;
 }
@@ -22427,14 +22440,14 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   flex: 0 0 auto;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 8px;
+  gap: 4px;
+  padding: 4px 10px;
   border-bottom: 1px solid var(--border-color);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
 }
 .file-document-mode {
-  min-height: 36px;
-  padding: 6px 10px;
+  min-height: 26px;
+  padding: 2px 8px;
   border: 1px solid var(--border-color);
   border-radius: 4px;
   background: var(--text-input-background);
