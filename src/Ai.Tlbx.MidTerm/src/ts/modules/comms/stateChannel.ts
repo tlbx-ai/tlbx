@@ -862,7 +862,7 @@ async function handleBrowserUiCommand(msg: BrowserUiMessage): Promise<void> {
         result = handleDockBrowserUiCommand(msg);
         break;
       case 'viewport':
-        result = handleViewportBrowserUiCommand(msg);
+        result = await handleViewportBrowserUiCommand(msg);
         break;
       case 'open':
         result = await handleOpenBrowserUiCommand(msg);
@@ -1007,11 +1007,34 @@ function handleDockBrowserUiCommand(msg: BrowserUiMessage): { success: boolean; 
   return { success: true };
 }
 
-function handleViewportBrowserUiCommand(msg: BrowserUiMessage): {
+function waitForViewportLayoutFlush(): Promise<void> {
+  if (typeof globalThis.requestAnimationFrame !== 'function') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const timer = globalThis.setTimeout(finish, 60);
+    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+      globalThis.requestAnimationFrame(() => {
+        globalThis.requestAnimationFrame(() => {
+          globalThis.clearTimeout(timer);
+          finish();
+        });
+      });
+    }
+  });
+}
+
+async function handleViewportBrowserUiCommand(msg: BrowserUiMessage): Promise<{
   success: boolean;
   error?: string;
   viewport?: PreviewViewportMetrics;
-} {
+}> {
   const target = resolveBrowserUiTarget(msg, false);
   if (!target) {
     return { success: false, error: 'No browser preview target could be resolved.' };
@@ -1027,6 +1050,7 @@ function handleViewportBrowserUiCommand(msg: BrowserUiMessage): {
   if (!setViewportSize(width, height, target)) {
     return { success: false, error: 'The requested preview frame is not attached.' };
   }
+  await waitForViewportLayoutFlush();
   const viewport = readPreviewViewportMetrics(target.sessionId, target.previewName);
   return viewport ? { success: true, viewport } : { success: true };
 }

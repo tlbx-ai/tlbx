@@ -24,6 +24,7 @@ public sealed partial class WebPreviewProxyMiddleware
     private const string InternalProxyRequestHeaderName = "X-MidTerm-Internal-Proxy";
     private const string InternalProxyRequestHeaderValue = "1";
     internal const string UpstreamUrlHeaderName = "X-Tlbx-Preview-Upstream-Url";
+    internal const string CookieSyncHeaderName = "X-Tlbx-Preview-Cookie-Sync";
     private const int WsBufferSize = 8192;
     private static readonly TimeSpan WsCloseTimeout = TimeSpan.FromSeconds(5);
     private static readonly FileExtensionContentTypeProvider ContentTypeProvider = new();
@@ -402,6 +403,220 @@ public sealed partial class WebPreviewProxyMiddleware
           }
           ensureStore("localStorage");
           ensureStore("sessionStorage");
+          function ensureIndexedDb(){
+            if(window.origin!=="null"){
+              try{if(window.indexedDB&&typeof window.indexedDB.open==="function")return;}catch(e){}
+            }
+            var IDB_PREFIX="__mt_idb_:";
+            function loadDb(name){
+              try{var raw=window.localStorage.getItem(IDB_PREFIX+name);if(raw)return JSON.parse(raw);}catch(e){}
+              return null;
+            }
+            function saveDb(name,data){
+              try{window.localStorage.setItem(IDB_PREFIX+name,JSON.stringify(data));}catch(e){}
+            }
+            function mkTarget(){
+              var ls={};
+              return {
+                addEventListener:function(t,fn){if(!fn)return;(ls[t]=ls[t]||[]).push(fn);},
+                removeEventListener:function(t,fn){if(!ls[t])return;ls[t]=ls[t].filter(function(f){return f!==fn;});},
+                dispatchEvent:function(ev){
+                  var h=this["on"+ev.type];if(typeof h==="function")try{h.call(this,ev);}catch(e){}
+                  var arr=ls[ev.type];if(arr)arr.slice().forEach(function(f){try{f.call(this,ev);}catch(e){}},this);
+                  return true;
+                }
+              };
+            }
+            function mkReq(){
+              var r=Object.assign(mkTarget(),{result:undefined,error:null,readyState:"pending",source:null,transaction:null,onsuccess:null,onerror:null,onupgradeneeded:null,onblocked:null});
+              return r;
+            }
+            function keyEq(a,b){try{return JSON.stringify(a)===JSON.stringify(b);}catch(e){return a===b;}}
+            function cloneVal(v){try{return typeof structuredClone==="function"?structuredClone(v):JSON.parse(JSON.stringify(v));}catch(e){return v;}}
+            function mkStore(dbName,data,storeName,tx){
+              var s=data.stores[storeName];
+              function findIdx(k){for(var i=0;i<s.entries.length;i++){if(keyEq(s.entries[i][0],k))return i;}return -1;}
+              function finish(req,val){
+                tx._pending++;
+                Promise.resolve().then(function(){
+                  req.readyState="done";req.result=val;
+                  req.dispatchEvent({type:"success",target:req});
+                  tx._done();
+                });
+                return req;
+              }
+              function fail(req,err){
+                tx._pending++;
+                Promise.resolve().then(function(){
+                  req.readyState="done";req.error=err;
+                  req.dispatchEvent({type:"error",target:req});
+                  tx._done();
+                });
+                return req;
+              }
+              function resolveKey(val,key){
+                if(key!==undefined)return key;
+                if(s.keyPath&&val&&typeof val==="object"&&val[s.keyPath]!==undefined)return val[s.keyPath];
+                if(s.autoIncrement){var k=s.nextKey++;if(s.keyPath&&val&&typeof val==="object")val[s.keyPath]=k;return k;}
+                return undefined;
+              }
+              var storeObj={
+                name:storeName,keyPath:s.keyPath||null,autoIncrement:!!s.autoIncrement,indexNames:[],
+                put:function(val,key){
+                  var req=mkReq();req.source=storeObj;req.transaction=tx;
+                  var v=cloneVal(val),k=resolveKey(v,key);
+                  if(k===undefined)return fail(req,new DOMException("Missing key","DataError"));
+                  var idx=findIdx(k);if(idx>=0)s.entries[idx]=[k,v];else s.entries.push([k,v]);
+                  saveDb(dbName,data);return finish(req,k);
+                },
+                add:function(val,key){
+                  var req=mkReq();req.source=storeObj;req.transaction=tx;
+                  var v=cloneVal(val),k=resolveKey(v,key);
+                  if(k===undefined)return fail(req,new DOMException("Missing key","DataError"));
+                  if(findIdx(k)>=0)return fail(req,new DOMException("Key already exists","ConstraintError"));
+                  s.entries.push([k,v]);saveDb(dbName,data);return finish(req,k);
+                },
+                get:function(key){
+                  var req=mkReq();req.source=storeObj;req.transaction=tx;
+                  var idx=findIdx(key);return finish(req,idx>=0?cloneVal(s.entries[idx][1]):undefined);
+                },
+                getAll:function(){
+                  var req=mkReq();req.source=storeObj;req.transaction=tx;
+                  return finish(req,s.entries.map(function(e){return cloneVal(e[1]);}));
+                },
+                getAllKeys:function(){
+                  var req=mkReq();req.source=storeObj;req.transaction=tx;
+                  return finish(req,s.entries.map(function(e){return cloneVal(e[0]);}));
+                },
+                delete:function(key){
+                  var req=mkReq();req.source=storeObj;req.transaction=tx;
+                  var idx=findIdx(key);if(idx>=0){s.entries.splice(idx,1);saveDb(dbName,data);}
+                  return finish(req,undefined);
+                },
+                clear:function(){
+                  var req=mkReq();req.source=storeObj;req.transaction=tx;
+                  s.entries=[];saveDb(dbName,data);return finish(req,undefined);
+                },
+                count:function(){
+                  var req=mkReq();req.source=storeObj;req.transaction=tx;
+                  return finish(req,s.entries.length);
+                },
+                openCursor:function(){
+                  var req=mkReq();req.source=storeObj;req.transaction=tx;
+                  var pos=0;
+                  function step(){
+                    tx._pending++;
+                    Promise.resolve().then(function(){
+                      req.readyState="done";
+                      if(pos<s.entries.length){
+                        var entry=s.entries[pos];
+                        req.result={key:cloneVal(entry[0]),primaryKey:cloneVal(entry[0]),value:cloneVal(entry[1]),continue:function(){pos++;step();}};
+                      }else{req.result=null;}
+                      req.dispatchEvent({type:"success",target:req});
+                      tx._done();
+                    });
+                  }
+                  step();return req;
+                },
+                createIndex:function(n){if(storeObj.indexNames.indexOf(n)<0)storeObj.indexNames.push(n);return {name:n,objectStore:storeObj};},
+                index:function(n){return {name:n,objectStore:storeObj,get:storeObj.get,getAll:storeObj.getAll,count:storeObj.count,openCursor:storeObj.openCursor};}
+              };
+              return storeObj;
+            }
+            function mkTx(dbName,data,names,mode){
+              var tx=Object.assign(mkTarget(),{
+                mode:mode||"readonly",error:null,oncomplete:null,onerror:null,onabort:null,_pending:0,_finished:false,
+                objectStoreNames:Array.isArray(names)?names.slice():[names],
+                objectStore:function(n){
+                  if(!data.stores[n])throw new DOMException("Object store not found: "+n,"NotFoundError");
+                  return mkStore(dbName,data,n,tx);
+                },
+                abort:function(){if(tx._finished)return;tx._finished=true;Promise.resolve().then(function(){tx.dispatchEvent({type:"abort",target:tx});});},
+                commit:function(){tx._done();},
+                _done:function(){
+                  if(tx._pending>0)tx._pending--;
+                  if(tx._pending===0&&!tx._finished){
+                    Promise.resolve().then(function(){
+                      if(tx._pending===0&&!tx._finished){tx._finished=true;saveDb(dbName,data);tx.dispatchEvent({type:"complete",target:tx});}
+                    });
+                  }
+                }
+              });
+              Promise.resolve().then(function(){if(tx._pending===0&&!tx._finished){tx._finished=true;tx.dispatchEvent({type:"complete",target:tx});}});
+              return tx;
+            }
+            function mkDb(name,data){
+              function storeNames(){
+                var arr=Object.keys(data.stores);
+                arr.contains=function(n){return arr.indexOf(n)>=0;};
+                return arr;
+              }
+              var db=Object.assign(mkTarget(),{
+                name:name,version:data.version,
+                get objectStoreNames(){return storeNames();},
+                createObjectStore:function(n,opts){
+                  opts=opts||{};
+                  if(!data.stores[n])data.stores[n]={keyPath:opts.keyPath||null,autoIncrement:!!opts.autoIncrement,nextKey:1,entries:[]};
+                  saveDb(name,data);
+                  return mkStore(name,data,n,mkTx(name,data,[n],"versionchange"));
+                },
+                deleteObjectStore:function(n){delete data.stores[n];saveDb(name,data);},
+                transaction:function(names,mode){return mkTx(name,data,names,mode);},
+                close:function(){}
+              });
+              return db;
+            }
+            var shim={
+              open:function(name,version){
+                var req=mkReq();
+                Promise.resolve().then(function(){
+                  var existing=loadDb(name);
+                  var oldVer=existing?existing.version:0;
+                  var targetVer=typeof version==="number"&&version>0?version:(oldVer||1);
+                  var data=existing||{version:targetVer,stores:{}};
+                  var upgraded=!existing||targetVer>oldVer;
+                  data.version=targetVer;
+                  var db=mkDb(name,data);
+                  req.result=db;req.readyState="done";
+                  if(upgraded){
+                    var vtx=mkTx(name,data,Object.keys(data.stores),"versionchange");
+                    req.transaction=vtx;
+                    req.dispatchEvent({type:"upgradeneeded",target:req,oldVersion:oldVer,newVersion:targetVer});
+                    saveDb(name,data);
+                    req.transaction=null;
+                  }
+                  req.dispatchEvent({type:"success",target:req});
+                });
+                return req;
+              },
+              deleteDatabase:function(name){
+                var req=mkReq();
+                Promise.resolve().then(function(){
+                  try{window.localStorage.removeItem(IDB_PREFIX+name);}catch(e){}
+                  req.readyState="done";req.result=undefined;
+                  req.dispatchEvent({type:"success",target:req});
+                });
+                return req;
+              },
+              databases:function(){
+                var out=[];
+                try{
+                  for(var i=0;i<window.localStorage.length;i++){
+                    var k=window.localStorage.key(i);
+                    if(k&&k.indexOf(IDB_PREFIX)===0){
+                      var d=loadDb(k.substring(IDB_PREFIX.length));
+                      out.push({name:k.substring(IDB_PREFIX.length),version:d?d.version:1});
+                    }
+                  }
+                }catch(e){}
+                return Promise.resolve(out);
+              }
+            };
+            if(!dprop(window,"indexedDB",function(){return shim;})){
+              try{window.indexedDB=shim;}catch(e){}
+            }
+          }
+          ensureIndexedDb();
           dprop(navigator,"cookieEnabled",function(){return true;});
           // r(u): rewrite a URL to go through the proxy (add /webpreview prefix or _ext proxy)
           function mtProxyUrl(u,p){
@@ -507,9 +722,23 @@ public sealed partial class WebPreviewProxyMiddleware
               return F.call(self,ru,init);
             },function(){return F.call(self,ru,init);});
           }
+          function syncCookiesFromHeader(readHeader){
+            try{
+              var encoded=readHeader("X-Tlbx-Preview-Cookie-Sync");
+              if(typeof encoded==="string"&&!cookieWrites){
+                cc=decodeURIComponent(encoded);
+              }
+            }catch(e){}
+          }
           function wrapCookieRefresh(p){
             if(!p||typeof p.then!=="function"){qrc();return p;}
-            return p.then(function(v){qrc();return v;},function(err){qrc();throw err;});
+            return p.then(function(v){
+              if(v&&mtHeadersGet&&mtResponseHeaders&&mtResponseHeaders.get){
+                syncCookiesFromHeader(function(n){return mtHeadersGet.call(mtResponseHeaders.get.call(v),n);});
+              }
+              qrc();
+              return v;
+            },function(err){qrc();throw err;});
           }
           function proxyFetch(self,u,o){
             if(typeof u==="string"||u instanceof URL)return wrapCookieRefresh(F.call(self,r(u),o));
@@ -526,14 +755,24 @@ public sealed partial class WebPreviewProxyMiddleware
           var XA=XMLHttpRequest.prototype.abort;
           XMLHttpRequest.prototype.abort=function(){xhrSendVersions.set(this,(xhrSendVersions.get(this)||0)+1);return XA.apply(this,arguments);};
           var XS=XMLHttpRequest.prototype.send;
+          var xhrGetHeader=XMLHttpRequest.prototype.getResponseHeader;
           XMLHttpRequest.prototype.send=function(){
-            var xhr=this,done=false;
+            var xhr=this,done=false,syncedHeaders=false;
+            function onState(){
+              if(!syncedHeaders&&xhr.readyState>=2){
+                syncedHeaders=true;
+                syncCookiesFromHeader(function(n){return xhrGetHeader.call(xhr,n);});
+              }
+            }
             function onDone(){
               if(done)return;
               done=true;
+              onState();
               qrc();
+              try{xhr.removeEventListener("readystatechange",onState);}catch(e){}
               try{xhr.removeEventListener("loadend",onDone);}catch(e){}
             }
+            try{xhr.addEventListener("readystatechange",onState);}catch(e){}
             try{xhr.addEventListener("loadend",onDone);}catch(e){}
             var sendArgs=arguments;
             if(cookieWrites&&!synchronousXhrs.has(xhr)){
@@ -554,6 +793,19 @@ public sealed partial class WebPreviewProxyMiddleware
               var value=previousGet.call(this),upstream=mtMetadataUrl(value);
               return upstream===null?value:upstream;
             }}));
+            var origGetAttr=proto.getAttribute||Element.prototype.getAttribute;
+            if(typeof origGetAttr==="function"){
+              proto.getAttribute=function(name){
+                var raw=origGetAttr.call(this,name);
+                if(typeof name==="string"&&name.toLowerCase()==="src"&&typeof raw==="string"&&raw){
+                  var abs=raw;
+                  try{abs=new URL(raw,mtNativeLocation.href).href;}catch(e){}
+                  var up=mtMetadataUrl(abs);
+                  if(up!==null)return up;
+                }
+                return raw;
+              };
+            }
           }
           mtInstallScriptUrl(window.HTMLScriptElement&&window.HTMLScriptElement.prototype);
           // .src on elements that load resources
@@ -1223,7 +1475,8 @@ public sealed partial class WebPreviewProxyMiddleware
                   break;}
                 case"scroll":{
                   var s=(msg.selector||"").trim();
-                  var el=!s||s==="window"||s==="document"||s==="body"
+                  var pageTarget=!s||s==="window"||s==="document"||s==="body";
+                  var el=pageTarget
                     ? (document.scrollingElement||document.documentElement)
                     : previewQueryOne(s);
                   if(!el){res.success=false;res.error="scroll target not found: "+s;break;}
@@ -1236,18 +1489,33 @@ public sealed partial class WebPreviewProxyMiddleware
                     dy=parseFloat(parts[0]||"0")||0;
                     dx=parseFloat(parts[1]||"0")||0;
                   }
-                  if(mode==="top")el.scrollTop=0;
-                  else if(mode==="bottom")el.scrollTop=el.scrollHeight;
-                  else if(mode==="left")el.scrollLeft=0;
-                  else if(mode==="right")el.scrollLeft=el.scrollWidth;
-                  else if(typeof el.scrollBy==="function")el.scrollBy({top:dy,left:dx,behavior:"auto"});
-                  else{el.scrollTop+=dy;el.scrollLeft+=dx;}
+                  var beforeTop=el.scrollTop,beforeLeft=el.scrollLeft;
+                  function applyScroll(target){
+                    if(mode==="top")target.scrollTop=0;
+                    else if(mode==="bottom")target.scrollTop=target.scrollHeight;
+                    else if(mode==="left")target.scrollLeft=0;
+                    else if(mode==="right")target.scrollLeft=target.scrollWidth;
+                    else if(typeof target.scrollBy==="function")target.scrollBy({top:dy,left:dx,behavior:"auto"});
+                    else{target.scrollTop+=dy;target.scrollLeft+=dx;}
+                  }
+                  applyScroll(el);
+                  if(pageTarget&&el.scrollTop===beforeTop&&el.scrollLeft===beforeLeft){
+                    var alt=el===document.body?document.documentElement:document.body;
+                    if(alt){
+                      var altBeforeTop=alt.scrollTop,altBeforeLeft=alt.scrollLeft;
+                      applyScroll(alt);
+                      if(alt.scrollTop!==altBeforeTop||alt.scrollLeft!==altBeforeLeft)el=alt;
+                    }
+                    if(el.scrollTop===beforeTop&&el.scrollLeft===beforeLeft&&typeof window.scrollBy==="function"&&mode==="by"){
+                      window.scrollBy(dx,dy);
+                    }
+                  }
                   el.dispatchEvent(new Event("scroll",{bubbles:true}));
                   window.dispatchEvent(new Event("scroll"));
                   res.result=JSON.stringify({
                     selector:s||"window",
-                    scrollTop:el.scrollTop,
-                    scrollLeft:el.scrollLeft,
+                    scrollTop:pageTarget?Math.max(el.scrollTop,window.scrollY||0):el.scrollTop,
+                    scrollLeft:pageTarget?Math.max(el.scrollLeft,window.scrollX||0):el.scrollLeft,
                     scrollHeight:el.scrollHeight,
                     scrollWidth:el.scrollWidth,
                     clientHeight:el.clientHeight,
@@ -1485,8 +1753,10 @@ public sealed partial class WebPreviewProxyMiddleware
                   var anchors=previewQueryAll("a[href]");
                   var seen={},parts=[];
                   for(var i=0;i<anchors.length;i++){
-                    var href=anchors[i].getAttribute("href");
-                    if(!href||href==="#"||seen[href])continue;
+                    var rawHref=anchors[i].getAttribute("href");
+                    if(!rawHref||rawHref==="#")continue;
+                    var href=mtUpstreamUrl(anchors[i].href,false)||mtMetadataUrl(rawHref)||rawHref;
+                    if(!href||seen[href])continue;
                     seen[href]=1;
                     var txt=(anchors[i].textContent||"").trim().substring(0,80);
                     parts.push(href+" > "+txt);
@@ -3062,14 +3332,17 @@ public sealed partial class WebPreviewProxyMiddleware
         _service.AddLogEntry(routeKey, entry);
     }
 
-    internal static void ExposeUpstreamUrlHeader(HttpResponse response)
+    internal static void ExposeResponseHeader(HttpResponse response, string headerName)
     {
         var exposed = response.Headers.AccessControlExposeHeaders.ToString();
         if (exposed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Contains(UpstreamUrlHeaderName, StringComparer.OrdinalIgnoreCase)) return;
+            .Contains(headerName, StringComparer.OrdinalIgnoreCase)) return;
         response.Headers.AccessControlExposeHeaders = string.IsNullOrWhiteSpace(exposed)
-            ? UpstreamUrlHeaderName : exposed + ", " + UpstreamUrlHeaderName;
+            ? headerName : exposed + ", " + headerName;
     }
+
+    internal static void ExposeUpstreamUrlHeader(HttpResponse response) =>
+        ExposeResponseHeader(response, UpstreamUrlHeaderName);
 
     internal static void SetUpstreamUrlHeader(HttpResponse response, string? finalUrl)
     {
@@ -3086,10 +3359,21 @@ public sealed partial class WebPreviewProxyMiddleware
         }
     }
 
+    private void SetCookieSyncHeader(HttpResponse response, string routeKey, HttpResponseMessage upstreamResponse, string? finalUrl)
+    {
+        response.Headers.Remove(CookieSyncHeaderName);
+        if (!upstreamResponse.Headers.Contains("Set-Cookie")) return;
+        if (!Uri.TryCreate(finalUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return;
+        var header = _service.GetBrowserCookies(routeKey, uri).Header ?? string.Empty;
+        response.Headers[CookieSyncHeaderName] = Uri.EscapeDataString(header);
+        ExposeResponseHeader(response, CookieSyncHeaderName);
+    }
+
     private async Task DispatchResponseBodyAsync(HttpContext context, string routeKey, HttpResponseMessage upstreamResponse, string? finalUrl)
     {
         var requestLog = context.Items[typeof(WebPreviewProxyRequestLog)] as WebPreviewProxyRequestLog;
         SetUpstreamUrlHeader(context.Response, finalUrl);
+        SetCookieSyncHeader(context.Response, routeKey, upstreamResponse, finalUrl);
         var contentType = upstreamResponse.Content.Headers.ContentType?.MediaType;
         if (IsFontResponse(contentType, context.Request.Path.Value))
         {
