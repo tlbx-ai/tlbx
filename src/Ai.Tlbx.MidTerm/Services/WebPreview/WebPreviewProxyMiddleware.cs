@@ -793,7 +793,7 @@ public sealed partial class WebPreviewProxyMiddleware
               var value=previousGet.call(this),upstream=mtMetadataUrl(value);
               return upstream===null?value:upstream;
             }}));
-            var origGetAttr=proto.getAttribute||Element.prototype.getAttribute;
+            var origGetAttr=proto.getAttribute||(typeof Element==="function"&&Element.prototype&&Element.prototype.getAttribute);
             if(typeof origGetAttr==="function"){
               proto.getAttribute=function(name){
                 var raw=origGetAttr.call(this,name);

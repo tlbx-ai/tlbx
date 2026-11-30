@@ -6,13 +6,15 @@ namespace Ai.Tlbx.Builds.Server.Tests;
 
 public sealed class RealArchiveProtocolTests
 {
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
     public sealed record Package(string Tag, string Rid, string Archive, string Sbom);
     [Fact]
     public async Task ExistingVendorArchivesPassTheProductionVerifierWithoutChangingTheirBytes()
     {
         var inventoryPath = Environment.GetEnvironmentVariable("BUILDS_REAL_ARCHIVES");
         if (string.IsNullOrEmpty(inventoryPath)) Assert.Skip("Set BUILDS_REAL_ARCHIVES to an external inventory of original release archive/SPDX pairs.");
-        var inventory = JsonSerializer.Deserialize<Package[]>(await File.ReadAllTextAsync(inventoryPath!), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var inventory = JsonSerializer.Deserialize<Package[]>(await File.ReadAllTextAsync(inventoryPath!), WebJson)!;
         Assert.NotEmpty(inventory);
         var scratchRoot = Path.Combine(Path.GetDirectoryName(inventoryPath!)!, "real-verify-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(scratchRoot);
@@ -31,7 +33,7 @@ public sealed class RealArchiveProtocolTests
                 results.Add(new { package.Tag, package.Rid, archiveSha256 = Convert.ToHexString(await SHA256.HashDataAsync(archive)), sbomSha256 = Convert.ToHexString(await SHA256.HashDataAsync(sbom)), manifestBytes = original.Length, verified = true });
                 Directory.Delete(scratch, true);
             }
-            await File.WriteAllTextAsync(inventoryPath + ".verified.json", JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));
+            await File.WriteAllTextAsync(inventoryPath + ".verified.json", JsonSerializer.Serialize(results, IndentedJson));
         }
         finally { Directory.Delete(scratchRoot, true); }
     }
