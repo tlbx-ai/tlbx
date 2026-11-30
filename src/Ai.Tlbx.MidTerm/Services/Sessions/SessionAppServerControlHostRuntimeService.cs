@@ -1456,18 +1456,39 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         string? profile;
         string? provider;
         string? agentName;
+        string? threadId;
+        string? currentModel;
         lock (state.HistoryCacheSync)
         {
             cached = state.CachedHistoryWindow?.Session.Usage?.Clone() ?? new AppServerControlUsageSummary();
             profile = state.Profile;
             provider = state.CachedHistoryWindow?.Provider;
             agentName = state.CachedHistoryWindow?.Session.AgentName;
+            threadId = state.CachedHistoryWindow?.Thread.ThreadId;
+            currentModel = state.CachedHistoryWindow?.QuickSettings.Model
+                ?? state.CachedHistoryWindow?.CurrentTurn?.Model;
         }
 
         if (AntigravityUsageReader.IsAntigravitySession(profile, provider, agentName))
         {
             var settings = _settingsService.Load();
             if (await AntigravityUsageReader.TryReadIntoAsync(cached, settings, state.WorkingDirectory, ct).ConfigureAwait(false))
+            {
+                lock (state.HistoryCacheSync)
+                {
+                    if (state.CachedHistoryWindow?.Session is { } cachedSession)
+                    {
+                        cachedSession.Usage = cached.Clone();
+                    }
+                }
+                return cached;
+            }
+        }
+
+        if (GrokUsageReader.IsGrokSession(profile, provider, agentName))
+        {
+            var settings = _settingsService.Load();
+            if (await GrokUsageReader.TryReadIntoAsync(cached, settings, state.WorkingDirectory, threadId, currentModel, ct).ConfigureAwait(false))
             {
                 lock (state.HistoryCacheSync)
                 {

@@ -81,7 +81,8 @@ export function getAgentSessionCommands(sessionId: string): AgentCommand[] {
         name,
         description: command.description ?? '',
         inputHint: command.inputHint,
-        local: false,
+        // Grok's /context is a TUI-only overlay that produces no ACP output; route it to tlbx's Usage panel.
+        local: snapshot?.provider === 'grok' && name.toLowerCase() === 'context',
       });
   }
   return commands;

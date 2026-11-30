@@ -3011,10 +3011,12 @@ async function handleAgentComposerCommand(
   text: string,
   ta: HTMLTextAreaElement,
 ): Promise<boolean> {
-  const match = /^\/([a-z][\w-]*)(?:\s+(.*))?$/is.exec(text.trim());
+  const match = /^\/([a-z][\w:-]*)(?:\s+(.*))?$/is.exec(text.trim());
   if (!match) return false;
   const name = (match[1] ?? '').toLowerCase();
-  const command = getAgentSessionCommands(sessionId).find((entry) => entry.name === name);
+  const command = getAgentSessionCommands(sessionId).find(
+    (entry) => entry.name.toLowerCase() === name,
+  );
   if (!command) throw new Error(sessionToolText('unknownCommand'));
   if (!command.local) return false;
   if (match[2]?.trim()) throw new Error(sessionToolText('noArguments'));
@@ -3023,7 +3025,8 @@ async function handleAgentComposerCommand(
     clearSubmittedSmartInputState(sessionId, ta);
   } else {
     clearSubmittedSmartInputState(sessionId, ta);
-    await executeAgentSessionTool(sessionId, name as SessionTool);
+    const tool: SessionTool = name === 'context' ? 'usage' : (name as SessionTool);
+    await executeAgentSessionTool(sessionId, tool);
   }
   return true;
 }
