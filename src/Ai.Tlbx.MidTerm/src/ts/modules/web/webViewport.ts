@@ -47,6 +47,19 @@ function configureViewportContainer(host: HTMLElement | null): void {
   if (host && containerScalingSupported) host.style.containerType = 'size';
 }
 
+function applyBackgroundViewportVars(
+  frame: HTMLIFrameElement,
+  host: HTMLElement | null,
+  viewport: { width: number; height: number } | null,
+): void {
+  const hostWidth = host ? host.clientWidth : 0;
+  const hostHeight = host ? host.clientHeight : 0;
+  const bgWidth = viewport?.width ?? Math.max(320, Math.min(1280, Math.floor(hostWidth || 1280)));
+  const bgHeight = viewport?.height ?? Math.max(240, Math.min(720, Math.floor(hostHeight || 720)));
+  frame.style.setProperty('--preview-background-width', `${bgWidth}px`);
+  frame.style.setProperty('--preview-background-height', `${bgHeight}px`);
+}
+
 export function applyStoredViewportToFrame(frame: HTMLIFrameElement): void {
   const viewport = getFrameViewport(frame);
   const host = frame.parentElement;
@@ -55,8 +68,7 @@ export function applyStoredViewportToFrame(frame: HTMLIFrameElement): void {
     observedViewportHosts.add(host);
     viewportObserver.observe(host);
   }
-  frame.style.setProperty('--preview-background-width', `${viewport?.width ?? 1280}px`);
-  frame.style.setProperty('--preview-background-height', `${viewport?.height ?? 720}px`);
+  applyBackgroundViewportVars(frame, host, viewport);
   if (!viewport) {
     frame.style.width = '';
     frame.style.height = '';

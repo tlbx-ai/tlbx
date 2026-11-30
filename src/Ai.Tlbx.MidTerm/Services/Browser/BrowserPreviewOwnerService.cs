@@ -79,8 +79,8 @@ public sealed class BrowserPreviewOwnerService
 
     public static string UnavailableMessage(string? sessionId, string? previewName, string? owner) =>
         owner is null
-            ? "Multiple tlbx browser UIs are connected. List /api/browser/ui-clients and explicitly select a tab with mt_claim_preview --browser <browserId>."
-            : $"Preview '{previewName ?? "default"}' in session '{sessionId}' is owned by browser '{owner}', but that exact tab is not connected. Reconnect it or explicitly hand off with mt_claim_preview --browser <browserId> (list /api/browser/ui-clients).";
+            ? "Multiple tlbx browser UIs are connected. List browser_ui_clients and explicitly select a tab with browser_claim (browserId)."
+            : $"Preview '{previewName ?? "default"}' in session '{sessionId}' is owned by browser '{owner}', but that exact tab is not connected. Reconnect it or explicitly hand off with browser_claim (list browser_ui_clients).";
 
     public string? GetOwnerBrowserId(string? sessionId, string? previewName)
     {
