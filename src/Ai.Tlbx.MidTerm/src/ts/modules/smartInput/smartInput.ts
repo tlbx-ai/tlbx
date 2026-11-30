@@ -54,6 +54,8 @@ import { submitSessionText } from '../input/submit';
 import { isBracketedPasteEnabled, sendInput } from '../comms';
 import {
   APP_SERVER_CONTROL_STOP_CHANGED_EVENT,
+  dispatchSubmittedAppServerControlTurn,
+  failOptimisticAppServerControlTurn,
   isAppServerControlStopPending,
   submitAppServerControlComposerPrompt,
   createAppServerControlTurnRequest,
@@ -3105,7 +3107,25 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
       handledCommand = await handleAgentComposerCommand(sessionId, text, ta);
       if (handledCommand) return;
     }
-    const { submittedTurn } = await submitAppServerControlComposerDraft({
+    const optimisticAttachments = attachments
+      .filter((attachment) => attachment.referenceKind !== 'text')
+      .map((attachment) => ({
+        kind: attachment.kind,
+        path: attachment.uploadedPath ?? '',
+        displayName: attachment.displayName,
+        mimeType: attachment.mimeType,
+      }));
+    const optimisticRequest = createAppServerControlTurnRequest(
+      text,
+      optimisticAttachments,
+      sessionId,
+    );
+    const optimisticId = dispatchSubmittedAppServerControlTurn(sessionId, optimisticRequest);
+    pushCurrentPromptToHistory(sessionId);
+    clearSubmittedSmartInputState(sessionId, ta);
+    collapseComposerAfterSuccessfulSend(sessionId);
+
+    void submitAppServerControlComposerDraft({
       sessionId,
       draft,
       attachments,
@@ -3113,16 +3133,21 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
       attachmentReadFailureMessage: t('smartInput.attachmentSendFailed'),
       uploadFile,
       createTurnRequest: createAppServerControlTurnRequest,
-      submitTurn: (targetSessionId, request) => {
-        if (!isCurrentDocument()) throw new Error(t('smartInput.richTargetChanged'));
-        return submitAppServerControlComposerPrompt(targetSessionId, request, sendCommandBayPrompt);
-      },
-    });
-    await submittedTurn;
-    if (!isCurrentDocument()) return;
-    pushCurrentPromptToHistory(sessionId);
-    clearSubmittedSmartInputState(sessionId, ta);
-    collapseComposerAfterSuccessfulSend(sessionId);
+      submitTurn: (targetSessionId, request) =>
+        submitAppServerControlComposerPrompt(
+          targetSessionId,
+          request,
+          sendCommandBayPrompt,
+          optimisticId,
+        ),
+    })
+      .then(({ submittedTurn }) => submittedTurn)
+      .catch((error: unknown) => {
+        const message =
+          error instanceof Error ? error.message : t('smartInput.attachmentSendFailed');
+        failOptimisticAppServerControlTurn(sessionId, optimisticId, optimisticRequest, message);
+        showDropToast(message);
+      });
   } catch (error) {
     showDropToast(error instanceof Error ? error.message : t('smartInput.attachmentSendFailed'));
   } finally {
