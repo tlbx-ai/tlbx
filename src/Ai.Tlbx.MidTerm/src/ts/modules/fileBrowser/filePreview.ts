@@ -90,6 +90,42 @@ function createPreviewShell(
   const actions = document.createElement('div');
   actions.className = 'preview-toolbar-actions';
 
+  const maximizeIcon = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <path d="M2 2h5v1H3v4H2V2zm7 0h5v5h-1V3H9V2zM3 9v4h4v1H2V9h1zm10 0v5H9v-1h4V9h1z" />
+  </svg>`;
+  const restoreIcon = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <path d="M6 2v4H2V5h3V2h1zm4 0h1v3h3v1h-4V2zM2 10h4v4H5v-3H2v-1zm8 0h4v1h-3v3h-1v-4z" />
+  </svg>`;
+  const maximizeBtn = createPreviewIconButton(
+    'preview-toolbar-action-btn preview-maximize-btn',
+    t('fileViewer.maximize'),
+    maximizeIcon,
+  );
+  maximizeBtn.setAttribute('aria-pressed', 'false');
+  const setMaximized = (maximized: boolean): void => {
+    shell.classList.toggle('is-maximized', maximized);
+    const label = maximized ? t('fileViewer.restoreSize') : t('fileViewer.maximize');
+    maximizeBtn.title = label;
+    maximizeBtn.setAttribute('aria-label', label);
+    maximizeBtn.setAttribute('aria-pressed', String(maximized));
+    maximizeBtn.innerHTML = maximized ? restoreIcon : maximizeIcon;
+  };
+  maximizeBtn.addEventListener('click', () => {
+    setMaximized(!shell.classList.contains('is-maximized'));
+  });
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (!shell.isConnected) {
+      document.removeEventListener('keydown', onKeyDown);
+      return;
+    }
+    if (event.key === 'Escape' && shell.classList.contains('is-maximized')) {
+      event.preventDefault();
+      setMaximized(false);
+    }
+  };
+  document.addEventListener('keydown', onKeyDown);
+  actions.appendChild(maximizeBtn);
+
   const body = document.createElement('div');
   body.className = 'preview-text-body';
 

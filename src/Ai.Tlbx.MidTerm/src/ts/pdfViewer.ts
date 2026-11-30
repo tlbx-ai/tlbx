@@ -1,6 +1,12 @@
 import { createLogger } from './modules/logging';
 // Separate entry point: PDF.js is loaded only inside an opened PDF frame.
-import { getDocument, GlobalWorkerOptions, PasswordResponses, AnnotationMode } from 'pdfjs-dist';
+import {
+  getDocument,
+  GlobalWorkerOptions,
+  PasswordResponses,
+  AnnotationMode,
+  type PDFDocumentProxy,
+} from 'pdfjs-dist';
 import {
   EventBus,
   PDFViewer,
@@ -22,17 +28,20 @@ document.documentElement.lang = german ? 'de' : 'en';
 const labels: Record<string, string> = german
   ? {
       previous: 'Vorherige Seite',
-      next: 'NÃ¤chste Seite',
+      next: 'Nächste Seite',
       page: 'Seite',
       zoomOut: 'Verkleinern',
-      zoomIn: 'VergrÃ¶ÃŸern',
+      zoomIn: 'Vergrößern',
       zoom: 'Zoom',
+      rotateLeft: 'Nach links drehen',
+      rotateRight: 'Nach rechts drehen',
       search: 'Im Dokument suchen',
       findPrevious: 'Vorheriger Treffer',
-      findNext: 'NÃ¤chster Treffer',
-      selectText: 'Text auswÃ¤hlen',
+      findNext: 'Nächster Treffer',
+      selectText: 'Text auswählen',
       handTool: 'Handwerkzeug',
       copyText: 'Markierten Text kopieren',
+      print: 'Drucken',
     }
   : {};
 for (const [id, label] of Object.entries(labels)) {
@@ -43,15 +52,13 @@ for (const [id, label] of Object.entries(labels)) {
 }
 const zoom = element('zoom') as HTMLSelectElement;
 if (german) {
-  element('handTool').textContent = 'Hand';
-  element('copyText').textContent = 'Kopieren';
   zoom.options.item(0)?.replaceChildren('Seitenbreite');
   zoom.options.item(1)?.replaceChildren('Ganze Seite');
   document.querySelector('label[for="password"]')?.replaceChildren('PDF-Passwort');
-  element('passwordSubmit').textContent = 'Ã–ffnen';
+  element('passwordSubmit').textContent = 'Öffnen';
 }
 const status = element('status');
-status.textContent = german ? 'PDF wird geladenâ€¦' : 'Loading PDFâ€¦';
+status.textContent = german ? 'PDF wird geladen…' : 'Loading PDF…';
 const container = element('viewerContainer') as HTMLDivElement;
 const bus = new EventBus();
 const linkService = new PDFLinkService({
@@ -160,6 +167,61 @@ const customZoom = new Option('', 'custom');
 customZoom.hidden = true;
 zoom.add(customZoom);
 let pageCount = 0;
+let activePdf: PDFDocumentProxy | null = null;
+let printing = false;
+const printContainer = element('printContainer');
+const printBtn = element('print') as HTMLButtonElement;
+
+function rotatePages(delta: number): void {
+  if (!pageCount) return;
+  viewer.pagesRotation = (viewer.pagesRotation + delta + 360) % 360;
+}
+
+async function printDocument(): Promise<void> {
+  if (!activePdf || printing) return;
+  printing = true;
+  printBtn.disabled = true;
+  const previousStatus = status.textContent;
+  const statusWasHidden = status.hidden;
+  status.hidden = false;
+  status.textContent = german ? 'Druckansicht wird vorbereitet…' : 'Preparing print…';
+  printContainer.replaceChildren();
+  const cleanup = (): void => {
+    printContainer.replaceChildren();
+    printing = false;
+    printBtn.disabled = false;
+    status.textContent = previousStatus;
+    status.hidden = statusWasHidden;
+  };
+  try {
+    const rotation = viewer.pagesRotation;
+    for (let num = 1; num <= activePdf.numPages; num++) {
+      const pdfPage = await activePdf.getPage(num);
+      const viewport = pdfPage.getViewport({
+        scale: 2,
+        rotation: (pdfPage.rotate + rotation) % 360,
+      });
+      const wrapper = document.createElement('div');
+      wrapper.className = 'pdf-print-page';
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const context = canvas.getContext('2d');
+      if (context) {
+        await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
+      }
+      wrapper.appendChild(canvas);
+      printContainer.appendChild(wrapper);
+      pdfPage.cleanup();
+    }
+    status.hidden = true;
+    window.addEventListener('afterprint', cleanup, { once: true });
+    window.print();
+  } catch (error: unknown) {
+    cleanup();
+    createLogger('pdfViewer').error(() => `PDF print failed: ${String(error)}`);
+  }
+}
 const toolbar = element('toolbar');
 const resize = new ResizeObserver(() => {
   document.documentElement.style.setProperty(
@@ -253,6 +315,15 @@ element('zoomIn').onclick = () => {
 element('zoomOut').onclick = () => {
   changeZoom(0.8);
 };
+element('rotateLeft').onclick = () => {
+  rotatePages(-90);
+};
+element('rotateRight').onclick = () => {
+  rotatePages(90);
+};
+printBtn.onclick = () => {
+  void printDocument();
+};
 search.oninput = () => {
   find(false, false);
 };
@@ -268,15 +339,35 @@ element('findPrevious').onclick = () => {
 element('findNext').onclick = () => {
   find(false, true);
 };
+function isEditableTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  );
+}
+
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !event.isComposing && window.parent !== window) {
     // Preview frames may have an opaque origin; the parent checks the exact sending window.
     window.parent.postMessage('tlbx:pdf:escape', '*');
+    return;
   }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+  const key = event.key.toLowerCase();
+  if (event.ctrlKey || event.metaKey) {
+    if (key === 'f') {
+      event.preventDefault();
+      search.focus();
+      search.select();
+    } else if (key === 'p') {
+      event.preventDefault();
+      void printDocument();
+    }
+    return;
+  }
+  if (!event.altKey && key === 'r' && !isEditableTarget(event.target)) {
     event.preventDefault();
-    search.focus();
-    search.select();
+    rotatePages(event.shiftKey ? -90 : 90);
   }
 });
 
@@ -316,7 +407,7 @@ async function open(): Promise<void> {
           ? 'Falsches Passwort.'
           : 'Incorrect password.'
         : german
-          ? 'Dieses PDF ist passwortgeschÃ¼tzt.'
+          ? 'Dieses PDF ist passwortgeschützt.'
           : 'This PDF is password protected.';
     form.hidden = false;
     const password = element('password') as HTMLInputElement;
@@ -329,6 +420,7 @@ async function open(): Promise<void> {
     };
   };
   const pdf = await loading.promise;
+  activePdf = pdf;
   pageCount = pdf.numPages;
   page.max = String(pageCount);
   element('pages').textContent = `/ ${pageCount}`;
@@ -339,7 +431,7 @@ void open().catch((error: unknown) => {
   status.hidden = false;
   status.setAttribute('role', 'alert');
   status.textContent = german
-    ? 'PDF konnte nicht geladen werden. Bitte erneut Ã¶ffnen oder herunterladen.'
+    ? 'PDF konnte nicht geladen werden. Bitte erneut öffnen oder herunterladen.'
     : 'Could not load PDF. Please reopen or download the file.';
   createLogger('pdfViewer').error(() => `PDF loading failed: ${String(error)}`);
 });
