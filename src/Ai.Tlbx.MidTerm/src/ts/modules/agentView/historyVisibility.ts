@@ -68,7 +68,7 @@ export function filterReadingHistory(
       isHistoryError(entry)
     );
   });
-  return coalesceConsecutiveFileChanges(summarizeHiddenTools(entries, visible));
+  return groupTurnToolsAndChanges(entries, visible);
 }
 
 function canCoalesceFileChangeEntry(entry: AppServerControlHistoryEntry): boolean {
@@ -83,10 +83,17 @@ function mergeFileChangeEntries(
   base: AppServerControlHistoryEntry,
   next: AppServerControlHistoryEntry,
 ): AppServerControlHistoryEntry {
-  const combinedPaths = [
+  const seen = new Set<string>();
+  const combinedPaths: string[] = [];
+  for (const path of [
     ...getHistoryChangedFiles(base).map((file) => file.path),
     ...getHistoryChangedFiles(next).map((file) => file.path),
-  ];
+  ]) {
+    const key = path.replace(/\\/g, '/').toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    combinedPaths.push(path);
+  }
   const mergedBody = [base.body.trim(), next.body.trim()].filter(Boolean).join('\n');
   const presentation = base.toolPresentation ??
     next.toolPresentation ?? {
@@ -107,50 +114,52 @@ function mergeFileChangeEntries(
   };
 }
 
-function coalesceConsecutiveFileChanges(
-  entries: readonly AppServerControlHistoryEntry[],
-): AppServerControlHistoryEntry[] {
-  const result: AppServerControlHistoryEntry[] = [];
-  for (const entry of entries) {
-    const previous = result[result.length - 1];
-    if (previous && canCoalesceFileChangeEntry(previous) && canCoalesceFileChangeEntry(entry)) {
-      result[result.length - 1] = mergeFileChangeEntries(previous, entry);
-      continue;
-    }
-    result.push(entry);
-  }
-  return result;
-}
-
-function summarizeHiddenTools(
+function groupTurnToolsAndChanges(
   entries: readonly AppServerControlHistoryEntry[],
   visible: readonly AppServerControlHistoryEntry[],
 ): AppServerControlHistoryEntry[] {
   const visibleIds = new Set(visible.map((entry) => entry.id));
   const result: AppServerControlHistoryEntry[] = [];
-  let summary: AppServerControlHistoryEntry | null = null;
+  let toolSummary: AppServerControlHistoryEntry | null = null;
+  let fileChangeSummary: AppServerControlHistoryEntry | null = null;
   const calls = new Map<string, AppServerControlHistoryEntry>();
-  const complete = () => {
-    if (!summary) return;
-    summary.toolActivityEntries = [...calls.values()];
-    summary.toolActivityCount = calls.size;
-    summary.body = String(calls.size);
+
+  const flush = () => {
+    if (toolSummary) {
+      toolSummary.toolActivityEntries = [...calls.values()];
+      toolSummary.toolActivityCount = calls.size;
+      toolSummary.body = String(calls.size);
+      result.push(toolSummary);
+      toolSummary = null;
+      calls.clear();
+    }
+    if (fileChangeSummary) {
+      result.push(fileChangeSummary);
+      fileChangeSummary = null;
+    }
   };
+
   for (const entry of entries) {
     if (visibleIds.has(entry.id)) {
-      result.push(entry);
-      if (!entry.busyIndicator) {
-        complete();
-        summary = null;
-        calls.clear();
+      if (canCoalesceFileChangeEntry(entry)) {
+        fileChangeSummary = fileChangeSummary
+          ? mergeFileChangeEntries(fileChangeSummary, entry)
+          : entry;
+        continue;
       }
+      if (entry.busyIndicator) {
+        result.push(entry);
+        continue;
+      }
+      flush();
+      result.push(entry);
       continue;
     }
     if (entry.kind !== 'tool') continue;
     const identity = `${entry.sourceTurnId ?? ''}:${entry.sourceItemId || entry.id}`;
     calls.set(identity, entry);
-    if (!summary) {
-      summary = {
+    if (!toolSummary) {
+      toolSummary = {
         id: `tool-activity:${entry.id}`,
         order: entry.order,
         kind: 'notice',
@@ -164,9 +173,8 @@ function summarizeHiddenTools(
         toolActivityCount: 0,
         toolActivityEntries: [],
       };
-      result.push(summary);
     }
   }
-  complete();
+  flush();
   return result;
 }

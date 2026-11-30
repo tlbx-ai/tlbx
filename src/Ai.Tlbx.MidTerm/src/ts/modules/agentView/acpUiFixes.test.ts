@@ -301,4 +301,84 @@ describe('ACP UI and markdown regressions', () => {
     ]);
     expect(filtered.some((entry) => entry.id === 'edit-empty')).toBe(false);
   });
+
+  it('groups interleaved Tools and Changes across a full agent turn into one Tools and one Changes row', () => {
+    const tool = (id: string, order: number): AppServerControlHistoryEntry =>
+      ({
+        id,
+        order,
+        kind: 'tool',
+        tone: 'info',
+        label: 'Tool',
+        title: 'Read file',
+        body: '',
+        meta: '',
+        sourceTurnId: 'turn-1',
+        sourceItemId: id,
+        toolPresentation: {
+          category: 'read',
+          label: 'Read file',
+          toolName: `File ${id}`,
+          totalLineCount: 0,
+          omittedLineCount: 0,
+          paths: [],
+        },
+      }) as unknown as AppServerControlHistoryEntry;
+    const edit = (id: string, order: number, path: string): AppServerControlHistoryEntry =>
+      ({
+        id,
+        order,
+        kind: 'tool',
+        tone: 'positive',
+        label: 'Tool',
+        title: 'Changed files',
+        body: '',
+        meta: '',
+        sourceTurnId: 'turn-1',
+        sourceItemId: id,
+        toolPresentation: {
+          category: 'edit',
+          label: 'Changed files',
+          toolName: `File ${path}`,
+          totalLineCount: 0,
+          omittedLineCount: 0,
+          paths: [path],
+        },
+      }) as unknown as AppServerControlHistoryEntry;
+    const assistant = {
+      id: 'assistant-1',
+      order: 10,
+      kind: 'assistant',
+      tone: 'info',
+      label: 'Assistant',
+      title: '',
+      body: 'Done.',
+      meta: '',
+      sourceTurnId: 'turn-1',
+    } as AppServerControlHistoryEntry;
+
+    const filtered = filterReadingHistory(
+      [
+        tool('t1', 1),
+        edit('e1', 2, 'Q:\\repos\\tlbx-1\\a.ts'),
+        tool('t2', 3),
+        edit('e2', 4, 'Q:\\repos\\tlbx-1\\b.ts'),
+        tool('t3', 5),
+        edit('e3', 6, 'Q:\\repos\\tlbx-1\\a.ts'),
+        assistant,
+      ],
+      [],
+      false,
+    );
+
+    expect(filtered).toHaveLength(3);
+    expect(filtered[0]!.sourceItemType).toBe('tool_activity_summary');
+    expect(filtered[0]!.toolActivityCount).toBe(3);
+    expect(filtered[1]!.toolPresentation?.category).toBe('edit');
+    expect(getHistoryChangedFiles(filtered[1]!).map((f) => f.path)).toEqual([
+      'Q:\\repos\\tlbx-1\\a.ts',
+      'Q:\\repos\\tlbx-1\\b.ts',
+    ]);
+    expect(filtered[2]!.id).toBe('assistant-1');
+  });
 });

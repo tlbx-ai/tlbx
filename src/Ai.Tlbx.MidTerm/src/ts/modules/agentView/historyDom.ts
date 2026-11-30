@@ -10,7 +10,7 @@ import {
   createToolActivityDisclosure,
   localizeToolPresentationLabel,
   resolveToolCommandScript,
-  syncToolActivityDisclosure,
+  syncHistoryDisclosure,
 } from './toolActivityView';
 import {
   createCommandHistoryBodyElement,
@@ -18,7 +18,7 @@ import {
   isCompactProjectedToolEntry,
 } from './toolRowDom';
 import { resolveCommandRunnerLabel, resolveToolStatus } from './toolRowPresentation';
-import { createMcpToolDisclosure, isMcpToolEntry, syncMcpToolDisclosure } from './mcpToolView';
+import { createMcpToolDisclosure, isMcpToolEntry } from './mcpToolView';
 import { appendHighlightedCommand, commandPreview } from './commandHighlight';
 import { createPdfView } from '../fileViewer/pdfView';
 import { createFileChangeHistoryBody, createHistoryDiffBody } from './fileChangeView';
@@ -454,6 +454,8 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
           getSession(sessionId)?.currentDirectory,
           () => deps.getState(sessionId)?.historyEntries ?? [],
           (diff) => createDiffHistoryBody(diff, sessionId),
+          expandedEntries,
+          onToggle,
         ),
       );
       return true;
@@ -566,18 +568,13 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
       showAssistantBadge?: boolean;
     } = {},
   ): void {
-    const currentMcp = article.querySelector<HTMLDetailsElement>(':scope > .agent-mcp-tool');
-    if (currentMcp && entry.toolPresentation?.mcp && syncMcpToolDisclosure(currentMcp, entry)) {
-      applyHistoryEntryChrome(article, entry, options.artifactCluster ?? null);
+    const synced = syncHistoryDisclosure(article, entry);
+    if (synced) {
+      if (synced === 'chrome') {
+        applyHistoryEntryChrome(article, entry, options.artifactCluster ?? null);
+      }
       return;
     }
-    const currentActivity = article.querySelector<HTMLDetailsElement>('.agent-tool-activity');
-    if (
-      currentActivity &&
-      entry.toolActivityEntries &&
-      syncToolActivityDisclosure(currentActivity, entry)
-    )
-      return;
     const nextArticle = createHistoryEntry(entry, sessionId, options);
     syncElementAttributes(article, nextArticle);
 

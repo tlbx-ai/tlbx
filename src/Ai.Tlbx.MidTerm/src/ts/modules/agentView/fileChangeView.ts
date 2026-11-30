@@ -126,73 +126,153 @@ function resolveFileDiffAndStats(
   return counted ? { diff: recorded, ...counted } : { diff: recorded };
 }
 
-export function createFileChangeHistoryBody(
+const fileChangeUpdates = new WeakMap<
+  HTMLDetailsElement,
+  (entry: AppServerControlHistoryEntry) => void
+>();
+
+export function syncFileChangeDisclosure(
+  article: HTMLElement,
   entry: AppServerControlHistoryEntry,
+): boolean {
+  const details = article.querySelector<HTMLDetailsElement>(
+    ':scope > .agent-file-changes-activity',
+  );
+  if (!details) return false;
+  const update = fileChangeUpdates.get(details);
+  if (!update) return false;
+  update(entry);
+  return true;
+}
+
+function collectChangedFiles(
+  entry: AppServerControlHistoryEntry,
+  cwd: string | null | undefined,
+): HistoryChangedFile[] {
+  const files = getHistoryChangedFiles(entry, cwd);
+  if (!files.length && entry.kind === 'diff' && entry.body.trim()) {
+    files.push({ path: t('git.showDiff'), diff: entry.body });
+  }
+  return files;
+}
+
+export function createFileChangeHistoryBody(
+  initialEntry: AppServerControlHistoryEntry,
   sessionId: string,
   cwd: string | null | undefined,
   historyEntries: () => readonly AppServerControlHistoryEntry[],
   renderRecorded: (diff: string) => HTMLElement,
-): HTMLElement {
-  const files = getHistoryChangedFiles(entry, cwd);
-  if (!files.length && entry.kind === 'diff' && entry.body.trim())
-    files.push({ path: t('git.showDiff'), diff: entry.body });
-
+  expanded?: Set<string>,
+  onToggle?: (
+    details: HTMLDetailsElement,
+    summary: HTMLElement,
+    performMutation: () => void,
+  ) => void,
+): HTMLDetailsElement {
+  let entry = initialEntry;
   const details = document.createElement('details');
   details.className = 'agent-tool-activity agent-file-changes-activity';
-  details.open = true;
 
   const summary = document.createElement('summary');
   const label = document.createElement('span');
   label.className = 'agent-tool-activity-label';
-  label.textContent = t('appServerControl.files.changed');
   const countBadge = document.createElement('span');
   countBadge.className = 'agent-tool-activity-count';
-  countBadge.textContent = String(files.length);
   summary.append(label, countBadge);
+  details.append(summary);
 
-  const list = document.createElement('div');
-  list.className = 'agent-tool-activity-list agent-history-file-change-list';
+  let list: HTMLElement | null = null;
+  let errorBlock: HTMLElement | null = null;
+  let summaryStatsBadge: HTMLElement | null = null;
 
-  let totalAdded = 0;
-  let totalRemoved = 0;
-  let hasAnyStats = false;
-
-  for (const file of files) {
-    const resolved = resolveFileDiffAndStats(file, entry, cwd, historyEntries);
-    const row = document.createElement('div');
-    row.className = 'agent-history-file-change-row';
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'agent-history-file-change-link';
-    button.title = file.path;
-    button.setAttribute('aria-label', file.path);
-    appendFilePath(button, file.path);
-    button.addEventListener('click', () => {
-      openHistoryFileDiff(sessionId, { ...file, diff: resolved.diff }, renderRecorded, button);
-    });
-    row.append(button);
-    if (resolved.added !== undefined && resolved.removed !== undefined) {
-      hasAnyStats = true;
-      totalAdded += resolved.added;
-      totalRemoved += resolved.removed;
-      row.append(createDiffCountBadge(resolved.added, resolved.removed));
+  const renderExpandedBody = (): void => {
+    const files = collectChangedFiles(entry, cwd);
+    if (!list) {
+      list = document.createElement('div');
+      list.className = 'agent-tool-activity-list agent-history-file-change-list';
+      details.append(list);
+    } else {
+      list.replaceChildren();
     }
-    list.append(row);
-  }
 
-  if (hasAnyStats) {
-    summary.append(createDiffCountBadge(totalAdded, totalRemoved));
-  }
+    let totalAdded = 0;
+    let totalRemoved = 0;
+    let hasAnyStats = false;
 
-  details.append(summary, list);
+    for (const file of files) {
+      const resolved = resolveFileDiffAndStats(file, entry, cwd, historyEntries);
+      const row = document.createElement('div');
+      row.className = 'agent-history-file-change-row';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'agent-history-file-change-link';
+      button.title = file.path;
+      button.setAttribute('aria-label', file.path);
+      appendFilePath(button, file.path);
+      button.addEventListener('click', () => {
+        openHistoryFileDiff(sessionId, { ...file, diff: resolved.diff }, renderRecorded, button);
+      });
+      row.append(button);
+      if (resolved.added !== undefined && resolved.removed !== undefined) {
+        hasAnyStats = true;
+        totalAdded += resolved.added;
+        totalRemoved += resolved.removed;
+        row.append(createDiffCountBadge(resolved.added, resolved.removed));
+      }
+      list.append(row);
+    }
 
-  if (isHistoryError(entry)) {
-    const error = document.createElement('pre');
-    error.className = 'agent-history-body';
-    error.textContent =
-      entry.toolPresentation?.evidence || entry.toolPresentation?.outcome || entry.body;
-    details.append(error);
-  }
+    summaryStatsBadge?.remove();
+    summaryStatsBadge = null;
+    if (hasAnyStats) {
+      summaryStatsBadge = createDiffCountBadge(totalAdded, totalRemoved);
+      summary.append(summaryStatsBadge);
+    }
+
+    if (isHistoryError(entry)) {
+      if (!errorBlock) {
+        errorBlock = document.createElement('pre');
+        errorBlock.className = 'agent-history-body';
+        details.append(errorBlock);
+      }
+      errorBlock.textContent =
+        entry.toolPresentation?.evidence || entry.toolPresentation?.outcome || entry.body;
+    } else if (errorBlock) {
+      errorBlock.remove();
+      errorBlock = null;
+    }
+  };
+
+  const update = (next: AppServerControlHistoryEntry): void => {
+    entry = next;
+    const files = collectChangedFiles(entry, cwd);
+    label.textContent = t('appServerControl.files.changed');
+    countBadge.textContent = String(files.length);
+    if (details.open) {
+      renderExpandedBody();
+    }
+  };
+
+  fileChangeUpdates.set(details, update);
+  details.open = expanded?.has(entry.id) === true || isHistoryError(entry);
+  update(entry);
+
+  details.addEventListener('toggle', () => {
+    const apply = () => {
+      if (details.open) {
+        expanded?.add(entry.id);
+        renderExpandedBody();
+      } else {
+        expanded?.delete(entry.id);
+      }
+    };
+    if (onToggle) {
+      onToggle(details, summary, apply);
+    } else {
+      apply();
+    }
+  });
+
   return details;
 }
 
