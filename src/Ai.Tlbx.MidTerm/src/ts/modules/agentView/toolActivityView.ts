@@ -1,5 +1,8 @@
 import { t } from '../i18n';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
+import { syncFileChangeDisclosure } from './fileChangeView';
+import { isFileChangeHistoryEntry } from './historyVisibility';
+import { syncMcpToolDisclosure } from './mcpToolView';
 import { resolveToolCommandScript, summarizeToolActivityGroup } from './toolRowPresentation';
 import type { AppServerControlHistoryEntry } from './types';
 
@@ -48,6 +51,28 @@ export function localizeToolPresentationLabel(
 }
 
 const updates = new WeakMap<HTMLDetailsElement, (entry: AppServerControlHistoryEntry) => void>();
+
+export function syncHistoryDisclosure(
+  article: HTMLElement,
+  entry: AppServerControlHistoryEntry,
+): 'chrome' | 'done' | null {
+  const currentMcp = article.querySelector<HTMLDetailsElement>(':scope > .agent-mcp-tool');
+  if (
+    (currentMcp && entry.toolPresentation?.mcp && syncMcpToolDisclosure(currentMcp, entry)) ||
+    (isFileChangeHistoryEntry(entry) && syncFileChangeDisclosure(article, entry))
+  ) {
+    return 'chrome';
+  }
+  const currentActivity = article.querySelector<HTMLDetailsElement>('.agent-tool-activity');
+  if (
+    currentActivity &&
+    entry.toolActivityEntries &&
+    syncToolActivityDisclosure(currentActivity, entry)
+  ) {
+    return 'done';
+  }
+  return null;
+}
 
 export function syncToolActivityDisclosure(
   details: HTMLDetailsElement,
