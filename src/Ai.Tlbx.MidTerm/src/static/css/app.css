@@ -16857,10 +16857,16 @@ button.agent-history-attachment-image {
   .agent-view-panel {
     --agent-history-prose-font-size: calc((1rem - 1pt) * var(--agent-chat-font-scale, 1));
     --agent-history-prose-line-height: 1.65;
+    --agent-history-column-inset: 10px;
   }
   .agent-history {
-    padding: 10px 44px 20px 12px;
+    padding: 6px 0 20px;
     scroll-padding-bottom: 20px;
+  }
+  .agent-history-canvas {
+    max-width: 100%;
+    border: 0;
+    border-radius: 0;
   }
 
   .agent-history-user,

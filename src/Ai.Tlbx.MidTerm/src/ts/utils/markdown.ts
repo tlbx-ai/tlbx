@@ -1245,41 +1245,45 @@ function wrapMarkdownParagraphs(text: string): string {
   return rendered.join('\n');
 }
 
-export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}): string {
-  const codeBlocks: string[] = [];
-  const normalized = text.replace(/\r\n?/g, '\n');
-  const withoutCodeBlocks = normalized.replace(
-    /```([\w.+/-]*)\n([\s\S]*?)```/g,
-    (_match: string, language: string, code: string) => {
-      const token = `@@MIDTERMMD${codeBlocks.length}@@`;
-      const csvTable = isCsvMarkdownFenceLanguage(language)
-        ? renderDelimitedMarkdownBlock(code.trim(), options)
-        : null;
-      if (csvTable) {
-        codeBlocks.push(csvTable);
-      } else {
-        const languageAttr = language ? ` data-language="${escapeMarkdownHtml(language)}"` : '';
-        codeBlocks.push(
-          `<pre class="agent-markdown-pre"><code${languageAttr}>${escapeMarkdownHtml(
-            code.trim(),
-          )}</code></pre>`,
-        );
-      }
-      return token;
-    },
-  );
+function renderMarkdownBlockquotes(
+  text: string,
+  pushBlock: (html: string) => string,
+  options: MarkdownRenderOptions,
+): string {
+  const lines = text.split('\n');
+  const output: string[] = [];
+  let index = 0;
 
-  let html = escapeMarkdownHtml(withoutCodeBlocks);
+  while (index < lines.length) {
+    const firstMatch = lines[index]?.match(/^ {0,3}&gt;(?: ?(.*))$/);
+    if (!firstMatch) {
+      output.push(lines[index] ?? '');
+      index += 1;
+      continue;
+    }
 
-  html = renderMarkdownTables(
-    html,
-    (table) => {
-      const token = `@@MIDTERMMD${codeBlocks.length}@@`;
-      codeBlocks.push(table);
-      return token;
-    },
-    options,
-  );
+    const innerLines: string[] = [];
+    while (index < lines.length) {
+      const match = lines[index]?.match(/^ {0,3}&gt;(?: ?(.*))$/);
+      if (!match) break;
+      innerLines.push(match[1] ?? '');
+      index += 1;
+    }
+
+    const renderedInner = renderMarkdownEscapedBody(innerLines.join('\n'), pushBlock, options);
+    output.push(pushBlock(`<blockquote>${renderedInner}</blockquote>`));
+  }
+
+  return output.join('\n');
+}
+
+function renderMarkdownEscapedBody(
+  escapedText: string,
+  pushBlock: (html: string) => string,
+  options: MarkdownRenderOptions,
+): string {
+  let html = renderMarkdownTables(escapedText, pushBlock, options);
+  html = renderMarkdownBlockquotes(html, pushBlock, options);
 
   // Consume hard breaks before block wrappers, so list/quote continuations stay
   // inside their block instead of leaving a visible marker before a closing tag.
@@ -1289,16 +1293,46 @@ export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}
   html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
   html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
 
-  html = html.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
   html = html.replace(/^---$/gm, '<hr>');
   html = html.replace(/^\*\*\*$/gm, '<hr>');
 
   html = renderMarkdownLists(html);
   html = formatMarkdownInline(html, options);
 
-  html = wrapMarkdownParagraphs(html);
+  return wrapMarkdownParagraphs(html);
+}
 
-  for (let index = 0; index < codeBlocks.length; index += 1) {
+export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}): string {
+  const codeBlocks: string[] = [];
+  const pushBlock = (blockHtml: string): string => {
+    const token = `@@MIDTERMMD${codeBlocks.length}@@`;
+    codeBlocks.push(blockHtml);
+    return token;
+  };
+  const normalized = text.replace(/\r\n?/g, '\n');
+  const withoutCodeBlocks = normalized.replace(
+    /```([\w.+/-]*)\n([\s\S]*?)```/g,
+    (_match: string, language: string, code: string) => {
+      const csvTable = isCsvMarkdownFenceLanguage(language)
+        ? renderDelimitedMarkdownBlock(code.trim(), options)
+        : null;
+      if (csvTable) {
+        return pushBlock(csvTable);
+      }
+      const languageAttr = language ? ` data-language="${escapeMarkdownHtml(language)}"` : '';
+      return pushBlock(
+        `<pre class="agent-markdown-pre"><code${languageAttr}>${escapeMarkdownHtml(
+          code.trim(),
+        )}</code></pre>`,
+      );
+    },
+  );
+
+  let html = renderMarkdownEscapedBody(escapeMarkdownHtml(withoutCodeBlocks), pushBlock, options);
+
+  // Replace placeholders in reverse index order so nested blocks (e.g., code or
+  // nested blockquotes inside outer blockquotes) expand completely.
+  for (let index = codeBlocks.length - 1; index >= 0; index -= 1) {
     const codeBlock = codeBlocks[index];
     if (!codeBlock) {
       continue;
