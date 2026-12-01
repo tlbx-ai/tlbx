@@ -26,6 +26,8 @@ internal static class AntigravityUsageReader
         && (value.Contains("antigravity", StringComparison.OrdinalIgnoreCase)
             || string.Equals(value.Trim(), "agy", StringComparison.OrdinalIgnoreCase));
 
+    private const int StatusDllInitFailed = unchecked((int)0xC0000142);
+
     public static async Task<bool> TryReadIntoAsync(
         AppServerControlUsageSummary target,
         MidTermSettings settings,
@@ -48,22 +50,68 @@ internal static class AntigravityUsageReader
             out var environment,
             out var pathPrepend);
 
+        var (exitCode, stdout) = await RunUsageCommandAsync(
+            executable,
+            effectiveWorkingDirectory,
+            environment,
+            pathPrepend,
+            settings,
+            headless: true,
+            ct).ConfigureAwait(false);
+
+        if (exitCode == StatusDllInitFailed && OperatingSystem.IsWindows())
+        {
+            (exitCode, stdout) = await RunUsageCommandAsync(
+                executable,
+                effectiveWorkingDirectory,
+                environment,
+                pathPrepend,
+                settings,
+                headless: false,
+                ct).ConfigureAwait(false);
+        }
+
+        if (exitCode != 0 || string.IsNullOrWhiteSpace(stdout)) return false;
+        return TryParseQuotaJson(stdout, target);
+    }
+
+    private static async Task<(int ExitCode, string? Stdout)> RunUsageCommandAsync(
+        string executable,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?> environment,
+        IReadOnlyList<string> pathPrepend,
+        MidTermSettings settings,
+        bool headless,
+        CancellationToken ct)
+    {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(CommandTimeout);
 
-        if (!TtyHostSpawner.TryStartRedirectedProcess(
+        var started = headless
+            ? TtyHostSpawner.TryStartHeadlessRedirectedProcess(
                 executable,
                 UsageCommandArgs,
-                effectiveWorkingDirectory,
+                workingDirectory,
                 environment,
                 pathPrepend,
                 settings.RunAsUser,
                 settings.RunAsUserSid,
                 out var launchedHandle,
-                out _) || launchedHandle is null)
+                out _)
+            : TtyHostSpawner.TryStartRedirectedProcess(
+                executable,
+                UsageCommandArgs,
+                workingDirectory,
+                environment,
+                pathPrepend,
+                settings.RunAsUser,
+                settings.RunAsUserSid,
+                out launchedHandle,
+                out _);
+        if (!started || launchedHandle is null)
         {
             launchedHandle?.Dispose();
-            return false;
+            return (-1, null);
         }
 
         using var handle = launchedHandle;
@@ -76,13 +124,11 @@ internal static class AntigravityUsageReader
             await handle.Process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
             var stdout = await stdoutTask.ConfigureAwait(false);
             await stderrTask.ConfigureAwait(false);
-
-            if (handle.Process.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout)) return false;
-            return TryParseQuotaJson(stdout, target);
+            return (handle.Process.ExitCode, stdout);
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception or JsonException or UnauthorizedAccessException or ArgumentException)
         {
-            return false;
+            return (-1, null);
         }
         finally
         {

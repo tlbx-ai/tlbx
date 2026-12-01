@@ -252,7 +252,7 @@ internal static class GrokUsageReader
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(CommandTimeout);
 
-        if (!TtyHostSpawner.TryStartRedirectedProcess(
+        if (!TtyHostSpawner.TryStartHeadlessRedirectedProcess(
                 executable,
                 args,
                 workingDirectory,
