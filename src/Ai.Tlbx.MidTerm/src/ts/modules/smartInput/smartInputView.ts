@@ -170,13 +170,6 @@ export function createSmartInputDom(args: CreateSmartInputDomArgs): SmartInputDo
   );
   appServerControlQuickSettingsRow.appendChild(
     createAppServerControlQuickSettingsField(
-      t('smartInput.fieldPlan'),
-      createAppServerControlQuickSettingsDropdown(appServerControlPlanSelect),
-      'plan',
-    ),
-  );
-  appServerControlQuickSettingsRow.appendChild(
-    createAppServerControlQuickSettingsField(
       t('smartInput.fieldPermissions'),
       createAppServerControlQuickSettingsDropdown(appServerControlPermissionSelect),
       'permissions',
@@ -533,14 +526,13 @@ export function setAppServerControlQuickSettingsDropdownDisabled(
   select.dispatchEvent(new Event('midterm:disabled'));
 }
 
-type QuickSettingsFieldIconKind = 'model' | 'effort' | 'plan' | 'permissions' | 'fast';
+type QuickSettingsFieldIconKind = 'model' | 'effort' | 'permissions' | 'fast';
 
 const QUICK_SETTINGS_FIELD_ICONS: Record<QuickSettingsFieldIconKind, string> = {
   model:
     '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5l1.6 3.7L13.5 6.8l-3.9 1.6L8 12.1 6.4 8.4 2.5 6.8l3.9-1.6z"/><path d="M12.5 11.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z"/></svg>',
   effort:
     '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 11.5a5.5 5.5 0 1 1 11 0"/><path d="M8 11.5l2.8-3.6"/><circle cx="8" cy="11.5" r="1"/></svg>',
-  plan: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h1.5M7 4.5h6M3 8h1.5M7 8h6M3 11.5h1.5M7 11.5h6"/></svg>',
   permissions:
     '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8l5 2v4.1c0 3.1-2.1 5.3-5 6.3-2.9-1-5-3.2-5-6.3V3.8z"/></svg>',
   fast: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1.8L3.8 9h4.1L7 14.2 12.2 7H8.1z"/></svg>',

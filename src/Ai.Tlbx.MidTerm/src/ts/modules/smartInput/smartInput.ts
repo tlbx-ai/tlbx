@@ -42,12 +42,7 @@ import {
   $settingsOpen,
   $voiceAvailable,
 } from '../../stores';
-import {
-  GOAL_CHANGED_EVENT,
-  goalControlLabel,
-  goalControlTitle,
-  openAppServerControlGoalEditor,
-} from '../appServerControl/goals';
+import { GOAL_CHANGED_EVENT, openAppServerControlGoalEditor } from '../appServerControl/goals';
 import { t } from '../i18n';
 import { sendCommandBayPrompt } from '../commandBay/queue';
 import { submitSessionText } from '../input/submit';
@@ -2352,26 +2347,6 @@ function syncAppServerControlQuickSettingsActions(sessionId: string): void {
     title: string;
     create: () => HTMLButtonElement;
   }> = [];
-  const provider = getAppServerControlQuickSettingsProvider(sessionId);
-  if (provider === 'codex' || provider === 'claude') {
-    const label = goalControlLabel(sessionId);
-    const title = goalControlTitle(sessionId);
-    actions.push({
-      key: `${sessionId}:goal:${provider}`,
-      label,
-      title,
-      create: () =>
-        createAppServerControlActionButton(
-          label,
-          title,
-          () => {
-            openAppServerControlGoalEditor(sessionId);
-          },
-          false,
-          { pressed: false },
-        ),
-    });
-  }
   const resume = appServerControlResumeConversationHandler
     ? getAppServerControlResumeArgs(sessionId)
     : null;
@@ -2401,30 +2376,6 @@ function syncAppServerControlQuickSettingsActions(sessionId: string): void {
     },
   });
   appServerControlQuickSettingsActions.hidden = actions.length === 0;
-}
-function createAppServerControlActionButton(
-  label: string,
-  title: string,
-  onClick: () => void,
-  disabled: boolean,
-  options: { pressed?: boolean } = {},
-): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'smart-input-appServerControl-action';
-  button.textContent = label;
-  button.title = title;
-  button.setAttribute('aria-label', title);
-  button.setAttribute('aria-pressed', options.pressed ? 'true' : 'false');
-  button.disabled = disabled;
-  button.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (!disabled) {
-      onClick();
-    }
-  });
-  return button;
 }
 
 function setToolsPanelOpen(open: boolean): void {
