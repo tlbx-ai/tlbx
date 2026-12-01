@@ -15,26 +15,25 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <SqlitePclRawVersion>3.0.5</SqlitePclRawVersion>
     <SqliteNativeVersion>3.53.4</SqliteNativeVersion>
-    <SkiaSharpVersion>4.153.1</SkiaSharpVersion>
     <RuntimeIdentifiers>win-x64;win-x86;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
   </PropertyGroup>
 
-  <!-- Publish-only: AOT optimizations (Speed over Size) -->
+  <!-- Publish-only: AOT optimizations (Size-focused) -->
   <PropertyGroup Condition="'$(PublishAot)' == 'true' and '$(IsPublishing)' == 'true'">
-    <OptimizationPreference>Speed</OptimizationPreference>
+    <OptimizationPreference>Size</OptimizationPreference>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <PublishTrimmed>true</PublishTrimmed>
     <TrimMode>full</TrimMode>
-    <IlcOptimizationPreference>Speed</IlcOptimizationPreference>
+    <IlcOptimizationPreference>Size</IlcOptimizationPreference>
     <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
     <IlcTrimMetadata>true</IlcTrimMetadata>
     <IlcGenerateCompleteTypeMetadata>false</IlcGenerateCompleteTypeMetadata>
     <TrimmerRemoveSymbols>true</TrimmerRemoveSymbols>
-    <StackTraceSupport>true</StackTraceSupport>
+    <StackTraceSupport>false</StackTraceSupport>
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
     <IlcGenerateStackTraceData>false</IlcGenerateStackTraceData>
-    <UseSizeOptimizedLinq>false</UseSizeOptimizedLinq>
+    <UseSizeOptimizedLinq>true</UseSizeOptimizedLinq>
     <DebuggerSupport>false</DebuggerSupport>
     <DebugType>none</DebugType>
     <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
@@ -46,6 +45,10 @@
     <MetricsSupport>false</MetricsSupport>
     <AutoreleasePoolSupport>false</AutoreleasePoolSupport>
     <XmlResolverIsNetworkingEnabledByDefault>false</XmlResolverIsNetworkingEnabledByDefault>
+    <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+    <StartupHookSupport>false</StartupHookSupport>
+    <CustomResourceTypesSupport>false</CustomResourceTypesSupport>
+    <StripSymbols Condition="!$(RuntimeIdentifier.StartsWith('win'))">true</StripSymbols>
   </PropertyGroup>
 
   <!-- Source files for up-to-date checking -->
@@ -84,8 +87,8 @@
     <PackageReference Include="Ai.Tlbx.VoiceAssistant.Provider.OpenAi" Version="11.5.0" />
     <PackageReference Include="Ai.Tlbx.Inference" Version="2.6.0" />
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="11.0.0" />
-    <PackageReference Include="SkiaSharp" Version="$(SkiaSharpVersion)" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="$(SkiaSharpVersion)" />
+    <PackageReference Include="StbImageSharp" Version="2.30.16" />
+    <PackageReference Include="StbImageWriteSharp" Version="1.16.7" />
     <PackageReference Include="SQLitePCLRaw.config.e_sqlite3" Version="$(SqlitePclRawVersion)" />
     <PackageReference Include="SourceGear.sqlite3" Version="$(SqliteNativeVersion)" />
   </ItemGroup>
@@ -104,25 +107,6 @@
   </ItemGroup>
   <Target Name="VerifySqliteNativeEmbed" BeforeTargets="PrepareForBuild" Condition="'$(RuntimeIdentifier)' != ''">
     <Error Text="SQLite native library not found for embedding: $(_SqliteNativeLibPath)" Condition="!Exists('$(_SqliteNativeLibPath)')" />
-  </Target>
-
-  <!-- Bundle the image codec too: release archives and updates carry mt alone. -->
-  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
-    <_SkiaNativePackage Condition="$(RuntimeIdentifier.StartsWith('win'))">skiasharp.nativeassets.win32</_SkiaNativePackage>
-    <_SkiaNativePackage Condition="$(RuntimeIdentifier.StartsWith('linux'))">skiasharp.nativeassets.linux.nodependencies</_SkiaNativePackage>
-    <_SkiaNativePackage Condition="$(RuntimeIdentifier.StartsWith('osx'))">skiasharp.nativeassets.macos</_SkiaNativePackage>
-    <_SkiaNativeRid>$(RuntimeIdentifier)</_SkiaNativeRid>
-    <_SkiaNativeRid Condition="$(RuntimeIdentifier.StartsWith('osx'))">osx</_SkiaNativeRid>
-    <_SkiaNativeFileName Condition="$(RuntimeIdentifier.StartsWith('win'))">libSkiaSharp.dll</_SkiaNativeFileName>
-    <_SkiaNativeFileName Condition="$(RuntimeIdentifier.StartsWith('linux'))">libSkiaSharp.so</_SkiaNativeFileName>
-    <_SkiaNativeFileName Condition="$(RuntimeIdentifier.StartsWith('osx'))">libSkiaSharp.dylib</_SkiaNativeFileName>
-    <_SkiaNativeLibPath>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))$(_SkiaNativePackage)/$(SkiaSharpVersion)/runtimes/$(_SkiaNativeRid)/native/$(_SkiaNativeFileName)</_SkiaNativeLibPath>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(TLBX_MACOS_SIGNED_NATIVE_DIR)' == '' And '$(RuntimeIdentifier)' != '' And Exists('$(_SkiaNativeLibPath)')">
-    <EmbeddedResource Include="$(_SkiaNativeLibPath)" LogicalName="tlbx.native.$(_SkiaNativeFileName)" />
-  </ItemGroup>
-  <Target Name="VerifySkiaNativeEmbed" BeforeTargets="PrepareForBuild" Condition="'$(RuntimeIdentifier)' != ''">
-    <Error Text="Skia native library not found for embedding: $(_SkiaNativeLibPath)" Condition="!Exists('$(_SkiaNativeLibPath)')" />
   </Target>
 
   <!-- Windows-specific: CsWin32 for ConPTY P/Invoke -->

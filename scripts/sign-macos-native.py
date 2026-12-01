@@ -52,7 +52,7 @@ def main():
     parser.add_argument("identity")
     parser.add_argument("staging", type=Path)
     parser.add_argument("bundle", type=Path)
-    parser.add_argument("libraries", type=Path, nargs=2)
+    parser.add_argument("libraries", type=Path, nargs="+")
     args = parser.parse_args()
 
     for source in args.libraries:

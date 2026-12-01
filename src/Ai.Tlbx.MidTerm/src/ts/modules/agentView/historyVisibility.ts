@@ -114,6 +114,23 @@ function mergeFileChangeEntries(
   };
 }
 
+function isEditRetrySuperseded(
+  errorEntry: AppServerControlHistoryEntry,
+  fileChangeSummary: AppServerControlHistoryEntry | null,
+): boolean {
+  if (!fileChangeSummary || !isFileChangeHistoryEntry(errorEntry)) return false;
+  const errorPaths = getHistoryChangedFiles(errorEntry).map((file) =>
+    file.path.replace(/\\/g, '/').toLowerCase(),
+  );
+  if (errorPaths.length === 0) return false;
+  const succeededPaths = new Set(
+    getHistoryChangedFiles(fileChangeSummary).map((file) =>
+      file.path.replace(/\\/g, '/').toLowerCase(),
+    ),
+  );
+  return errorPaths.every((path) => succeededPaths.has(path));
+}
+
 function groupTurnToolsAndChanges(
   entries: readonly AppServerControlHistoryEntry[],
   visible: readonly AppServerControlHistoryEntry[],
@@ -123,6 +140,7 @@ function groupTurnToolsAndChanges(
   let toolSummary: AppServerControlHistoryEntry | null = null;
   let fileChangeSummary: AppServerControlHistoryEntry | null = null;
   const calls = new Map<string, AppServerControlHistoryEntry>();
+  const deferredErrors: AppServerControlHistoryEntry[] = [];
 
   const flush = () => {
     if (toolSummary) {
@@ -133,9 +151,18 @@ function groupTurnToolsAndChanges(
       toolSummary = null;
       calls.clear();
     }
-    if (fileChangeSummary) {
-      result.push(fileChangeSummary);
+    const mergedChanges = fileChangeSummary;
+    if (mergedChanges) {
+      result.push(mergedChanges);
       fileChangeSummary = null;
+    }
+    if (deferredErrors.length > 0) {
+      for (const errorEntry of deferredErrors) {
+        if (!isEditRetrySuperseded(errorEntry, mergedChanges)) {
+          result.push(errorEntry);
+        }
+      }
+      deferredErrors.length = 0;
     }
   };
 
@@ -145,6 +172,10 @@ function groupTurnToolsAndChanges(
         fileChangeSummary = fileChangeSummary
           ? mergeFileChangeEntries(fileChangeSummary, entry)
           : entry;
+        continue;
+      }
+      if (isHistoryError(entry) && (entry.kind === 'tool' || isFileChangeHistoryEntry(entry))) {
+        deferredErrors.push(entry);
         continue;
       }
       if (entry.busyIndicator) {

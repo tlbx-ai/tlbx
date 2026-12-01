@@ -22,8 +22,6 @@ public static class FileEndpoints
         var fileService = new FileService(sessionManager, allowlistService, gitWatcher);
         var documents = new FileDocumentService();
         var uploadSessions = new FileUploadSessionStore();
-        // Extract/load owned native assets before an impersonated file request.
-        SkiaNativeLoader.EnsureLoaded(settingsService.SettingsDirectory);
         FileOperationEndpoints.Map(app, fileService, settingsService);
         var readers = app.MapGroup("/api/files").AddEndpointFilter(new FileSessionIdentityFilter(fileService, settingsService));
 
@@ -397,10 +395,10 @@ public static class FileEndpoints
             {
                 var info = new FileInfo(resolved!);
                 if (!info.Exists) return Results.NotFound();
-                var bytes = await FileImagePreview.GetAsync(info, context.RequestAborted);
-                if (bytes is null) return Results.StatusCode(415);
+                var preview = await FileImagePreview.GetAsync(info, context.RequestAborted);
+                if (preview is null) return Results.StatusCode(415);
                 context.Response.Headers.CacheControl = "private, no-cache";
-                return Results.File(bytes, "image/webp", lastModified: info.LastWriteTimeUtc,
+                return Results.File(preview.Value.Bytes, preview.Value.ContentType, lastModified: info.LastWriteTimeUtc,
                     entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue($"\"{info.Length:x}-{info.LastWriteTimeUtc.Ticks:x}-{FileImagePreview.MaxWidth}x{FileImagePreview.MaxHeight}\""));
             }
             catch (UnauthorizedAccessException) { return Results.StatusCode(403); }
