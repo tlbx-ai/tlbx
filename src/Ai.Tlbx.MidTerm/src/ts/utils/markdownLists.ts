@@ -7,6 +7,7 @@ interface ParsedListLine {
   tag: 'ul' | 'ol';
   indent: number;
   content: string;
+  start?: number;
 }
 
 function parseListLine(line: string): ParsedListLine | null {
@@ -18,15 +19,23 @@ function parseListLine(line: string): ParsedListLine | null {
       content: ulMatch[2] ?? '',
     };
   }
-  const olMatch = line.match(/^([ \t]*)\d+\. (.+)$/);
+  const olMatch = line.match(/^([ \t]*)(\d+)\. (.+)$/);
   if (olMatch) {
     return {
       tag: 'ol',
       indent: (olMatch[1] ?? '').replace(/\t/g, '  ').length,
-      content: olMatch[2] ?? '',
+      content: olMatch[3] ?? '',
+      start: Number.parseInt(olMatch[2] ?? '1', 10),
     };
   }
   return null;
+}
+
+function openListTag(parsed: ParsedListLine): string {
+  if (parsed.tag === 'ol' && parsed.start !== undefined && parsed.start !== 1) {
+    return `<ol start="${parsed.start}" style="--ol-start:${parsed.start - 1}">`;
+  }
+  return `<${parsed.tag}>`;
 }
 
 function popFrames(
@@ -65,7 +74,7 @@ export function renderMarkdownLists(html: string): string {
     const current = stack[stack.length - 1];
     if (!current || parsed.indent > current.indent) {
       stack.push({ tag: parsed.tag, indent: parsed.indent });
-      listParts.push(`<${parsed.tag}><li>${parsed.content}`);
+      listParts.push(`${openListTag(parsed)}<li>${parsed.content}`);
       continue;
     }
 
@@ -81,7 +90,7 @@ export function renderMarkdownLists(html: string): string {
       listParts.push(`</li><li>${parsed.content}`);
     } else {
       stack.push({ tag: parsed.tag, indent: parsed.indent });
-      listParts.push(`<${parsed.tag}><li>${parsed.content}`);
+      listParts.push(`${openListTag(parsed)}<li>${parsed.content}`);
     }
   }
 

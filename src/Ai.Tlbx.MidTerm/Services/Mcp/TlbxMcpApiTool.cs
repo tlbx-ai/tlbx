@@ -65,6 +65,10 @@ internal sealed class TlbxMcpApiTool : McpServerTool
                 && arguments.TryGetValue("includeMetadata", out var includeMetadataValue)
                 && includeMetadataValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 throw new McpApiArgumentException("includeMetadata must be a boolean.");
+            if (_operation.Name == "agent_history"
+                && arguments.TryGetValue("includeCommands", out var includeCommandsValue)
+                && includeCommandsValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new McpApiArgumentException("includeCommands must be a boolean.");
             var self = context.Items[TlbxMcpEndpoints.SessionItem] as string;
             var invocation = _operation.Bind(arguments, self);
             var result = await services.GetRequiredService<TlbxMcpApiInvoker>()

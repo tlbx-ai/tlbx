@@ -4694,6 +4694,8 @@ export interface components {
       spaceId?: null | string;
       workspacePath?: null | string;
       surface?: null | string;
+      name?: null | string;
+      topic?: null | string;
       launchCommand?: null | string;
       launchRequestId?: null | string;
     };

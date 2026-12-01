@@ -5299,6 +5299,18 @@
               "string"
             ]
           },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "topic": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "launchCommand": {
             "type": [
               "null",

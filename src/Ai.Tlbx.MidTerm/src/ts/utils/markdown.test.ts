@@ -31,3 +31,34 @@ describe('renderMarkdown blockquotes (#615)', () => {
     expect(html).toContain('<blockquote><p>Nested quote</p></blockquote>');
   });
 });
+
+describe('renderMarkdown ordered list numbering', () => {
+  it('preserves ordered-list start numbers across intervening paragraphs and nested bullet lists', () => {
+    const input = [
+      '1. **First item:**',
+      'Continuation paragraph.',
+      '',
+      '2. **Second item:**',
+      '   - Nested bullet A',
+      '   - Nested bullet B',
+      '',
+      '3. **Third item:**',
+      'Another continuation.',
+      '',
+      '4. **Fourth item:**',
+      '',
+      '5. **Fifth item:**',
+      '',
+      '6. **Sixth item:**',
+    ].join('\n');
+
+    const html = renderMarkdown(input);
+
+    expect(html).toContain('<ol><li><strong>First item:</strong></li></ol>');
+    expect(html).toContain('<ol start="2" style="--ol-start:1"><li><strong>Second item:</strong>');
+    expect(html).toContain('<ol start="3" style="--ol-start:2"><li><strong>Third item:</strong></li></ol>');
+    expect(html).toContain('<ol start="4" style="--ol-start:3"><li><strong>Fourth item:</strong></li></ol>');
+    expect(html).toContain('<ol start="5" style="--ol-start:4"><li><strong>Fifth item:</strong></li></ol>');
+    expect(html).toContain('<ol start="6" style="--ol-start:5"><li><strong>Sixth item:</strong></li></ol>');
+  });
+});

@@ -139,6 +139,7 @@ namespace Ai.Tlbx.MidTerm.Services;
 [JsonSerializable(typeof(AppServerControlTerminalReplayStep))]
 [JsonSerializable(typeof(List<AppServerControlTerminalReplayStep>))]
 [JsonSerializable(typeof(AppServerControlTurnStartResponse))]
+[JsonSerializable(typeof(AgentTurnWaitResponse))]
 [JsonSerializable(typeof(AppServerControlInterruptRequest))]
 [JsonSerializable(typeof(AppServerControlRequestDecisionRequest))]
 [JsonSerializable(typeof(AppServerControlUserInputAnswerRequest))]
