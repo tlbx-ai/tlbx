@@ -268,32 +268,31 @@ try {
     Write-Host "  action-graphs.db created ($((Get-Item $dbPath).Length) bytes)" -ForegroundColor Green
 
     $backgroundUrl = "https://127.0.0.1:$port/api/settings/background-image"
-    $webpPath = Join-Path $settingsDir 'migrated.webp'
-    $background = Invoke-WebRequest "$($backgroundUrl)?v=123&encoding=2" -WebSession $probeSession -SkipCertificateCheck -TimeoutSec 10 -OutFile $webpPath -PassThru
-    $webp = [IO.File]::ReadAllBytes($webpPath)
-    if ($background.Headers['Content-Type'] -ne 'image/webp' -or $webp.Length -lt 16 -or
-        [Text.Encoding]::ASCII.GetString($webp, 0, 4) -ne 'RIFF' -or
-        [Text.Encoding]::ASCII.GetString($webp, 8, 4) -ne 'WEBP') {
-        throw 'AOT smoke probe FAILED: stored background was not converted to WebP'
+    $bgPath = Join-Path $settingsDir 'migrated.jpg'
+    $background = Invoke-WebRequest "$($backgroundUrl)?v=123&encoding=2" -WebSession $probeSession -SkipCertificateCheck -TimeoutSec 10 -OutFile $bgPath -PassThru
+    $bgBytes = [IO.File]::ReadAllBytes($bgPath)
+    if ($background.Headers['Content-Type'] -ne 'image/jpeg' -or $bgBytes.Length -lt 16 -or
+        $bgBytes[0] -ne 0xFF -or $bgBytes[1] -ne 0xD8) {
+        throw 'AOT smoke probe FAILED: stored background was not converted to JPEG'
     }
     $after = Invoke-RestMethod "https://127.0.0.1:$port/api/settings" -WebSession $probeSession -SkipCertificateCheck -TimeoutSec 5
-    if ($after.backgroundImageFileName -ne 'app-background-v2.webp' -or (Test-Path $oldBackground) -or
+    if ($after.backgroundImageFileName -ne 'app-background-v2.jpg' -or (Test-Path $oldBackground) -or
         $after.backgroundImageRevision -le 123 -or $after.backgroundImageEnabled -or
         $after.uiTransparency -ne 10 -or $after.terminalTransparency -ne 35) {
         throw 'AOT smoke probe FAILED: background migration did not preserve preferences or remove the old file'
     }
     $form = [Net.Http.MultipartFormDataContent]::new()
     try {
-        $content = [Net.Http.ByteArrayContent]::new($webp)
-        $content.Headers.ContentType = [Net.Http.Headers.MediaTypeHeaderValue]::new('image/webp')
-        $form.Add($content, 'file', 'upload.webp')
+        $content = [Net.Http.ByteArrayContent]::new($bgBytes)
+        $content.Headers.ContentType = [Net.Http.Headers.MediaTypeHeaderValue]::new('image/jpeg')
+        $form.Add($content, 'file', 'upload.jpg')
         $body = $form.ReadAsByteArrayAsync().GetAwaiter().GetResult()
         $upload = Invoke-RestMethod $backgroundUrl -Method Post -Body $body -ContentType $form.Headers.ContentType.ToString() -WebSession $probeSession -SkipCertificateCheck -TimeoutSec 10
     } finally {
         $form.Dispose()
     }
-    if ($upload.fileName -ne 'app-background-v2.webp') { throw 'AOT smoke probe FAILED: WebP upload failed' }
-    Write-Host '  background migration and upload -> WebP (bundled native codec)' -ForegroundColor Green
+    if ($upload.fileName -ne 'app-background-v2.jpg') { throw 'AOT smoke probe FAILED: JPEG upload failed' }
+    Write-Host '  background migration and upload -> JPEG (managed StbImage codec)' -ForegroundColor Green
     Write-Host "AOT smoke probe PASSED." -ForegroundColor Green
 }
 finally {

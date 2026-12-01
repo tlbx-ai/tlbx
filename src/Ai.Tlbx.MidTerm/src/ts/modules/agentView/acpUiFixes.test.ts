@@ -380,5 +380,53 @@ describe('ACP UI and markdown regressions', () => {
       'Q:\\repos\\tlbx-1\\b.ts',
     ]);
     expect(filtered[2]!.id).toBe('assistant-1');
+
+    const failedEdit = (id: string, order: number, path: string): AppServerControlHistoryEntry =>
+      ({
+        id,
+        order,
+        kind: 'diff',
+        tone: 'attention',
+        label: 'Changes',
+        title: 'Edit failed',
+        body: 'target content not found in the file',
+        meta: '',
+        sourceTurnId: 'turn-1',
+        sourceStatus: 'failed',
+        toolPresentation: {
+          category: 'edit',
+          label: 'Edit',
+          evidenceKind: 'error',
+          totalLineCount: 1,
+          omittedLineCount: 0,
+          paths: [path],
+        },
+      }) as unknown as AppServerControlHistoryEntry;
+
+    const withRetries = filterReadingHistory(
+      [
+        tool('t1', 1),
+        edit('e1', 2, 'Q:\\repos\\tlbx-1\\a.ts'),
+        failedEdit('f1', 3, 'Q:\\repos\\tlbx-1\\b.ts'),
+        tool('t2', 4),
+        edit('e2', 5, 'Q:\\repos\\tlbx-1\\b.ts'),
+        failedEdit('f2', 6, 'Q:\\repos\\tlbx-1\\c.ts'),
+        tool('t3', 7),
+        assistant,
+      ],
+      [],
+      false,
+    );
+    expect(withRetries.map((entry) => entry.id)).toEqual([
+      'tool-activity:t1',
+      'e1',
+      'f2',
+      'assistant-1',
+    ]);
+    expect(withRetries[0]!.toolActivityCount).toBe(3);
+    expect(getHistoryChangedFiles(withRetries[1]!).map((f) => f.path)).toEqual([
+      'Q:\\repos\\tlbx-1\\a.ts',
+      'Q:\\repos\\tlbx-1\\b.ts',
+    ]);
   });
 });
