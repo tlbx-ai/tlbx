@@ -152,27 +152,25 @@ export function createSmartInputDom(args: CreateSmartInputDomArgs): SmartInputDo
 
   const appServerControlModelDropdown = createAppServerControlQuickSettingsDropdown(
     appServerControlModelSelect,
+    'model',
   );
   appServerControlModelDropdown.classList.add('smart-input-appServerControl-model');
   appServerControlQuickSettingsRow.appendChild(
     createAppServerControlQuickSettingsField(
       t('smartInput.fieldModel'),
       appServerControlModelDropdown,
-      'model',
     ),
   );
   appServerControlQuickSettingsRow.appendChild(
     createAppServerControlQuickSettingsField(
       t('smartInput.fieldEffort'),
-      createAppServerControlQuickSettingsDropdown(appServerControlEffortSelect),
-      'effort',
+      createAppServerControlQuickSettingsDropdown(appServerControlEffortSelect, 'effort'),
     ),
   );
   appServerControlQuickSettingsRow.appendChild(
     createAppServerControlQuickSettingsField(
       t('smartInput.fieldPermissions'),
-      createAppServerControlQuickSettingsDropdown(appServerControlPermissionSelect),
-      'permissions',
+      createAppServerControlQuickSettingsDropdown(appServerControlPermissionSelect, 'permissions'),
     ),
   );
   const appServerControlFastField = createAppServerControlQuickSettingsField(
@@ -547,22 +545,22 @@ function createAppServerControlQuickSettingsField(
   field.className = 'smart-input-appServerControl-field';
   field.title = labelText;
 
-  const label = document.createElement('span');
-  label.className = 'smart-input-appServerControl-label';
   if (iconKind) {
-    label.classList.add('smart-input-appServerControl-label-icon');
+    const label = document.createElement('span');
+    label.className = 'smart-input-appServerControl-label smart-input-appServerControl-label-icon';
     label.innerHTML = QUICK_SETTINGS_FIELD_ICONS[iconKind];
     label.setAttribute('aria-hidden', 'true');
-  } else {
-    label.textContent = labelText;
+    field.appendChild(label);
   }
 
-  field.appendChild(label);
   field.appendChild(control);
   return field;
 }
 
-function createAppServerControlQuickSettingsDropdown(select: HTMLSelectElement): HTMLDivElement {
+function createAppServerControlQuickSettingsDropdown(
+  select: HTMLSelectElement,
+  iconKind?: QuickSettingsFieldIconKind,
+): HTMLDivElement {
   const wrapper = document.createElement('div');
   wrapper.className = 'smart-input-appServerControl-dropdown';
 
@@ -576,6 +574,15 @@ function createAppServerControlQuickSettingsDropdown(select: HTMLSelectElement):
     'smart-input-appServerControl-control smart-input-appServerControl-dropdown-trigger';
   trigger.setAttribute('aria-haspopup', 'menu');
   trigger.setAttribute('aria-expanded', 'false');
+
+  if (iconKind) {
+    const triggerIcon = document.createElement('span');
+    triggerIcon.className =
+      'smart-input-appServerControl-label smart-input-appServerControl-label-icon';
+    triggerIcon.innerHTML = QUICK_SETTINGS_FIELD_ICONS[iconKind];
+    triggerIcon.setAttribute('aria-hidden', 'true');
+    trigger.appendChild(triggerIcon);
+  }
 
   const triggerLabel = document.createElement('span');
   triggerLabel.className = 'smart-input-appServerControl-dropdown-trigger-label';

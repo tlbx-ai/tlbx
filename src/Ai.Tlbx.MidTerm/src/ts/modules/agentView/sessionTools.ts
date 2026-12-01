@@ -116,7 +116,7 @@ export function createAgentSessionInfoButton(sessionId: string): HTMLButtonEleme
     button.className = 'agent-session-info-trigger';
     button.setAttribute('aria-haspopup', 'dialog');
     button.addEventListener('click', () => {
-      openAgentSessionDetails(sessionId, 'status');
+      openAgentSessionDetails(sessionId, 'usage');
     });
     triggers.set(sessionId, button);
   }
@@ -154,7 +154,7 @@ export function closeAgentSessionDetails(): void {
 
 export function openAgentSessionDetails(
   sessionId: string,
-  section: 'status' | 'usage' | 'help' = 'status',
+  section: 'status' | 'usage' | 'help' = 'usage',
 ): void {
   if ($activeSessionId.get() !== sessionId || !views.has(sessionId)) return;
   if (opened?.sessionId === sessionId) {
@@ -181,7 +181,7 @@ export function openAgentSessionDetails(
   const tabs = document.createElement('div');
   tabs.className = 'agent-session-tabs';
   tabs.setAttribute('role', 'tablist');
-  for (const tab of ['status', 'usage', 'help'] as const) {
+  for (const tab of ['usage', 'status', 'help'] as const) {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.section = tab;
