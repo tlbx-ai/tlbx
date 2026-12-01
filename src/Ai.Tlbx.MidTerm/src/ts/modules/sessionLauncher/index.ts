@@ -1272,7 +1272,6 @@ export function getSessionLauncherProviderDefinitions(
       title: installation.name,
       description: `${installation.protocol} · ${installation.command}`,
       launchLabel: installation.name,
-      beta: true,
       supportsResume: installation.supportsResume,
     })),
   ];

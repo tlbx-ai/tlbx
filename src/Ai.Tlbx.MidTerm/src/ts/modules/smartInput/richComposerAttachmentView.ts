@@ -27,22 +27,23 @@ export function richAttachmentView(
   image.draggable = false;
   const label = document.createElement('span');
   preview.append(image, label);
-  const pencil = document.createElement('button');
-  pencil.type = 'button';
-  pencil.textContent = '✎';
-  pencil.title = pencil.ariaLabel = t('smartInput.richAnnotate');
   const remove = document.createElement('button');
   remove.type = 'button';
   remove.textContent = '×';
   remove.title = remove.ariaLabel = t('smartInput.removeAttachment');
-  dom.append(preview, pencil, remove);
+  dom.append(preview, remove);
   const referenceId = (): string => String(node.attrs.referenceId);
   preview.addEventListener('click', () => {
-    actions.open(referenceId());
-  });
-  pencil.addEventListener('click', () => {
-    const position = getPos();
-    if (position !== undefined) actions.annotate(position, referenceId());
+    const id = referenceId();
+    const attachment = actions.resolve(id);
+    if (attachment?.kind === 'image' && attachment.previewUrl) {
+      const position = getPos();
+      if (position !== undefined) {
+        actions.annotate(position, id);
+        return;
+      }
+    }
+    actions.open(id);
   });
   remove.addEventListener('click', () => {
     const position = getPos();
@@ -61,8 +62,6 @@ export function richAttachmentView(
     image.hidden = !src;
     if (src && image.getAttribute('src') !== src) image.src = src;
     image.alt = displayName;
-    pencil.hidden = kind !== 'image';
-    pencil.disabled = !src;
   };
   actions.refreshers.add(refresh);
   refresh();
