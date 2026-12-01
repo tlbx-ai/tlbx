@@ -154,4 +154,47 @@ describe('update runtime', () => {
     await flushAsyncWork();
     expect(mocks.reloadAppShell).toHaveBeenCalledTimes(1);
   });
+
+  it('surfaces rollback failure details immediately when the old version returns after restart', async () => {
+    let createdOverlay: FakeElement | null = null;
+    (globalThis.document as unknown as { createElement: () => FakeElement }).createElement = () => {
+      createdOverlay = createOverlayElement();
+      return createdOverlay;
+    };
+
+    mocks.fetch
+      .mockRejectedValueOnce(new Error('server restarting'))
+      .mockRejectedValueOnce(new Error('server restarting'));
+    const runtime = await import('./runtime');
+    runtime.beginServerRestartLifecycle('update', {
+      updateType: 'webOnly',
+      expectedServerVersion: '11.5.40-dev',
+    });
+    await flushAsyncWork();
+
+    const poll = mocks.setInterval.mock.calls.at(-1)?.[0] as () => Promise<void>;
+    mocks.fetch
+      .mockResolvedValueOnce({ ok: true } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        text: vi.fn().mockResolvedValue('11.5.39-dev'),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          found: true,
+          success: false,
+          message: "Failed to start service 'MidTerm'.",
+          details: 'InvalidCastException in MapGet64',
+          rollbackAttempted: true,
+        }),
+      } as unknown as Response);
+
+    await poll();
+    await flushAsyncWork(12);
+
+    expect(mocks.reloadAppShell).not.toHaveBeenCalled();
+    expect((createdOverlay as FakeElement | null)?.innerHTML).toContain('rolled back to v11.5.39-dev');
+    expect((createdOverlay as FakeElement | null)?.innerHTML).toContain('InvalidCastException in MapGet64');
+  });
 });

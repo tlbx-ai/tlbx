@@ -566,6 +566,9 @@ Start-Service -Name $serviceName -ErrorAction Stop
             return Results.Ok(message);
         });
 
+        app.MapGet("/api/update/progress", () =>
+            Results.Json(updateService.GetProgress(), AppJsonContext.Default.UpdateProgress));
+
         app.MapGet("/api/update/result", (bool clear = false) =>
         {
             var result = UpdateService.ReadUpdateResult(settingsService.SettingsDirectory, clear);

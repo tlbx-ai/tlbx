@@ -382,6 +382,7 @@ namespace Ai.Tlbx.MidTerm.Services;
 [JsonSerializable(typeof(LocalUpdateInfo))]
 [JsonSerializable(typeof(UpdateType))]
 [JsonSerializable(typeof(UpdateResult))]
+[JsonSerializable(typeof(UpdateProgress))]
 [JsonSerializable(typeof(VersionManifest))]
 
 // --- Browser ---

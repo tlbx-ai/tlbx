@@ -80,37 +80,57 @@ public class Program
 
     public static async Task Main(string[] args)
     {
+        var isPreflightStartup = args.Any(static a => string.Equals(a, "--preflight-startup", StringComparison.OrdinalIgnoreCase));
         try
         {
-            WriteEventLog("Main: Starting");
-            await MainCore(args);
+            if (!isPreflightStartup)
+            {
+                WriteEventLog("Main: Starting");
+            }
+            await MainCore(args, isPreflightStartup);
         }
         catch (Exception ex)
         {
+            if (isPreflightStartup)
+            {
+                Console.Error.WriteLine($"PREFLIGHT_FAILED: {ex.GetType().Name}: {ex.Message}");
+                Console.Error.WriteLine(ex.StackTrace);
+                Environment.Exit(1);
+                return;
+            }
             WriteEventLog($"Main: FATAL ERROR - {ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}", DiagLogLevel.Error);
             throw;
         }
     }
 
-    private static async Task MainCore(string[] args)
+    private static async Task MainCore(string[] args, bool isPreflightStartup = false)
     {
-        WriteEventLog("MainCore: Checking special commands");
+        if (!isPreflightStartup)
+        {
+            WriteEventLog("MainCore: Checking special commands");
+        }
 
         var runtimeOptions = ArgumentParser.ParseOptions(args);
         runtimeOptions.ApplyProcessEnvironment();
 
-        if (CliCommands.HandleSpecialCommands(args))
+        if (!isPreflightStartup && CliCommands.HandleSpecialCommands(args))
         {
             return;
         }
 
-        WriteEventLog("MainCore: Acquiring instance guard");
+        if (!isPreflightStartup)
+        {
+            WriteEventLog("MainCore: Acquiring instance guard");
+        }
 
         var (port, bindAddress) = (runtimeOptions.Port, runtimeOptions.BindAddress);
         var preflightSettings = new SettingsService();
         var instanceIdentity = MidTermInstanceIdentity.Load(preflightSettings.SettingsDirectory, port);
-        using var settingsGuard = SingleInstanceGuard.TryAcquire(instanceIdentity.SettingsGuardName, out var settingsGuardInfo);
-        if (settingsGuard is null)
+        string? settingsGuardInfo = null;
+        using var settingsGuard = isPreflightStartup
+            ? null
+            : SingleInstanceGuard.TryAcquire(instanceIdentity.SettingsGuardName, out settingsGuardInfo);
+        if (!isPreflightStartup && settingsGuard is null)
         {
             Console.ForegroundColor = ConsoleColor.Red;
             Console.WriteLine($"Error: {settingsGuardInfo}");
@@ -121,8 +141,11 @@ public class Program
             return;
         }
 
-        using var portGuard = SingleInstanceGuard.TryAcquire(instanceIdentity.PortGuardName, out var portGuardInfo);
-        if (portGuard is null)
+        string? portGuardInfo = null;
+        using var portGuard = isPreflightStartup
+            ? null
+            : SingleInstanceGuard.TryAcquire(instanceIdentity.PortGuardName, out portGuardInfo);
+        if (!isPreflightStartup && portGuard is null)
         {
             Console.ForegroundColor = ConsoleColor.Red;
             Console.WriteLine($"Error: {portGuardInfo}");
@@ -133,15 +156,25 @@ public class Program
             return;
         }
 
-        WriteEventLog("MainCore: Parsing args and creating builder");
-        var builder = ServerSetup.CreateBuilder(args, WriteEventLogWrapper);
+        if (!isPreflightStartup)
+        {
+            WriteEventLog("MainCore: Parsing args and creating builder");
+        }
+        Action<string, bool> startupLogger = isPreflightStartup ? static (_, _) => { } : WriteEventLogWrapper;
+        var builder = ServerSetup.CreateBuilder(args, startupLogger);
 
-        WriteEventLog("MainCore: Building app");
+        if (!isPreflightStartup)
+        {
+            WriteEventLog("MainCore: Building app");
+        }
 
         var app = builder.Build();
         var version = CliCommands.GetVersion();
 
-        WriteEventLog("MainCore: Resolving services");
+        if (!isPreflightStartup)
+        {
+            WriteEventLog("MainCore: Resolving services");
+        }
 
         var settingsService = app.Services.GetRequiredService<SettingsService>();
         var resolvedInstanceIdentity = app.Services.GetRequiredService<MidTermInstanceIdentity>();
@@ -152,7 +185,10 @@ public class Program
         var certInfoService = app.Services.GetRequiredService<CertificateInfoService>();
         var apiKeyService = app.Services.GetRequiredService<ApiKeyService>();
 
-        WriteEventLog($"MainCore: Certificate loaded = {ServerSetup.LoadedCertificate is not null}, IsFallback = {ServerSetup.IsFallbackCertificate}");
+        if (!isPreflightStartup)
+        {
+            WriteEventLog($"MainCore: Certificate loaded = {ServerSetup.LoadedCertificate is not null}, IsFallback = {ServerSetup.IsFallbackCertificate}");
+        }
 
         if (ServerSetup.LoadedCertificate is not null)
         {
@@ -160,29 +196,35 @@ public class Program
 
             // Source instances must not replace the installed service's trust,
             // including isolated development runs under the service identity.
-            if (!ServerSetup.IsFallbackCertificate && !ServerSetup.IsSourceDevLaunchMode())
+            if (!isPreflightStartup && !ServerSetup.IsFallbackCertificate && !ServerSetup.IsSourceDevLaunchMode())
             {
                 CertificateCleanupService.EnsureCertificateTrust(ServerSetup.LoadedCertificate, WriteEventLogWrapper);
             }
         }
 
-        tempCleanupService.CleanupOrphanedFiles();
+        if (!isPreflightStartup)
+        {
+            tempCleanupService.CleanupOrphanedFiles();
+        }
 
         var settings = settingsService.Load();
         var logDirectory = LogPaths.GetLogDirectory(settingsService.IsRunningAsService);
-        Log.Initialize("mt", logDirectory, LogSeverity.Error);
-        Log.SetupCrashHandlers();
-        if (OperatingSystem.IsWindows() && settingsService.IsRunningAsService && !ServerSetup.IsSourceDevLaunchMode())
+        if (!isPreflightStartup)
         {
-            app.Lifetime.ApplicationStarted.Register(() =>
-                WindowsServiceRecovery.EnsureForCurrentProcess(runtimeOptions.ServiceIdentity.WindowsServiceName));
+            Log.Initialize("mt", logDirectory, LogSeverity.Error);
+            Log.SetupCrashHandlers();
+            if (OperatingSystem.IsWindows() && settingsService.IsRunningAsService && !ServerSetup.IsSourceDevLaunchMode())
+            {
+                app.Lifetime.ApplicationStarted.Register(() =>
+                    WindowsServiceRecovery.EnsureForCurrentProcess(runtimeOptions.ServiceIdentity.WindowsServiceName));
+            }
+            ConfigureRuntimePriority(settings, resolvedInstanceIdentity);
+            _ = MidTermProcessPriority.TryApplyToCurrentProcess(
+                "mt",
+                message => Log.Info(() => message),
+                message => Log.Warn(() => message));
+            Log.Info(() => string.Create(CultureInfo.InvariantCulture, $"tlbx server starting (instance={resolvedInstanceIdentity.GetShortInstanceId()}, port={port})"));
         }
-        ConfigureRuntimePriority(settings, resolvedInstanceIdentity);
-        _ = MidTermProcessPriority.TryApplyToCurrentProcess(
-            "mt",
-            message => Log.Info(() => message),
-            message => Log.Warn(() => message));
-        Log.Info(() => string.Create(CultureInfo.InvariantCulture, $"tlbx server starting (instance={resolvedInstanceIdentity.GetShortInstanceId()}, port={port})"));
 
         // Validate security state and log any warnings (informational only - does not block)
         var securityStatusService = app.Services.GetRequiredService<SecurityStatusService>();
@@ -519,6 +561,13 @@ public class Program
             webPreviewService,
             tmuxLayoutBridge,
             browserUiBridge);
+
+        if (isPreflightStartup)
+        {
+            Console.WriteLine($"PREFLIGHT_OK:{version}");
+            await app.DisposeAsync().ConfigureAwait(false);
+            return;
+        }
 
         Task controllerRecoveryTask = Task.CompletedTask;
         async Task RecoverAgentControllersAsync()

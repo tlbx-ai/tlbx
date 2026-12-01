@@ -20,7 +20,12 @@ import {
 } from '../../api/client';
 import { openSettings, switchSettingsTab } from '../settings';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
-import { beginServerRestartLifecycle, requestFrontendRefresh } from './runtime';
+import {
+  beginServerRestartLifecycle,
+  beginUpdateProgressOverlay,
+  clearUpdateProgressOverlay,
+  requestFrontendRefresh,
+} from './runtime';
 
 const log = createLogger('updating');
 
@@ -315,6 +320,13 @@ function applyFailureMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function resolveExpectedUpdateVersion(
+  source: string | undefined,
+  info: UpdateInfo | null,
+): string | null {
+  return source === 'local' ? (info?.localUpdate?.version ?? null) : (info?.latestVersion ?? null);
+}
+
 async function runUpdate(source?: string, forceFull = false): Promise<void> {
   if (updateRequestPending) return;
   updateRequestPending = true;
@@ -331,8 +343,11 @@ async function runUpdate(source?: string, forceFull = false): Promise<void> {
 
     const info = $updateInfo.get();
     const target = source === 'local' ? info?.localUpdate : info;
+    const expectedVersion = resolveExpectedUpdateVersion(source, info);
+    beginUpdateProgressOverlay(expectedVersion);
     const { response, error } = await apiApplyUpdate(source, forceFull);
     if (!response.ok) {
+      clearUpdateProgressOverlay();
       const failure = updateFailureDetails(error, response);
       if (await recoverFromStaleUpdateResponse(source, forceFull, response, failure, info)) {
         return;
@@ -342,8 +357,9 @@ async function runUpdate(source?: string, forceFull = false): Promise<void> {
       );
     }
     setPendingChangelogFlag();
-    waitForServerAndReload(forceFull ? 'full' : (target?.type ?? null));
+    waitForServerAndReload(forceFull ? 'full' : (target?.type ?? null), expectedVersion);
   } catch (error: unknown) {
+    clearUpdateProgressOverlay();
     log.error(() => `Update failed: ${String(error)}`);
     await showAlert(t('update.applyFailed'), { details: applyFailureMessage(error) });
   } finally {
