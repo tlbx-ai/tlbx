@@ -294,6 +294,59 @@ public static class TtyHostSpawner
     {
         launchedProcess = null;
         failure = null;
+        return TryStartRedirectedProcessCore(
+            fileName,
+            args,
+            workingDirectory,
+            environmentOverrides,
+            pathPrependEntries,
+            runAsUser,
+            runAsUserSid,
+            out launchedProcess,
+            out failure,
+            headless: false);
+    }
+
+    internal static bool TryStartHeadlessRedirectedProcess(
+        string fileName,
+        IReadOnlyList<string> args,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?>? environmentOverrides,
+        IReadOnlyList<string>? pathPrependEntries,
+        string? runAsUser,
+        string? runAsUserSid,
+        out RedirectedProcessHandle? launchedProcess,
+        out string? failure)
+    {
+        launchedProcess = null;
+        failure = null;
+        return TryStartRedirectedProcessCore(
+            fileName,
+            args,
+            workingDirectory,
+            environmentOverrides,
+            pathPrependEntries,
+            runAsUser,
+            runAsUserSid,
+            out launchedProcess,
+            out failure,
+            headless: true);
+    }
+
+    private static bool TryStartRedirectedProcessCore(
+        string fileName,
+        IReadOnlyList<string> args,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?>? environmentOverrides,
+        IReadOnlyList<string>? pathPrependEntries,
+        string? runAsUser,
+        string? runAsUserSid,
+        out RedirectedProcessHandle? launchedProcess,
+        out string? failure,
+        bool headless)
+    {
+        launchedProcess = null;
+        failure = null;
 
 #pragma warning disable CA1416 // Validate platform compatibility (compile-time guard via WINDOWS constant)
 #if WINDOWS
@@ -308,7 +361,8 @@ public static class TtyHostSpawner
                 runAsUser,
                 runAsUserSid,
                 out launchedProcess,
-                out failure);
+                out failure,
+                headless);
         }
 #else
         if (geteuid() == 0 && !string.IsNullOrWhiteSpace(runAsUser))
@@ -412,7 +466,8 @@ public static class TtyHostSpawner
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            CreateNoWindow = true
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
         };
 
         ApplyEnvironmentOverrides(startInfo.Environment, environmentOverrides);
@@ -1421,6 +1476,35 @@ public static class TtyHostSpawner
     private static extern bool DuplicateCommandToken(IntPtr existing, uint access, IntPtr attributes,
         int impersonationLevel, int tokenType, out IntPtr primary);
 
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetTokenInformation(
+        IntPtr tokenHandle,
+        int tokenInformationClass,
+        ref uint tokenInformation,
+        int tokenInformationLength);
+
+    [SupportedOSPlatform("windows")]
+    private static bool TryCreateSessionZeroToken(IntPtr sourceToken, out IntPtr sessionZeroToken)
+    {
+        sessionZeroToken = IntPtr.Zero;
+        if (!DuplicateCommandToken(sourceToken, 0x02000000, IntPtr.Zero, 2, 1, out var duplicated))
+        {
+            return false;
+        }
+
+        uint sessionZero = 0;
+        const int TokenSessionId = 12;
+        if (!SetTokenInformation(duplicated, TokenSessionId, ref sessionZero, sizeof(uint)))
+        {
+            CloseHandle(duplicated);
+            return false;
+        }
+
+        sessionZeroToken = duplicated;
+        return true;
+    }
+
     [SupportedOSPlatform("windows")]
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunCommandWithTokenAsync(
         string fileName, IReadOnlyList<string> args, string workingDir, IntPtr userToken, CancellationToken ct,
@@ -1544,7 +1628,8 @@ public static class TtyHostSpawner
         string? runAsUser,
         string? runAsUserSid,
         out RedirectedProcessHandle? launchedProcess,
-        out string? failure)
+        out string? failure,
+        bool headless = false)
     {
         launchedProcess = null;
         failure = null;
@@ -1555,6 +1640,10 @@ public static class TtyHostSpawner
             return false;
         }
 
+        IntPtr sessionZeroToken = IntPtr.Zero;
+        var isolatedInSessionZero = headless && TryCreateSessionZeroToken(userToken, out sessionZeroToken);
+        var effectiveToken = isolatedInSessionZero ? sessionZeroToken : userToken;
+
         IntPtr stdinRead = IntPtr.Zero;
         IntPtr stdinWrite = IntPtr.Zero;
         IntPtr stdoutRead = IntPtr.Zero;
@@ -1564,7 +1653,10 @@ public static class TtyHostSpawner
 
         try
         {
-            MidTermProcessPriority.PrepareRuntimeJob((int)sessionId, message => Log.Warn(() => message));
+            if (!isolatedInSessionZero)
+            {
+                MidTermProcessPriority.PrepareRuntimeJob((int)sessionId, message => Log.Warn(() => message));
+            }
             var sa = new SECURITY_ATTRIBUTES
             {
                 bInheritHandle = true
@@ -1611,7 +1703,9 @@ public static class TtyHostSpawner
                     var commandLine = BuildCommandLine(fileName, args);
                     var si = new STARTUPINFO();
                     si.cb = Marshal.SizeOf<STARTUPINFO>();
-                    si.lpDesktop = Marshal.StringToHGlobalUni("winsta0\\default");
+                    si.lpDesktop = isolatedInSessionZero
+                        ? IntPtr.Zero
+                        : Marshal.StringToHGlobalUni("winsta0\\default");
                     si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
                     si.wShowWindow = SW_HIDE;
                     si.hStdInput = stdinRead;
@@ -1621,7 +1715,7 @@ public static class TtyHostSpawner
                     try
                     {
                         var success = CreateProcessAsUser(
-                            userToken,
+                            effectiveToken,
                             null,
                             commandLine,
                             IntPtr.Zero,
@@ -1671,7 +1765,7 @@ public static class TtyHostSpawner
                     }
                     finally
                     {
-                        Marshal.FreeHGlobal(si.lpDesktop);
+                        if (si.lpDesktop != IntPtr.Zero) Marshal.FreeHGlobal(si.lpDesktop);
                     }
                 }
                 finally
@@ -1686,6 +1780,7 @@ public static class TtyHostSpawner
         }
         finally
         {
+            if (sessionZeroToken != IntPtr.Zero) CloseHandle(sessionZeroToken);
             CloseHandle(userToken);
             if (stdinRead != IntPtr.Zero) CloseHandle(stdinRead);
             if (stdinWrite != IntPtr.Zero) CloseHandle(stdinWrite);
