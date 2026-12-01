@@ -2263,6 +2263,12 @@ function createAgentStartupStatus(state: 'loading' | 'failed'): HTMLElement {
   return status;
 }
 
+function attachAgentSessionInfoToQuickSettingsRow(row: HTMLDivElement, sessionId: string): void {
+  const existing = row.querySelector('.agent-session-info-trigger');
+  if (existing) existing.remove();
+  row.appendChild(createAgentSessionInfoButton(sessionId));
+}
+
 function renderAppServerControlStatusRow(layoutState: AdaptiveFooterLayoutState): void {
   if (
     !footerStatusHost ||
@@ -2288,8 +2294,8 @@ function renderAppServerControlStatusRow(layoutState: AdaptiveFooterLayoutState)
       'smart-input-appServerControl-settings-sheet',
     );
     appServerControlQuickSettingsRow.hidden = false;
+    attachAgentSessionInfoToQuickSettingsRow(appServerControlQuickSettingsRow, sessionId);
     footerStatusHost.appendChild(appServerControlQuickSettingsRow);
-    footerStatusHost.appendChild(createAgentSessionInfoButton(sessionId));
     return;
   }
 

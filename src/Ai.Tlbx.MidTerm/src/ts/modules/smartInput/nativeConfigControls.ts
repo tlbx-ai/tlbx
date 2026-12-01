@@ -5,23 +5,35 @@ import {
 } from '../appServerControl/quickSettings';
 import { t } from '../i18n';
 
+const COVERED_NATIVE_CONFIG_IDS = new Set([
+  'model',
+  'effort',
+  'thought_level',
+  'reasoning_effort',
+  'mode',
+  'plan',
+  'plan_mode',
+  'permission',
+  'permissions',
+  'permission_mode',
+  'approval',
+  'approval_policy',
+  'fast',
+  'fast_mode',
+  'speed',
+]);
+
 export function getAdditionalNativeConfigOptions(
   options: readonly AppServerControlConfigOption[],
 ): AppServerControlConfigOption[] {
-  const prominent = new Set<string>();
   return options.filter((option) => {
-    const id = option.configId ?? option.id;
+    const id = (option.configId ?? option.id ?? '').toLowerCase();
     if (!id || !['select', 'boolean'].includes(option.type)) return false;
-    const category = option.category?.toLowerCase();
-    const primary =
-      category === 'model' || id === 'model'
-        ? 'model'
-        : category === 'thought_level' || id === 'effort'
-          ? 'effort'
-          : null;
-    if (option.type !== 'select' || !primary || prominent.has(primary)) return true;
-    prominent.add(primary);
-    return false;
+    const category = option.category?.toLowerCase() ?? '';
+    if (COVERED_NATIVE_CONFIG_IDS.has(id) || COVERED_NATIVE_CONFIG_IDS.has(category)) {
+      return false;
+    }
+    return true;
   });
 }
 
@@ -46,7 +58,10 @@ export function syncNativeConfigControls(
   const details = document.createElement('details');
   details.open = open;
   const summary = document.createElement('summary');
-  summary.textContent = t('appServerControl.config.settings');
+  summary.title = t('appServerControl.config.settings');
+  summary.setAttribute('aria-label', t('appServerControl.config.settings'));
+  summary.innerHTML =
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.4M8 12.8v1.4M3.6 3.6l1 1M11.4 11.4l1 1M1.8 8h1.4M12.8 8h1.4M3.6 12.4l1-1M11.4 4.6l1-1"/></svg>';
   const panel = document.createElement('div');
   panel.className = 'smart-input-native-config-panel';
   panel.replaceChildren(...visible.map((option) => createControl(sessionId, option, locked)));
