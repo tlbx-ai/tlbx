@@ -996,7 +996,7 @@ async function connectAppServerControlHistory(
     }
 
     state.activationError = describeError(error);
-    state.activationIssue = classifyAppServerControlActivationIssue(error, false);
+    state.activationIssue = classifyAppServerControlActivationIssue(error, Boolean(state.snapshot));
     setAppServerControlStartupFailed(sessionId, true);
     setActivationState(
       state,

@@ -2,6 +2,10 @@ using Ai.Tlbx.MidTerm.Models.Files;
 using Ai.Tlbx.MidTerm.Services.Git;
 using Ai.Tlbx.MidTerm.Services.Sessions;
 using Ai.Tlbx.MidTerm.Settings;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Net.Http.Headers;
 using System.Threading.Channels;
 
 namespace Ai.Tlbx.MidTerm.Services;
@@ -17,6 +21,7 @@ public static class FileEndpoints
     {
         var fileService = new FileService(sessionManager, allowlistService, gitWatcher);
         var documents = new FileDocumentService();
+        var uploadSessions = new FileUploadSessionStore();
         // Extract/load owned native assets before an impersonated file request.
         SkiaNativeLoader.EnsureLoaded(settingsService.SettingsDirectory);
         FileOperationEndpoints.Map(app, fileService, settingsService);
@@ -294,6 +299,7 @@ public static class FileEndpoints
 
         readers.MapGet("/navigation", async (string path, string? sessionId, bool includeDetectedRoots = true) =>
         {
+            path = FileService.NormalizeRequestedPath(path);
             var (_, error) = await ResolveFileAccessAsync(path, sessionId, fileService);
             if (error is not null) return error;
             var cwd = await fileService.GetSessionWorkingDirectoryAsync(sessionId);
@@ -305,7 +311,14 @@ public static class FileEndpoints
                 if (!string.IsNullOrEmpty(sessionId)) navigation.Roots = fileService.GetNavigationRoots(sessionId, cwd, includeDetectedRoots);
                 return Results.Json(navigation, AppJsonContext.Default.FileNavigationResponse);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (UnauthorizedAccessException)
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "access_denied", Message = "Access denied to this folder." },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 403);
+            }
+            catch (IOException ex)
             { return DocumentError(ex, sessionId, fileService); }
         }).Produces<FileNavigationResponse>();
 
@@ -331,7 +344,7 @@ public static class FileEndpoints
                 { Name = entry.Name, IsDirectory = entry.IsDirectory, Size = entry.Size, Modified = entry.Modified,
                     MimeType = entry.MimeType, IsHidden = entry.IsHidden, IsIgnored = entry.IsIgnored }).ToArray();
 
-                if (!string.IsNullOrEmpty(sessionId)) fileService.RegisterPaths(sessionId, [Path.GetFullPath(path), fullPath]);
+                if (!string.IsNullOrEmpty(sessionId)) fileService.RegisterPaths(sessionId, [Path.GetFullPath(FileService.NormalizeRequestedPath(path)), fullPath]);
 
                 return Results.Json(
                     new DirectoryListResponse { Path = Path.GetFullPath(path), Entries = entries, Visibility = listing.Visibility },
@@ -510,14 +523,274 @@ public static class FileEndpoints
                 IsGitRepo = isGitRepo,
                 Visibility = listing.Visibility
             };
-            if (!string.IsNullOrEmpty(sessionId)) fileService.RegisterPaths(sessionId, [Path.GetFullPath(path), fullPath]);
+            if (!string.IsNullOrEmpty(sessionId)) fileService.RegisterPaths(sessionId, [Path.GetFullPath(FileService.NormalizeRequestedPath(path)), fullPath]);
 
             return Results.Json(response, AppJsonContext.Default.FileTreeResponse);
         });
+
+        readers.MapPost("/upload/init", async (FileUploadInitRequest request, string? sessionId) =>
+        {
+            var directory = FileService.NormalizeRequestedPath(request.Directory ?? string.Empty);
+            var (resolvedDir, error) = await ResolveFileAccessAsync(directory, sessionId, fileService);
+            if (error is not null) return error;
+            if (!Directory.Exists(resolvedDir))
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "not_found", Message = "Target folder not found." },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 404);
+            }
+
+            if (request.TotalSize < 0)
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "invalid_request", Message = "Invalid file size." },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 400);
+            }
+
+            if (!FileUploadSessionStore.TrySanitizeFileName(request.FileName, out var fileName))
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "invalid_request", Message = $"Invalid file name: {request.FileName}" },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 400);
+            }
+
+            var candidateTarget = Path.Combine(resolvedDir!, fileName);
+            if (!FileService.IsWithinDirectory(candidateTarget, resolvedDir!))
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "invalid_request", Message = $"Invalid target path: {fileName}" },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 400);
+            }
+
+            try
+            {
+                var session = uploadSessions.Create(resolvedDir!, fileName, request.TotalSize, sessionId);
+                return Results.Json(
+                    new FileUploadInitResponse
+                    {
+                        UploadId = session.UploadId,
+                        ChunkSize = FileUploadSessionStore.DefaultChunkSize
+                    },
+                    AppJsonContext.Default.FileUploadInitResponse);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "upload_failed", Message = ex.Message },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 400);
+            }
+        }).Produces<FileUploadInitResponse>();
+
+        readers.MapPut("/upload/{uploadId}/chunk", async (HttpContext context, string uploadId, long offset, string? sessionId, CancellationToken ct) =>
+        {
+            DisableRequestBodyLimits(context);
+            if (!uploadSessions.TryGet(uploadId, sessionId, out var session) || session is null)
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "not_found", Message = "Upload session not found." },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 404);
+            }
+
+            try
+            {
+                var bytesWritten = await uploadSessions.AppendChunkAsync(session, offset, context.Request.Body, ct);
+                return Results.Json(
+                    new FileUploadChunkResponse { UploadId = uploadId, BytesWritten = bytesWritten },
+                    AppJsonContext.Default.FileUploadChunkResponse);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "offset_mismatch", Message = ex.Message },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 409);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "upload_failed", Message = ex.Message },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 400);
+            }
+        }).Produces<FileUploadChunkResponse>();
+
+        readers.MapPost("/upload/{uploadId}/complete", async (string uploadId, string? sessionId, CancellationToken ct) =>
+        {
+            if (!uploadSessions.TryGet(uploadId, sessionId, out var session) || session is null)
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "not_found", Message = "Upload session not found." },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 404);
+            }
+
+            try
+            {
+                var entry = await uploadSessions.CompleteAsync(session, ct);
+                return Results.Json(entry, AppJsonContext.Default.UploadedFileEntry);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "upload_failed", Message = ex.Message },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 400);
+            }
+        }).Produces<UploadedFileEntry>();
+
+        readers.MapDelete("/upload/{uploadId}", async (string uploadId, string? sessionId) =>
+        {
+            await uploadSessions.AbortAsync(uploadId, sessionId);
+            return Results.NoContent();
+        });
+
+        readers.MapPost("/upload", async (HttpContext context, string directory, string? sessionId, CancellationToken ct) =>
+        {
+            DisableRequestBodyLimits(context);
+
+            directory = FileService.NormalizeRequestedPath(directory);
+            var (resolvedDir, error) = await ResolveFileAccessAsync(directory, sessionId, fileService);
+            if (error is not null) return error;
+            if (!Directory.Exists(resolvedDir))
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "not_found", Message = "Target folder not found." },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 404);
+            }
+
+            if (!MediaTypeHeaderValue.TryParse(context.Request.ContentType, out var mediaType)
+                || !mediaType.MediaType.Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "invalid_request", Message = "Multipart form data is required." },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 400);
+            }
+
+            var boundary = HeaderUtilities.RemoveQuotes(mediaType.Boundary).Value;
+            if (string.IsNullOrWhiteSpace(boundary))
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "invalid_request", Message = "Missing multipart boundary." },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 400);
+            }
+
+            var reader = new MultipartReader(boundary, context.Request.Body);
+            var uploaded = new List<UploadedFileEntry>();
+            var errors = new List<string>();
+            var sawAnyFile = false;
+
+            try
+            {
+                while (await reader.ReadNextSectionAsync(ct) is { } section)
+                {
+                    if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var disposition)
+                        || !disposition.IsFileDisposition())
+                    {
+                        continue;
+                    }
+
+                    sawAnyFile = true;
+                    var rawFileName = HeaderUtilities.RemoveQuotes(
+                        disposition.FileNameStar.HasValue ? disposition.FileNameStar : disposition.FileName).Value;
+                    if (!FileUploadSessionStore.TrySanitizeFileName(rawFileName, out var safeName))
+                    {
+                        errors.Add($"Invalid file name: {rawFileName}");
+                        continue;
+                    }
+
+                    var targetPreview = Path.Combine(resolvedDir!, safeName);
+                    if (!FileService.IsWithinDirectory(targetPreview, resolvedDir!))
+                    {
+                        errors.Add($"Invalid target path: {safeName}");
+                        continue;
+                    }
+
+                    var tempPath = Path.Combine(resolvedDir!, $".tlbx-upload-{Guid.NewGuid():N}.part");
+                    try
+                    {
+                        var written = await FileUploadSessionStore.StreamToTempFileAsync(section.Body, tempPath, ct);
+                        var targetPath = FileUploadSessionStore.ResolveUniqueUploadPath(resolvedDir!, safeName);
+                        File.Move(tempPath, targetPath);
+                        uploaded.Add(new UploadedFileEntry
+                        {
+                            Name = Path.GetFileName(targetPath),
+                            Path = targetPath,
+                            Size = written
+                        });
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        FileUploadSessionStore.TryDeleteFile(tempPath);
+                        errors.Add($"{safeName}: {ex.Message}");
+                    }
+                    catch
+                    {
+                        FileUploadSessionStore.TryDeleteFile(tempPath);
+                        throw;
+                    }
+                }
+            }
+            catch (InvalidDataException ex)
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "invalid_request", Message = ex.Message },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 400);
+            }
+
+            if (!sawAnyFile)
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "invalid_request", Message = "No files were provided." },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 400);
+            }
+
+            if (uploaded.Count == 0 && errors.Count > 0)
+            {
+                return Results.Json(
+                    new FileDocumentErrorResponse { Code = "upload_failed", Message = errors[0] },
+                    AppJsonContext.Default.FileDocumentErrorResponse,
+                    statusCode: 400);
+            }
+
+            return Results.Json(
+                new DirectoryUploadResponse
+                {
+                    Directory = resolvedDir!,
+                    Uploaded = uploaded.ToArray(),
+                    Errors = errors.ToArray()
+                },
+                AppJsonContext.Default.DirectoryUploadResponse);
+        }).Produces<DirectoryUploadResponse>();
+    }
+
+    private static void DisableRequestBodyLimits(HttpContext context)
+    {
+        var bodySizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
+        if (bodySizeFeature is { IsReadOnly: false })
+        {
+            bodySizeFeature.MaxRequestBodySize = null;
+        }
+        var minDataRateFeature = context.Features.Get<IHttpMinRequestBodyDataRateFeature>();
+        if (minDataRateFeature is not null)
+        {
+            minDataRateFeature.MinDataRate = null;
+        }
     }
 
     private static async Task<(string? Path, IResult? Error)> ResolveFileAccessAsync(string path, string? sessionId, FileService files)
     {
+        path = FileService.NormalizeRequestedPath(path);
         if (!FileService.ValidatePath(path, out var error)) return (null, error);
         var cwd = await files.GetSessionWorkingDirectoryAsync(sessionId);
         if (!string.IsNullOrEmpty(sessionId) && !files.IsSessionValid(sessionId))

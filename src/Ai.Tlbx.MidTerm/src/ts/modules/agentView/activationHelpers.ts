@@ -7,15 +7,26 @@ import type {
   AppServerControlHistoryAction,
   SessionAppServerControlViewState,
 } from './types';
-import { t } from '../i18n';
+import { getCurrentLocale, t } from '../i18n';
 
 export const STALE_APP_SERVER_CONTROL_ACTIVATION = '__midterm_stale_appServerControl_activation__';
 
-const absoluteTimeFormatter = new Intl.DateTimeFormat(undefined, {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-});
+let cachedTimeFormatterLocale: string | null = null;
+let cachedTimeFormatter: Intl.DateTimeFormat | null = null;
+
+function getAbsoluteTimeFormatter(): Intl.DateTimeFormat {
+  const locale = getCurrentLocale() || undefined;
+  const cacheKey = locale ?? '__default__';
+  if (!cachedTimeFormatter || cachedTimeFormatterLocale !== cacheKey) {
+    cachedTimeFormatterLocale = cacheKey;
+    cachedTimeFormatter = new Intl.DateTimeFormat(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  }
+  return cachedTimeFormatter;
+}
 
 function appServerControlText(key: string, fallback: string): string {
   const translated = t(key);
@@ -50,11 +61,11 @@ export function formatAbsoluteTime(value: string): string {
     return value;
   }
 
-  return absoluteTimeFormatter.format(date);
+  return getAbsoluteTimeFormatter().format(date);
 }
 
 export function formatClockTime(value: Date): string {
-  return absoluteTimeFormatter.format(value);
+  return getAbsoluteTimeFormatter().format(value);
 }
 
 export function appendActivationTrace(
@@ -100,6 +111,41 @@ export function describeError(error: unknown): string {
   }
 
   return typeof error === 'string' ? error : JSON.stringify(error, null, 2);
+}
+
+const TRANSIENT_TRANSPORT_DISCONNECT_PATTERNS = [
+  'appservercontrol websocket disconnected',
+  'verbindung wird wiederhergestellt',
+  'verbindung getrennt',
+] as const;
+
+function isTransientTransportDisconnect(normalizedDetail: string): boolean {
+  return TRANSIENT_TRANSPORT_DISCONNECT_PATTERNS.some((pattern) =>
+    normalizedDetail.includes(pattern),
+  );
+}
+
+function createTransientTransportDisconnectIssue(
+  detail: string,
+  hasReadonlyHistory: boolean,
+  actions: AppServerControlHistoryAction[],
+): AppServerControlActivationIssue {
+  return {
+    kind: 'transport-disconnected',
+    tone: 'warning',
+    meta: hasReadonlyHistory
+      ? appServerControlText('appServerControl.issue.readonlyHistory', 'Read-only history')
+      : appServerControlText(
+          'appServerControl.issue.liveAttachUnavailable',
+          'Live attach unavailable',
+        ),
+    title: appServerControlText(
+      'appServerControl.issue.readonlyHistory.title',
+      'Live AppServerControl attach is unavailable right now',
+    ),
+    body: detail,
+    actions,
+  };
 }
 
 export function classifyAppServerControlActivationIssue(
@@ -241,6 +287,10 @@ export function classifyAppServerControlActivationIssue(
       ),
       actions,
     };
+  }
+
+  if (isTransientTransportDisconnect(normalizedDetail)) {
+    return createTransientTransportDisconnectIssue(detail, hasReadonlyHistory, actions);
   }
 
   if (hasReadonlyHistory) {

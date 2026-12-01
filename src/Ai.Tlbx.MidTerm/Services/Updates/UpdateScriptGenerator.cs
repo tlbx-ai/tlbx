@@ -648,23 +648,37 @@ try {{
     if ($service) {{
         Log ""Starting tlbx service '$ServiceName'...""
         Start-Service -Name $ServiceName -ErrorAction Stop
-        Start-Sleep -Seconds 8
+
+        # Poll up to 25 seconds and require 3 consecutive seconds of Running state to catch crash-loops.
+        $stableSeconds = 0
+        for ($sec = 1; $sec -le 25; $sec++) {{
+            Start-Sleep -Seconds 1
+            $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+            if ($service -and $service.Status -eq 'Running') {{
+                $stableSeconds++
+                if ($stableSeconds -ge 3) {{ break }}
+            }} else {{
+                $stableSeconds = 0
+            }}
+        }}
 
         $service = Get-Service -Name $ServiceName
-        if ($service.Status -ne 'Running') {{
-            throw ""Service failed to start. Status: $($service.Status)""
+        if ($service.Status -ne 'Running' -or $stableSeconds -lt 3) {{
+            throw ""Service failed to stay running. Status: $($service.Status)""
         }}
-        Log ""Service started successfully (Status: $($service.Status))""
+        Log ""Service started and stayed healthy (Status: $($service.Status))""
         $startedOk = $true
     }} else {{
         Log 'Starting mt.exe directly...'
         $proc = Start-Process -FilePath $CurrentMt -WindowStyle Hidden -PassThru
-        Start-Sleep -Seconds 8
 
-        # Verify process is running
-        $running = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
-        if (-not $running -or $running.HasExited) {{
-            throw 'mt.exe started but exited immediately'
+        # Require 5 consecutive seconds alive to catch immediate startup crashes.
+        for ($sec = 1; $sec -le 5; $sec++) {{
+            Start-Sleep -Seconds 1
+            $running = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+            if (-not $running -or $running.HasExited) {{
+                throw ""mt.exe exited during startup (after $sec s)""
+            }}
         }}
         Log ""mt.exe started successfully (PID: $($proc.Id))""
         $startedOk = $true
@@ -736,9 +750,22 @@ try {{
 
 }} catch {{
     $errorMessage = $_.Exception.Message
+    $errorDetails = ''
+    try {{
+        $recentErrors = Get-WinEvent -FilterHashtable @{{ LogName = 'Application'; Level = 2; StartTime = (Get-Date).AddMinutes(-2) }} -MaxEvents 10 -ErrorAction SilentlyContinue |
+            Where-Object {{ $_.ProviderName -in @('MidTerm', '.NET Runtime', 'Application Error') }} |
+            Select-Object -First 2
+        if ($recentErrors) {{
+            $errorDetails = ($recentErrors | ForEach-Object {{ ""[$($_.ProviderName)] $($_.Message)"" }}) -join ""`n""
+            if ($errorDetails.Length -gt 1200) {{ $errorDetails = $errorDetails.Substring(0, 1200) }}
+        }}
+    }} catch {{}}
     Log '' 'ERROR'
     Log '==========================================' 'ERROR'
     Log ""UPDATE FAILED: $errorMessage"" 'ERROR'
+    if ($errorDetails) {{
+        Log ""Startup error details: $errorDetails"" 'ERROR'
+    }}
     Log '==========================================' 'ERROR'
 
     if ($rollbackNeeded -and -not $startedOk) {{
@@ -884,7 +911,7 @@ try {{
         Log 'Rollback complete'
     }}
 
-    WriteResult $false $errorMessage '' $rollbackAttempted
+    WriteResult $false $errorMessage $errorDetails $rollbackAttempted
 }}
 
 # Self-cleanup
@@ -1552,7 +1579,14 @@ if [[ ""$STARTED_OK"" != ""true"" ]]; then
         done
     fi
 
-    write_result false ""mt failed to start - check $MAIN_LOG for details""
+    _detail=""""
+    if command -v journalctl >/dev/null 2>&1 && systemctl list-unit-files '{systemdService}.service' >/dev/null 2>&1; then
+        _detail=$(journalctl -u '{systemdService}' -n 12 --no-pager 2>/dev/null | tr '\n' ' ' | sed 's/""/\\""/g' | cut -c1-800 || true)
+    elif [[ -f ""$MAIN_LOG"" ]]; then
+        _detail=$(tail -10 ""$MAIN_LOG"" 2>/dev/null | tr '\n' ' ' | sed 's/""/\\""/g' | cut -c1-800 || true)
+    fi
+
+    write_result false ""mt failed to start - check $MAIN_LOG for details"" ""$_detail"" true
     exit 1
 fi
 

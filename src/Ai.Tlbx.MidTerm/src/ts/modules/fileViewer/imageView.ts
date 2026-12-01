@@ -149,14 +149,88 @@ interface TrackedPointer {
   pinched: boolean;
 }
 
-function createHudButton(iconPath: string, label: string): HTMLButtonElement {
+function createHudButton(svgInner: string, label: string): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'file-viewer-zoom-btn';
   button.title = label;
   button.setAttribute('aria-label', label);
-  button.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="${iconPath}" /></svg>`;
+  button.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgInner}</svg>`;
   return button;
+}
+
+function createHudDivider(): HTMLSpanElement {
+  const divider = document.createElement('span');
+  divider.className = 'file-viewer-hud-divider';
+  divider.setAttribute('aria-hidden', 'true');
+  return divider;
+}
+
+function printLoadedImage(img: HTMLImageElement, viewUrl: string, rotation: number): void {
+  let src = viewUrl;
+  let cssRotation = rotation;
+  if (rotation !== 0 && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    try {
+      const canvas = document.createElement('canvas');
+      const swapped = rotation % 180 !== 0;
+      canvas.width = swapped ? img.naturalHeight : img.naturalWidth;
+      canvas.height = swapped ? img.naturalWidth : img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.rotate((rotation * Math.PI) / 180);
+        ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+        src = canvas.toDataURL('image/png');
+        cssRotation = 0;
+      }
+    } catch {
+      // Fall back to direct URL with CSS rotation if canvas export is unavailable.
+    }
+  }
+
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.position = 'fixed';
+  frame.style.width = '0';
+  frame.style.height = '0';
+  frame.style.border = '0';
+  frame.style.visibility = 'hidden';
+  document.body.appendChild(frame);
+
+  const cleanup = (): void => {
+    frame.remove();
+  };
+  const fallbackTimer = window.setTimeout(cleanup, 60000);
+  const finish = (): void => {
+    window.clearTimeout(fallbackTimer);
+    cleanup();
+  };
+
+  const doc = frame.contentDocument;
+  const win = frame.contentWindow;
+  if (!doc || !win) {
+    finish();
+    return;
+  }
+
+  const style = doc.createElement('style');
+  style.textContent = `@page{margin:0}html,body{margin:0;padding:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#fff}img{max-width:100%;max-height:100%;object-fit:contain;display:block;${cssRotation ? `transform:rotate(${cssRotation}deg)` : ''}}`;
+  doc.head.appendChild(style);
+
+  const printImg = doc.createElement('img');
+  printImg.alt = img.alt;
+  printImg.addEventListener(
+    'load',
+    () => {
+      win.addEventListener('afterprint', finish, { once: true });
+      win.focus();
+      win.print();
+    },
+    { once: true },
+  );
+  printImg.addEventListener('error', finish, { once: true });
+  printImg.src = src;
+  doc.body.appendChild(printImg);
 }
 
 export function createImageView(viewUrl: string, fileName: string): HTMLElement {
@@ -172,17 +246,36 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
 
   const hud = document.createElement('div');
   hud.className = 'file-viewer-zoom-hud';
-  const zoomOutBtn = createHudButton('M3.5 8h9', t('fileViewer.zoomOut'));
+  const zoomOutBtn = createHudButton('<path d="M3.5 8h9" />', t('fileViewer.zoomOut'));
   const levelBtn = document.createElement('button');
   levelBtn.type = 'button';
   levelBtn.className = 'file-viewer-zoom-level';
   levelBtn.title = t('fileViewer.zoomReset');
   levelBtn.setAttribute('aria-label', t('fileViewer.zoomReset'));
   levelBtn.textContent = '—';
-  const zoomInBtn = createHudButton('M8 3.5v9M3.5 8h9', t('fileViewer.zoomIn'));
-  hud.appendChild(zoomOutBtn);
-  hud.appendChild(levelBtn);
-  hud.appendChild(zoomInBtn);
+  const zoomInBtn = createHudButton('<path d="M8 3.5v9M3.5 8h9" />', t('fileViewer.zoomIn'));
+  const rotateLeftBtn = createHudButton(
+    '<path d="M4.5 6H1.5V3" /><path d="M2 6a6 6 0 1 1 .8 4.8" />',
+    t('fileViewer.rotateLeft'),
+  );
+  const rotateRightBtn = createHudButton(
+    '<path d="M11.5 6h3V3" /><path d="M14 6a6 6 0 1 0-.8 4.8" />',
+    t('fileViewer.rotateRight'),
+  );
+  const printBtn = createHudButton(
+    '<path d="M4.5 5.5V2.25h7V5.5" /><rect x="2" y="5.5" width="12" height="5.5" rx="1.2" /><path d="M4.5 9.5h7v4.25h-7z" />',
+    t('fileViewer.print'),
+  );
+  hud.append(
+    zoomOutBtn,
+    levelBtn,
+    zoomInBtn,
+    createHudDivider(),
+    rotateLeftBtn,
+    rotateRightBtn,
+    createHudDivider(),
+    printBtn,
+  );
   hud.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
   });
@@ -191,14 +284,31 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
   });
 
   const allowPixelated = !fileName.toLowerCase().endsWith('.svg');
+  let naturalWidth = 0;
+  let naturalHeight = 0;
+  let rotation = 0;
   let geometry: ViewGeometry = { viewWidth: 0, viewHeight: 0, imageWidth: 0, imageHeight: 0 };
   let view: ViewTransform = { scale: 1, tx: 0, ty: 0 };
   let loaded = false;
   let followFit = true;
 
+  const syncRotatedGeometry = (): void => {
+    const swapped = rotation % 180 !== 0;
+    geometry = {
+      ...geometry,
+      imageWidth: swapped ? naturalHeight : naturalWidth,
+      imageHeight: swapped ? naturalWidth : naturalHeight,
+    };
+  };
+
   const applyView = (next: ViewTransform): void => {
     view = next;
-    img.style.transform = `translate(${view.tx}px, ${view.ty}px) scale(${view.scale})`;
+    const cx = view.tx + (geometry.imageWidth * view.scale) / 2;
+    const cy = view.ty + (geometry.imageHeight * view.scale) / 2;
+    img.style.transform =
+      rotation === 0
+        ? `translate(${view.tx}px, ${view.ty}px) scale(${view.scale})`
+        : `translate(${cx}px, ${cy}px) rotate(${rotation}deg) scale(${view.scale}) translate(${-naturalWidth / 2}px, ${-naturalHeight / 2}px)`;
     img.classList.toggle(
       'file-viewer-image-pixelated',
       allowPixelated && view.scale >= PIXELATED_MIN_SCALE,
@@ -235,11 +345,11 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
       return;
     }
     loaded = true;
-    const width = img.naturalWidth > 0 ? img.naturalWidth : 512;
-    const height = img.naturalHeight > 0 ? img.naturalHeight : 512;
-    geometry = { ...geometry, imageWidth: width, imageHeight: height };
-    img.style.width = `${width}px`;
-    img.style.height = `${height}px`;
+    naturalWidth = img.naturalWidth > 0 ? img.naturalWidth : 512;
+    naturalHeight = img.naturalHeight > 0 ? img.naturalHeight : 512;
+    syncRotatedGeometry();
+    img.style.width = `${naturalWidth}px`;
+    img.style.height = `${naturalHeight}px`;
     fitWhenMeasurable(0);
   };
 
@@ -447,6 +557,29 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
   });
   levelBtn.addEventListener('click', () => {
     applyView(fitTransform(geometry));
+  });
+
+  const rotateBy = (delta: number): void => {
+    if (!loaded) {
+      return;
+    }
+    rotation = (rotation + delta + 360) % 360;
+    syncRotatedGeometry();
+    refreshGeometry();
+    applyView(fitTransform(geometry));
+  };
+
+  rotateLeftBtn.addEventListener('click', () => {
+    rotateBy(-90);
+  });
+  rotateRightBtn.addEventListener('click', () => {
+    rotateBy(90);
+  });
+  printBtn.addEventListener('click', () => {
+    if (!loaded) {
+      return;
+    }
+    printLoadedImage(img, viewUrl, rotation);
   });
 
   img.src = viewUrl;

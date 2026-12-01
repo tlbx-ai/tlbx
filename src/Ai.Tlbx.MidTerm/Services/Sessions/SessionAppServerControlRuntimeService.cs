@@ -163,13 +163,28 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
         remove => _hostRuntime.TextActivity -= value;
     }
 
+    public event Action<string>? StateChanged
+    {
+        add => _hostRuntime.StateChanged += value;
+        remove => _hostRuntime.StateChanged -= value;
+    }
+
+    public event Action<TerminalNotificationMessage>? NotificationRequested
+    {
+        add => _hostRuntime.NotificationRequested += value;
+        remove => _hostRuntime.NotificationRequested -= value;
+    }
+
     public SessionAppServerControlHeatSnapshot GetHeatSnapshot(string sessionId)
     {
-        var activityAt = _hostRuntime.GetLastActivityAt(sessionId);
+        var isBusy = _hostRuntime.IsBusy(sessionId);
+        var now = DateTimeOffset.UtcNow;
+        var activityAt = isBusy ? now : _hostRuntime.GetLastActivityAt(sessionId);
         return new SessionAppServerControlHeatSnapshot
         {
             IsDedicatedSession = _sessionManager.IsAppServerControlOnly(sessionId),
-            CurrentHeat = TerminalHeat.FromTextOutput(activityAt, DateTimeOffset.UtcNow),
+            IsBusy = isBusy,
+            CurrentHeat = isBusy ? 1.0 : TerminalHeat.FromTextOutput(activityAt, now),
             LastActivityAt = activityAt
         };
     }
@@ -242,6 +257,108 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
         }
 
         return await _hostRuntime.InterruptTurnAsync(sessionId, request, ct).ConfigureAwait(false);
+    }
+
+    public Task<AppServerControlCommandAcceptedResponse> CancelToolCallAsync(
+        string sessionId,
+        string toolCallId,
+        CancellationToken ct = default)
+    {
+        if (!_hostRuntime.OwnsSession(sessionId))
+        {
+            throw new InvalidOperationException("App Server Controller runtime is not attached.");
+        }
+
+        return _hostRuntime.CancelTargetAsync(sessionId, "tool.cancel", toolCallId, ct);
+    }
+
+    public Task<AppServerControlCommandAcceptedResponse> CancelTerminalAsync(
+        string sessionId,
+        string terminalId,
+        CancellationToken ct = default)
+    {
+        if (!_hostRuntime.OwnsSession(sessionId))
+        {
+            throw new InvalidOperationException("App Server Controller runtime is not attached.");
+        }
+
+        return _hostRuntime.CancelTargetAsync(sessionId, "terminal.cancel", terminalId, ct);
+    }
+
+    public Task<AppServerControlCommandAcceptedResponse> LogoutAsync(
+        string sessionId,
+        CancellationToken ct = default)
+    {
+        if (!_hostRuntime.OwnsSession(sessionId))
+        {
+            throw new InvalidOperationException("App Server Controller runtime is not attached.");
+        }
+
+        return _hostRuntime.LogoutAsync(sessionId, ct);
+    }
+
+    public Task<AppServerControlSessionListResponse> ListAgentSessionsAsync(
+        string sessionId,
+        AppServerControlSessionListRequest? request = null,
+        CancellationToken ct = default)
+    {
+        if (!_hostRuntime.OwnsSession(sessionId))
+        {
+            throw new InvalidOperationException("App Server Controller runtime is not attached.");
+        }
+
+        return _hostRuntime.ListAgentSessionsAsync(sessionId, request, ct);
+    }
+
+    public Task<AppServerControlCommandAcceptedResponse> DeleteAgentSessionAsync(
+        string sessionId,
+        string providerSessionId,
+        CancellationToken ct = default)
+    {
+        if (!_hostRuntime.OwnsSession(sessionId))
+        {
+            throw new InvalidOperationException("App Server Controller runtime is not attached.");
+        }
+
+        return _hostRuntime.DeleteAgentSessionAsync(sessionId, providerSessionId, ct);
+    }
+
+    public Task<AppServerControlSessionForkResponse> ForkAgentSessionAsync(
+        string sessionId,
+        AppServerControlSessionForkRequest? request = null,
+        CancellationToken ct = default)
+    {
+        if (!_hostRuntime.OwnsSession(sessionId)) throw new InvalidOperationException("App Server Controller runtime is not attached.");
+        return _hostRuntime.ForkAgentSessionAsync(sessionId, request, ct);
+    }
+
+    public Task<AppServerControlCommandAcceptedResponse> SetAgentSessionTitleAsync(
+        string sessionId,
+        AppServerControlSessionTitleRequest request,
+        CancellationToken ct = default)
+    {
+        if (!_hostRuntime.OwnsSession(sessionId)) throw new InvalidOperationException("App Server Controller runtime is not attached.");
+        return _hostRuntime.SetAgentSessionTitleAsync(sessionId, request, ct);
+    }
+
+    public Task<AppServerControlCommandAcceptedResponse> ArchiveAgentSessionAsync(
+        string sessionId,
+        string providerSessionId,
+        bool unarchive,
+        CancellationToken ct = default)
+    {
+        if (!_hostRuntime.OwnsSession(sessionId)) throw new InvalidOperationException("App Server Controller runtime is not attached.");
+        return _hostRuntime.ArchiveAgentSessionAsync(sessionId, providerSessionId, unarchive, ct);
+    }
+
+    public Task<System.Text.Json.JsonElement> ExecuteRawAgentCommandAsync(
+        string sessionId,
+        string commandType,
+        Action<AppServerControlHostCommandEnvelope>? configure = null,
+        CancellationToken ct = default)
+    {
+        if (!_hostRuntime.OwnsSession(sessionId)) throw new InvalidOperationException("App Server Controller runtime is not attached.");
+        return _hostRuntime.ExecuteRawAgentCommandAsync(sessionId, commandType, configure, ct);
     }
 
     public Task<AppServerControlUsageSummary> ReadUsageAsync(string sessionId, CancellationToken ct = default) =>

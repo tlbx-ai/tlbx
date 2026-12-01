@@ -1,4 +1,6 @@
 import { getHubMachines } from '../hub/runtime';
+import { getSession } from '../../stores';
+import { getSessionDisplayName } from '../sidebar';
 import { fetchControlPlaneEvents, type ControlPlaneEvent } from './controlPlaneApi';
 
 const cursors = new Map<string, number>();
@@ -67,6 +69,23 @@ async function poll(): Promise<void> {
   schedule(document.hidden ? 30000 : 10000);
 }
 
+function formatOperatorNotification(
+  originName: string,
+  event: ControlPlaneEvent,
+): { title: string; body: string } {
+  const session = event.sessionId ? getSession(event.sessionId) : null;
+  const sessionName = session ? getSessionDisplayName(session) : null;
+  const topic = session?.topic?.trim() || null;
+  const suffix = event.state ?? event.priority ?? event.type;
+  const headerParts = [sessionName, topic].filter((part): part is string => Boolean(part));
+  const title = sessionName
+    ? `${sessionName}${topic ? ` — ${topic}` : ''} · ${suffix}`
+    : `${originName} · ${suffix}`;
+  const body =
+    headerParts.length > 0 ? `${headerParts.join(' · ')}\n${event.summary}` : event.summary;
+  return { title, body };
+}
+
 function handleEvent(originKey: string, originName: string, event: ControlPlaneEvent): void {
   const notify =
     (event.type === 'sessionStatusPublished' &&
@@ -80,9 +99,9 @@ function handleEvent(originKey: string, originName: string, event: ControlPlaneE
 
   const key = `${originKey}:${event.sessionId ?? event.entityId}`;
   activeNotifications.get(key)?.close();
-  const title = `${originName} · ${event.state ?? event.priority ?? event.type}`;
+  const { title, body } = formatOperatorNotification(originName, event);
   const notification = new Notification(title, {
-    body: event.summary,
+    body,
     tag: `midterm-control-plane-${key}`,
   });
   activeNotifications.set(key, notification);

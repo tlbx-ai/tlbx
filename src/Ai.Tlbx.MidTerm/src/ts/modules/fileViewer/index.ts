@@ -117,6 +117,12 @@ export function initFileViewer(): void {
   maximizeBtn?.addEventListener('click', () => {
     setViewerMaximized(!isViewerMaximized());
   });
+  modal.querySelector('.modal-header')?.addEventListener('dblclick', (event) => {
+    if (event.target instanceof Element && event.target.closest('button, a, input, select')) {
+      return;
+    }
+    setViewerMaximized(!isViewerMaximized());
+  });
   setViewerMaximized(false);
   document.addEventListener('tlbx-locale-changed', () => {
     setViewerMaximized(isViewerMaximized());

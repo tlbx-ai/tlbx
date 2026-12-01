@@ -18,7 +18,9 @@ public static class BuildServer
         });
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(TimeProvider.System);
+#pragma warning disable IDISP014 // Single HttpClient instance owned by the DI container
         builder.Services.AddSingleton(_ => new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(10) });
+#pragma warning restore IDISP014
         builder.Services.AddSingleton<IPublisherAuthenticator, GitHubOidc>();
         builder.Services.AddSingleton<IReleaseSignatureVerifier, ReleaseSignatureVerifier>();
         builder.Services.AddSingleton<ArchiveVerifier>();
@@ -88,7 +90,9 @@ public static class BuildServer
     {
         try
         {
+#pragma warning disable CA2000, IDISP001 // Ownership transferred to Results.File
             var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 65536, FileOptions.Asynchronous);
+#pragma warning restore CA2000, IDISP001
             context.Response.Headers.CacheControl = "public,max-age=31536000,immutable";
             context.Response.Headers.XContentTypeOptions = "nosniff";
             return Results.File(stream, contentType, enableRangeProcessing: true,

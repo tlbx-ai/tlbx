@@ -144,7 +144,38 @@ export function shouldShowDesktopTerminalNotification(
   );
 }
 
-export function buildTerminalNotificationBody(signal: TerminalNotificationSignal): string {
-  if (signal.title && signal.body) return `${signal.title}: ${signal.body}`;
-  return signal.body ?? signal.title ?? 'Needs your attention';
+export interface TerminalNotificationContext {
+  sessionName?: string | null;
+  topic?: string | null;
+}
+
+export function buildTerminalNotificationTitle(context?: TerminalNotificationContext): string {
+  const sessionName = context?.sessionName?.trim() || 'Terminal';
+  const topic = context?.topic?.trim() || '';
+  return topic ? `${sessionName} — ${topic}` : sessionName;
+}
+
+function formatNotificationDetail(rawTitle: string, rawBody: string, sessionName: string): string {
+  const includeTitle =
+    Boolean(rawTitle) &&
+    Boolean(rawBody) &&
+    rawTitle.toLowerCase() !== sessionName.toLowerCase() &&
+    !rawBody.toLowerCase().startsWith(rawTitle.toLowerCase());
+  if (includeTitle) return `${rawTitle}: ${rawBody}`;
+  return rawBody || rawTitle || 'Needs your attention';
+}
+
+export function buildTerminalNotificationBody(
+  signal: TerminalNotificationSignal,
+  context?: TerminalNotificationContext,
+): string {
+  const sessionName = context?.sessionName?.trim() || '';
+  const topic = context?.topic?.trim() || '';
+  const detail = formatNotificationDetail(
+    signal.title?.trim() || '',
+    signal.body?.trim() || '',
+    sessionName,
+  );
+  const headerParts = [sessionName, topic].filter(Boolean);
+  return headerParts.length > 0 ? `${headerParts.join(' · ')}\n${detail}` : detail;
 }

@@ -1,7 +1,24 @@
 import { t } from '../i18n';
+import {
+  anchorDisclosureToggleInViewport,
+  buildRuntimeStatLabels,
+  formatPercent,
+  resolveTurnModelDisplayLabel,
+} from './runtimeStatsFormatting';
 import { createAttachmentControl } from './attachmentView';
-import { createToolActivityDisclosure, syncToolActivityDisclosure } from './toolActivityView';
-import { createMcpToolDisclosure, isMcpToolEntry, syncMcpToolDisclosure } from './mcpToolView';
+import {
+  createToolActivityDisclosure,
+  localizeToolPresentationLabel,
+  resolveToolCommandScript,
+  syncHistoryDisclosure,
+} from './toolActivityView';
+import {
+  createCommandHistoryBodyElement,
+  createCompactToolRowElement,
+  isCompactProjectedToolEntry,
+} from './toolRowDom';
+import { resolveCommandRunnerLabel, resolveToolStatus } from './toolRowPresentation';
+import { createMcpToolDisclosure, isMcpToolEntry } from './mcpToolView';
 import { appendHighlightedCommand, commandPreview } from './commandHighlight';
 import { createPdfView } from '../fileViewer/pdfView';
 import { createFileChangeHistoryBody, createHistoryDiffBody } from './fileChangeView';
@@ -291,7 +308,8 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
       return;
     }
 
-    const labelText = entry.body || 'Working';
+    const labelText =
+      entry.body || appServerControlText('appServerControl.status.working', 'Working');
     const label = article.querySelector<HTMLElement>('.agent-history-busy-label');
     if (label) {
       label.dataset.text = labelText;
@@ -343,7 +361,10 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
       stats.secondaryRateLimitUsedPercent !== null
     ) {
       detailParts.push(
-        `Rate ${formatPercent(stats.primaryRateLimitUsedPercent)} / ${formatPercent(stats.secondaryRateLimitUsedPercent)}`,
+        appServerControlFormat('appServerControl.usage.rate', 'Rate {primary} / {secondary}', {
+          primary: formatPercent(stats.primaryRateLimitUsedPercent),
+          secondary: formatPercent(stats.secondaryRateLimitUsedPercent),
+        }),
       );
     }
 
@@ -369,6 +390,93 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
     host.appendChild(detail);
   }
 
+  function anchorDisclosureToggle(
+    sessionId: string,
+    details: HTMLDetailsElement,
+    summary: HTMLElement,
+    performMutation: () => void,
+  ): void {
+    anchorDisclosureToggleInViewport(
+      details,
+      summary,
+      () => {
+        const state = deps.getState(sessionId);
+        if (state) {
+          state.historyAutoScrollPinned = false;
+        }
+      },
+      performMutation,
+    );
+  }
+
+  function appendSpecializedHistoryEntry(
+    article: HTMLElement,
+    entry: AppServerControlHistoryEntry,
+    sessionId: string,
+    expandedEntries: Set<string> | undefined,
+  ): boolean {
+    const onToggle = (
+      details: HTMLDetailsElement,
+      summary: HTMLElement,
+      performMutation: () => void,
+    ) => {
+      anchorDisclosureToggle(sessionId, details, summary, performMutation);
+    };
+
+    if (entry.toolActivityCount != null) {
+      article.className = 'agent-history-entry agent-history-tool-activity';
+      article.appendChild(
+        createToolActivityDisclosure(
+          entry,
+          (item) => createHistoryEntry(item, sessionId),
+          (element, item) => {
+            syncHistoryEntry(element, item, sessionId);
+          },
+          expandedEntries,
+          onToggle,
+        ),
+      );
+      return true;
+    }
+
+    if (isMcpToolEntry(entry)) {
+      article.appendChild(
+        createMcpToolDisclosure(entry, expandedEntries, selectProjectedToolEvidenceLines, onToggle),
+      );
+      return true;
+    }
+
+    if (isFileChangeHistoryEntry(entry)) {
+      article.appendChild(
+        createFileChangeHistoryBody(
+          entry,
+          sessionId,
+          getSession(sessionId)?.currentDirectory,
+          () => deps.getState(sessionId)?.historyEntries ?? [],
+          (diff) => createDiffHistoryBody(diff, sessionId),
+          expandedEntries,
+          onToggle,
+        ),
+      );
+      return true;
+    }
+
+    if (isCompactProjectedToolEntry(entry)) {
+      article.classList.add('agent-history-compact-tool');
+      article.appendChild(
+        createCompactToolRowElement({
+          entry,
+          sessionId,
+          expanded: expandedEntries,
+          onToggle,
+        }),
+      );
+      return true;
+    }
+
+    return false;
+  }
+
   function createHistoryEntry(
     entry: AppServerControlHistoryEntry,
     sessionId: string,
@@ -385,39 +493,7 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
 
     const article = document.createElement('article');
     applyHistoryEntryChrome(article, entry, artifactCluster);
-
-    if (entry.toolActivityCount != null) {
-      article.className = 'agent-history-entry agent-history-tool-activity';
-      article.appendChild(
-        createToolActivityDisclosure(
-          entry,
-          (item) => createHistoryEntry(item, sessionId),
-          (element, item) => {
-            syncHistoryEntry(element, item, sessionId);
-          },
-          expandedEntries,
-        ),
-      );
-      return article;
-    }
-
-    if (isMcpToolEntry(entry)) {
-      article.appendChild(
-        createMcpToolDisclosure(entry, expandedEntries, selectProjectedToolEvidenceLines),
-      );
-      return article;
-    }
-
-    if (isFileChangeHistoryEntry(entry)) {
-      article.appendChild(
-        createFileChangeHistoryBody(
-          entry,
-          sessionId,
-          getSession(sessionId)?.currentDirectory,
-          () => deps.getState(sessionId)?.historyEntries ?? [],
-          (diff) => createDiffHistoryBody(diff, sessionId),
-        ),
-      );
+    if (appendSpecializedHistoryEntry(article, entry, sessionId, expandedEntries)) {
       return article;
     }
 
@@ -492,18 +568,13 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
       showAssistantBadge?: boolean;
     } = {},
   ): void {
-    const currentMcp = article.querySelector<HTMLDetailsElement>(':scope > .agent-mcp-tool');
-    if (currentMcp && entry.toolPresentation?.mcp && syncMcpToolDisclosure(currentMcp, entry)) {
-      applyHistoryEntryChrome(article, entry, options.artifactCluster ?? null);
+    const synced = syncHistoryDisclosure(article, entry);
+    if (synced) {
+      if (synced === 'chrome') {
+        applyHistoryEntryChrome(article, entry, options.artifactCluster ?? null);
+      }
       return;
     }
-    const currentActivity = article.querySelector<HTMLDetailsElement>('.agent-tool-activity');
-    if (
-      currentActivity &&
-      entry.toolActivityEntries &&
-      syncToolActivityDisclosure(currentActivity, entry)
-    )
-      return;
     const nextArticle = createHistoryEntry(entry, sessionId, options);
     syncElementAttributes(article, nextArticle);
 
@@ -565,16 +636,25 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
     const header = document.createElement('div');
     header.className = 'agent-history-header';
 
+    const state = deps.getState(sessionId);
     const badge = document.createElement('span');
     badge.className = `agent-history-badge agent-history-badge-${entry.kind}`;
-    badge.textContent = resolveHistoryBadgeTextForEntry(
-      entry,
-      deps.getState(sessionId)?.snapshot?.session.agentName,
-    );
+    badge.textContent = resolveHistoryBadgeTextForEntry(entry, state?.snapshot?.session.agentName);
     if (entry.kind === 'assistant' && showAssistantBadge) {
       badge.dataset.visible = 'true';
     }
     header.appendChild(badge);
+
+    const modelLabel =
+      entry.kind === 'assistant' && showAssistantBadge
+        ? resolveTurnModelDisplayLabel(entry, state, sessionId)
+        : '';
+    if (modelLabel) {
+      const modelTag = document.createElement('span');
+      modelTag.className = `agent-history-model-tag agent-history-model-tag-${entry.kind}`;
+      modelTag.textContent = modelLabel;
+      header.appendChild(modelTag);
+    }
 
     if (entry.meta.trim()) {
       const meta = document.createElement('div');
@@ -653,7 +733,7 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
         return body;
       }
       case 'command':
-        return createCommandHistoryBody(entry);
+        return createCommandHistoryBodyElement(entry);
       case 'tool':
         return createProjectedToolHistoryBody(entry, sessionId);
       case 'streaming':
@@ -757,43 +837,10 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
     }
   }
 
-  function createCommandHistoryBody(
-    entry: AppServerControlHistoryEntry,
-    command = entry.commandText ?? entry.body,
-    outputLines = clampToolCallOutputLines(entry.commandOutputTail ?? [], true),
-  ): HTMLElement {
-    const body = document.createElement('div');
-    body.className = 'agent-history-body agent-history-command-body';
-    if (command) {
-      const script = Boolean(entry.commandText || entry.toolPresentation?.category === 'command');
-      const commandLine = document.createElement('pre');
-      commandLine.className = script
-        ? 'agent-history-command-script'
-        : 'agent-history-command-output-tail';
-      commandLine.setAttribute(
-        'aria-label',
-        t(script ? 'appServerControl.commands.title' : 'appServerControl.panel.details'),
-      );
-      if (script) appendHighlightedCommand(commandLine, command);
-      else commandLine.textContent = command;
-      body.appendChild(commandLine);
-    }
-    if (outputLines.length > 0) {
-      const output = document.createElement('pre');
-      output.className = 'agent-history-command-output-tail';
-      output.setAttribute('aria-label', t('appServerControl.title.commandOutput'));
-      appendHighlightedCommand(output, outputLines.join('\n'));
-      // Keep folded command tails as raw terminal text instead of applying
-      // FileRadar-style enrichment or thumbnail previews to noisy output.
-      body.appendChild(output);
-    }
-
-    return body;
-  }
-
   function createProjectedToolHistoryBody(
     entry: AppServerControlHistoryEntry,
     sessionId: string,
+    expanded = false,
   ): HTMLElement {
     const body = document.createElement('div');
     body.className = 'agent-history-body agent-history-command-body';
@@ -802,19 +849,22 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
       return body;
     }
 
-    const visibleEvidence = selectProjectedToolEvidenceLines(entry);
-    const omitted = Math.max(
-      0,
-      (presentation.totalLineCount || visibleEvidence.length) - visibleEvidence.length,
-    );
-    const evidenceLines =
-      resolveToolCallOutputLineLimit() <= 0
-        ? []
-        : omitted > 0
-          ? [`... ${omitted} lines omitted ...`, ...visibleEvidence]
-          : visibleEvidence;
-    if (presentation.category === 'command')
-      return createCommandHistoryBody(entry, presentation.subject ?? '', evidenceLines);
+    const visibleEvidence = selectProjectedToolEvidenceLines(entry, { expanded });
+    const omitted = expanded
+      ? Math.max(0, presentation.omittedLineCount)
+      : Math.max(
+          0,
+          (presentation.totalLineCount || visibleEvidence.length) - visibleEvidence.length,
+        );
+    const evidenceLines = !expanded && resolveToolCallOutputLineLimit() <= 0 ? [] : visibleEvidence;
+    if (presentation.category === 'command') {
+      return createCommandHistoryBodyElement(
+        entry,
+        resolveToolCommandScript(entry),
+        evidenceLines,
+        omitted,
+      );
+    }
 
     const outcomeIsError = presentation.evidenceKind === 'error';
     if (outcomeIsError && presentation.outcome) {
@@ -855,7 +905,7 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
     if (visibleEvidence.length > 0) {
       const evidence = document.createElement('pre');
       evidence.className = 'agent-history-command-output-tail';
-      appendHighlightedCommand(evidence, evidenceLines.join('\n'));
+      evidence.textContent = evidenceLines.join('\n');
       body.appendChild(evidence);
     }
 
@@ -873,7 +923,8 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
 
     const label = document.createElement('span');
     label.className = 'agent-history-busy-label';
-    const labelText = entry.body || 'Working';
+    const labelText =
+      entry.body || appServerControlText('appServerControl.status.working', 'Working');
     label.dataset.text = labelText;
     const labelBase = document.createElement('span');
     labelBase.className = 'agent-history-busy-label-base';
@@ -908,34 +959,57 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
   ): HTMLElement {
     const summary = document.createElement('summary');
     summary.className = 'agent-history-disclosure-summary';
+    const script = command ? resolveToolCommandScript(entry) : '';
     const label = document.createElement('span');
-    label.className = 'agent-history-disclosure-label';
+    label.className = command
+      ? 'agent-tool-badge agent-tool-badge-command'
+      : 'agent-history-disclosure-label';
     label.textContent = command
-      ? entry.toolPresentation?.label ||
-        appServerControlText('appServerControl.title.commandOutput', 'Command output')
+      ? script
+        ? resolveCommandRunnerLabel(script)
+        : localizeToolPresentationLabel(
+            entry,
+            appServerControlText('appServerControl.activity.badgeShell', 'Shell'),
+          )
       : appServerControlText('appServerControl.panel.details', 'Details');
     summary.appendChild(label);
-    const meta = document.createElement('span');
-    meta.className = 'agent-history-disclosure-meta';
-    meta.textContent = command
-      ? (entry.toolPresentation?.outcome ?? '')
-      : appServerControlFormat('appServerControl.panel.lines', '{count} lines', {
-          count: presentation.lineCount,
-        });
-    meta.hidden = !meta.textContent;
-    summary.appendChild(meta);
-    const script = command ? entry.commandText || entry.toolPresentation?.subject || '' : '';
+
     if (script || presentation.preview) {
       const preview = document.createElement('span');
       preview.className = 'agent-history-disclosure-preview';
       if (script) {
         appendHighlightedCommand(preview, commandPreview(script));
-        label.hidden = true;
-        summary.insertBefore(preview, meta);
       } else {
         preview.textContent = presentation.preview;
-        summary.appendChild(preview);
       }
+      summary.appendChild(preview);
+    }
+
+    const meta = document.createElement('span');
+    meta.className = 'agent-history-disclosure-meta';
+    const totalLines = entry.toolPresentation?.totalLineCount ?? 0;
+    meta.textContent = command
+      ? totalLines > 0
+        ? appServerControlFormat('appServerControl.panel.lines', '{count} lines', {
+            count: totalLines,
+          })
+        : ''
+      : appServerControlFormat('appServerControl.panel.lines', '{count} lines', {
+          count: presentation.lineCount,
+        });
+    meta.hidden = !meta.textContent;
+    summary.appendChild(meta);
+
+    if (command) {
+      const { statusKind, statusText } = resolveToolStatus(entry);
+      const status = document.createElement('span');
+      status.className = 'agent-tool-status';
+      status.dataset.status = statusKind;
+      status.title = statusText;
+      status.setAttribute('aria-label', statusText);
+      status.textContent =
+        statusKind === 'done' ? '✓' : statusKind === 'error' ? `✕ ${statusText}` : '…';
+      summary.appendChild(status);
     }
     return summary;
   }
@@ -957,27 +1031,34 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
     let bodyMounted = false;
     const mountBody = () => {
       if (!bodyMounted) {
-        details.appendChild(createHistoryBodyContent(entry, sessionId, presentation));
+        const content =
+          presentation.mode === 'tool'
+            ? createProjectedToolHistoryBody(entry, sessionId, true)
+            : createHistoryBodyContent(entry, sessionId, presentation);
+        details.appendChild(content);
         bodyMounted = true;
       }
     };
-    details.appendChild(createDisclosureSummary(entry, presentation, command));
+    const summary = createDisclosureSummary(entry, presentation, command);
+    details.appendChild(summary);
     if (details.open) {
       mountBody();
     }
     details.addEventListener('toggle', () => {
-      if (details.open) {
-        mountBody();
-      }
-      const state = deps.getState(sessionId);
-      if (!state) {
-        return;
-      }
-      if (details.open) {
-        state.historyExpandedEntries.add(entry.id);
-      } else {
-        state.historyExpandedEntries.delete(entry.id);
-      }
+      anchorDisclosureToggle(sessionId, details, summary, () => {
+        if (details.open) {
+          mountBody();
+        }
+        const state = deps.getState(sessionId);
+        if (!state) {
+          return;
+        }
+        if (details.open) {
+          state.historyExpandedEntries.add(entry.id);
+        } else {
+          state.historyExpandedEntries.delete(entry.id);
+        }
+      });
     });
     wrapper.appendChild(details);
     return wrapper;
@@ -1029,10 +1110,12 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
     block.className = 'agent-history-placeholder';
     block.dataset.direction = args.direction;
     block.style.height = `${Math.max(0, Math.round(args.heightPx))}px`;
-    block.setAttribute(
-      'aria-label',
-      `${args.label}: ${args.itemCount} items represented by an estimated placeholder block`,
+    const itemCountLabel = appServerControlFormat(
+      'appServerControl.history.itemCount',
+      '{count} items',
+      { count: args.itemCount },
     );
+    block.setAttribute('aria-label', `${args.label}: ${itemCountLabel}`);
 
     const chip = document.createElement('div');
     chip.className = 'agent-history-placeholder-chip';
@@ -1044,7 +1127,7 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
 
     const meta = document.createElement('span');
     meta.className = 'agent-history-placeholder-meta';
-    meta.textContent = `${args.itemCount} items${args.rangeLabel ? ` • ${args.rangeLabel}` : ''}`;
+    meta.textContent = `${itemCountLabel}${args.rangeLabel ? ` • ${args.rangeLabel}` : ''}`;
     chip.appendChild(meta);
 
     block.appendChild(chip);
@@ -1213,82 +1296,6 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
       surface,
       state,
     });
-  }
-
-  function buildRuntimeStatLabels(
-    stats: AppServerControlRuntimeStatsSummary,
-    detail: boolean,
-  ): string[] {
-    const labels: string[] = [];
-    if (stats.windowTokenLimit !== null)
-      labels.push(detail ? formatTokenWindowDetail(stats) : formatTokenWindowCompact(stats));
-    if (stats.accumulatedInputTokens !== null)
-      labels.push(
-        `${detail ? 'Session in' : 'in'} ${formatTokenCount(stats.accumulatedInputTokens)}`,
-      );
-    if (stats.accumulatedOutputTokens !== null)
-      labels.push(
-        `${detail ? 'Session out' : 'out'} ${formatTokenCount(stats.accumulatedOutputTokens)}`,
-      );
-    if (stats.costAmount !== undefined && stats.costCurrency) {
-      const amount = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 }).format(
-        stats.costAmount,
-      );
-      labels.push(
-        `${appServerControlText('appServerControl.usage.cost', 'Session cost')} ${amount} ${stats.costCurrency}`,
-      );
-    }
-    return labels;
-  }
-
-  function formatTokenCount(value: number): string {
-    if (value >= 1000) {
-      const compact = (value / 1000).toFixed(value >= 100000 ? 0 : 1);
-      return `${compact.replace(/\.0$/, '')}k`;
-    }
-
-    return String(value);
-  }
-
-  function formatTokenWindowCompact(stats: AppServerControlRuntimeStatsSummary): string {
-    if (stats.windowTokenLimit === null) {
-      return '--';
-    }
-
-    if (stats.windowUsedTokens === null) {
-      return `Window ${formatTokenCount(stats.windowTokenLimit)}`;
-    }
-
-    return `${formatTokenWindowPercent(stats.windowUsedTokens, stats.windowTokenLimit)} of ${formatTokenCount(stats.windowTokenLimit)}`;
-  }
-
-  function formatTokenWindowDetail(stats: AppServerControlRuntimeStatsSummary): string {
-    if (stats.windowTokenLimit === null) {
-      return 'Window --';
-    }
-
-    if (stats.windowUsedTokens === null) {
-      return `Window ${formatTokenCount(stats.windowTokenLimit)}`;
-    }
-
-    return `Context ${formatTokenWindowPercent(stats.windowUsedTokens, stats.windowTokenLimit)} of ${formatTokenCount(stats.windowTokenLimit)} (${formatTokenCount(stats.windowUsedTokens)} used)`;
-  }
-
-  function formatTokenWindowPercent(usedTokens: number, windowTokenLimit: number): string {
-    if (windowTokenLimit <= 0) {
-      return '--';
-    }
-
-    const percent = (usedTokens / windowTokenLimit) * 100;
-    if (!Number.isFinite(percent)) {
-      return '--';
-    }
-
-    return percent >= 10 ? `${Math.round(percent)}%` : `${percent.toFixed(1).replace(/\.0$/, '')}%`;
-  }
-
-  function formatPercent(value: number | null): string {
-    return value === null ? '--' : `${Math.round(value)}%`;
   }
 
   return {

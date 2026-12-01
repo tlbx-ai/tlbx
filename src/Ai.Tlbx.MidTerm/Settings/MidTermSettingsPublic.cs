@@ -27,6 +27,7 @@ public sealed partial class MidTermSettingsPublic
     public int AgentChatFontScale { get; set; } = 100;
     public int? AgentChatPanelTransparency { get; set; }
     public int AgentChatColumnWidth { get; set; } = 54;
+    public int AgentPromptBoxWidth { get; set; } = 54;
 
     // Terminal Appearance
     public int FontSize { get; set; } = 14;

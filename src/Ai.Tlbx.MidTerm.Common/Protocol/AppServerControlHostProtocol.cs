@@ -762,9 +762,90 @@ public sealed class AppServerControlAttachRuntimeRequest
     public string? AuthenticationMethodId { get; set; }
     public string? UserProfileDirectory { get; set; }
     public string? ResumeThreadId { get; set; }
+    public List<string> AdditionalDirectories { get; set; } = [];
+    public string? SystemPromptMode { get; set; }
+    public string? SystemPromptText { get; set; }
+    public List<AppServerControlHttpMcpServer> AdditionalMcpHttpServers { get; set; } = [];
     /// <summary>Trusted per-runtime MCP configuration, carried only over the owned host IPC.</summary>
     public AppServerControlMcpServer? McpServer { get; set; }
     public bool McpPrepareOnly { get; set; }
+}
+
+public sealed class AppServerControlHttpMcpServer
+{
+    public string Name { get; set; } = string.Empty;
+    public string Url { get; set; } = string.Empty;
+    public Dictionary<string, string> Headers { get; set; } = new(StringComparer.Ordinal);
+}
+
+public sealed class AppServerControlSessionListRequest
+{
+    public string? Cwd { get; set; }
+    public string? Cursor { get; set; }
+    public string? Archived { get; set; }
+}
+
+public sealed class AppServerControlSessionListEntry
+{
+    public string SessionId { get; set; } = string.Empty;
+    public string Cwd { get; set; } = string.Empty;
+    public string? Title { get; set; }
+    public string? UpdatedAt { get; set; }
+    public bool Archived { get; set; }
+    public List<string> AdditionalDirectories { get; set; } = [];
+}
+
+public sealed class AppServerControlSessionListResponse
+{
+    public List<AppServerControlSessionListEntry> Sessions { get; set; } = [];
+    public string? NextCursor { get; set; }
+}
+
+public sealed class AppServerControlSessionTargetRequest
+{
+    public string ProviderSessionId { get; set; } = string.Empty;
+}
+
+public sealed class AppServerControlSessionForkRequest
+{
+    public string? ProviderSessionId { get; set; }
+    public string? CursorId { get; set; }
+    public string? Cwd { get; set; }
+    public List<string> AdditionalDirectories { get; set; } = [];
+    public string? SystemPromptMode { get; set; }
+    public string? SystemPromptText { get; set; }
+    public Dictionary<string, JsonElement> ConfigOptions { get; set; } = new(StringComparer.Ordinal);
+}
+
+public sealed class AppServerControlSessionForkResponse
+{
+    public string SessionId { get; set; } = string.Empty;
+    public List<JsonElement> ConfigOptions { get; set; } = [];
+    public List<AppServerControlCommand> AvailableCommands { get; set; } = [];
+}
+
+public sealed class AppServerControlSessionTitleRequest
+{
+    public string? ProviderSessionId { get; set; }
+    public string Title { get; set; } = string.Empty;
+}
+
+public sealed class AppServerControlProviderConfigRequest
+{
+    public string ProviderId { get; set; } = string.Empty;
+    public string? ApiType { get; set; }
+    public string? BaseUrl { get; set; }
+    public Dictionary<string, string> Headers { get; set; } = new(StringComparer.Ordinal);
+}
+
+public sealed class AppServerControlMcpMessageRequest
+{
+    public string ServerId { get; set; } = string.Empty;
+    public string RequestId { get; set; } = string.Empty;
+    public string Method { get; set; } = string.Empty;
+    public JsonElement? Params { get; set; }
+    public string? ProviderSessionId { get; set; }
+    public string? ToolCallId { get; set; }
 }
 
 public sealed class AppServerControlMcpServer
@@ -804,6 +885,18 @@ public sealed class AppServerControlHostCommandEnvelope
     public AppServerControlConfigureRequest? Configure { get; set; }
     public AppServerControlHostHistoryWindowRequest? HistoryWindow { get; set; }
     public AppServerControlHostGitMetadata? GitMetadata { get; set; }
+    public AppServerControlCancelTargetRequest? CancelTarget { get; set; }
+    public AppServerControlSessionListRequest? ListSessions { get; set; }
+    public AppServerControlSessionTargetRequest? SessionTarget { get; set; }
+    public AppServerControlSessionForkRequest? ForkSession { get; set; }
+    public AppServerControlSessionTitleRequest? SessionTitle { get; set; }
+    public AppServerControlProviderConfigRequest? ProviderConfig { get; set; }
+    public AppServerControlMcpMessageRequest? McpMessage { get; set; }
+}
+
+public sealed class AppServerControlCancelTargetRequest
+{
+    public string TargetId { get; set; } = string.Empty;
 }
 
 public sealed class AppServerControlRequestResolutionCommand
@@ -834,6 +927,9 @@ public sealed class AppServerControlHostCommandResultEnvelope
     public AppServerControlUsageSummary? Usage { get; set; }
     public AppServerControlHistoryWindowResponse? HistoryWindow { get; set; }
     public AppServerControlHostGitMetadata? GitMetadata { get; set; }
+    public AppServerControlSessionListResponse? SessionList { get; set; }
+    public AppServerControlSessionForkResponse? ForkedSession { get; set; }
+    public JsonElement? RawPayload { get; set; }
 }
 
 public sealed class AppServerControlHostHistoryPatchEnvelope
@@ -906,6 +1002,17 @@ public sealed class AppServerControlHostHistoryPatchEnvelope
 [JsonSerializable(typeof(AppServerControlRuntimeNotice))]
 [JsonSerializable(typeof(List<AppServerControlRuntimeNotice>))]
 [JsonSerializable(typeof(AppServerControlHostHistoryPatchEnvelope))]
+[JsonSerializable(typeof(AppServerControlCancelTargetRequest))]
+[JsonSerializable(typeof(AppServerControlHttpMcpServer))]
+[JsonSerializable(typeof(AppServerControlSessionListRequest))]
+[JsonSerializable(typeof(AppServerControlSessionListEntry))]
+[JsonSerializable(typeof(AppServerControlSessionListResponse))]
+[JsonSerializable(typeof(AppServerControlSessionTargetRequest))]
+[JsonSerializable(typeof(AppServerControlSessionForkRequest))]
+[JsonSerializable(typeof(AppServerControlSessionForkResponse))]
+[JsonSerializable(typeof(AppServerControlSessionTitleRequest))]
+[JsonSerializable(typeof(AppServerControlProviderConfigRequest))]
+[JsonSerializable(typeof(AppServerControlMcpMessageRequest))]
 public partial class AppServerControlHostJsonContext : JsonSerializerContext
 {
 }

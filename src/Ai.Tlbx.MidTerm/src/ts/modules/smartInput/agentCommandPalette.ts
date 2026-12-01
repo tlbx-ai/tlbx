@@ -62,10 +62,15 @@ export class AgentCommandPalette {
     this.element.hidden = false;
     this.render();
     const bounds = anchor.getBoundingClientRect();
+    const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+    const availableAbove = Math.max(120, Math.floor(bounds.top - 12));
+    const maxHeight = Math.min(300, Math.floor(viewportHeight * 0.42), availableAbove);
+    this.element.style.maxHeight = `${maxHeight}px`;
     positionComposerPopup(
       this.element,
       bounds.left,
       Math.max(6, bounds.top - this.element.offsetHeight - 6),
+      { maxHeight },
     );
     document.activeElement?.setAttribute('aria-controls', this.element.id);
   }
@@ -134,6 +139,9 @@ export class AgentCommandPalette {
       patch: (button, command, index) => {
         button.id = `agent-command-option-${index}`;
         button.setAttribute('aria-selected', String(index === this.selected));
+        button.title = command.description
+          ? `/${command.name} — ${command.description}`
+          : `/${command.name}`;
         const name = button.querySelector('strong');
         const description = button.querySelector('span');
         if (name) name.textContent = `/${command.name}`;

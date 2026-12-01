@@ -218,4 +218,14 @@ public sealed class WebPreviewPathProtocolTests
             Assert.Equal(prefix + upstreamBase, explicitBase);
         }
     }
+
+    [Fact]
+    public void InjectedUrlRewriteScriptRewritesUrlInstancesInFetchAndHelper()
+    {
+        var script = WebPreviewProxyMiddleware.GetUrlRewriteScript(
+            "/webpreview/0123456789abcdefabcd");
+
+        Assert.Contains("if(u instanceof URL)u=u.href;", script, StringComparison.Ordinal);
+        Assert.Contains("if(typeof u===\"string\"||u instanceof URL)return wrapCookieRefresh(F.call(self,r(u),o));", script, StringComparison.Ordinal);
+    }
 }

@@ -54,6 +54,8 @@ import { submitSessionText } from '../input/submit';
 import { isBracketedPasteEnabled, sendInput } from '../comms';
 import {
   APP_SERVER_CONTROL_STOP_CHANGED_EVENT,
+  dispatchSubmittedAppServerControlTurn,
+  failOptimisticAppServerControlTurn,
   isAppServerControlStopPending,
   submitAppServerControlComposerPrompt,
   createAppServerControlTurnRequest,
@@ -1410,20 +1412,38 @@ export function showSmartInput(): void {
 export function hideSmartInput(): void {
   syncSmartInputVisibility();
 }
+function resolveSmartInputStopState(sessionId: string | null): {
+  agent: boolean;
+  pending: boolean;
+  idle: boolean;
+  label: string;
+} {
+  const agent = isAppServerControlActiveSession(sessionId);
+  if (!agent) {
+    return { agent: false, pending: false, idle: false, label: t('smartInput.escape') };
+  }
+  const pending = !!sessionId && isAppServerControlStopPending(sessionId);
+  const interruptible = !!sessionId && hasInterruptibleAppServerControlTurnWork(sessionId);
+  return {
+    agent: true,
+    pending,
+    idle: !interruptible && !pending,
+    label: t(pending ? 'smartInput.stopping' : 'commands.stop'),
+  };
+}
+
 function syncSmartInputStopButton(): void {
   const button = dockedBar?.querySelector<HTMLButtonElement>('.smart-input-escape-btn');
   if (!button) return;
-  const sessionId = $activeSessionId.get();
-  const agent = isAppServerControlActiveSession(sessionId);
-  const pending = agent && !!sessionId && isAppServerControlStopPending(sessionId);
-  const label = agent ? t(pending ? 'smartInput.stopping' : 'commands.stop') : 'Escape';
+  const { agent, pending, idle, label } = resolveSmartInputStopState($activeSessionId.get());
   if (agent && !button.querySelector('svg')) {
     button.innerHTML =
       '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" focusable="false"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>';
   } else if (!agent && button.textContent !== 'Esc') {
     button.textContent = 'Esc';
   }
-  button.disabled = pending;
+  button.disabled = pending || idle;
+  button.dataset.idle = String(idle);
   button.title = label;
   button.setAttribute('aria-label', label);
   button.setAttribute('aria-busy', String(pending));
@@ -2991,10 +3011,12 @@ async function handleAgentComposerCommand(
   text: string,
   ta: HTMLTextAreaElement,
 ): Promise<boolean> {
-  const match = /^\/([a-z][\w-]*)(?:\s+(.*))?$/is.exec(text.trim());
+  const match = /^\/([a-z][\w:-]*)(?:\s+(.*))?$/is.exec(text.trim());
   if (!match) return false;
   const name = (match[1] ?? '').toLowerCase();
-  const command = getAgentSessionCommands(sessionId).find((entry) => entry.name === name);
+  const command = getAgentSessionCommands(sessionId).find(
+    (entry) => entry.name.toLowerCase() === name,
+  );
   if (!command) throw new Error(sessionToolText('unknownCommand'));
   if (!command.local) return false;
   if (match[2]?.trim()) throw new Error(sessionToolText('noArguments'));
@@ -3003,7 +3025,8 @@ async function handleAgentComposerCommand(
     clearSubmittedSmartInputState(sessionId, ta);
   } else {
     clearSubmittedSmartInputState(sessionId, ta);
-    await executeAgentSessionTool(sessionId, name as SessionTool);
+    const tool: SessionTool = name === 'context' ? 'usage' : (name as SessionTool);
+    await executeAgentSessionTool(sessionId, tool);
   }
   return true;
 }
@@ -3087,7 +3110,25 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
       handledCommand = await handleAgentComposerCommand(sessionId, text, ta);
       if (handledCommand) return;
     }
-    const { submittedTurn } = await submitAppServerControlComposerDraft({
+    const optimisticAttachments = attachments
+      .filter((attachment) => attachment.referenceKind !== 'text')
+      .map((attachment) => ({
+        kind: attachment.kind,
+        path: attachment.uploadedPath ?? '',
+        displayName: attachment.displayName,
+        mimeType: attachment.mimeType,
+      }));
+    const optimisticRequest = createAppServerControlTurnRequest(
+      text,
+      optimisticAttachments,
+      sessionId,
+    );
+    const optimisticId = dispatchSubmittedAppServerControlTurn(sessionId, optimisticRequest);
+    pushCurrentPromptToHistory(sessionId);
+    clearSubmittedSmartInputState(sessionId, ta);
+    collapseComposerAfterSuccessfulSend(sessionId);
+
+    void submitAppServerControlComposerDraft({
       sessionId,
       draft,
       attachments,
@@ -3095,16 +3136,21 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
       attachmentReadFailureMessage: t('smartInput.attachmentSendFailed'),
       uploadFile,
       createTurnRequest: createAppServerControlTurnRequest,
-      submitTurn: (targetSessionId, request) => {
-        if (!isCurrentDocument()) throw new Error(t('smartInput.richTargetChanged'));
-        return submitAppServerControlComposerPrompt(targetSessionId, request, sendCommandBayPrompt);
-      },
-    });
-    await submittedTurn;
-    if (!isCurrentDocument()) return;
-    pushCurrentPromptToHistory(sessionId);
-    clearSubmittedSmartInputState(sessionId, ta);
-    collapseComposerAfterSuccessfulSend(sessionId);
+      submitTurn: (targetSessionId, request) =>
+        submitAppServerControlComposerPrompt(
+          targetSessionId,
+          request,
+          sendCommandBayPrompt,
+          optimisticId,
+        ),
+    })
+      .then(({ submittedTurn }) => submittedTurn)
+      .catch((error: unknown) => {
+        const message =
+          error instanceof Error ? error.message : t('smartInput.attachmentSendFailed');
+        failOptimisticAppServerControlTurn(sessionId, optimisticId, optimisticRequest, message);
+        showDropToast(message);
+      });
   } catch (error) {
     showDropToast(error instanceof Error ? error.message : t('smartInput.attachmentSendFailed'));
   } finally {

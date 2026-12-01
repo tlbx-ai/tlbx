@@ -106,6 +106,7 @@ import {
 import { linkAndReplayRemoteBookmark } from './modules/history/remoteBookmarkLaunch';
 import { buildLocalBookmarkLaunchRequest } from './modules/history/bookmarkLaunch';
 import {
+  getAgentDisplayName,
   isAppServerControlHistoryEntry,
   normalizeHistoryAppServerControlProfile,
 } from './modules/history/launchMode';
@@ -235,6 +236,7 @@ import {
 import type { ShellType } from './api/types';
 import {
   buildTerminalNotificationBody,
+  buildTerminalNotificationTitle,
   shouldShowDesktopTerminalNotification,
   type TerminalNotificationSignal,
 } from './modules/terminal/terminalNotifications';
@@ -387,8 +389,8 @@ async function init(): Promise<void> {
       void spawnFromHistory(entry);
     },
     (entryId, newLabel) => {
-      const session = $sessionList.get().find((candidate) => candidate.bookmarkId === entryId);
-      if (session) {
+      const sessions = $sessionList.get().filter((candidate) => candidate.bookmarkId === entryId);
+      for (const session of sessions) {
         renameSession(session.id, newLabel || null);
       }
     },
@@ -973,8 +975,14 @@ async function spawnFromHistory(
   try {
     const { cols, rows } = await resolveLaunchDimensions($currentSettings.get(), 'history');
     const appServerControlBookmark = isAppServerControlHistoryEntry(entry);
+    const normalizedProfile = normalizeHistoryAppServerControlProfile(entry.profile);
     pendingSessionId = createPendingSession(cols, rows, {
-      name: entry.label || entry.foregroundProcessDisplayName || entry.executable || 'Starting…',
+      name:
+        entry.label ||
+        (appServerControlBookmark
+          ? getAgentDisplayName(normalizedProfile)
+          : entry.foregroundProcessDisplayName || entry.executable || entry.shellType) ||
+        'Starting…',
       currentDirectory: entry.workingDirectory,
       shellType: entry.shellType,
       bookmarkId: entry.id,
@@ -1009,16 +1017,15 @@ async function spawnFromHistory(
     }
 
     if (appServerControlBookmark) {
-      const profile = normalizeHistoryAppServerControlProfile(entry.profile);
-      if (profile) {
+      if (normalizedProfile) {
         const { data } = await bootstrapWorker({
           cols,
           rows,
-          shell: resolveLauncherShell(),
+          shell: entry.shellType || resolveLauncherShell(),
           workingDirectory: entry.workingDirectory || null,
           agentControlled: false,
           injectGuidance: true,
-          profile,
+          profile: normalizedProfile,
           appServerControlOnly: true,
           launchDelayMs: 0,
           slashCommands: [],
@@ -1141,11 +1148,15 @@ function shouldCreateBrowserTerminalNotification(
 function showTerminalNotification(sessionId: string, signal: TerminalNotificationSignal): void {
   const settings = $currentSettings.get();
   if (!settings) return;
-  if (bellNotificationsSuppressed) return;
+  if (bellNotificationsSuppressed && signal.protocol !== 'cli' && !signal.force) return;
 
   const bellStyle = settings.bellStyle;
   const session = getSession(sessionId);
-  const title = session ? getSessionDisplayName(session) : 'Terminal';
+  const notificationContext = {
+    sessionName: session ? getSessionDisplayName(session) : 'Terminal',
+    topic: session?.topic ?? null,
+  };
+  const title = buildTerminalNotificationTitle(notificationContext);
 
   if (shouldCreateBrowserTerminalNotification(sessionId, bellStyle, signal)) {
     // Close existing notification for this session (deduplication)
@@ -1157,7 +1168,7 @@ function showTerminalNotification(sessionId: string, signal: TerminalNotificatio
     let notification: Notification;
     try {
       notification = new Notification(title, {
-        body: buildTerminalNotificationBody(signal),
+        body: buildTerminalNotificationBody(signal, notificationContext),
         icon: '/favicon.ico',
         tag: `tlbx-terminal-${sessionId}`,
         requireInteraction: signal.priority === 'important',

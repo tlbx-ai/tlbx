@@ -49,6 +49,7 @@ public sealed partial class UpdateService : IDisposable
     private readonly string _currentVersion;
     private readonly VersionManifest _installedManifest;
     private UpdateInfo? _latestUpdate;
+    private volatile UpdateProgress _progress = new();
     private bool _disposed;
     private int _updateInProgress;
     private readonly object _checkGate = new();
@@ -60,6 +61,7 @@ public sealed partial class UpdateService : IDisposable
     private readonly ConcurrentDictionary<string, DiscoveryFailure> _discoveryFailures = new(StringComparer.OrdinalIgnoreCase);
 
     public UpdateInfo? LatestUpdate => _latestUpdate;
+    public UpdateProgress GetProgress() => _progress;
     public string CurrentVersion => _currentVersion;
     public VersionManifest InstalledManifest => _installedManifest;
     public Func<UpdateType, CancellationToken, Task>? BeforeApplyUpdateAsync { get; set; }
@@ -627,26 +629,37 @@ public sealed partial class UpdateService : IDisposable
                 await using var output = File.Create(downloadPath);
                 var buffer = new byte[81920];
                 long written = 0;
+                long lastReported = 0;
                 int read;
+                SetProgress("downloading", 0, $"Downloading v{update.LatestVersion}...", 0, update.ArchiveSize, update.LatestVersion);
                 while ((read = await input.ReadAsync(buffer, timeout.Token)) != 0)
                 {
                     written += read;
                     if (written > update.ArchiveSize) throw new InvalidDataException("Build archive exceeds the catalog length.");
                     await output.WriteAsync(buffer.AsMemory(0, read), timeout.Token);
+                    if (written - lastReported >= 262144 || written == update.ArchiveSize)
+                    {
+                        lastReported = written;
+                        var pct = (int)Math.Clamp(written * 100 / Math.Max(1, update.ArchiveSize), 0, 100);
+                        SetProgress("downloading", pct, $"Downloading v{update.LatestVersion}...", written, update.ArchiveSize, update.LatestVersion);
+                    }
                 }
                 if (written != update.ArchiveSize) throw new InvalidDataException("Build archive is truncated.");
             }
+            SetProgress("verifying", 100, "Verifying archive SHA-256...", update.ArchiveSize, update.ArchiveSize, update.LatestVersion);
             await using (var downloaded = File.OpenRead(downloadPath))
             {
                 var actualHash = Convert.ToHexStringLower(await SHA256.HashDataAsync(downloaded, timeout.Token));
                 if (!string.Equals(actualHash, update.ArchiveSha256, StringComparison.OrdinalIgnoreCase))
                     throw new SecurityException("Build archive SHA256 does not match the catalog.");
             }
+            SetProgress("extracting", 100, "Extracting update archive...", update.ArchiveSize, update.ArchiveSize, update.LatestVersion);
             var extractDir = Path.Combine(tempDir, "extracted");
             Directory.CreateDirectory(extractDir);
             if (assetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) ZipFile.ExtractToDirectory(downloadPath, extractDir);
             else if (assetName.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)) ExtractTarGz(downloadPath, extractDir);
 
+            SetProgress("verifying", 100, "Verifying manifest signature & file hashes...", update.ArchiveSize, update.ArchiveSize, update.LatestVersion);
             var manifestJson = await File.ReadAllTextAsync(Path.Combine(extractDir, "version.json"), timeout.Token);
             var manifest = JsonSerializer.Deserialize(manifestJson, VersionManifestContext.Default.VersionManifest);
             if (manifest is null || !UpdateVerification.VerifyUpdate(extractDir, manifest,
@@ -932,10 +945,12 @@ public sealed partial class UpdateService : IDisposable
 
         var artifacts = GetUpdateArtifacts(settingsService);
         ResetUpdateArtifacts(artifacts);
+        SetProgress("checking", 0, "Checking release metadata...");
         AppendUpdateLog(artifacts.LogPath, $"Preparing update request (source={source ?? "github"}, forceFull={forceFull})");
 
         string? extractedDir;
         UpdateType updateType;
+        string? targetVersion = null;
         var deleteSourceAfter = true;
 
         if (source == "local")
@@ -948,6 +963,7 @@ public sealed partial class UpdateService : IDisposable
             }
 
             updateType = localUpdate.Type;
+            targetVersion = localUpdate.Version;
             deleteSourceAfter = false;
         }
         else
@@ -962,6 +978,7 @@ public sealed partial class UpdateService : IDisposable
                 return FailUpdate(artifacts, "No update available");
             }
 
+            targetVersion = update.LatestVersion;
             extractedDir = await DownloadUpdateAsync(update);
             if (string.IsNullOrEmpty(extractedDir))
             {
@@ -972,6 +989,7 @@ public sealed partial class UpdateService : IDisposable
             var manifestJson = await File.ReadAllTextAsync(Path.Combine(extractedDir, "version.json"));
             var manifest = JsonSerializer.Deserialize(manifestJson, VersionManifestContext.Default.VersionManifest)!;
             updateType = DetermineUpdateType(_installedManifest, manifest);
+            targetVersion = manifest.Web ?? targetVersion;
         }
 
         if (forceFull)
@@ -981,6 +999,15 @@ public sealed partial class UpdateService : IDisposable
 
         AppendUpdateLog(artifacts.LogPath, $"Downloaded update payload to {extractedDir}");
         AppendUpdateLog(artifacts.LogPath, $"Update type: {updateType}");
+
+        SetProgress("preflight", 100, $"Running preflight check on v{targetVersion ?? "new"}...", targetVersion: targetVersion);
+        var preflight = await RunStagedBinaryPreflightAsync(extractedDir, targetVersion, artifacts).ConfigureAwait(false);
+        if (!preflight.Success)
+        {
+            return FailUpdate(artifacts, preflight.Message, preflight.Details);
+        }
+
+        SetProgress("staging", 100, "Saving session state & preparing restart...", targetVersion: targetVersion);
 
         var captureResult = await CaptureSessionUpdateStateBestEffortAsync(
             BeforeApplyUpdateAsync,
@@ -1113,6 +1140,7 @@ public sealed partial class UpdateService : IDisposable
             return FailUpdate(artifacts, "Failed to prepare update script", ex.Message);
         }
 
+        SetProgress("restarting", 100, "Restarting server to apply update...", targetVersion: targetVersion);
         AppendUpdateLog(artifacts.LogPath, $"Generated external update script at {scriptPath}");
         AppendUpdateLog(
             artifacts.LogPath,
@@ -1167,7 +1195,7 @@ public sealed partial class UpdateService : IDisposable
         }
     }
 
-    private static (bool Success, string Message) TryApplyLinuxServiceWebOnlyUpdate(
+    private (bool Success, string Message) TryApplyLinuxServiceWebOnlyUpdate(
         string extractedDir,
         string settingsDirectory,
         bool deleteSourceAfter,
@@ -1272,7 +1300,7 @@ public sealed partial class UpdateService : IDisposable
         }
     }
 
-    private static (bool Success, string Message) TryStageMacOsServiceUpdate(
+    private (bool Success, string Message) TryStageMacOsServiceUpdate(
         string extractedDir,
         string settingsDirectory,
         UpdateType updateType,
@@ -1315,7 +1343,7 @@ public sealed partial class UpdateService : IDisposable
         }
     }
 
-    private static (bool Success, string Message) TryApplyUnixUserUpdateInProcess(
+    private (bool Success, string Message) TryApplyUnixUserUpdateInProcess(
         string extractedDir,
         UpdateType updateType,
         bool deleteSourceAfter,
@@ -1568,8 +1596,144 @@ public sealed partial class UpdateService : IDisposable
         }
     }
 
-    private static (bool Success, string Message) FailUpdate(UpdateArtifacts artifacts, string message, string details = "")
+    private void SetProgress(
+        string phase,
+        int percent,
+        string message,
+        long bytesDownloaded = 0,
+        long totalBytes = 0,
+        string? targetVersion = null,
+        string? error = null,
+        string? details = null,
+        bool active = true)
     {
+        var previous = _progress;
+        _progress = new UpdateProgress
+        {
+            Active = active,
+            Phase = phase,
+            Percent = Math.Clamp(percent, 0, 100),
+            BytesDownloaded = bytesDownloaded > 0 ? bytesDownloaded : previous.BytesDownloaded,
+            TotalBytes = totalBytes > 0 ? totalBytes : previous.TotalBytes,
+            TargetVersion = targetVersion ?? previous.TargetVersion,
+            Message = message,
+            Error = error,
+            Details = details,
+            UpdatedAt = _timeProvider.GetUtcNow()
+        };
+    }
+
+    private static async Task<(bool Success, string Message, string Details)> RunStagedBinaryPreflightAsync(
+        string extractedDir,
+        string? targetVersion,
+        UpdateArtifacts artifacts)
+    {
+        var binaryName = OperatingSystem.IsWindows() ? "mt.exe" : "mt";
+        var stagedBinary = Path.Combine(extractedDir, binaryName);
+        if (!File.Exists(stagedBinary))
+        {
+            return (false, $"Staged binary missing: {binaryName}", stagedBinary);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            try
+            {
+                File.SetUnixFileMode(stagedBinary,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                    UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                    UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            }
+            catch
+            {
+            }
+        }
+
+        // 1. Always verify the staged binary executes cleanly with --version.
+        var versionCheck = await RunBoundedCommandAsync(stagedBinary, ["--version"], TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+        if (!versionCheck.Completed || versionCheck.ExitCode != 0)
+        {
+            var detail = string.IsNullOrWhiteSpace(versionCheck.Stderr) ? versionCheck.Stdout : versionCheck.Stderr;
+            AppendUpdateLog(artifacts.LogPath, string.Create(CultureInfo.InvariantCulture, $"Staged binary --version preflight failed (exit={versionCheck.ExitCode}): {detail}"), "ERROR");
+            return (false, "Staged binary failed executable preflight check — current server kept running.", detail);
+        }
+        AppendUpdateLog(artifacts.LogPath, $"Staged binary --version preflight OK: {versionCheck.Stdout.Trim()}");
+
+        // 2. For versions supporting --preflight-startup (>= 11.5.41-dev), validate full DI + AOT route mapping before stopping the server.
+        if (!string.IsNullOrWhiteSpace(targetVersion) && CompareVersions(targetVersion, "11.5.41-dev") >= 0)
+        {
+            var preflightDir = Path.Combine(Path.GetTempPath(), $"mt-preflight-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(preflightDir);
+            try
+            {
+                var startupCheck = await RunBoundedCommandAsync(
+                    stagedBinary,
+                    ["--preflight-startup", "--settings-dir", preflightDir, "--port", "0"],
+                    TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+                if (!startupCheck.Completed || startupCheck.ExitCode != 0 || !startupCheck.Stdout.Contains("PREFLIGHT_OK:", StringComparison.Ordinal))
+                {
+                    var detail = string.Join("\n", new[] { startupCheck.Stderr.Trim(), startupCheck.Stdout.Trim() }.Where(static s => !string.IsNullOrWhiteSpace(s)));
+                    if (detail.Length > 1500) detail = detail[..1500];
+                    AppendUpdateLog(artifacts.LogPath, string.Create(CultureInfo.InvariantCulture, $"Staged binary startup preflight failed (exit={startupCheck.ExitCode}): {detail}"), "ERROR");
+                    return (false, "Staged binary failed startup preflight — current server kept running.", detail);
+                }
+                AppendUpdateLog(artifacts.LogPath, $"Staged binary startup preflight OK: {startupCheck.Stdout.Trim()}");
+            }
+            finally
+            {
+                try { Directory.Delete(preflightDir, recursive: true); } catch { }
+            }
+        }
+
+        return (true, string.Empty, string.Empty);
+    }
+
+    private static async Task<(bool Completed, int ExitCode, string Stdout, string Stderr)> RunBoundedCommandAsync(
+        string fileName,
+        string[] arguments,
+        TimeSpan timeout)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = fileName,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+
+            using var process = System.Diagnostics.Process.Start(psi);
+            if (process is null)
+            {
+                return (false, -1, string.Empty, "Failed to start process.");
+            }
+
+            using var cts = new CancellationTokenSource(timeout);
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(cts.Token);
+            var stderrTask = process.StandardError.ReadToEndAsync(cts.Token);
+            try
+            {
+                await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+                return (true, process.ExitCode, await stdoutTask.ConfigureAwait(false), await stderrTask.ConfigureAwait(false));
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return (false, -1, string.Empty, string.Create(CultureInfo.InvariantCulture, $"Timed out after {timeout.TotalSeconds:F0}s."));
+            }
+        }
+        catch (Exception ex)
+        {
+            return (false, -1, string.Empty, ex.Message);
+        }
+    }
+
+    private (bool Success, string Message) FailUpdate(UpdateArtifacts artifacts, string message, string details = "")
+    {
+        SetProgress("failed", 0, message, error: message, details: details, active: false);
         AppendUpdateLog(artifacts.LogPath, string.IsNullOrEmpty(details) ? message : $"{message}: {details}", "ERROR");
         WriteUpdateResult(artifacts, success: false, message, details);
         return (false, message);
@@ -1886,7 +2050,8 @@ if [[ -d ""$STAGING"" ]] && [[ -f ""$STAGING/mt"" ]]; then
     [[ ""$STAGED_IS_WEB_ONLY"" == ""false"" ]] && [[ -f ""$AGENTHOST_DST"" ]] && cp -f ""$AGENTHOST_DST"" ""$BACKUP_DIR/{AgentHostBinaryName}.bak""
     [[ -f ""$INSTALL_DIR/version.json"" ]] && cp -f ""$INSTALL_DIR/version.json"" ""$BACKUP_DIR/version.json.bak""
 
-    if apply_file ""$STAGING/mt"" ""$INSTALL_DIR/mt"" ""mt"" true \
+    if ""$STAGING/mt"" --version >/dev/null 2>&1 \
+        && apply_file ""$STAGING/mt"" ""$INSTALL_DIR/mt"" ""mt"" true \
         && {{ [[ ""$STAGED_IS_WEB_ONLY"" == ""true"" ]] || apply_file ""$STAGING/mthost"" ""$INSTALL_DIR/mthost"" ""mthost"" true; }} \
         && {{ [[ ""$STAGED_IS_WEB_ONLY"" == ""true"" ]] || apply_file ""$STAGING/{AgentHostBinaryName}"" ""$AGENTHOST_DST"" ""{AgentHostBinaryName}"" true; }} \
         && apply_file ""$STAGING/version.json"" ""$INSTALL_DIR/version.json"" ""version.json"" false; then
@@ -1895,7 +2060,7 @@ if [[ -d ""$STAGING"" ]] && [[ -f ""$STAGING/mt"" ]]; then
         log ""macOS staged update applied successfully""
     else
         rollback
-        write_result false ""Failed to apply staged update"" ""See update log for details""
+        write_result false ""Failed to apply staged update"" ""Staged binary check or copy failed; previous binaries restored""
         log ""macOS staged update failed; previous binaries restored"" ""ERROR""
     fi
 fi

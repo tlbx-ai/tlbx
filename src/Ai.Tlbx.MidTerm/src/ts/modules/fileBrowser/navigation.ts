@@ -5,6 +5,8 @@ import { fetchTree, type FileTreeEntry, type FileTreeResponse } from './treeApi'
 import { beginFileOpen, isFileOpenCurrent, type FileOpenRequest } from '../fileViewer/loadState';
 import { createFileVisibilityControls, getFileVisibility } from '../fileViewer/visibility';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
+import { fileBrowserIcon, type FileBrowserIconName } from './icons';
+import { uploadFilesToDirectory } from './uploadApi';
 
 interface BrowserNavigationActions {
   returnToFiles: () => void;
@@ -36,7 +38,10 @@ function isAddressShortcut(event: KeyboardEvent): boolean {
 export class BrowserNavigation {
   public readonly root = document.createElement('nav');
   private readonly address = document.createElement('input');
-  private readonly roots = document.createElement('select');
+  private readonly locationsMenu = document.createElement('details');
+  private readonly locationsList = document.createElement('div');
+  private readonly uploadInput = document.createElement('input');
+  private readonly uploadButton = document.createElement('button');
   private readonly breadcrumbs = document.createElement('div');
   private readonly error = document.createElement('div');
   private readonly addressForm = document.createElement('form');
@@ -49,6 +54,7 @@ export class BrowserNavigation {
   private locationController: AbortController | null = null;
   private generation = 0;
   private cwd: string | null = null;
+  private uploading = false;
   private openRequest: FileOpenRequest | null = null;
   private readonly visibility = createFileVisibilityControls(() => {
     void this.refresh();
@@ -65,6 +71,9 @@ export class BrowserNavigation {
   public get busy(): boolean {
     return this.root.getAttribute('aria-busy') === 'true';
   }
+  public get currentPath(): string | null {
+    return this.metadata?.path ?? null;
+  }
 
   public constructor(
     private readonly sessionId: string,
@@ -74,7 +83,7 @@ export class BrowserNavigation {
     this.root.setAttribute('aria-label', t('fileViewer.navigation'));
     const actionsRow = document.createElement('div');
     actionsRow.className = 'file-browser-navigation-actions';
-    for (const action of ['back', 'forward', 'up', 'cwd', 'refresh']) {
+    for (const action of ['back', 'forward', 'up', 'cwd', 'refresh'] as const) {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.browserNavigation = action;
@@ -86,14 +95,7 @@ export class BrowserNavigation {
             : `fileViewer.${action}`,
       );
       button.setAttribute('aria-label', button.title);
-      const paths: Record<string, string> = {
-        back: 'M19 12H5m7-7-7 7 7 7',
-        forward: 'M5 12h14m-7-7 7 7-7 7',
-        up: 'M12 19V5m-7 7 7-7 7 7',
-        cwd: 'm3 10 9-7 9 7v10H3Z M9 20v-7h6v7',
-        refresh: 'M20 7v5h-5m5 0a8 8 0 1 0-2 6',
-      };
-      button.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[action] ?? ''}"/></svg>`;
+      button.innerHTML = fileBrowserIcon(action, 15);
       button.addEventListener('click', () => {
         if (action === 'refresh') void this.refresh();
         else void this.navigateAction(action);
@@ -101,10 +103,36 @@ export class BrowserNavigation {
       this.buttons.set(action, button);
       actionsRow.appendChild(button);
     }
-    this.roots.setAttribute('aria-label', t('fileBrowser.availableRoots'));
-    this.roots.addEventListener('change', () => {
-      void this.navigate(this.roots.value);
+
+    this.locationsMenu.className = 'file-locations-menu';
+    const locationsSummary = document.createElement('summary');
+    locationsSummary.className = 'file-toolbar-dropdown-trigger';
+    locationsSummary.title = t('fileBrowser.availableRoots');
+    locationsSummary.setAttribute('aria-label', locationsSummary.title);
+    locationsSummary.innerHTML = `${fileBrowserIcon('drive', 14)}<span class="file-toolbar-label">${t('fileBrowser.locations')}</span>${fileBrowserIcon('chevronDown', 12)}`;
+    this.locationsList.className = 'file-locations-list';
+    this.locationsList.setAttribute('role', 'menu');
+    this.locationsMenu.append(locationsSummary, this.locationsList);
+
+    this.uploadInput.type = 'file';
+    this.uploadInput.multiple = true;
+    this.uploadInput.hidden = true;
+    this.uploadInput.addEventListener('change', () => {
+      if (this.uploadInput.files?.length) {
+        void this.uploadFiles(this.uploadInput.files);
+      }
+      this.uploadInput.value = '';
     });
+
+    this.uploadButton.type = 'button';
+    this.uploadButton.className = 'file-browser-upload-btn';
+    this.uploadButton.title = t('fileBrowser.upload');
+    this.uploadButton.setAttribute('aria-label', this.uploadButton.title);
+    this.uploadButton.innerHTML = `${fileBrowserIcon('upload', 14)}<span class="file-toolbar-label">${t('fileBrowser.upload')}</span>`;
+    this.uploadButton.addEventListener('click', () => {
+      this.uploadInput.click();
+    });
+
     const form = this.addressForm;
     form.className = 'file-browser-address-form';
     this.address.type = 'text';
@@ -122,16 +150,11 @@ export class BrowserNavigation {
     this.address.addEventListener('blur', () => {
       if (this.address.value === this.metadata?.path) this.stopEditingAddress();
     });
-    const go = document.createElement('button');
-    go.type = 'submit';
-    go.textContent = '→';
-    go.title = t('fileBrowser.go');
-    go.setAttribute('aria-label', go.title);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       void this.navigate(this.address.value.trim());
     });
-    form.append(this.address, go);
+    form.append(this.address);
     this.breadcrumbs.className = 'file-browser-breadcrumbs';
     this.error.className = 'file-browser-navigation-error';
     this.error.setAttribute('role', 'alert');
@@ -142,7 +165,7 @@ export class BrowserNavigation {
     const editAddress = document.createElement('button');
     editAddress.type = 'button';
     editAddress.className = 'file-browser-edit-address';
-    editAddress.textContent = '/';
+    editAddress.innerHTML = fileBrowserIcon('editPath', 13);
     editAddress.title = t('fileBrowser.editAddress');
     editAddress.setAttribute('aria-label', editAddress.title);
     editAddress.addEventListener('click', () => {
@@ -152,18 +175,17 @@ export class BrowserNavigation {
       if (event.target === location || event.target === this.breadcrumbs) this.editAddress();
     });
     location.append(this.breadcrumbs, form, editAddress);
-    this.roots.className = 'file-browser-roots';
-    actionsRow.insertBefore(this.roots, this.buttons.get('cwd') ?? null);
+    actionsRow.insertBefore(this.locationsMenu, this.buttons.get('cwd') ?? null);
     actionsRow.insertBefore(location, this.buttons.get('refresh') ?? null);
+    actionsRow.insertBefore(this.uploadButton, this.buttons.get('refresh') ?? null);
     const visibilityMenu = document.createElement('details');
     visibilityMenu.className = 'file-visibility-menu';
     const visibilitySummary = document.createElement('summary');
-    visibilitySummary.innerHTML =
-      '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+    visibilitySummary.innerHTML = fileBrowserIcon('eye', 15);
     visibilitySummary.title = t('fileBrowser.visibilityOptions');
     visibilitySummary.setAttribute('aria-label', visibilitySummary.title);
     visibilityMenu.append(visibilitySummary, this.visibility.root);
-    actionsRow.append(visibilityMenu);
+    actionsRow.append(visibilityMenu, this.uploadInput);
     this.root.append(actionsRow, this.error);
     document.addEventListener(
       'keydown',
@@ -410,9 +432,49 @@ export class BrowserNavigation {
       (!this.openRequest || isFileOpenCurrent(this.openRequest))
     );
   }
+  public async uploadFiles(files: FileList | File[]): Promise<void> {
+    const directory = this.metadata?.path;
+    if (!directory || this.uploading) return;
+    this.uploading = true;
+    this.error.hidden = true;
+    this.syncControls();
+    const label = this.uploadButton.querySelector<HTMLElement>('.file-toolbar-label');
+    const restoreLabel = (): void => {
+      if (label) label.textContent = t('fileBrowser.upload');
+      this.uploadButton.title = t('fileBrowser.upload');
+    };
+    try {
+      const result = await uploadFilesToDirectory(directory, this.sessionId, files, {
+        signal: this.eventsController.signal,
+        onProgress: ({ fileName, uploadedBytes, totalBytes }) => {
+          const pct =
+            totalBytes > 0 ? Math.min(100, Math.round((uploadedBytes / totalBytes) * 100)) : 100;
+          if (label) label.textContent = `${pct}%`;
+          this.uploadButton.title = `${t('fileBrowser.upload')}: ${fileName} (${pct}%)`;
+        },
+      });
+      if (result.errors.length > 0) {
+        this.error.textContent = result.errors.join(' · ');
+        this.error.hidden = false;
+      }
+      if (result.uploaded.length > 0) {
+        await this.refresh();
+      }
+    } catch (reason: unknown) {
+      if (!this.eventsController.signal.aborted) {
+        this.error.textContent =
+          reason instanceof Error ? reason.message : t('fileBrowser.uploadFailed');
+        this.error.hidden = false;
+      }
+    } finally {
+      restoreLabel();
+      this.uploading = false;
+      this.syncControls();
+    }
+  }
+
   private restoreAddress(): void {
     this.address.value = this.metadata?.path ?? '';
-    this.roots.value = this.metadata?.path ?? '';
   }
 
   private editAddress(): void {
@@ -456,17 +518,40 @@ export class BrowserNavigation {
     if (!this.metadata) return;
     if (!preserveAddress) this.restoreAddress();
     if (!preserveAddress) this.root.dataset.editingAddress = 'false';
-    this.roots.replaceChildren();
-    const location = document.createElement('option');
-    location.value = this.metadata.path;
-    location.textContent = t('fileBrowser.locations');
-    this.roots.title = t('fileBrowser.availableRoots');
-    this.roots.appendChild(location);
+    this.locationsList.replaceChildren();
+    const rootIcon = (kind: string): FileBrowserIconName => {
+      if (kind === 'drive') return 'drive';
+      if (kind === 'cwd' || kind === 'home') return 'cwd';
+      if (kind === 'repo') return 'repo';
+      return 'folder';
+    };
     for (const root of this.metadata.roots) {
-      const option = document.createElement('option');
-      option.value = root.path;
-      option.textContent = `${root.name} — ${root.path}`;
-      this.roots.appendChild(option);
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'file-locations-item';
+      item.setAttribute('role', 'menuitem');
+      const isCurrent = root.path.toLowerCase() === this.metadata.path.toLowerCase();
+      item.classList.toggle('active', isCurrent);
+      item.title = root.path;
+      const iconSpan = document.createElement('span');
+      iconSpan.className = 'file-menu-icon';
+      iconSpan.innerHTML = fileBrowserIcon(rootIcon(root.kind), 14);
+      const textWrap = document.createElement('span');
+      textWrap.className = 'file-locations-item-text';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'file-locations-item-name';
+      nameSpan.textContent = root.name;
+      const pathSpan = document.createElement('span');
+      pathSpan.className = 'file-locations-item-path';
+      pathSpan.textContent = root.path;
+      textWrap.append(nameSpan);
+      if (root.path !== root.name) textWrap.append(pathSpan);
+      item.append(iconSpan, textWrap);
+      item.addEventListener('click', () => {
+        this.locationsMenu.open = false;
+        void this.navigate(root.path);
+      });
+      this.locationsList.appendChild(item);
     }
     this.breadcrumbs.replaceChildren();
     for (const [index, location] of this.metadata.breadcrumbs.entries()) {
@@ -497,6 +582,8 @@ export class BrowserNavigation {
     };
     for (const [action, button] of this.buttons)
       button.disabled = !enabled[action as keyof typeof enabled];
+    this.uploadButton.disabled = !this.metadata || this.uploading;
+    this.uploadButton.classList.toggle('is-uploading', this.uploading);
     const cwdButton = this.buttons.get('cwd');
     if (cwdButton) {
       cwdButton.hidden = !enabled.cwd;

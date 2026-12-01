@@ -1,13 +1,13 @@
 import type {
   AppServerControlHistorySnapshot,
   AppServerControlUsageSummary,
-  AppServerControlUsageLimit,
 } from '../../api/types';
 import { getAppServerControlUsage } from '../../api/client';
 import { $activeSessionId, getSession } from '../../stores';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
 import { t } from '../i18n';
+import { renderUsageView } from './usageView';
 
 export type SessionTool = 'status' | 'usage' | 'resume' | 'compact' | 'goal' | 'help' | 'handoff';
 export interface AgentCommand {
@@ -26,7 +26,6 @@ interface DetailRow {
   key: string;
   label: string;
   value: string;
-  percent?: number | undefined;
 }
 const views = new Map<string, SessionView>();
 const triggers = new Map<string, HTMLButtonElement>();
@@ -82,7 +81,8 @@ export function getAgentSessionCommands(sessionId: string): AgentCommand[] {
         name,
         description: command.description ?? '',
         inputHint: command.inputHint,
-        local: false,
+        // Grok's /context is a TUI-only overlay that produces no ACP output; route it to tlbx's Usage panel.
+        local: snapshot?.provider === 'grok' && name.toLowerCase() === 'context',
       });
   }
   return commands;
@@ -214,19 +214,24 @@ export function openAgentSessionDetails(
   content.id = 'agent-session-detail-panel';
   const rows = document.createElement('dl');
   rows.className = 'agent-session-rows';
+  const usageView = document.createElement('div');
+  usageView.className = 'agent-usage-view';
   const commands = document.createElement('div');
   commands.className = 'agent-session-command-list';
   const notice = document.createElement('p');
   notice.className = 'agent-session-notice';
   notice.setAttribute('role', 'status');
-  content.append(rows, commands, notice);
+  content.append(rows, usageView, commands, notice);
   const footer = document.createElement('footer');
+  const footerMeta = document.createElement('span');
+  footerMeta.className = 'agent-session-footer-meta';
   const refresh = document.createElement('button');
   refresh.type = 'button';
+  refresh.className = 'agent-session-refresh-btn';
   refresh.dataset.action = 'refresh';
-  refresh.textContent = sessionToolText('refresh');
+  refresh.innerHTML = `<svg class="agent-session-refresh-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.67"/><path d="M13.5 2.5v3h-3"/></svg><span>${sessionToolText('refresh')}</span>`;
   refresh.addEventListener('click', () => void refreshUsage(sessionId));
-  footer.append(refresh);
+  footer.append(footerMeta, refresh);
   dialog.append(header, tabs, content, footer);
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
@@ -278,10 +283,6 @@ async function refreshUsage(sessionId: string): Promise<void> {
   }
 }
 
-function count(value: number | null | undefined): string {
-  return value == null ? sessionToolText('notReported') : new Intl.NumberFormat().format(value);
-}
-
 function statusRows(view: SessionView): DetailRow[] {
   const snapshot = view.snapshot;
   const settings = snapshot.quickSettings;
@@ -327,99 +328,36 @@ function statusRows(view: SessionView): DetailRow[] {
   ];
 }
 
-function usageRows(usage: AppServerControlUsageSummary | null | undefined): DetailRow[] {
-  const data = usage ?? {};
-  const rows: DetailRow[] = [
-    {
-      key: 'context',
-      label: sessionToolText('context'),
-      value: `${count(data.contextUsedTokens)} / ${count(data.contextWindowTokens)}`,
-      percent: contextPercent(usage) ?? undefined,
-    },
-    { key: 'input', label: sessionToolText('input'), value: count(data.inputTokens) },
-    { key: 'output', label: sessionToolText('output'), value: count(data.outputTokens) },
-    {
-      key: 'cachedRead',
-      label: sessionToolText('cachedRead'),
-      value: count(data.cachedReadTokens),
-    },
-    {
-      key: 'cachedWrite',
-      label: sessionToolText('cachedWrite'),
-      value: count(data.cachedWriteTokens),
-    },
-    { key: 'reasoning', label: sessionToolText('reasoning'), value: count(data.reasoningTokens) },
-    {
-      key: 'cost',
-      label: sessionToolText('cost'),
-      value:
-        data.costAmount != null && data.costCurrency
-          ? `${new Intl.NumberFormat(undefined, { maximumSignificantDigits: 5 }).format(data.costAmount)} ${data.costCurrency} · ${sessionToolText('reported')}`
-          : sessionToolText('notReported'),
-    },
-    {
-      key: 'account',
-      label: sessionToolText('account'),
-      value:
-        [data.accountLabel, data.accountPlan].filter(Boolean).join(' · ') ||
-        sessionToolText('notReported'),
-    },
-  ];
-  for (const limit of data.limits ?? []) rows.push(...limitRows(limit));
-  if (!data.limits?.length)
-    rows.push({
-      key: 'limits',
-      label: sessionToolText('limits'),
-      value: sessionToolText('notReported'),
-    });
-  if (data.limitsCheckedAt)
-    rows.push({
-      key: 'checked',
-      label: sessionToolText('checked'),
-      value: new Date(data.limitsCheckedAt).toLocaleString(),
-    });
-  return rows;
-}
-
-function limitRows(limit: AppServerControlUsageLimit): DetailRow[] {
-  const window = limit.windowMinutes;
-  const duration = window ? (window >= 1440 ? `${window / 1440}d` : `${window / 60}h`) : '';
-  const extra = limit.label !== limit.id && !['5h', '7d'].includes(limit.label) ? limit.label : '';
-  const label = duration ? [duration, extra].filter(Boolean).join(' · ') : limit.label;
-  const rows: DetailRow[] = [
-    {
-      key: `limit:${limit.id}`,
-      label: `${sessionToolText('limit')} ${label}`,
-      value:
-        limit.usedPercent == null
-          ? sessionToolText('notReported')
-          : `${Math.max(0, 100 - limit.usedPercent).toFixed(0)}% ${sessionToolText('remaining')}`,
-      percent: limit.usedPercent ?? undefined,
-    },
-  ];
-  if (limit.resetsAt)
-    rows.push({
-      key: `reset:${limit.id}`,
-      label: sessionToolText('resets'),
-      value: new Date(limit.resetsAt).toLocaleString(),
-    });
-  return rows;
-}
-
 function patchDetailRow(element: HTMLElement, row: DetailRow): void {
   const label = element.querySelector('dt');
   const value = element.querySelector('dd');
   if (label) label.textContent = row.label;
   if (value) value.textContent = row.value;
   element.dataset.field = row.key;
-  element.style.setProperty('--usage', `${Math.min(100, Math.max(0, row.percent ?? 0))}%`);
-  element.classList.toggle('agent-session-meter', row.percent !== undefined);
 }
 
 function detailNotice(view: SessionView, section: string): string {
+  if (section === 'usage') return view.error;
   if (view.error) return view.error;
-  if (view.refreshing) return sessionToolText('loading');
-  return section === 'usage' ? sessionToolText('usageScope') : '';
+  return '';
+}
+
+function syncUsageFooter(dialog: HTMLDialogElement, view: SessionView, isUsage: boolean): void {
+  const refresh = dialog.querySelector<HTMLButtonElement>('[data-action="refresh"]');
+  const footerMeta = dialog.querySelector<HTMLElement>('.agent-session-footer-meta');
+  if (refresh) {
+    refresh.hidden = !isUsage;
+    refresh.disabled = view.refreshing;
+    refresh.dataset.loading = view.refreshing ? 'true' : 'false';
+  }
+  if (footerMeta) {
+    const checkedAt = view.snapshot.session.usage?.limitsCheckedAt;
+    footerMeta.hidden = !isUsage;
+    footerMeta.textContent =
+      isUsage && checkedAt
+        ? `${sessionToolText('checked')} · ${new Date(checkedAt).toLocaleTimeString()}`
+        : '';
+  }
 }
 
 function renderDetails(): void {
@@ -438,17 +376,17 @@ function renderDetails(): void {
   const panel = dialog.querySelector('[role=tabpanel]');
   if (panel) panel.setAttribute('aria-labelledby', `agent-session-tab-${section}`);
   const host = dialog.querySelector<HTMLDListElement>('.agent-session-rows');
+  const usageHost = dialog.querySelector<HTMLElement>('.agent-usage-view');
   const commands = dialog.querySelector<HTMLElement>('.agent-session-command-list');
-  const refresh = dialog.querySelector<HTMLButtonElement>('[data-action="refresh"]');
   const notice = dialog.querySelector<HTMLElement>('.agent-session-notice');
-  if (!host || !commands || !refresh || !notice) return;
-  const rows =
-    section === 'help'
-      ? []
-      : section === 'usage'
-        ? usageRows(view.snapshot.session.usage)
-        : statusRows(view);
-  reconcileKeyedChildren(host, rows, {
+  if (!host || !usageHost || !commands || !notice) return;
+
+  const isUsage = section === 'usage';
+  host.hidden = section !== 'status';
+  usageHost.hidden = !isUsage;
+  commands.hidden = section !== 'help';
+
+  reconcileKeyedChildren(host, section === 'status' ? statusRows(view) : [], {
     key: (row) => row.key,
     create: () => {
       const row = document.createElement('div');
@@ -457,6 +395,19 @@ function renderDetails(): void {
     },
     patch: patchDetailRow,
   });
+
+  if (isUsage) {
+    renderUsageView(
+      usageHost,
+      view.snapshot.session.usage,
+      view.refreshing,
+      view.error,
+      sessionToolText,
+    );
+  } else {
+    usageHost.replaceChildren();
+  }
+
   reconcileKeyedChildren(commands, section === 'help' ? getAgentSessionCommands(sessionId) : [], {
     key: (command) => command.name,
     create: (command) => {
@@ -478,8 +429,7 @@ function renderDetails(): void {
       button.textContent = `/${command.name} — ${command.description}`;
     },
   });
-  refresh.hidden = section !== 'usage';
-  refresh.disabled = view.refreshing;
+  syncUsageFooter(dialog, view, isUsage);
   notice.textContent = detailNotice(view, section);
 }
 

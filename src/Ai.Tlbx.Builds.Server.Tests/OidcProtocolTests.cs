@@ -106,8 +106,8 @@ public sealed class OidcProtocolTests
     }
     private sealed class Fixture : IDisposable
     {
-        public RSA Key = RSA.Create(2048); public Clock Clock = new(); public KeysHandler Handler;
-        public HttpClient Client; public GitHubOidc Auth;
+        public readonly RSA Key = RSA.Create(2048); public readonly Clock Clock = new(); public readonly KeysHandler Handler;
+        public readonly HttpClient Client; public readonly GitHubOidc Auth;
         public Fixture()
         {
             Handler = new KeysHandler(Key); Client = new HttpClient(Handler);

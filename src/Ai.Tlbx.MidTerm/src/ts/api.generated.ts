@@ -4694,6 +4694,8 @@ export interface components {
       spaceId?: null | string;
       workspacePath?: null | string;
       surface?: null | string;
+      name?: null | string;
+      topic?: null | string;
       launchCommand?: null | string;
       launchRequestId?: null | string;
     };
@@ -5068,6 +5070,8 @@ export interface components {
       agentChatPanelTransparency: null | number;
       /** Format: int32 */
       agentChatColumnWidth: number;
+      /** Format: int32 */
+      agentPromptBoxWidth: number;
       /** Format: int32 */
       fontSize: number;
       fontFamily: string;

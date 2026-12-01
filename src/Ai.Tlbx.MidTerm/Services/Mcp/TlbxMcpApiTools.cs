@@ -15,7 +15,7 @@ internal static partial class TlbxMcpApiTools
 
     internal static IEnumerable<McpApiOperation> Operations()
     {
-        yield return Body("session_create", "POST", "/api/sessions", "Create a real terminal session. Exact launchCommand/arguments are preserved; no provider flags are injected.", AppJsonContext.Default.CreateSessionRequest);
+        yield return Body("session_create", "POST", "/api/sessions", "Create a real terminal session. Exact launchCommand/arguments are preserved; no provider flags are injected. Optionally set name and topic immediately on creation.", AppJsonContext.Default.CreateSessionRequest);
         yield return Target("session_close", "DELETE", "/api/sessions/{id}", "Close an explicit session or verified self. This stops its running terminal/runtime.");
         yield return Target("session_set_topic", "PUT", "/api/sessions/{id}/topic", "Set the sidebar task topic. Pass topic:null to clear.", AppJsonContext.Default.SetSessionTopicRequest);
         yield return Target("session_rename", "PUT", "/api/sessions/{id}/name", "Rename the session.", AppJsonContext.Default.RenameSessionRequest);
@@ -81,7 +81,8 @@ internal static partial class TlbxMcpApiTools
 
         yield return Remote("control_plane_get", "/api/control-plane", "/api/hub/machines/{id}/control-plane", "Read explicitly published work, status and checkpoints locally or on a registered Hub machine.")
             .With(Q("workLimit", "integer", "100"), Q("checkpointLimit", "integer", "30"));
-        yield return Remote("agent_capabilities", "/api/control-plane/capabilities", "/api/hub/machines/{id}/control-plane/capabilities", "Read exact product, installed Agent Controller providers, and per-session agent capabilities locally or on a registered Hub machine.");
+        yield return Remote("agent_capabilities", "/api/control-plane/capabilities", "/api/hub/machines/{id}/control-plane/capabilities", "Read exact product, installed Agent Controller providers, and per-session agent capabilities locally or on a registered Hub machine. Optionally filter sessions with targetSessionId.")
+            .With(SessionQuery(defaultSelf: false));
         yield return Remote("control_events", "/api/control-plane/events", "/api/hub/machines/{id}/control-plane/events", "Read exact mutation events after a sequence, locally or on a registered Hub machine.")
             .With(Q("after", "integer", "0"), Q("limit", "integer", "100"));
         yield return Body("agent_dispatch", "POST", "/api/control-plane/dispatch", "Explicit deterministic fan-out to one to 32 sessionIds. The complete structured turn supports attachments and provider options; no PTY meaning is inferred.", AppJsonContext.Default.ControlPlaneDispatchRequest);
@@ -125,16 +126,60 @@ internal static partial class TlbxMcpApiTools
         agentNew.Defaults["injectGuidance"] = true;
         agentNew.Defaults["profile"] = "codex";
         yield return agentNew;
-        yield return Target("agent_history", "GET", "/api/sessions/{id}/agent-control/history", "Read canonical structured agent history, not terminal transcript scraping. Omits command/model catalogs and verbose telemetry notices by default; pass includeMetadata:true for the full UI bootstrap payload.")
-            .With(Q("startIndex", "integer"), Q("count", "integer"), Q("viewportWidth", "integer"), Q("includeMetadata", "boolean", "false"));
-        yield return Target("agent_turn", "POST", "/api/sessions/{id}/agent-control/turn", "Submit a structured agent turn with model/effort/plan/permission options and attachments.", AppJsonContext.Default.AppServerControlTurnRequest);
+        yield return Target("agent_history", "GET", "/api/sessions/{id}/agent-control/history", "Read canonical structured agent history, not terminal transcript scraping. Pass order:'newestFirst' (optionally with beforeIndex and comma-separated kind filter such as 'assistant,user') to walk messages backwards from newest. Omits command/model catalogs and verbose telemetry notices by default; pass includeMetadata:true for the full UI bootstrap payload, and includeCommands:false to omit availableCommands while keeping state/model/usage metadata.")
+            .With(
+                Q("startIndex", "integer"),
+                Q("count", "integer"),
+                Q("viewportWidth", "integer"),
+                Q("includeMetadata", "boolean", "false"),
+                Q("includeCommands", "boolean"),
+                new McpApiParameter("order", "order", new JsonObject
+                {
+                    ["type"] = "string",
+                    ["enum"] = new JsonArray("oldestFirst", "newestFirst"),
+                    ["description"] = "Message ordering: 'oldestFirst' (default) or 'newestFirst' to read from the newest message backwards."
+                }),
+                Q("beforeIndex", "integer"),
+                Q("kind"));
+        yield return Target("agent_usage", "GET", "/api/sessions/{id}/agent-control/usage", "Read structured token, cost, and provider plan-limit usage for a dedicated Agent Controller session.");
+        yield return Target("agent_configure", "POST", "/api/sessions/{id}/agent-control/configure", "Configure a structured agent session's model, reasoning effort, plan mode, permission mode, or native ACP config options.", AppJsonContext.Default.AppServerControlConfigureRequest);
+        yield return Target("agent_turn", "POST", "/api/sessions/{id}/agent-control/turn", "Submit a structured agent turn with model/effort/plan/permission options and attachments. Pass waitTimeoutMs (100-120000) to wait for turn completion and return the final reply.", AppJsonContext.Default.AppServerControlTurnRequest)
+            .With(Q("waitTimeoutMs", "integer"));
+        yield return Target("agent_wait", "GET", "/api/sessions/{id}/agent-control/wait", "Wait up to timeoutMs (100-120000, default 30000) for the active or specified turn to settle or request user input, returning final turn state and latest assistant reply.")
+            .With(Q("turnId"), Q("timeoutMs", "integer", "30000"));
         yield return Target("agent_interrupt", "POST", "/api/sessions/{id}/agent-control/interrupt", "Interrupt the structured runtime, optionally targeting a specific turnId.", AppJsonContext.Default.AppServerControlInterruptRequest);
+        yield return Target("agent_tool_cancel", "POST", "/api/sessions/{id}/agent-control/tools/{toolCallId}/cancel", "Cancel a single cancellable ACP v2 tool call without cancelling the entire session.")
+            .Path("toolCallId", "toolCallId");
+        yield return Target("agent_terminal_cancel", "POST", "/api/sessions/{id}/agent-control/terminals/{terminalId}/cancel", "Cancel a single cancellable ACP v2 agent terminal without cancelling the entire session.")
+            .Path("terminalId", "terminalId");
+        yield return Target("agent_auth_logout", "POST", "/api/sessions/{id}/agent-control/auth/logout", "Log out of the attached ACP agent runtime using v2 auth/logout or v1 logout.");
+        yield return Target("agent_sessions_list", "GET", "/api/sessions/{id}/agent-control/sessions", "List saved ACP provider sessions via session/list with optional cwd, cursor, and archived filters.")
+            .With(Q("cwd"), Q("cursor"), Q("archived"));
+        yield return Target("agent_session_delete", "DELETE", "/api/sessions/{id}/agent-control/sessions/{providerSessionId}", "Delete a saved ACP provider session via session/delete when advertised by the agent.")
+            .Path("providerSessionId", "providerSessionId");
+        yield return Target("agent_session_fork", "POST", "/api/sessions/{id}/agent-control/sessions/fork", "Fork an ACP session (optionally from a cursorId and with initial configOptions) when session.fork is advertised.", AppJsonContext.Default.AppServerControlSessionForkRequest);
+        yield return Target("agent_session_set_title", "PUT", "/api/sessions/{id}/agent-control/sessions/title", "Rename an ACP provider session via session/set_title when advertised.", AppJsonContext.Default.AppServerControlSessionTitleRequest);
+        yield return Target("agent_session_archive", "POST", "/api/sessions/{id}/agent-control/sessions/{providerSessionId}/archive", "Archive an ACP provider session via session/archive when advertised.")
+            .Path("providerSessionId", "providerSessionId");
+        yield return Target("agent_session_unarchive", "POST", "/api/sessions/{id}/agent-control/sessions/{providerSessionId}/unarchive", "Unarchive an ACP provider session via session/unarchive when advertised.")
+            .Path("providerSessionId", "providerSessionId");
+        yield return Target("agent_session_status", "GET", "/api/sessions/{id}/agent-control/sessions/status", "Read ACP provider session status via session/status when advertised. Defaults providerSessionId to the target session's active threadId.")
+            .With(Q("providerSessionId"));
+        yield return Target("agent_session_options", "GET", "/api/sessions/{id}/agent-control/options", "Read pre-session ACP configOptions and availableCommands via session/options when advertised.")
+            .With(Q("cwd"));
+        yield return Target("agent_auth_status", "GET", "/api/sessions/{id}/agent-control/auth/status", "Read ACP agent authentication status and accounts via auth/status when advertised.");
+        yield return Target("agent_providers_list", "GET", "/api/sessions/{id}/agent-control/providers", "List ACP agent model providers via providers/list when advertised.");
         yield return Target("agent_steer", "POST", "/api/sessions/{id}/agent-control/steer", "Steer the exact expected active turn with text/attachments, retaining concurrency checks.", AppJsonContext.Default.AppServerControlSteerRequest);
         yield return Target("agent_compact", "POST", "/api/sessions/{id}/agent-control/compact", "Compact the dedicated structured agent runtime.");
-        yield return Target("agent_request_decide", "POST", "/api/sessions/{id}/agent-control/requests/{requestId}/decision", "Accept or decline exactly one open approval from agent_history in the expected turn. Read its exact requested action first; never replay an uncertain decision.")
+        yield return Target("agent_request_decide", "POST", "/api/sessions/{id}/agent-control/requests/{requestId}/decision", "Accept or decline exactly one open approval from agent_history in the expected turn, optionally selecting an explicit native ACP optionId. Read its exact requested action first; never replay an uncertain decision.")
             .Path("requestId", "requestId")
-            .With(new McpApiParameter("decision", "decision", new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("accept", "decline") }, Required: true),
-                Q("expectedTurnId", required: true));
+            .With(
+                new McpApiParameter("decision", "decision", new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("accept", "decline") }, Required: true),
+                Q("expectedTurnId", required: true),
+                Q("optionId"));
+        yield return Target("agent_user_input_respond", "POST", "/api/sessions/{id}/agent-control/requests/{requestId}/user-input", "Respond to an open structured question or elicitation request from agent_history.", AppJsonContext.Default.AppServerControlUserInputAnswerRequest)
+            .Path("requestId", "requestId")
+            .With(Q("expectedTurnId"));
 
         yield return D("repos_list", "GET", "/api/git/repos", "List watched repositories with Git counts. details:true includes full file lists and commit history.").With(SessionQuery(), Q("details", "boolean", "false"));
         yield return ScopedBody("repo_bind", "POST", "/api/git/repos", "Bind a repository path to the target session with the existing role/label contract. Returns Git counts by default; details:true includes full file lists and commit history. After work is complete and pushed, offer the user release of the checkout; once accepted, clear its control-plane work assignment with work_update(sessionId:'') and remove this watch with repo_remove if no longer needed. A watch alone is not an exclusive checkout lock.", AppJsonContext.Default.GitRepoBindRequest).With(Q("details", "boolean", "false"));

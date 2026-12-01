@@ -2,6 +2,7 @@ import { t } from '../i18n';
 import { downloadFile, writeTextToClipboard } from './shared';
 import { showPathDetails } from './pathDetails';
 import { fileStatusPresentation } from '../git/fileStatus';
+import { fileBrowserIcon } from '../fileBrowser/icons';
 
 export interface SelectedFile {
   path: string;
@@ -24,16 +25,16 @@ export function createSelectionToolbar(
   const actionList = document.createElement('div');
   actionList.className = 'file-selection-read-actions';
   for (const action of [
-    ...(multiSelect ? ['selectMultiple'] : []),
+    ...(multiSelect ? (['selectMultiple'] as const) : []),
     'open',
     'details',
     'copyPaths',
     'download',
-  ]) {
+  ] as const) {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.selectionAction = action;
-    button.textContent = t(`fileBrowser.${action}`);
+    button.innerHTML = `<span class="file-menu-icon">${fileBrowserIcon(action, 14)}</span><span>${t(`fileBrowser.${action}`)}</span>`;
     actions.set(action, button);
     actionList.appendChild(button);
     button.addEventListener('click', () => {

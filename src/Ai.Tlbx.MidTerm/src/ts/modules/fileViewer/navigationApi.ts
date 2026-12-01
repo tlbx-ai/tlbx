@@ -16,9 +16,19 @@ export async function readFileNavigation(
   });
   const response = await fetch(`/api/files/navigation?${params}`, { signal });
   if (!response.ok) {
+    let serverMessage: string | null = null;
+    try {
+      const payload = (await response.json()) as { message?: unknown };
+      if (typeof payload.message === 'string' && payload.message.trim()) {
+        serverMessage = payload.message.trim();
+      }
+    } catch {
+      /* Fall back to localized status error. */
+    }
+    if (serverMessage) throw new Error(serverMessage);
     const key =
       response.status === 403
-        ? 'fileViewer.errorPermission'
+        ? 'fileBrowser.accessDenied'
         : response.status === 404
           ? 'fileViewer.fileNotFound'
           : 'fileBrowser.unableToLoad';

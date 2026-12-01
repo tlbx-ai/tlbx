@@ -31,7 +31,7 @@ public sealed class ArchiveVerifier(IReleaseSignatureVerifier signatures)
             if (name.StartsWith("./", StringComparison.Ordinal)) name = name[2..];
             name = name.TrimEnd('/');
             if (name.Length == 0 && directory) return;
-            if (name.Length is < 1 or > 200 || name.Contains('\\', StringComparison.Ordinal) || name.StartsWith('/') ||
+            if (name.Length is < 1 or > 200 || name.Contains('\\', StringComparison.Ordinal) || name.StartsWith("/", StringComparison.Ordinal) ||
                 name.Split('/').Any(s => s.Length == 0 || s is "." or ".." || !s.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')))
                 throw new BuildProtocolException(400, "Unsafe archive path");
             if (!names.Add(name) || names.Count > 256) throw new BuildProtocolException(400, "Duplicate or excessive archive entries");
@@ -60,7 +60,7 @@ public sealed class ArchiveVerifier(IReleaseSignatureVerifier signatures)
             {
                 var kind = (entry.ExternalAttributes >> 16) & 0xf000;
                 if (kind != 0 && kind != 0x8000 && kind != 0x4000) throw new BuildProtocolException(400, "Archive links/devices are forbidden");
-                var directory = entry.FullName.EndsWith('/');
+                var directory = entry.FullName.EndsWith("/", StringComparison.Ordinal);
                 await using var data = directory ? null : entry.Open();
                 await Extract(entry.FullName, data, entry.Length, directory);
             }

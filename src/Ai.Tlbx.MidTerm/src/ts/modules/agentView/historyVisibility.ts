@@ -1,5 +1,6 @@
 import type { AppServerControlHistoryRequestSummary, MidTermSettingsPublic } from '../../api/types';
 import { $currentSettings } from '../../stores';
+import { getHistoryChangedFiles } from './historyContent';
 import type { AppServerControlHistoryEntry } from './types';
 
 export function areAgentTechnicalDetailsEnabled(
@@ -30,6 +31,14 @@ export function hasMcpParameters(parameters: string | null | undefined): boolean
   return !!parameters?.trim() && !/^(?:\{\s*\}|null)$/.test(parameters.trim());
 }
 
+function hasVisibleFileChangeContent(entry: AppServerControlHistoryEntry): boolean {
+  return (
+    isHistoryError(entry) ||
+    getHistoryChangedFiles(entry).length > 0 ||
+    (entry.kind === 'diff' && entry.body.trim().length > 0)
+  );
+}
+
 export function filterReadingHistory(
   entries: readonly AppServerControlHistoryEntry[],
   requests: readonly AppServerControlHistoryRequestSummary[],
@@ -47,12 +56,11 @@ export function filterReadingHistory(
     if (entry.kind === 'user' || entry.kind === 'assistant' || entry.busyIndicator) {
       return true;
     }
-    if (
-      entry.toolPresentation?.mcp ||
-      isFileChangeHistoryEntry(entry) ||
-      entry.sourceItemType === 'proposed_plan'
-    ) {
+    if (entry.toolPresentation?.mcp || entry.sourceItemType === 'proposed_plan') {
       return true;
+    }
+    if (isFileChangeHistoryEntry(entry)) {
+      return hasVisibleFileChangeContent(entry);
     }
     return (
       entry.id === 'midterm-status' ||
@@ -60,38 +68,98 @@ export function filterReadingHistory(
       isHistoryError(entry)
     );
   });
-  return summarizeHiddenTools(entries, visible);
+  return groupTurnToolsAndChanges(entries, visible);
 }
 
-function summarizeHiddenTools(
+function canCoalesceFileChangeEntry(entry: AppServerControlHistoryEntry): boolean {
+  return (
+    isFileChangeHistoryEntry(entry) &&
+    !isHistoryError(entry) &&
+    getHistoryChangedFiles(entry).length > 0
+  );
+}
+
+function mergeFileChangeEntries(
+  base: AppServerControlHistoryEntry,
+  next: AppServerControlHistoryEntry,
+): AppServerControlHistoryEntry {
+  const seen = new Set<string>();
+  const combinedPaths: string[] = [];
+  for (const path of [
+    ...getHistoryChangedFiles(base).map((file) => file.path),
+    ...getHistoryChangedFiles(next).map((file) => file.path),
+  ]) {
+    const key = path.replace(/\\/g, '/').toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    combinedPaths.push(path);
+  }
+  const mergedBody = [base.body.trim(), next.body.trim()].filter(Boolean).join('\n');
+  const presentation = base.toolPresentation ??
+    next.toolPresentation ?? {
+      category: 'edit' as const,
+      label: 'Changed files',
+      totalLineCount: 0,
+      omittedLineCount: 0,
+      paths: [],
+    };
+  return {
+    ...base,
+    body: mergedBody,
+    toolPresentation: {
+      ...presentation,
+      category: 'edit',
+      paths: combinedPaths,
+    },
+  };
+}
+
+function groupTurnToolsAndChanges(
   entries: readonly AppServerControlHistoryEntry[],
   visible: readonly AppServerControlHistoryEntry[],
 ): AppServerControlHistoryEntry[] {
   const visibleIds = new Set(visible.map((entry) => entry.id));
   const result: AppServerControlHistoryEntry[] = [];
-  let summary: AppServerControlHistoryEntry | null = null;
+  let toolSummary: AppServerControlHistoryEntry | null = null;
+  let fileChangeSummary: AppServerControlHistoryEntry | null = null;
   const calls = new Map<string, AppServerControlHistoryEntry>();
-  const complete = () => {
-    if (!summary) return;
-    summary.toolActivityEntries = [...calls.values()];
-    summary.toolActivityCount = calls.size;
-    summary.body = String(calls.size);
+
+  const flush = () => {
+    if (toolSummary) {
+      toolSummary.toolActivityEntries = [...calls.values()];
+      toolSummary.toolActivityCount = calls.size;
+      toolSummary.body = String(calls.size);
+      result.push(toolSummary);
+      toolSummary = null;
+      calls.clear();
+    }
+    if (fileChangeSummary) {
+      result.push(fileChangeSummary);
+      fileChangeSummary = null;
+    }
   };
+
   for (const entry of entries) {
     if (visibleIds.has(entry.id)) {
-      result.push(entry);
-      if (!entry.busyIndicator) {
-        complete();
-        summary = null;
-        calls.clear();
+      if (canCoalesceFileChangeEntry(entry)) {
+        fileChangeSummary = fileChangeSummary
+          ? mergeFileChangeEntries(fileChangeSummary, entry)
+          : entry;
+        continue;
       }
+      if (entry.busyIndicator) {
+        result.push(entry);
+        continue;
+      }
+      flush();
+      result.push(entry);
       continue;
     }
     if (entry.kind !== 'tool') continue;
     const identity = `${entry.sourceTurnId ?? ''}:${entry.sourceItemId || entry.id}`;
     calls.set(identity, entry);
-    if (!summary) {
-      summary = {
+    if (!toolSummary) {
+      toolSummary = {
         id: `tool-activity:${entry.id}`,
         order: entry.order,
         kind: 'notice',
@@ -105,9 +173,8 @@ function summarizeHiddenTools(
         toolActivityCount: 0,
         toolActivityEntries: [],
       };
-      result.push(summary);
     }
   }
-  complete();
+  flush();
   return result;
 }

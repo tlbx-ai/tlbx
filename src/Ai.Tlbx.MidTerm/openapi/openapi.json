@@ -5299,6 +5299,18 @@
               "string"
             ]
           },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "topic": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "launchCommand": {
             "type": [
               "null",
@@ -6792,6 +6804,7 @@
           "agentChatFontScale",
           "agentChatPanelTransparency",
           "agentChatColumnWidth",
+          "agentPromptBoxWidth",
           "fontSize",
           "fontFamily",
           "terminalLigaturesEnabled",
@@ -6933,6 +6946,10 @@
             "format": "int32"
           },
           "agentChatColumnWidth": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "agentPromptBoxWidth": {
             "type": "integer",
             "format": "int32"
           },

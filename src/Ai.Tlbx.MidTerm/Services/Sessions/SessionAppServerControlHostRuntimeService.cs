@@ -39,6 +39,8 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(10);
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     public event Action<string>? TextActivity;
+    public event Action<string>? StateChanged;
+    public event Action<TerminalNotificationMessage>? NotificationRequested;
 
     private readonly ConcurrentDictionary<string, HostRuntimeState> _states = new(StringComparer.Ordinal);
     private readonly SettingsService _settingsService;
@@ -712,6 +714,252 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         }
     }
 
+    public async Task<AppServerControlCommandAcceptedResponse> CancelTargetAsync(
+        string sessionId,
+        string commandType,
+        string targetId,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(commandType);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetId);
+        var state = GetRequiredState(sessionId);
+
+        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await SendCommandAsync(
+                state,
+                commandId => new AppServerControlHostCommandEnvelope
+                {
+                    CommandId = commandId,
+                    SessionId = sessionId,
+                    Type = commandType,
+                    CancelTarget = new AppServerControlCancelTargetRequest { TargetId = targetId }
+                },
+                ct).ConfigureAwait(false);
+
+            return result.Accepted ?? new AppServerControlCommandAcceptedResponse
+            {
+                SessionId = sessionId,
+                Status = result.Status
+            };
+        }
+        finally
+        {
+            state.Gate.Release();
+        }
+    }
+
+    public async Task<AppServerControlCommandAcceptedResponse> LogoutAsync(
+        string sessionId,
+        CancellationToken ct = default)
+    {
+        var state = GetRequiredState(sessionId);
+        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await SendCommandAsync(
+                state,
+                commandId => new AppServerControlHostCommandEnvelope
+                {
+                    CommandId = commandId,
+                    SessionId = sessionId,
+                    Type = "auth.logout"
+                },
+                ct).ConfigureAwait(false);
+
+            return result.Accepted ?? new AppServerControlCommandAcceptedResponse
+            {
+                SessionId = sessionId,
+                Status = result.Status
+            };
+        }
+        finally
+        {
+            state.Gate.Release();
+        }
+    }
+
+    public async Task<AppServerControlSessionListResponse> ListAgentSessionsAsync(
+        string sessionId,
+        AppServerControlSessionListRequest? request = null,
+        CancellationToken ct = default)
+    {
+        var state = GetRequiredState(sessionId);
+        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await SendCommandAsync(
+                state,
+                commandId => new AppServerControlHostCommandEnvelope
+                {
+                    CommandId = commandId,
+                    SessionId = sessionId,
+                    Type = "session.list",
+                    ListSessions = request ?? new AppServerControlSessionListRequest()
+                },
+                ct).ConfigureAwait(false);
+
+            return result.SessionList ?? new AppServerControlSessionListResponse();
+        }
+        finally
+        {
+            state.Gate.Release();
+        }
+    }
+
+    public async Task<AppServerControlCommandAcceptedResponse> DeleteAgentSessionAsync(
+        string sessionId,
+        string providerSessionId,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerSessionId);
+        var state = GetRequiredState(sessionId);
+        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await SendCommandAsync(
+                state,
+                commandId => new AppServerControlHostCommandEnvelope
+                {
+                    CommandId = commandId,
+                    SessionId = sessionId,
+                    Type = "session.delete",
+                    SessionTarget = new AppServerControlSessionTargetRequest { ProviderSessionId = providerSessionId }
+                },
+                ct).ConfigureAwait(false);
+
+            return result.Accepted ?? new AppServerControlCommandAcceptedResponse
+            {
+                SessionId = sessionId,
+                Status = result.Status
+            };
+        }
+        finally
+        {
+            state.Gate.Release();
+        }
+    }
+
+    public async Task<AppServerControlSessionForkResponse> ForkAgentSessionAsync(
+        string sessionId,
+        AppServerControlSessionForkRequest? request = null,
+        CancellationToken ct = default)
+    {
+        var state = GetRequiredState(sessionId);
+        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await SendCommandAsync(
+                state,
+                commandId => new AppServerControlHostCommandEnvelope
+                {
+                    CommandId = commandId,
+                    SessionId = sessionId,
+                    Type = "session.fork",
+                    ForkSession = request ?? new AppServerControlSessionForkRequest()
+                },
+                ct).ConfigureAwait(false);
+
+            return result.ForkedSession ?? throw new InvalidOperationException("Agent runtime did not return forked session metadata.");
+        }
+        finally
+        {
+            state.Gate.Release();
+        }
+    }
+
+    public async Task<AppServerControlCommandAcceptedResponse> SetAgentSessionTitleAsync(
+        string sessionId,
+        AppServerControlSessionTitleRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var state = GetRequiredState(sessionId);
+        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await SendCommandAsync(
+                state,
+                commandId => new AppServerControlHostCommandEnvelope
+                {
+                    CommandId = commandId,
+                    SessionId = sessionId,
+                    Type = "session.set_title",
+                    SessionTitle = request
+                },
+                ct).ConfigureAwait(false);
+
+            return result.Accepted ?? new AppServerControlCommandAcceptedResponse { SessionId = sessionId, Status = result.Status };
+        }
+        finally
+        {
+            state.Gate.Release();
+        }
+    }
+
+    public async Task<AppServerControlCommandAcceptedResponse> ArchiveAgentSessionAsync(
+        string sessionId,
+        string providerSessionId,
+        bool unarchive,
+        CancellationToken ct = default)
+    {
+        var state = GetRequiredState(sessionId);
+        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await SendCommandAsync(
+                state,
+                commandId => new AppServerControlHostCommandEnvelope
+                {
+                    CommandId = commandId,
+                    SessionId = sessionId,
+                    Type = unarchive ? "session.unarchive" : "session.archive",
+                    SessionTarget = new AppServerControlSessionTargetRequest { ProviderSessionId = providerSessionId }
+                },
+                ct).ConfigureAwait(false);
+
+            return result.Accepted ?? new AppServerControlCommandAcceptedResponse { SessionId = sessionId, Status = result.Status };
+        }
+        finally
+        {
+            state.Gate.Release();
+        }
+    }
+
+    public async Task<JsonElement> ExecuteRawAgentCommandAsync(
+        string sessionId,
+        string commandType,
+        Action<AppServerControlHostCommandEnvelope>? configure = null,
+        CancellationToken ct = default)
+    {
+        var state = GetRequiredState(sessionId);
+        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await SendCommandAsync(
+                state,
+                commandId =>
+                {
+                    var env = new AppServerControlHostCommandEnvelope
+                    {
+                        CommandId = commandId,
+                        SessionId = sessionId,
+                        Type = commandType
+                    };
+                    configure?.Invoke(env);
+                    return env;
+                },
+                ct).ConfigureAwait(false);
+
+            return result.RawPayload ?? JsonElement.Parse("{}");
+        }
+        finally
+        {
+            state.Gate.Release();
+        }
+    }
+
     public async Task<AppServerControlConfigureResponse> ConfigureAsync(
         string sessionId, AppServerControlConfigureRequest request, CancellationToken ct = default)
     {
@@ -1067,6 +1315,76 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         lock (state.HistoryCacheSync) return state.CachedHistoryWindow?.Session.LastActivityAt;
     }
 
+    public bool IsBusy(string sessionId)
+    {
+        if (!_states.TryGetValue(sessionId, out var state) || !state.ProviderReady) return false;
+        lock (state.HistoryCacheSync)
+        {
+            return IsHistoryBusy(state.CachedHistoryWindow);
+        }
+    }
+
+    private static bool IsHistoryBusy(AppServerControlHistoryWindowResponse? history)
+    {
+        if (history is null) return false;
+        if (HasOpenRequest(history)) return false;
+        var turnState = history.CurrentTurn.State?.Trim().ToLowerInvariant();
+        if (turnState is "running" or "in_progress" or "started" or "submitted")
+        {
+            return true;
+        }
+
+        var sessionState = history.Session.State?.Trim().ToLowerInvariant();
+        return sessionState is "running" or "starting" or "connecting";
+    }
+
+    private static bool HasOpenRequest(AppServerControlHistoryWindowResponse? history)
+    {
+        return history?.Requests.Any(static request =>
+            string.Equals(request.State, "open", StringComparison.OrdinalIgnoreCase)) == true;
+    }
+
+    private static TerminalNotificationMessage BuildIdleNotification(
+        string sessionId,
+        AppServerControlHistoryWindowResponse history)
+    {
+        var agentName = string.IsNullOrWhiteSpace(history.Session.AgentName)
+            ? "Agent"
+            : history.Session.AgentName.Trim();
+        var body = !string.IsNullOrWhiteSpace(history.Session.LastError)
+            ? history.Session.LastError.Trim()
+            : string.Equals(history.CurrentTurn.State, "failed", StringComparison.OrdinalIgnoreCase)
+                ? "Turn failed"
+                : "Ready for next prompt";
+        return new TerminalNotificationMessage
+        {
+            SessionId = sessionId,
+            Protocol = "cli",
+            Title = agentName,
+            Body = body
+        };
+    }
+
+    private static TerminalNotificationMessage BuildApprovalNotification(
+        string sessionId,
+        AppServerControlHistoryWindowResponse history,
+        string? requestKindLabel)
+    {
+        var agentName = string.IsNullOrWhiteSpace(history.Session.AgentName)
+            ? "Agent"
+            : history.Session.AgentName.Trim();
+        var body = !string.IsNullOrWhiteSpace(requestKindLabel)
+            ? requestKindLabel.Trim()
+            : "Approval required";
+        return new TerminalNotificationMessage
+        {
+            SessionId = sessionId,
+            Protocol = "cli",
+            Title = agentName,
+            Body = body
+        };
+    }
+
     internal (string? ThreadId, string? PermissionMode) GetProviderResumeStateForUpdate(string sessionId)
     {
         if (_states.TryGetValue(sessionId, out var state) && state.ProviderReady &&
@@ -1120,8 +1438,72 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
 
     public async Task<AppServerControlUsageSummary> ReadUsageAsync(string sessionId, CancellationToken ct = default)
     {
-        var result = await ReadHostStateAsync(sessionId, "usage.read", null, ct).ConfigureAwait(false);
-        return result.Usage ?? throw new InvalidOperationException("Provider did not return usage information.");
+        try
+        {
+            var result = await ReadHostStateAsync(sessionId, "usage.read", null, ct).ConfigureAwait(false);
+            if (result.Usage is not null) return result.Usage;
+        }
+        catch (InvalidOperationException ex) when (
+            ex.Message.Contains("Unsupported ACP command", StringComparison.OrdinalIgnoreCase)
+            || ex.Message.Contains("Update mtagenthost", StringComparison.OrdinalIgnoreCase))
+        {
+            // ACP providers such as Antigravity do not expose an account-quota RPC over ACP;
+            // fall through to provider CLI / cached session usage cleanly instead of HTTP 409.
+        }
+
+        var state = GetRequiredState(sessionId);
+        AppServerControlUsageSummary cached;
+        string? profile;
+        string? provider;
+        string? agentName;
+        string? threadId;
+        string? currentModel;
+        lock (state.HistoryCacheSync)
+        {
+            cached = state.CachedHistoryWindow?.Session.Usage?.Clone() ?? new AppServerControlUsageSummary();
+            profile = state.Profile;
+            provider = state.CachedHistoryWindow?.Provider;
+            agentName = state.CachedHistoryWindow?.Session.AgentName;
+            threadId = state.CachedHistoryWindow?.Thread.ThreadId;
+            currentModel = state.CachedHistoryWindow?.QuickSettings.Model
+                ?? state.CachedHistoryWindow?.CurrentTurn?.Model;
+        }
+
+        if (AntigravityUsageReader.IsAntigravitySession(profile, provider, agentName))
+        {
+            var settings = _settingsService.Load();
+            if (await AntigravityUsageReader.TryReadIntoAsync(cached, settings, state.WorkingDirectory, ct).ConfigureAwait(false))
+            {
+                lock (state.HistoryCacheSync)
+                {
+                    if (state.CachedHistoryWindow?.Session is { } cachedSession)
+                    {
+                        cachedSession.Usage = cached.Clone();
+                    }
+                }
+                return cached;
+            }
+        }
+
+        if (GrokUsageReader.IsGrokSession(profile, provider, agentName))
+        {
+            var settings = _settingsService.Load();
+            if (await GrokUsageReader.TryReadIntoAsync(cached, settings, state.WorkingDirectory, threadId, currentModel, ct).ConfigureAwait(false))
+            {
+                lock (state.HistoryCacheSync)
+                {
+                    if (state.CachedHistoryWindow?.Session is { } cachedSession)
+                    {
+                        cachedSession.Usage = cached.Clone();
+                    }
+                }
+                return cached;
+            }
+        }
+
+        cached.LimitsStatus ??= "unavailable";
+        cached.LimitsCheckedAt ??= DateTimeOffset.UtcNow;
+        return cached;
     }
 
     private async Task<AppServerControlHostCommandResultEnvelope> ReadHostStateAsync(
@@ -1628,6 +2010,8 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
     private void ApplyHistoryPatchToState(HostRuntimeState state, AppServerControlHistoryPatch patch)
     {
         var notifyActivity = false;
+        var notifyStateChanged = false;
+        TerminalNotificationMessage? notificationToSend = null;
         lock (state.HistoryCacheSync)
         {
             if (state.CachedHistoryWindow is not null &&
@@ -1636,8 +2020,41 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
                 return;
             }
 
-            var previousActivity = state.CachedHistoryWindow?.Session.LastActivityAt;
-            state.CachedHistoryWindow = ApplyCachedHistoryPatch(state.CachedHistoryWindow, patch);
+            var previousHistory = state.CachedHistoryWindow;
+            var wasBusy = IsHistoryBusy(previousHistory);
+            var hadOpenRequest = HasOpenRequest(previousHistory);
+            var previousOpenRequestIds = previousHistory?.Requests
+                .Where(static request => string.Equals(request.State, "open", StringComparison.OrdinalIgnoreCase))
+                .Select(static request => request.RequestId)
+                .ToHashSet(StringComparer.Ordinal);
+
+            var previousActivity = previousHistory?.Session.LastActivityAt;
+            var updatedHistory = ApplyCachedHistoryPatch(previousHistory, patch);
+            state.CachedHistoryWindow = updatedHistory;
+
+            var isBusy = IsHistoryBusy(updatedHistory);
+            var hasOpenRequest = HasOpenRequest(updatedHistory);
+            if (wasBusy != isBusy || hadOpenRequest != hasOpenRequest)
+            {
+                notifyStateChanged = true;
+                notifyActivity = true;
+            }
+
+            if (state.ProviderReady && updatedHistory is not null)
+            {
+                var newlyOpenedRequest = updatedHistory.Requests.FirstOrDefault(request =>
+                    string.Equals(request.State, "open", StringComparison.OrdinalIgnoreCase) &&
+                    (previousOpenRequestIds is null || !previousOpenRequestIds.Contains(request.RequestId)));
+                if (newlyOpenedRequest is not null)
+                {
+                    notificationToSend = BuildApprovalNotification(state.SessionId, updatedHistory, newlyOpenedRequest.KindLabel);
+                }
+                else if (wasBusy && !isBusy && !hasOpenRequest)
+                {
+                    notificationToSend = BuildIdleNotification(state.SessionId, updatedHistory);
+                }
+            }
+
             if (patch.Session.LastActivityAt is { } activityAt &&
                 (previousActivity is null || activityAt > previousActivity) &&
                 (state.LastActivityNotificationAt is not { } last || activityAt - last >= TimeSpan.FromMilliseconds(250)))
@@ -1647,7 +2064,9 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
             }
             RefreshRuntimeStatusFromHistory(state);
         }
+        if (notifyStateChanged) StateChanged?.Invoke(state.SessionId);
         if (notifyActivity) TextActivity?.Invoke(state.SessionId);
+        if (notificationToSend is not null) NotificationRequested?.Invoke(notificationToSend);
         FanOutHistoryPatch(state, patch);
     }
 

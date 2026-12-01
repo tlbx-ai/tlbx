@@ -14,6 +14,7 @@ const sliders = {
     unit: '%',
   },
   agentChatColumnWidth: { label: 'chatColumnWidth', min: 24, max: 100, initial: 54, unit: ' rem' },
+  agentPromptBoxWidth: { label: 'promptBoxWidth', min: 24, max: 100, initial: 54, unit: ' rem' },
 } as const;
 
 type AppearanceKey = keyof typeof sliders;
@@ -47,12 +48,18 @@ function renderAppearance(): void {
   const style = document.documentElement.style;
   const scale = readValue('agentChatFontScale');
   const width = readValue('agentChatColumnWidth');
+  const promptWidth = readValue('agentPromptBoxWidth');
   const transparency = readValue('agentChatPanelTransparency');
   style.setProperty('--agent-chat-font-scale', String(scale / 100));
   if (width === sliders.agentChatColumnWidth.initial) {
     style.removeProperty('--agent-chat-column-width');
   } else {
     style.setProperty('--agent-chat-column-width', String(width) + 'rem');
+  }
+  if (promptWidth === sliders.agentPromptBoxWidth.initial) {
+    style.removeProperty('--agent-prompt-box-width');
+  } else {
+    style.setProperty('--agent-prompt-box-width', String(promptWidth) + 'rem');
   }
   if (transparency === -1) {
     style.removeProperty('--agent-chat-background');
