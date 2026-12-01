@@ -36,7 +36,8 @@ import {
   loadBinaryPreviewPage,
   resolveFilePreviewKind,
 } from './shared';
-import { createImageView } from './imageView';
+import { createImageView, type ImageAnnotationOptions } from './imageView';
+import type { ImageAnnotationLifecycle } from './imageAnnotationLayer';
 import {
   FileEditState,
   confirmFileNavigation,
@@ -81,6 +82,8 @@ let releaseDockBackButtonLayer: (() => void) | null = null;
 let currentEdit: FileEditState | null = null;
 let currentEditOwner: HTMLElement | null = null;
 let viewerLoad: FileViewLoad | null = null;
+let activeImageAnnotation: ImageAnnotationLifecycle | null = null;
+let pendingImageAnnotation: { path: string; options: ImageAnnotationOptions } | null = null;
 
 function beginViewerLoad(path: string, container: HTMLElement): FileViewLoad {
   viewerLoad?.abort();
@@ -257,7 +260,29 @@ function bindModalFileActions(viewer: HTMLElement): void {
   });
 }
 
+function disposeActiveImageAnnotation(): void {
+  const active = activeImageAnnotation;
+  activeImageAnnotation = null;
+  active?.dispose();
+  if (pendingImageAnnotation) {
+    const pending = pendingImageAnnotation;
+    pendingImageAnnotation = null;
+    pending.options.closed?.();
+  }
+}
+
+async function commitActiveImageAnnotation(): Promise<void> {
+  const active = activeImageAnnotation;
+  if (!active) return;
+  try {
+    await active.commitIfEdited();
+  } catch (error) {
+    log.warn(() => `Failed to save annotated image: ${String(error)}`);
+  }
+}
+
 function resetEditState(): void {
+  disposeActiveImageAnnotation();
   directoryListing?.dispose();
   directoryListing = null;
   releaseDirectoryVisibility?.();
@@ -279,10 +304,12 @@ function confirmCurrentFileNavigation(): Promise<boolean> {
 }
 
 async function requestCloseViewer(): Promise<void> {
+  await commitActiveImageAnnotation();
   if (await confirmCurrentFileNavigation()) closeViewer();
 }
 
 export async function requestCloseFileViewerDock(): Promise<boolean> {
+  await commitActiveImageAnnotation();
   if (!(await confirmCurrentFileNavigation())) return false;
   closeFileViewerDock();
   return true;
@@ -557,31 +584,44 @@ function closeViewer(): void {
   resetEditState();
 }
 
+async function prepareOpenFileTarget(
+  path: string,
+  request: ReturnType<typeof beginFileOpen>,
+  historyAction: 'push' | 'back' | 'forward',
+): Promise<HTMLElement | null> {
+  if (!modal) {
+    log.error(() => 'File viewer modal not initialized');
+    return null;
+  }
+  if (!isFileOpenCurrent(request)) return null;
+  await commitActiveImageAnnotation();
+  if (!(await confirmCurrentFileNavigation()) || !isFileOpenCurrent(request)) return null;
+  commitNavigation(path, request.sessionId, historyAction);
+  currentPath = path;
+  currentSessionId = request.sessionId;
+  return viewerBodyForOpen(path);
+}
+
 export async function openFile(
   path: string,
   info?: FilePathInfo | null,
   request = beginFileOpen(),
   historyAction: 'push' | 'back' | 'forward' = 'push',
+  imageAnnotation?: ImageAnnotationOptions,
 ): Promise<void> {
-  if (!modal) {
-    log.error(() => 'File viewer modal not initialized');
+  const bodyEl = await prepareOpenFileTarget(path, request, historyAction);
+  if (!bodyEl) {
+    imageAnnotation?.closed?.();
     return;
   }
-
-  if (!isFileOpenCurrent(request)) return;
-  if (!(await confirmCurrentFileNavigation()) || !isFileOpenCurrent(request)) return;
-
-  commitNavigation(path, request.sessionId, historyAction);
-
-  currentPath = path;
-  currentSessionId = request.sessionId;
-  const bodyEl = viewerBodyForOpen(path);
-  if (!bodyEl) return;
 
   updateViewerHeaders(path);
   bodyEl.innerHTML = `<div class="file-viewer-loading">${t('fileViewer.loading')}</div>`;
 
   resetEditState();
+  if (imageAnnotation) {
+    pendingImageAnnotation = { path, options: imageAnnotation };
+  }
   const load = beginViewerLoad(path, bodyEl);
   void updateNavigation(load);
   if (!load.isActive()) return;
@@ -866,7 +906,23 @@ async function renderFile(load: FileViewLoad, info: FilePathInfo): Promise<void>
   if (previewKind === 'image') {
     updateSaveButtonVisibility(false);
     container.innerHTML = '';
-    container.appendChild(createImageView(viewUrl, getFileName(path)));
+    const annotation =
+      pendingImageAnnotation?.path === path ? pendingImageAnnotation.options : undefined;
+    pendingImageAnnotation = null;
+    container.appendChild(
+      createImageView(
+        viewUrl,
+        getFileName(path),
+        annotation
+          ? {
+              ...annotation,
+              registerLifecycle: (lifecycle) => {
+                activeImageAnnotation = lifecycle;
+              },
+            }
+          : undefined,
+      ),
+    );
   } else if (previewKind === 'video') {
     updateSaveButtonVisibility(false);
     const video = document.createElement('video');

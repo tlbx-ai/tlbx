@@ -831,8 +831,8 @@ function initializeRichComposer(textarea: HTMLTextAreaElement): void {
     stageFile: stageRichComposerFile,
     stageText: stageRichComposerText,
     attachments: getAppServerControlDraftAttachments,
-    open: (sessionId, attachment) => {
-      void openAppServerControlDraftAttachment(sessionId, attachment);
+    open: (sessionId, attachment, imageAnnotation) => {
+      void openAppServerControlDraftAttachment(sessionId, attachment, imageAnnotation);
     },
     pending: enqueueComposerPendingOperation,
   });

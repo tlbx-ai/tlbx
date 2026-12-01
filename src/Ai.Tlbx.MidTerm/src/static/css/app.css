@@ -10495,7 +10495,6 @@ body.shared-session-mode .session-tab-bar {
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
   background: color-mix(in srgb, var(--bg-primary) 42%, transparent);
-  backdrop-filter: blur(10px);
   color: var(--command-bay-action-ink);
   box-shadow: none;
   overflow: visible;
@@ -11265,7 +11264,12 @@ body.shared-session-mode .session-tab-bar {
   cursor: grabbing;
 }
 
-.file-viewer-image-stage > .file-viewer-image {
+.file-viewer-image-stage.is-drawing {
+  cursor: crosshair;
+}
+
+.file-viewer-image-stage > .file-viewer-image,
+.file-viewer-image-stage > .file-viewer-annotation-canvas {
   position: absolute;
   top: 0;
   left: 0;
@@ -11274,6 +11278,10 @@ body.shared-session-mode .session-tab-bar {
   transform-origin: 0 0;
   user-select: none;
   -webkit-user-drag: none;
+}
+
+.file-viewer-image-stage > .file-viewer-annotation-canvas {
+  pointer-events: none;
 }
 
 .file-viewer-image-pixelated {
@@ -11301,6 +11309,62 @@ body.shared-session-mode .session-tab-bar {
   margin: 0 3px;
   background: rgba(255, 255, 255, 0.18);
   flex-shrink: 0;
+}
+
+.file-viewer-zoom-btn.is-active {
+  background: var(--accent-blue);
+  color: var(--text-on-accent);
+}
+
+.file-viewer-zoom-btn.is-active:hover {
+  background: color-mix(in srgb, var(--accent-blue) 88%, #fff);
+  color: var(--text-on-accent);
+}
+
+.file-viewer-zoom-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+
+.file-viewer-draw-color-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin: 0 2px;
+  padding: 4px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.file-viewer-draw-color-swatch:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.file-viewer-draw-color-swatch input[type='color'] {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1.5px solid rgba(255, 255, 255, 0.4);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.file-viewer-draw-color-swatch input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.file-viewer-draw-color-swatch input[type='color']::-webkit-color-swatch {
+  border: none;
+  border-radius: 50%;
+}
+
+.file-viewer-draw-color-swatch[hidden],
+.file-viewer-zoom-btn[hidden] {
+  display: none;
 }
 
 .file-viewer-zoom-btn,

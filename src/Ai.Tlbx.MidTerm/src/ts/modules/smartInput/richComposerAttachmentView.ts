@@ -5,7 +5,7 @@ import { t } from '../i18n';
 
 export interface RichAttachmentActions {
   resolve: (id: string) => AppServerControlComposerDraftAttachment | undefined;
-  open: (id: string) => void;
+  open: (id: string, position?: number) => void;
   annotate: (position: number, id: string) => void;
   remove: (position: number, id: string) => void;
   refreshers: Set<() => void>;
@@ -34,16 +34,7 @@ export function richAttachmentView(
   dom.append(preview, remove);
   const referenceId = (): string => String(node.attrs.referenceId);
   preview.addEventListener('click', () => {
-    const id = referenceId();
-    const attachment = actions.resolve(id);
-    if (attachment?.kind === 'image' && attachment.previewUrl) {
-      const position = getPos();
-      if (position !== undefined) {
-        actions.annotate(position, id);
-        return;
-      }
-    }
-    actions.open(id);
+    actions.open(referenceId(), getPos());
   });
   remove.addEventListener('click', () => {
     const position = getPos();

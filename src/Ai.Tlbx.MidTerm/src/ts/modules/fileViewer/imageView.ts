@@ -9,6 +9,9 @@
  */
 
 import { t } from '../i18n';
+import { createImageAnnotationLayer, type ImageAnnotationOptions } from './imageAnnotationLayer';
+
+export type { ImageAnnotationOptions } from './imageAnnotationLayer';
 
 export interface ViewTransform {
   scale: number;
@@ -233,7 +236,32 @@ function printLoadedImage(img: HTMLImageElement, viewUrl: string, rotation: numb
   doc.body.appendChild(printImg);
 }
 
-export function createImageView(viewUrl: string, fileName: string): HTMLElement {
+function stageToImagePoint(
+  point: { x: number; y: number },
+  view: ViewTransform,
+  geometry: ViewGeometry,
+  rotation: number,
+  naturalWidth: number,
+  naturalHeight: number,
+): { x: number; y: number } {
+  const cx = view.tx + (geometry.imageWidth * view.scale) / 2;
+  const cy = view.ty + (geometry.imageHeight * view.scale) / 2;
+  const rx = (point.x - cx) / view.scale;
+  const ry = (point.y - cy) / view.scale;
+  const rad = (-rotation * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: Math.min(naturalWidth, Math.max(0, rx * cos - ry * sin + naturalWidth / 2)),
+    y: Math.min(naturalHeight, Math.max(0, rx * sin + ry * cos + naturalHeight / 2)),
+  };
+}
+
+export function createImageView(
+  viewUrl: string,
+  fileName: string,
+  annotation?: ImageAnnotationOptions,
+): HTMLElement {
   const stage = document.createElement('div');
   stage.className = 'file-viewer-image-stage';
 
@@ -243,6 +271,8 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
   img.draggable = false;
   img.decoding = 'async';
   img.style.visibility = 'hidden';
+
+  const annotationLayer = annotation ? createImageAnnotationLayer(stage, annotation) : null;
 
   const hud = document.createElement('div');
   hud.className = 'file-viewer-zoom-hud';
@@ -275,6 +305,7 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
     rotateRightBtn,
     createHudDivider(),
     printBtn,
+    ...(annotationLayer ? annotationLayer.hudElements : []),
   );
   hud.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
@@ -315,6 +346,12 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
     );
     levelBtn.textContent = `${Math.round(view.scale * 100)}%`;
     followFit = view.scale <= computeFitScale(geometry) * 1.001;
+    annotationLayer?.syncOverlay(
+      naturalWidth,
+      naturalHeight,
+      img.style.transform,
+      img.style.visibility,
+    );
   };
 
   const refreshGeometry = (): void => {
@@ -330,8 +367,8 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
   const fitWhenMeasurable = (attempt: number): void => {
     refreshGeometry();
     if ((geometry.viewWidth > 0 && geometry.viewHeight > 0) || attempt >= 20) {
-      applyView(fitTransform(geometry));
       img.style.visibility = 'visible';
+      applyView(fitTransform(geometry));
       return;
     }
     // setTimeout instead of requestAnimationFrame: layout retries must also run in background tabs
@@ -420,6 +457,8 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
     applyView(zoomAtPoint(view, target, x, y, geometry));
   };
 
+  let drawingPointerId: number | null = null;
+
   stage.addEventListener('pointerdown', (e) => {
     if (!loaded || (e.pointerType === 'mouse' && e.button !== 0)) {
       return;
@@ -431,6 +470,13 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
       // pointer already released before capture; pan still works while it hovers the stage
     }
     const point = localPoint(e);
+    if (annotationLayer?.isDrawingMode() && pointers.size === 0 && drawingPointerId === null) {
+      drawingPointerId = e.pointerId;
+      annotationLayer.startStroke(
+        stageToImagePoint(point, view, geometry, rotation, naturalWidth, naturalHeight),
+      );
+      return;
+    }
     pointers.set(e.pointerId, {
       x: point.x,
       y: point.y,
@@ -449,6 +495,12 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
   });
 
   stage.addEventListener('pointermove', (e) => {
+    if (drawingPointerId === e.pointerId && annotationLayer) {
+      annotationLayer.extendStroke(
+        stageToImagePoint(localPoint(e), view, geometry, rotation, naturalWidth, naturalHeight),
+      );
+      return;
+    }
     const tracked = pointers.get(e.pointerId);
     if (!tracked) {
       return;
@@ -481,7 +533,16 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
     }
   });
 
+  const finishDrawingPointer = (e: PointerEvent): boolean => {
+    if (drawingPointerId !== e.pointerId || !annotationLayer) return false;
+    drawingPointerId = null;
+    if (stage.hasPointerCapture(e.pointerId)) stage.releasePointerCapture(e.pointerId);
+    annotationLayer.endStroke();
+    return true;
+  };
+
   const releasePointer = (e: PointerEvent): void => {
+    if (finishDrawingPointer(e)) return;
     const tracked = pointers.get(e.pointerId);
     if (!tracked) {
       return;
@@ -529,7 +590,7 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
   stage.addEventListener('pointercancel', releasePointer);
 
   stage.addEventListener('dblclick', (e) => {
-    if (!loaded || performance.now() < suppressDblclickUntil) {
+    if (!loaded || annotationLayer?.isDrawingMode() || performance.now() < suppressDblclickUntil) {
       return;
     }
     e.preventDefault();
@@ -579,11 +640,30 @@ export function createImageView(viewUrl: string, fileName: string): HTMLElement 
     if (!loaded) {
       return;
     }
+    if (annotationLayer?.hasStrokes()) {
+      const composite = annotationLayer.renderComposite(img, rotation);
+      if (composite) {
+        printLoadedImage(img, composite.toDataURL('image/png'), 0);
+        return;
+      }
+    }
     printLoadedImage(img, viewUrl, rotation);
   });
 
+  if (annotation && annotationLayer) {
+    annotation.registerLifecycle?.({
+      commitIfEdited: () => annotationLayer.commitIfEdited(img, fileName, rotation),
+      dispose: () => {
+        annotationLayer.dispose();
+      },
+    });
+  }
+
   img.src = viewUrl;
   stage.appendChild(img);
+  if (annotationLayer) {
+    stage.appendChild(annotationLayer.canvas);
+  }
   stage.appendChild(hud);
   if (img.complete && img.naturalWidth > 0) {
     handleLoad();
