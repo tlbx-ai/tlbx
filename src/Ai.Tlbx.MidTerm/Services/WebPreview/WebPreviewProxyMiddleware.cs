@@ -1509,6 +1509,28 @@ public sealed partial class WebPreviewProxyMiddleware
                     if(el.scrollTop===beforeTop&&el.scrollLeft===beforeLeft&&typeof window.scrollBy==="function"&&mode==="by"){
                       window.scrollBy(dx,dy);
                     }
+                    if(el.scrollTop===beforeTop&&el.scrollLeft===beforeLeft&&(window.scrollY||0)===0&&(window.scrollX||0)===0){
+                      var best=null,bestScore=0,vertical=mode==="top"||mode==="bottom"||(mode==="by"&&Math.abs(dy)>=Math.abs(dx));
+                      var nodes=document.querySelectorAll("main,[role='main'],#app,#root,.app,.page,.wrapper,div,section");
+                      for(var si=0;si<nodes.length&&si<600;si++){
+                        var cand=nodes[si];
+                        if(cand===document.body||cand===document.documentElement)continue;
+                        var range=vertical?(cand.scrollHeight-cand.clientHeight):(cand.scrollWidth-cand.clientWidth);
+                        if(range<=20)continue;
+                        var cs=getComputedStyle(cand);
+                        var ov=vertical?cs.overflowY:cs.overflowX;
+                        if(!/^(auto|scroll|overlay)$/.test(ov))continue;
+                        var rect=cand.getBoundingClientRect();
+                        if(rect.width<100||rect.height<100)continue;
+                        var score=rect.width*rect.height+range;
+                        if(score>bestScore){bestScore=score;best=cand;}
+                      }
+                      if(best){
+                        var bTop=best.scrollTop,bLeft=best.scrollLeft;
+                        applyScroll(best);
+                        if(best.scrollTop!==bTop||best.scrollLeft!==bLeft){el=best;pageTarget=false;}
+                      }
+                    }
                   }
                   el.dispatchEvent(new Event("scroll",{bubbles:true}));
                   window.dispatchEvent(new Event("scroll"));

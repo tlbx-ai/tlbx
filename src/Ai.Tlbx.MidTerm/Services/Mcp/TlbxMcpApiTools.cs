@@ -15,7 +15,7 @@ internal static partial class TlbxMcpApiTools
 
     internal static IEnumerable<McpApiOperation> Operations()
     {
-        yield return Body("session_create", "POST", "/api/sessions", "Create a real terminal session. Exact launchCommand/arguments are preserved; no provider flags are injected.", AppJsonContext.Default.CreateSessionRequest);
+        yield return Body("session_create", "POST", "/api/sessions", "Create a real terminal session. Exact launchCommand/arguments are preserved; no provider flags are injected. Optionally set name and topic immediately on creation.", AppJsonContext.Default.CreateSessionRequest);
         yield return Target("session_close", "DELETE", "/api/sessions/{id}", "Close an explicit session or verified self. This stops its running terminal/runtime.");
         yield return Target("session_set_topic", "PUT", "/api/sessions/{id}/topic", "Set the sidebar task topic. Pass topic:null to clear.", AppJsonContext.Default.SetSessionTopicRequest);
         yield return Target("session_rename", "PUT", "/api/sessions/{id}/name", "Rename the session.", AppJsonContext.Default.RenameSessionRequest);
@@ -81,7 +81,8 @@ internal static partial class TlbxMcpApiTools
 
         yield return Remote("control_plane_get", "/api/control-plane", "/api/hub/machines/{id}/control-plane", "Read explicitly published work, status and checkpoints locally or on a registered Hub machine.")
             .With(Q("workLimit", "integer", "100"), Q("checkpointLimit", "integer", "30"));
-        yield return Remote("agent_capabilities", "/api/control-plane/capabilities", "/api/hub/machines/{id}/control-plane/capabilities", "Read exact product, installed Agent Controller providers, and per-session agent capabilities locally or on a registered Hub machine.");
+        yield return Remote("agent_capabilities", "/api/control-plane/capabilities", "/api/hub/machines/{id}/control-plane/capabilities", "Read exact product, installed Agent Controller providers, and per-session agent capabilities locally or on a registered Hub machine. Optionally filter sessions with targetSessionId.")
+            .With(SessionQuery(defaultSelf: false));
         yield return Remote("control_events", "/api/control-plane/events", "/api/hub/machines/{id}/control-plane/events", "Read exact mutation events after a sequence, locally or on a registered Hub machine.")
             .With(Q("after", "integer", "0"), Q("limit", "integer", "100"));
         yield return Body("agent_dispatch", "POST", "/api/control-plane/dispatch", "Explicit deterministic fan-out to one to 32 sessionIds. The complete structured turn supports attachments and provider options; no PTY meaning is inferred.", AppJsonContext.Default.ControlPlaneDispatchRequest);
@@ -125,12 +126,13 @@ internal static partial class TlbxMcpApiTools
         agentNew.Defaults["injectGuidance"] = true;
         agentNew.Defaults["profile"] = "codex";
         yield return agentNew;
-        yield return Target("agent_history", "GET", "/api/sessions/{id}/agent-control/history", "Read canonical structured agent history, not terminal transcript scraping. Pass order:'newestFirst' (optionally with beforeIndex and comma-separated kind filter such as 'assistant,user') to walk messages backwards from newest. Omits command/model catalogs and verbose telemetry notices by default; pass includeMetadata:true for the full UI bootstrap payload.")
+        yield return Target("agent_history", "GET", "/api/sessions/{id}/agent-control/history", "Read canonical structured agent history, not terminal transcript scraping. Pass order:'newestFirst' (optionally with beforeIndex and comma-separated kind filter such as 'assistant,user') to walk messages backwards from newest. Omits command/model catalogs and verbose telemetry notices by default; pass includeMetadata:true for the full UI bootstrap payload, and includeCommands:false to omit availableCommands while keeping state/model/usage metadata.")
             .With(
                 Q("startIndex", "integer"),
                 Q("count", "integer"),
                 Q("viewportWidth", "integer"),
                 Q("includeMetadata", "boolean", "false"),
+                Q("includeCommands", "boolean"),
                 new McpApiParameter("order", "order", new JsonObject
                 {
                     ["type"] = "string",
@@ -139,8 +141,12 @@ internal static partial class TlbxMcpApiTools
                 }),
                 Q("beforeIndex", "integer"),
                 Q("kind"));
+        yield return Target("agent_usage", "GET", "/api/sessions/{id}/agent-control/usage", "Read structured token, cost, and provider plan-limit usage for a dedicated Agent Controller session.");
         yield return Target("agent_configure", "POST", "/api/sessions/{id}/agent-control/configure", "Configure a structured agent session's model, reasoning effort, plan mode, permission mode, or native ACP config options.", AppJsonContext.Default.AppServerControlConfigureRequest);
-        yield return Target("agent_turn", "POST", "/api/sessions/{id}/agent-control/turn", "Submit a structured agent turn with model/effort/plan/permission options and attachments.", AppJsonContext.Default.AppServerControlTurnRequest);
+        yield return Target("agent_turn", "POST", "/api/sessions/{id}/agent-control/turn", "Submit a structured agent turn with model/effort/plan/permission options and attachments. Pass waitTimeoutMs (100-120000) to wait for turn completion and return the final reply.", AppJsonContext.Default.AppServerControlTurnRequest)
+            .With(Q("waitTimeoutMs", "integer"));
+        yield return Target("agent_wait", "GET", "/api/sessions/{id}/agent-control/wait", "Wait up to timeoutMs (100-120000, default 30000) for the active or specified turn to settle or request user input, returning final turn state and latest assistant reply.")
+            .With(Q("turnId"), Q("timeoutMs", "integer", "30000"));
         yield return Target("agent_interrupt", "POST", "/api/sessions/{id}/agent-control/interrupt", "Interrupt the structured runtime, optionally targeting a specific turnId.", AppJsonContext.Default.AppServerControlInterruptRequest);
         yield return Target("agent_tool_cancel", "POST", "/api/sessions/{id}/agent-control/tools/{toolCallId}/cancel", "Cancel a single cancellable ACP v2 tool call without cancelling the entire session.")
             .Path("toolCallId", "toolCallId");
@@ -157,8 +163,8 @@ internal static partial class TlbxMcpApiTools
             .Path("providerSessionId", "providerSessionId");
         yield return Target("agent_session_unarchive", "POST", "/api/sessions/{id}/agent-control/sessions/{providerSessionId}/unarchive", "Unarchive an ACP provider session via session/unarchive when advertised.")
             .Path("providerSessionId", "providerSessionId");
-        yield return Target("agent_session_status", "GET", "/api/sessions/{id}/agent-control/sessions/{providerSessionId}/status", "Read ACP provider session status via session/status when advertised.")
-            .Path("providerSessionId", "providerSessionId");
+        yield return Target("agent_session_status", "GET", "/api/sessions/{id}/agent-control/sessions/status", "Read ACP provider session status via session/status when advertised. Defaults providerSessionId to the target session's active threadId.")
+            .With(Q("providerSessionId"));
         yield return Target("agent_session_options", "GET", "/api/sessions/{id}/agent-control/options", "Read pre-session ACP configOptions and availableCommands via session/options when advertised.")
             .With(Q("cwd"));
         yield return Target("agent_auth_status", "GET", "/api/sessions/{id}/agent-control/auth/status", "Read ACP agent authentication status and accounts via auth/status when advertised.");

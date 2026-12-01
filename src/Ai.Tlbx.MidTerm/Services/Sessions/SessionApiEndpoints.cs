@@ -352,7 +352,9 @@ public static partial class SessionApiEndpoints
                 request?.SpaceId,
                 request?.WorkspacePath,
                 request?.Surface,
-                launchCommand);
+                launchCommand,
+                request?.Name?.Trim(),
+                request?.Topic?.Trim());
             var creation = await sessionLaunchCoordinator.RunAsync(
                 launchRequestId,
                 requestFingerprint,
@@ -380,6 +382,18 @@ public static partial class SessionApiEndpoints
                         string.IsNullOrWhiteSpace(request?.SpaceId)
                             ? SessionLaunchOrigins.AdHoc
                             : SessionLaunchOrigins.Space);
+                    if (!string.IsNullOrWhiteSpace(request?.Name))
+                    {
+                        await sessionManager.SetSessionNameAsync(
+                            launchedSession.Id,
+                            request.Name.Trim(),
+                            isManual: true,
+                            launchCancellation).ConfigureAwait(false);
+                    }
+                    if (!string.IsNullOrWhiteSpace(request?.Topic))
+                    {
+                        sessionManager.SetSessionTopic(launchedSession.Id, request.Topic.Trim());
+                    }
                     if (browserId is not null)
                     {
                         terminalSizeControlService.AssignNewSession(
@@ -875,6 +889,7 @@ public static partial class SessionApiEndpoints
             int? count = null,
             int? viewportWidth = null,
             bool includeMetadata = true,
+            bool? includeCommands = null,
             string? order = null,
             int? beforeIndex = null,
             string? kind = null,
@@ -971,7 +986,7 @@ public static partial class SessionApiEndpoints
             }
 
             return Results.Json(
-                ProjectHistoryWindow(history, includeMetadata),
+                ProjectHistoryWindow(history, includeMetadata, includeCommands ?? includeMetadata),
                 AppJsonContext.Default.AppServerControlHistoryWindowResponse);
         });
 
@@ -1026,7 +1041,8 @@ public static partial class SessionApiEndpoints
         app.MapPost("/api/sessions/{id}/agent-control/turn", async (
             string id,
             AppServerControlTurnRequest request,
-            CancellationToken ct) =>
+            int? waitTimeoutMs = null,
+            CancellationToken ct = default) =>
         {
             if (sessionManager.GetSession(id) is null)
             {
@@ -1056,7 +1072,44 @@ public static partial class SessionApiEndpoints
                 return Results.Conflict("Agent Controller runtime disconnected while starting turn.");
             }
             RecordPromptHistory(id, request, InputHistorySources.SessionPrompt, InputHistorySurfaces.AgentControl);
+            if (waitTimeoutMs is > 0)
+            {
+                var waited = await WaitForAgentTurnAsync(
+                    appServerControlRuntime,
+                    id,
+                    response.TurnId,
+                    waitTimeoutMs.Value,
+                    response,
+                    ct).ConfigureAwait(false);
+                return Results.Json(waited, AppJsonContext.Default.AgentTurnWaitResponse);
+            }
             return Results.Json(response, AppJsonContext.Default.AppServerControlTurnStartResponse);
+        });
+
+        app.MapGet("/api/sessions/{id}/agent-control/wait", async (
+            string id,
+            string? turnId = null,
+            int timeoutMs = 30000,
+            CancellationToken ct = default) =>
+        {
+            if (sessionManager.GetSession(id) is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (!appServerControlRuntime.IsAttached(id))
+            {
+                return Results.Conflict("Agent Controller runtime is not attached.");
+            }
+
+            var waited = await WaitForAgentTurnAsync(
+                appServerControlRuntime,
+                id,
+                string.IsNullOrWhiteSpace(turnId) ? null : turnId.Trim(),
+                timeoutMs,
+                started: null,
+                ct).ConfigureAwait(false);
+            return Results.Json(waited, AppJsonContext.Default.AgentTurnWaitResponse);
         });
 
         app.MapPost("/api/sessions/{id}/agent-control/interrupt", async (
@@ -1244,6 +1297,41 @@ public static partial class SessionApiEndpoints
             }
             catch (InvalidOperationException ex) { return Results.Conflict(ex.Message); }
             catch (IOException) { return Results.Conflict("Agent Controller runtime disconnected while unarchiving session."); }
+        });
+
+        app.MapGet("/api/sessions/{id}/agent-control/sessions/status", async (
+            string id,
+            string? providerSessionId = null,
+            CancellationToken ct = default) =>
+        {
+            if (sessionManager.GetSession(id) is null) return Results.NotFound();
+            if (!appServerControlRuntime.IsAttached(id))
+                return Results.Conflict("Agent Controller runtime is not attached.");
+            var resolvedProviderSessionId = string.IsNullOrWhiteSpace(providerSessionId) ? null : providerSessionId.Trim();
+            if (resolvedProviderSessionId is null)
+            {
+                var current = await appServerControlRuntime.GetHistoryWindowAsync(
+                    id,
+                    startIndex: null,
+                    count: 1,
+                    updateCache: false,
+                    ct: ct).ConfigureAwait(false);
+                resolvedProviderSessionId = string.IsNullOrWhiteSpace(current?.Thread.ThreadId)
+                    ? null
+                    : current.Thread.ThreadId.Trim();
+                if (resolvedProviderSessionId is null)
+                {
+                    return Results.Conflict("No active provider session ID is available yet; supply providerSessionId explicitly.");
+                }
+            }
+            try
+            {
+                var payload = await appServerControlRuntime.ExecuteRawAgentCommandAsync(
+                    id, "session.status", env => env.SessionTarget = new() { ProviderSessionId = resolvedProviderSessionId }, ct).ConfigureAwait(false);
+                return Results.Json(payload, AppJsonContext.Default.JsonElement);
+            }
+            catch (InvalidOperationException ex) { return Results.Conflict(ex.Message); }
+            catch (IOException) { return Results.Conflict("Agent Controller runtime disconnected while reading session status."); }
         });
 
         app.MapGet("/api/sessions/{id}/agent-control/sessions/{providerSessionId}/status", async (
@@ -2691,11 +2779,53 @@ public static partial class SessionApiEndpoints
 
     internal static AppServerControlHistoryWindowResponse ProjectHistoryWindow(
         AppServerControlHistoryWindowResponse history,
-        bool includeMetadata)
+        bool includeMetadata) => ProjectHistoryWindow(history, includeMetadata, includeMetadata);
+
+    internal static AppServerControlHistoryWindowResponse ProjectHistoryWindow(
+        AppServerControlHistoryWindowResponse history,
+        bool includeMetadata,
+        bool includeCommands)
     {
-        if (includeMetadata)
+        if (includeMetadata && includeCommands)
         {
             return history;
+        }
+
+        if (includeMetadata)
+        {
+            return new AppServerControlHistoryWindowResponse
+            {
+                SessionId = history.SessionId,
+                Provider = history.Provider,
+                GeneratedAt = history.GeneratedAt,
+                LatestSequence = history.LatestSequence,
+                HistoryCount = history.HistoryCount,
+                HistoryWindowStart = history.HistoryWindowStart,
+                HistoryWindowEnd = history.HistoryWindowEnd,
+                HasOlderHistory = history.HasOlderHistory,
+                HasNewerHistory = history.HasNewerHistory,
+                Session = new AppServerControlSessionSummary
+                {
+                    AgentName = history.Session.AgentName,
+                    Usage = history.Session.Usage,
+                    AvailableCommands = [],
+                    AvailableCommandsOmitted = true,
+                    State = history.Session.State,
+                    StateLabel = history.Session.StateLabel,
+                    Reason = history.Session.Reason,
+                    LastError = history.Session.LastError,
+                    LastEventAt = history.Session.LastEventAt,
+                    LastActivityAt = history.Session.LastActivityAt
+                },
+                Thread = history.Thread,
+                CurrentTurn = history.CurrentTurn,
+                QuickSettings = history.QuickSettings,
+                Streams = history.Streams,
+                History = history.History,
+                Items = history.Items,
+                Requests = history.Requests,
+                Notices = history.Notices
+            };
         }
 
         return new AppServerControlHistoryWindowResponse
@@ -2713,8 +2843,8 @@ public static partial class SessionApiEndpoints
             {
                 AgentName = history.Session.AgentName,
                 Usage = history.Session.Usage,
-                AvailableCommands = [],
-                AvailableCommandsOmitted = true,
+                AvailableCommands = includeCommands ? history.Session.AvailableCommands : [],
+                AvailableCommandsOmitted = !includeCommands,
                 State = history.Session.State,
                 StateLabel = history.Session.StateLabel,
                 Reason = history.Session.Reason,
@@ -2742,6 +2872,115 @@ public static partial class SessionApiEndpoints
             Items = [],
             Requests = history.Requests,
             Notices = []
+        };
+    }
+
+    private static async Task<AgentTurnWaitResponse> WaitForAgentTurnAsync(
+        SessionAppServerControlRuntimeService runtime,
+        string sessionId,
+        string? expectedTurnId,
+        int timeoutMs,
+        AppServerControlTurnStartResponse? started,
+        CancellationToken ct)
+    {
+        var clampedTimeoutMs = Math.Clamp(timeoutMs, 100, 120_000);
+        var deadline = DateTimeOffset.UtcNow.AddMilliseconds(clampedTimeoutMs);
+        AppServerControlHistoryWindowResponse? latest = null;
+
+        while (true)
+        {
+            latest = await runtime.GetHistoryWindowAsync(
+                sessionId,
+                startIndex: null,
+                count: 20,
+                updateCache: false,
+                ct: ct).ConfigureAwait(false);
+
+            if (latest is not null)
+            {
+                var openRequests = latest.Requests
+                    .Where(static r => string.Equals(r.State, "pending", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(r.State, "open", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (openRequests.Count > 0)
+                {
+                    return BuildAgentTurnWaitResponse(sessionId, expectedTurnId, started, latest, completed: false, timedOut: false, "needsInput", openRequests);
+                }
+
+                var turnState = latest.CurrentTurn.State ?? string.Empty;
+                var isActiveTurnState = turnState is "running" or "starting" or "waiting" or "in_progress";
+                var turnMatches = string.IsNullOrWhiteSpace(expectedTurnId)
+                    || string.Equals(latest.CurrentTurn.TurnId, expectedTurnId, StringComparison.Ordinal);
+
+                var settled = !isActiveTurnState && (turnMatches || !string.Equals(latest.Session.State, "running", StringComparison.OrdinalIgnoreCase));
+                if (settled)
+                {
+                    var status = string.IsNullOrWhiteSpace(turnState) ? (latest.Session.State ?? "completed") : turnState;
+                    return BuildAgentTurnWaitResponse(sessionId, expectedTurnId, started, latest, completed: true, timedOut: false, status, []);
+                }
+            }
+
+            var remaining = deadline - DateTimeOffset.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+            {
+                return BuildAgentTurnWaitResponse(sessionId, expectedTurnId, started, latest, completed: false, timedOut: true, "timedOut", []);
+            }
+
+            var delay = remaining < TimeSpan.FromMilliseconds(250) ? remaining : TimeSpan.FromMilliseconds(250);
+            await Task.Delay(delay, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static AgentTurnWaitResponse BuildAgentTurnWaitResponse(
+        string sessionId,
+        string? expectedTurnId,
+        AppServerControlTurnStartResponse? started,
+        AppServerControlHistoryWindowResponse? latest,
+        bool completed,
+        bool timedOut,
+        string status,
+        List<AppServerControlRequestSummary> pendingRequests)
+    {
+        var effectiveTurnId = expectedTurnId ?? latest?.CurrentTurn.TurnId ?? started?.TurnId;
+        string? assistantMessage = null;
+        if (latest is not null)
+        {
+            for (var i = latest.History.Count - 1; i >= 0; i--)
+            {
+                var item = latest.History[i];
+                if (!string.Equals(item.Kind, "assistant", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (!string.IsNullOrWhiteSpace(effectiveTurnId)
+                    && !string.IsNullOrWhiteSpace(item.TurnId)
+                    && !string.Equals(item.TurnId, effectiveTurnId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if (!string.IsNullOrWhiteSpace(item.Body))
+                {
+                    assistantMessage = item.Body;
+                    break;
+                }
+            }
+        }
+
+        return new AgentTurnWaitResponse
+        {
+            SessionId = latest?.SessionId ?? started?.SessionId ?? sessionId,
+            Provider = latest?.Provider ?? started?.Provider ?? string.Empty,
+            ThreadId = latest?.Thread.ThreadId ?? started?.ThreadId ?? string.Empty,
+            TurnId = effectiveTurnId,
+            Status = status,
+            SessionState = latest?.Session.State ?? string.Empty,
+            Completed = completed,
+            TimedOut = timedOut,
+            AssistantMessage = assistantMessage,
+            LastError = latest?.Session.LastError,
+            PendingRequests = pendingRequests,
+            Usage = latest?.Session.Usage,
+            QuickSettings = latest?.QuickSettings ?? started?.QuickSettings ?? new()
         };
     }
 
@@ -2811,7 +3050,9 @@ public static partial class SessionApiEndpoints
         string? spaceId,
         string? workspacePath,
         string? surface,
-        string? launchCommand)
+        string? launchCommand,
+        string? name = null,
+        string? topic = null)
     {
         return string.Join(
             '\u001f',
@@ -2822,6 +3063,8 @@ public static partial class SessionApiEndpoints
             spaceId ?? string.Empty,
             workspacePath ?? string.Empty,
             surface ?? string.Empty,
-            launchCommand ?? string.Empty);
+            launchCommand ?? string.Empty,
+            name ?? string.Empty,
+            topic ?? string.Empty);
     }
 }

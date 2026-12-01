@@ -79,9 +79,11 @@ public static class ControlPlaneEndpoints
             controlPlane.GetEvents(after, limit),
             AppJsonContext.Default.ControlPlaneEventListResponse));
 
-        app.MapGet("/api/control-plane/capabilities", () =>
+        app.MapGet("/api/control-plane/capabilities", (string? sessionId = null) =>
         {
+            var sessionFilter = string.IsNullOrWhiteSpace(sessionId) ? null : sessionId.Trim();
             var sessions = sessionManager.GetSessionList().Sessions
+                .Where(session => sessionFilter is null || string.Equals(session.Id, sessionFilter, StringComparison.OrdinalIgnoreCase))
                 .OrderBy(static session => session.Order)
                 .Select(session => new ControlPlaneSessionCapability
                 {

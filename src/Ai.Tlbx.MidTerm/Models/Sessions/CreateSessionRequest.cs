@@ -12,6 +12,10 @@ public sealed class CreateSessionRequest
     public string? SpaceId { get; set; }
     public string? WorkspacePath { get; set; }
     public string? Surface { get; set; }
+    /// <summary>Optional display name applied immediately upon session creation.</summary>
+    public string? Name { get; set; }
+    /// <summary>Optional sidebar task topic applied immediately upon session creation.</summary>
+    public string? Topic { get; set; }
     /// <summary>
     /// Optional command written to the new PTY as part of session creation.
     /// This keeps bookmark launches atomic and independent of browser WebSocket timing.
