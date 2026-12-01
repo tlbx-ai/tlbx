@@ -6078,6 +6078,75 @@ body::before {
   animation: spin 0.8s linear infinite;
 }
 
+.restart-overlay-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: min(440px, calc(100vw - 32px));
+  padding: 24px 26px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg-surface) 90%, transparent);
+  backdrop-filter: blur(18px);
+  color: var(--text-primary);
+  text-align: center;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 38%);
+}
+
+.restart-overlay-card-error {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.restart-overlay-message {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.restart-overlay-subtext {
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.restart-overlay-progress {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-secondary) 22%, transparent);
+  overflow: hidden;
+}
+
+.restart-overlay-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-blue);
+  transition: width 240ms ease-out;
+}
+
+.restart-overlay-details {
+  width: 100%;
+  max-height: 180px;
+  overflow: auto;
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.restart-overlay-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+}
+
 /* Additional settings input styles */
 .setting-row input[type='text'],
 .setting-row input[type='number'],

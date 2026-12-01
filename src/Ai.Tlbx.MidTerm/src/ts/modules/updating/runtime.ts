@@ -7,6 +7,26 @@ import { reloadAppShell } from './appShellState';
 
 type RestartFlowKind = 'update' | 'restart' | 'certificate';
 
+interface UpdateProgressSnapshot {
+  active?: boolean;
+  phase?: string;
+  percent?: number;
+  bytesDownloaded?: number;
+  totalBytes?: number;
+  targetVersion?: string | null;
+  message?: string;
+  error?: string | null;
+  details?: string | null;
+}
+
+interface UpdateResultSnapshot {
+  found?: boolean;
+  success?: boolean;
+  message?: string;
+  details?: string;
+  rollbackAttempted?: boolean;
+}
+
 interface RestartLifecycleState {
   kind: RestartFlowKind;
   updateType: UpdateType | null;
@@ -20,15 +40,82 @@ interface RestartLifecycleState {
   versionReady: boolean;
   reloadScheduled: boolean;
   completionTimer: number | null;
+  rollbackChecked: boolean;
 }
 
 const log = createLogger('update-runtime');
 const HEALTH_POLL_INTERVAL_MS = 1500;
-const RESTART_TIMEOUT_MS = 60000;
+const PROGRESS_POLL_INTERVAL_MS = 450;
+const RESTART_TIMEOUT_MS = 90000;
 const OVERLAY_DISMISS_DELAY_MS = 700;
 
 let lifecycle: RestartLifecycleState | null = null;
+let progressOverlay: HTMLDivElement | null = null;
+let progressPollTimer: number | null = null;
 let initialized = false;
+
+function escapeOverlayHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatMegabytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function computeOverallUpdatePercent(snapshot: UpdateProgressSnapshot): number {
+  const phase = snapshot.phase ?? 'checking';
+  const pct = Math.max(0, Math.min(100, snapshot.percent ?? 0));
+  switch (phase) {
+    case 'checking':
+      return 6;
+    case 'downloading':
+      return Math.round(10 + pct * 0.45);
+    case 'verifying':
+      return 62;
+    case 'extracting':
+      return 70;
+    case 'preflight':
+      return 78;
+    case 'staging':
+      return 84;
+    case 'restarting':
+      return 90;
+    default:
+      return 15;
+  }
+}
+
+function buildProgressOverlayHtml(
+  message: string,
+  options?: {
+    spinner?: boolean;
+    percent?: number | null;
+    subtext?: string | null;
+  },
+): string {
+  const spinner = options?.spinner ?? true;
+  const percent = options?.percent;
+  const subtext = options?.subtext;
+  const barHtml =
+    typeof percent === 'number'
+      ? `<div class="restart-overlay-progress" role="progressbar" aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"><div class="restart-overlay-progress-fill" style="width:${Math.max(4, Math.min(100, percent))}%"></div></div>`
+      : '';
+  const subHtml = subtext
+    ? `<div class="restart-overlay-subtext">${escapeOverlayHtml(subtext)}</div>`
+    : '';
+  return `
+    <div class="restart-overlay-card">
+      ${spinner ? '<div class="spinner"></div>' : ''}
+      <div class="restart-overlay-message">${escapeOverlayHtml(message)}</div>
+      ${barHtml}
+      ${subHtml}
+    </div>
+  `;
+}
 
 function translate(key: string, fallback: string): string {
   const value = t(key);
@@ -40,26 +127,90 @@ function normalizeVersion(version: string | null | undefined): string | null {
   return trimmed ? trimmed : null;
 }
 
-function createOverlay(message: string, spinner = true): HTMLDivElement {
+function createOverlay(
+  message: string,
+  spinner = true,
+  percent: number | null = null,
+  subtext: string | null = null,
+): HTMLDivElement {
   const overlay = document.createElement('div');
   overlay.className = 'restart-overlay';
-  overlay.innerHTML = `
-    ${spinner ? '<div class="spinner"></div>' : ''}
-    <div class="restart-overlay-message">${message}</div>
-  `;
+  overlay.innerHTML = buildProgressOverlayHtml(message, { spinner, percent, subtext });
   document.body.appendChild(overlay);
   return overlay;
 }
 
-function setOverlayMessage(message: string, spinner = true): void {
+function setOverlayMessage(
+  message: string,
+  spinner = true,
+  percent: number | null = null,
+  subtext: string | null = null,
+): void {
   if (!lifecycle) {
     return;
   }
 
-  lifecycle.overlay.innerHTML = `
-    ${spinner ? '<div class="spinner"></div>' : ''}
-    <div class="restart-overlay-message">${message}</div>
-  `;
+  lifecycle.overlay.innerHTML = buildProgressOverlayHtml(message, { spinner, percent, subtext });
+}
+
+export function clearUpdateProgressOverlay(): void {
+  if (progressPollTimer !== null) {
+    clearInterval(progressPollTimer);
+    progressPollTimer = null;
+  }
+  if (progressOverlay) {
+    progressOverlay.remove();
+    progressOverlay = null;
+  }
+}
+
+function formatProgressSubtext(snapshot: UpdateProgressSnapshot): string {
+  if (snapshot.phase === 'downloading' && snapshot.totalBytes && snapshot.totalBytes > 0) {
+    return `${formatMegabytes(snapshot.bytesDownloaded ?? 0)} / ${formatMegabytes(snapshot.totalBytes)} (${snapshot.percent ?? 0}%)`;
+  }
+  return snapshot.message || '';
+}
+
+function renderProgressSnapshot(overlay: HTMLDivElement, snapshot: UpdateProgressSnapshot): void {
+  if (snapshot.phase === 'idle') return;
+  const heading = snapshot.targetVersion
+    ? `Updating to v${snapshot.targetVersion}`
+    : translate('update.updating', 'Updating...');
+  overlay.innerHTML = buildProgressOverlayHtml(heading, {
+    spinner: snapshot.phase !== 'failed',
+    percent: snapshot.phase === 'failed' ? null : computeOverallUpdatePercent(snapshot),
+    subtext: formatProgressSubtext(snapshot),
+  });
+}
+
+export function beginUpdateProgressOverlay(targetVersion?: string | null): void {
+  clearUpdateProgressOverlay();
+  if (typeof document === 'undefined') {
+    return;
+  }
+
+  const label = targetVersion
+    ? `Preparing update to v${targetVersion}...`
+    : translate('update.updating', 'Preparing update...');
+  progressOverlay = createOverlay(label, true, 5, 'Checking release metadata...');
+
+  const poll = async (): Promise<void> => {
+    const activeOverlay = progressOverlay;
+    if (!activeOverlay || typeof fetch !== 'function') return;
+    try {
+      const response = await fetch('/api/update/progress', { cache: 'no-store' });
+      if (!response.ok || progressOverlay !== activeOverlay) return;
+      const snapshot = (await response.json()) as UpdateProgressSnapshot;
+      renderProgressSnapshot(activeOverlay, snapshot);
+    } catch {
+      // Server may have just entered restart; lifecycle handoff handles reconnection.
+    }
+  };
+
+  progressPollTimer = window.setInterval(() => {
+    void poll();
+  }, PROGRESS_POLL_INTERVAL_MS);
+  void poll();
 }
 
 function clearLifecycle(): void {
@@ -191,6 +342,84 @@ function finishIfRecovered(): void {
   }, OVERLAY_DISMISS_DELAY_MS);
 }
 
+function showRollbackState(result: UpdateResultSnapshot, runningVersion: string | null): void {
+  if (!lifecycle) {
+    return;
+  }
+
+  if (lifecycle.pollTimer !== null) {
+    clearInterval(lifecycle.pollTimer);
+    lifecycle.pollTimer = null;
+  }
+  if (lifecycle.timeoutTimer !== null) {
+    clearTimeout(lifecycle.timeoutTimer);
+    lifecycle.timeoutTimer = null;
+  }
+
+  const title =
+    result.rollbackAttempted && runningVersion
+      ? `Update failed — rolled back to v${runningVersion}`
+      : translate('update.applyFailed', 'Update failed');
+  const message = result.message || 'The new version failed to start.';
+  const detailsHtml = result.details
+    ? `<pre class="restart-overlay-details">${escapeOverlayHtml(result.details)}</pre>`
+    : '';
+  const dismissLabel = translate('sidebar.updateDismiss', 'Dismiss');
+  const logLabel = translate('update.viewUpdateLog', 'View update log');
+
+  lifecycle.overlay.innerHTML = `
+    <div class="restart-overlay-card restart-overlay-card-error">
+      <div class="restart-overlay-message">${escapeOverlayHtml(title)}</div>
+      <div class="restart-overlay-subtext">${escapeOverlayHtml(message)}</div>
+      ${detailsHtml}
+      <div class="restart-overlay-actions">
+        <button class="btn-secondary restart-overlay-log-btn" type="button">${escapeOverlayHtml(logLabel)}</button>
+        <button class="btn-primary restart-overlay-dismiss-btn" type="button">${escapeOverlayHtml(dismissLabel)}</button>
+      </div>
+    </div>
+  `;
+  lifecycle.overlay
+    .querySelector<HTMLButtonElement>('.restart-overlay-dismiss-btn')
+    ?.addEventListener('click', () => {
+      clearLifecycle();
+    });
+  lifecycle.overlay
+    .querySelector<HTMLButtonElement>('.restart-overlay-log-btn')
+    ?.addEventListener('click', () => {
+      window.open('/api/update/log', '_blank', 'noopener');
+    });
+}
+
+async function fetchUpdateResultSnapshot(): Promise<UpdateResultSnapshot | null> {
+  try {
+    const response = await fetch('/api/update/result', { cache: 'no-store' });
+    if (!response.ok) return null;
+    return (await response.json()) as UpdateResultSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+async function handlePendingVersionMismatch(
+  state: RestartLifecycleState,
+  serverVersion: string | null,
+): Promise<void> {
+  if (state.restartObserved && !state.rollbackChecked) {
+    state.rollbackChecked = true;
+    const result = await fetchUpdateResultSnapshot();
+    if (result?.found && result.success === false) {
+      showRollbackState(result, serverVersion);
+      return;
+    }
+  }
+  setOverlayMessage(
+    translate('update.waitingForUpdatedServer', 'Waiting for the updated server...'),
+    true,
+    state.restartObserved ? 94 : 86,
+    state.expectedServerVersion ? `Target: v${state.expectedServerVersion}` : null,
+  );
+}
+
 async function pollServerHealth(): Promise<void> {
   if (!lifecycle || lifecycle.reloadScheduled) {
     return;
@@ -212,22 +441,29 @@ async function pollServerHealth(): Promise<void> {
       lifecycle.observedServerVersion = serverVersion;
       lifecycle.versionReady = serverVersion === lifecycle.expectedServerVersion;
       if (!lifecycle.versionReady) {
-        setOverlayMessage(
-          translate('update.waitingForUpdatedServer', 'Waiting for the updated server...'),
-        );
+        await handlePendingVersionMismatch(lifecycle, serverVersion);
         return;
       }
     }
 
     if (!($stateWsConnected.get() && $muxWsConnected.get())) {
-      setOverlayMessage(translate('update.restoringConnections', 'Restoring live connections...'));
+      setOverlayMessage(
+        translate('update.restoringConnections', 'Restoring live connections...'),
+        true,
+        96,
+      );
     }
 
     finishIfRecovered();
   } catch {
     lifecycle.restartObserved = true;
     lifecycle.httpReady = false;
-    // Server is still down or the new process is not ready yet.
+    setOverlayMessage(
+      translate('settings.diagnostics.restartingServer', 'Server is restarting...'),
+      true,
+      90,
+      lifecycle.expectedServerVersion ? `Starting v${lifecycle.expectedServerVersion}...` : null,
+    );
   }
 }
 
@@ -272,6 +508,7 @@ export function beginServerRestartLifecycle(
   kind: RestartFlowKind,
   options?: { updateType?: UpdateType | null; expectedServerVersion?: string | null },
 ): void {
+  clearUpdateProgressOverlay();
   clearLifecycle();
 
   const expectedServerVersion = normalizeVersion(options?.expectedServerVersion ?? null);
@@ -283,6 +520,9 @@ export function beginServerRestartLifecycle(
     observedServerVersion: null,
     overlay: createOverlay(
       translate('settings.diagnostics.restartingServer', 'Server is restarting...'),
+      true,
+      kind === 'update' ? 88 : null,
+      expectedServerVersion ? `Target: v${expectedServerVersion}` : null,
     ),
     pollTimer: null,
     timeoutTimer: null,
@@ -291,6 +531,7 @@ export function beginServerRestartLifecycle(
     versionReady: expectedServerVersion === null,
     reloadScheduled: false,
     completionTimer: null,
+    rollbackChecked: false,
   };
 
   lifecycle.pollTimer = window.setInterval(() => {

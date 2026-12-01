@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   showConfirm: vi.fn(),
   showAlert: vi.fn(),
   beginServerRestartLifecycle: vi.fn(),
+  beginUpdateProgressOverlay: vi.fn(),
+  clearUpdateProgressOverlay: vi.fn(),
 }));
 
 vi.mock('../../api/client', () => ({ ...mocks }));

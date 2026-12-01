@@ -1041,8 +1041,8 @@ public static partial class SessionApiEndpoints
         app.MapPost("/api/sessions/{id}/agent-control/turn", async (
             string id,
             AppServerControlTurnRequest request,
-            int? waitTimeoutMs = null,
-            CancellationToken ct = default) =>
+            int? waitTimeoutMs,
+            CancellationToken ct) =>
         {
             if (sessionManager.GetSession(id) is null)
             {
@@ -1088,9 +1088,9 @@ public static partial class SessionApiEndpoints
 
         app.MapGet("/api/sessions/{id}/agent-control/wait", async (
             string id,
-            string? turnId = null,
-            int timeoutMs = 30000,
-            CancellationToken ct = default) =>
+            string? turnId,
+            int? timeoutMs,
+            CancellationToken ct) =>
         {
             if (sessionManager.GetSession(id) is null)
             {
@@ -1106,7 +1106,7 @@ public static partial class SessionApiEndpoints
                 appServerControlRuntime,
                 id,
                 string.IsNullOrWhiteSpace(turnId) ? null : turnId.Trim(),
-                timeoutMs,
+                timeoutMs ?? 30000,
                 started: null,
                 ct).ConfigureAwait(false);
             return Results.Json(waited, AppJsonContext.Default.AgentTurnWaitResponse);
@@ -1301,8 +1301,8 @@ public static partial class SessionApiEndpoints
 
         app.MapGet("/api/sessions/{id}/agent-control/sessions/status", async (
             string id,
-            string? providerSessionId = null,
-            CancellationToken ct = default) =>
+            string? providerSessionId,
+            CancellationToken ct) =>
         {
             if (sessionManager.GetSession(id) is null) return Results.NotFound();
             if (!appServerControlRuntime.IsAttached(id))
