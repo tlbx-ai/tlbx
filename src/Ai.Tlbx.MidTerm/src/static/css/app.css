@@ -10360,7 +10360,7 @@ body.shared-session-mode .session-tab-bar {
   border: 1px solid var(--command-bay-textbox-border, var(--border-subtle));
   border-radius: 8px;
   background: var(--command-bay-ui-reactive-surface, var(--text-input-background, var(--bg-input)));
-  color: var(--command-bay-text, var(--text-primary));
+  color: #fff;
   min-height: var(--smart-input-textarea-min-height);
   padding: var(--smart-input-textarea-padding-top) 9px var(--smart-input-textarea-padding-bottom)
     9px;
@@ -10385,7 +10385,7 @@ body.shared-session-mode .session-tab-bar {
 }
 
 .adaptive-footer-dock .smart-input-textarea::placeholder {
-  color: var(--command-bay-muted, var(--text-muted));
+  color: color-mix(in srgb, var(--text-muted) 52%, transparent);
 }
 
 .smart-input-textarea::-webkit-scrollbar {
@@ -19561,7 +19561,7 @@ button.agent-history-attachment-image {
   border-radius: 10px;
   border: 1px solid var(--command-bay-textbox-border);
   background: var(--command-bay-ui-reactive-surface);
-  color: var(--command-bay-text);
+  color: #fff;
   font-family: var(--terminal-font-family, var(--agent-history-mono-font-family, var(--font-mono)));
   font-size: var(--terminal-font-size, 16px);
   font-weight: var(--terminal-font-weight, normal);
@@ -19579,7 +19579,7 @@ button.agent-history-attachment-image {
 }
 
 .smart-input-textarea::placeholder {
-  color: color-mix(in srgb, var(--text-muted) 86%, transparent);
+  color: color-mix(in srgb, var(--text-muted) 52%, transparent);
 }
 
 @supports (leading-trim: both) and (text-edge: cap alphabetic) {
@@ -22945,7 +22945,7 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   border: 1px solid var(--command-bay-textbox-border, var(--border-subtle));
   border-radius: 8px;
   background: var(--command-bay-ui-reactive-surface, var(--text-input-background, var(--bg-input)));
-  color: var(--command-bay-text, var(--text-primary));
+  color: #fff;
   font-family: var(--font-ui);
   font-size: 0.95rem;
   font-weight: 400;
@@ -23036,7 +23036,7 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   top: 6px;
   left: 10px;
   right: 16px;
-  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
+  color: color-mix(in srgb, var(--text-muted) 52%, transparent);
   pointer-events: none;
   overflow: hidden;
   text-overflow: ellipsis;
