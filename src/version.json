@@ -1,5 +1,5 @@
 {
-  "web": "11.6.4-dev",
+  "web": "11.6.5-dev",
   "pty": "11.5.22",
   "protocol": 1,
   "minCompatiblePty": "11.5.22-dev",
