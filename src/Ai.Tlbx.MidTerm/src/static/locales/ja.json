@@ -1974,5 +1974,6 @@
   "globalHistory.openActive": "開く",
   "globalHistory.resuming": "再開中…",
   "globalHistory.resumeError": "会話の再開に失敗しました。",
-  "globalHistory.handoffTrailTooltip": "{count} 個のハーネスセグメントを切り替え済み"
+  "globalHistory.handoffTrailTooltip": "{count} 個のハーネスセグメントを切り替え済み",
+  "globalHistory.close": "閉じる"
 }

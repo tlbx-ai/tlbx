@@ -1974,5 +1974,6 @@
   "globalHistory.openActive": "খুলুন",
   "globalHistory.resuming": "পুনরায় চালু হচ্ছে…",
   "globalHistory.resumeError": "কথোপকথন পুনরায় চালু করতে ব্যর্থ।",
-  "globalHistory.handoffTrailTooltip": "{count}টি হার্নেস সেগমেন্টে পরিবর্তিত"
+  "globalHistory.handoffTrailTooltip": "{count}টি হার্নেস সেগমেন্টে পরিবর্তিত",
+  "globalHistory.close": "বন্ধ করুন"
 }

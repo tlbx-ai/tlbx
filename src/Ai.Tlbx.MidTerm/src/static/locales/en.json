@@ -1974,5 +1974,6 @@
   "globalHistory.openActive": "Open",
   "globalHistory.resuming": "Resuming…",
   "globalHistory.resumeError": "Failed to resume conversation.",
-  "globalHistory.handoffTrailTooltip": "Switched across {count} harness segments"
+  "globalHistory.handoffTrailTooltip": "Switched across {count} harness segments",
+  "globalHistory.close": "Close"
 }

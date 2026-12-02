@@ -389,6 +389,7 @@ export function createHarnessModelPickerDropdown(
 
   const openMenu = (): void => {
     if (select.disabled) return;
+    harnessPaneHeader.textContent = t('smartInput.harnessLevelTitle');
     selectedHarness = normalizeProvider(getActiveProvider());
     renderHarnesses();
     menu.classList.remove('hidden');

@@ -24,6 +24,8 @@ export interface GlobalHistoryViewHandlers {
 
 class GlobalHistoryWorkspace {
   private readonly root = document.createElement('section');
+  private readonly titleEl = document.createElement('h2');
+  private readonly subtitleEl = document.createElement('p');
   private readonly searchInput = document.createElement('input');
   private readonly filterBar = document.createElement('div');
   private readonly statusLine = document.createElement('div');
@@ -44,7 +46,6 @@ class GlobalHistoryWorkspace {
   constructor() {
     this.root.className = 'global-history-workspace';
     this.root.setAttribute('role', 'region');
-    this.root.setAttribute('aria-label', t('globalHistory.title'));
     this.root.hidden = true;
 
     const shell = document.createElement('div');
@@ -55,27 +56,21 @@ class GlobalHistoryWorkspace {
 
     const titleGroup = document.createElement('div');
     titleGroup.className = 'global-history-title-group';
-    const title = document.createElement('h2');
-    title.className = 'global-history-title';
-    title.textContent = t('globalHistory.title');
-    const subtitle = document.createElement('p');
-    subtitle.className = 'global-history-subtitle';
-    subtitle.textContent = t('globalHistory.subtitle');
-    titleGroup.append(title, subtitle);
+    this.titleEl.className = 'global-history-title';
+    this.subtitleEl.className = 'global-history-subtitle';
+    titleGroup.append(this.titleEl, this.subtitleEl);
 
     const actions = document.createElement('div');
     actions.className = 'global-history-header-actions';
 
     this.refreshBtn.type = 'button';
     this.refreshBtn.className = 'global-history-action-btn';
-    this.refreshBtn.textContent = t('globalHistory.refresh');
     this.refreshBtn.addEventListener('click', () => {
       void this.load();
     });
 
     this.closeBtn.type = 'button';
     this.closeBtn.className = 'global-history-action-btn global-history-close-btn';
-    this.closeBtn.textContent = t('common.close');
     this.closeBtn.addEventListener('click', () => {
       this.close();
     });
@@ -88,8 +83,6 @@ class GlobalHistoryWorkspace {
 
     this.searchInput.type = 'search';
     this.searchInput.className = 'global-history-search';
-    this.searchInput.placeholder = t('globalHistory.searchPlaceholder');
-    this.searchInput.setAttribute('aria-label', t('globalHistory.searchPlaceholder'));
     this.searchInput.addEventListener('input', () => {
       this.query = this.searchInput.value;
       if (this.searchTimer !== null) {
@@ -125,6 +118,18 @@ class GlobalHistoryWorkspace {
 
     shell.append(header, toolbar, this.statusLine, this.listContainer);
     this.root.appendChild(shell);
+    this.syncTranslations();
+  }
+
+  private syncTranslations(): void {
+    this.root.setAttribute('aria-label', t('globalHistory.title'));
+    this.titleEl.textContent = t('globalHistory.title');
+    this.subtitleEl.textContent = t('globalHistory.subtitle');
+    this.refreshBtn.textContent = t('globalHistory.refresh');
+    this.closeBtn.textContent = t('globalHistory.close');
+    const searchPlaceholder = t('globalHistory.searchPlaceholder');
+    this.searchInput.placeholder = searchPlaceholder;
+    this.searchInput.setAttribute('aria-label', searchPlaceholder);
   }
 
   mount(handlers: GlobalHistoryViewHandlers): void {
@@ -158,8 +163,10 @@ class GlobalHistoryWorkspace {
 
   open(): void {
     this.handlers?.onCloseOtherViews?.();
+    this.syncTranslations();
     $globalHistoryOpen.set(true);
     this.root.hidden = false;
+    this.root.parentElement?.classList.add('global-history-open');
     const emptyState = document.getElementById('empty-state');
     if (emptyState) {
       emptyState.classList.add('hidden');
@@ -184,6 +191,7 @@ class GlobalHistoryWorkspace {
     }
     $globalHistoryOpen.set(false);
     this.root.hidden = true;
+    this.root.parentElement?.classList.remove('global-history-open');
     this.removeBackLayer?.();
     this.removeBackLayer = null;
   }
@@ -459,19 +467,24 @@ function buildSegmentTrail(entry: GlobalHistoryEntryDto): string | null {
   return names.length > 1 ? names.join(' → ') : null;
 }
 
-const workspace = new GlobalHistoryWorkspace();
+let workspace: GlobalHistoryWorkspace | null = null;
+
+function ensureWorkspace(): GlobalHistoryWorkspace {
+  workspace ??= new GlobalHistoryWorkspace();
+  return workspace;
+}
 
 export function initGlobalHistoryView(
   onSelectSession: (sessionId: string) => void,
   onResumedSession: (session: SessionInfoDto) => Promise<void> | void,
 ): void {
-  workspace.mount({ onSelectSession, onResumedSession });
+  ensureWorkspace().mount({ onSelectSession, onResumedSession });
 }
 
 export function openGlobalHistoryView(): void {
-  workspace.open();
+  ensureWorkspace().open();
 }
 
 export function closeGlobalHistoryView(): void {
-  workspace.close();
+  workspace?.close();
 }
