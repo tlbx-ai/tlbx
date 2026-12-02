@@ -590,6 +590,7 @@ public static partial class SessionApiEndpoints
         }
         app.MapPost("/api/workers/bootstrap", (WorkerBootstrapRequest request, CancellationToken ct) => BootstrapWorker(request, ct));
         BoardSessionEndpoints.Map(app, BootstrapWorker, SubmitPrompt);
+        ConversationHistoryEndpoints.Map(app, BootstrapWorker);
 
         app.MapGet("/api/providers/{provider}/resume-candidates", async Task<IResult> (
             string provider,
@@ -1696,6 +1697,7 @@ public static partial class SessionApiEndpoints
             {
                 return Results.NotFound();
             }
+            app.Services.GetRequiredService<ConversationIndexService>().UpdateSessionTopic(id, request.Topic);
             return Results.Json(GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, id), AppJsonContext.Default.SessionInfoDto);
         });
 

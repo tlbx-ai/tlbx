@@ -21,6 +21,12 @@ import type {
   WorkerBootstrapRequest,
   WorkerBootstrapResponse,
   ProviderResumeCatalogEntryDto,
+  AgentHarnessCatalogResponseDto,
+  AgentHarnessHandoffRequest,
+  AgentHarnessHandoffResponse,
+  GlobalHistoryResponseDto,
+  ResumeGlobalConversationRequest,
+  ResumeGlobalConversationResponse,
   SessionPromptRequest,
   SessionBufferTextResponse,
   SessionStateResponse,
@@ -500,6 +506,67 @@ export async function listAppServerControlSessions(
   }
 
   return (await response.json()) as AppServerControlSessionListResponse;
+}
+
+export async function getAgentHarnessCatalog(): Promise<AgentHarnessCatalogResponseDto> {
+  const response = await fetch('/api/agent-controller/harnesses');
+  if (!response.ok) {
+    await throwApiProblem(response, 'Failed to load installed agent harnesses.');
+  }
+  return (await response.json()) as AgentHarnessCatalogResponseDto;
+}
+
+export async function getGlobalConversations(options?: {
+  q?: string | null;
+  provider?: string | null;
+  includeExternal?: boolean;
+  limit?: number;
+}): Promise<GlobalHistoryResponseDto> {
+  const params = new URLSearchParams();
+  const q = options?.q?.trim();
+  if (q) params.set('q', q);
+  const provider = options?.provider?.trim();
+  if (provider) params.set('provider', provider);
+  if (options?.includeExternal === false) params.set('includeExternal', 'false');
+  if (options?.limit && options.limit > 0) params.set('limit', String(options.limit));
+  const suffix = params.size > 0 ? `?${params.toString()}` : '';
+  const response = await fetch(`/api/conversations${suffix}`);
+  if (!response.ok) {
+    await throwApiProblem(response, 'Failed to load conversation history.');
+  }
+  return (await response.json()) as GlobalHistoryResponseDto;
+}
+
+export async function resumeGlobalConversation(
+  request: ResumeGlobalConversationRequest,
+): Promise<ResumeGlobalConversationResponse> {
+  const response = await fetch('/api/conversations/resume', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  if (!response.ok) {
+    await throwApiProblem(response, 'Failed to resume conversation.');
+  }
+  return (await response.json()) as ResumeGlobalConversationResponse;
+}
+
+export async function switchAgentSessionHarness(
+  sessionId: string,
+  request: AgentHarnessHandoffRequest,
+): Promise<AgentHarnessHandoffResponse> {
+  const response = await fetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/agent-control/handoff`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    },
+  );
+  if (!response.ok) {
+    await throwApiProblem(response, 'Failed to switch agent harness.');
+  }
+  return (await response.json()) as AgentHarnessHandoffResponse;
 }
 
 export async function deleteSession(id: string): ClientDeleteResult<'/api/sessions/{id}'> {

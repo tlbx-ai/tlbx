@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { createHarnessHandoffElement } from './harnessHandoffRender';
 import {
   anchorDisclosureToggleInViewport,
   buildRuntimeStatLabels,
@@ -422,6 +423,12 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
     ) => {
       anchorDisclosureToggle(sessionId, details, summary, performMutation);
     };
+
+    if (entry.sourceItemType === 'harness_handoff') {
+      article.className = 'agent-history-entry agent-history-harness-handoff';
+      article.appendChild(createHarnessHandoffElement(entry));
+      return true;
+    }
 
     if (entry.toolActivityCount != null) {
       article.className = 'agent-history-entry agent-history-tool-activity';

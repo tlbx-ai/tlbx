@@ -56,7 +56,11 @@ export function filterReadingHistory(
     if (entry.kind === 'user' || entry.kind === 'assistant' || entry.busyIndicator) {
       return true;
     }
-    if (entry.toolPresentation?.mcp || entry.sourceItemType === 'proposed_plan') {
+    if (
+      entry.toolPresentation?.mcp ||
+      entry.sourceItemType === 'proposed_plan' ||
+      entry.sourceItemType === 'harness_handoff'
+    ) {
       return true;
     }
     if (isFileChangeHistoryEntry(entry)) {

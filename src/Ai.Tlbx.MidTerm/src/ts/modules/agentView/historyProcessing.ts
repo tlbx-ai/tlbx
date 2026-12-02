@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { splitHarnessHandoffEntry } from './harnessHandoffRender';
 import { isHistoryError } from './historyVisibility';
 import type {
   AppServerControlHistoryRequestSummary,
@@ -215,7 +216,8 @@ export function buildAppServerControlHistoryEntries(
         entry.kind === 'request' ||
         entry.kind === 'system' ||
         entry.kind === 'notice',
-    );
+    )
+    .flatMap(splitHarnessHandoffEntry);
 }
 
 function isRepeatedStructuredWarning(

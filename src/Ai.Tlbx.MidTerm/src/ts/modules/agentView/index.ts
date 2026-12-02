@@ -127,9 +127,13 @@ import {
   openAppServerControlHistoryStream,
   recoverAppServerControlConnection,
   suspendAppServerControlConnectionForBrowserBackground,
+  switchAgentSessionHarness,
   updateAppServerControlHistoryStreamWindow,
   type AppServerControlHistorySnapshot,
 } from '../../api/client';
+import type { AgentHarnessHandoffResponse } from '../../api/types';
+import { invalidateHarnessCatalogCache } from '../smartInput/harnessModelPicker';
+import { showDropToast } from '../terminal/fileDrop';
 import { t } from '../i18n';
 import type { Session } from '../../types';
 import { setSession, $activeSessionId, getSession } from '../../stores';
@@ -670,6 +674,77 @@ export async function resumeAgentConversation(
       setAppServerControlResuming(sessionId, false);
     }
   }
+}
+
+export function getAppServerControlActiveProvider(sessionId: string): string | null {
+  const session = getSession(sessionId);
+  return session?.profileHint ?? null;
+}
+
+export async function switchAppServerControlSessionHarness(
+  sessionId: string,
+  targetProvider: string,
+  targetModel: string | null,
+): Promise<AgentHarnessHandoffResponse | null> {
+  if (resumingSessions.has(sessionId)) return null;
+  resumingSessions.add(sessionId);
+  let switched = false;
+  let result: AgentHarnessHandoffResponse | null = null;
+  setAppServerControlResuming(sessionId, true);
+  attachAgentViewResumingBanner(getTabPanel(sessionId, 'agent'));
+  closeAppServerControlStream(sessionId);
+  try {
+    result = await switchAgentSessionHarness(sessionId, {
+      targetProvider,
+      targetModel: targetModel || null,
+    });
+    const current = getSession(sessionId);
+    if (current) {
+      setSession({
+        ...current,
+        profileHint: result.toProvider,
+      });
+    }
+    invalidateHarnessCatalogCache();
+    switched = true;
+    const targetLabel = result.toModel
+      ? `${result.toProvider} (${result.toModel})`
+      : result.toProvider;
+    const stats =
+      result.includedTurns > 0
+        ? t('smartInput.harnessHandoffToastStats')
+            .replace('{target}', targetLabel)
+            .replace('{turns}', String(result.includedTurns))
+            .replace('{skipped}', String(result.skippedToolCalls))
+        : t('smartInput.harnessHandoffToastSimple').replace('{target}', targetLabel);
+    showDropToast(stats);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : t('smartInput.harnessHandoffError');
+    showDropToast(message);
+  } finally {
+    destroyAgentView(sessionId, false);
+    setAppServerControlResuming(sessionId, true);
+    const panel = getTabPanel(sessionId, 'agent');
+    try {
+      if (panel) {
+        panel.replaceChildren();
+        delete panel.dataset.agentViewReady;
+        ensureAgentViewSkeleton(sessionId, panel, (id) => {
+          void handleAppServerControlEscape(id);
+        });
+        attachAgentViewResumingBanner(panel);
+        const state = getOrCreateViewState(sessionId, panel);
+        bindHistoryViewport(sessionId, state);
+        prepareAppServerControlForForeground(state);
+        await activateAgentView(sessionId, switched);
+      }
+    } finally {
+      clearAgentViewResumingBanner(getTabPanel(sessionId, 'agent'));
+      resumingSessions.delete(sessionId);
+      setAppServerControlResuming(sessionId, false);
+    }
+  }
+  return result;
 }
 
 export function resetAgentViewRuntimeForTests(): void {
