@@ -12,6 +12,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
     private const int MaxInlineImageBytes = 10 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly TimeSpan AttachRequestTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan SessionLoadTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan CancelTimeout = TimeSpan.FromSeconds(15);
 
     private readonly Action<AppServerControlProviderEvent> _emit;

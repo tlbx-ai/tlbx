@@ -1,7 +1,6 @@
 import { getSession } from '../../stores';
 import { getAgentSessionResumeCapability } from '../agentView/sessionTools';
 import { isHubSessionId } from '../hub/runtime';
-import { t } from '../i18n';
 import type { ResumeProvider } from '../providerResume';
 
 export interface AppServerControlResumeConversationArgs {
@@ -10,10 +9,6 @@ export interface AppServerControlResumeConversationArgs {
   providerLabel?: string | null;
   workingDirectory: string;
 }
-
-type AppServerControlResumeConversationHandler = (
-  args: AppServerControlResumeConversationArgs,
-) => void | Promise<void>;
 
 function resolveSessionWorkingDirectory(session: ReturnType<typeof getSession>): string {
   return session?.workspacePath?.trim() || session?.currentDirectory?.trim() || '';
@@ -46,26 +41,4 @@ export function getAppServerControlResumeArgs(
     providerLabel: capability.agentName,
     workingDirectory,
   };
-}
-
-export function createAppServerControlResumeButton(
-  args: AppServerControlResumeConversationArgs,
-  handler: AppServerControlResumeConversationHandler,
-): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'smart-input-appServerControl-action smart-input-appServerControl-resume';
-  button.textContent = t('smartInput.resume');
-  const label =
-    args.provider === 'claude'
-      ? t('sessionLauncher.claudeTitle')
-      : args.provider === 'codex'
-        ? t('sessionLauncher.codexTitle')
-        : args.providerLabel?.trim() || args.provider;
-  button.title = `${t('smartInput.resumeConversation')} ${label}`;
-  button.setAttribute('aria-label', button.title);
-  button.addEventListener('click', () => {
-    void handler(args);
-  });
-  return button;
 }

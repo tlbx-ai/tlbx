@@ -139,11 +139,7 @@ import {
   updateAutoSendVisibility as updateAutoSendVisibilitySupport,
   updateFooterReservedHeight as updateFooterReservedHeightSupport,
 } from './footerSupport';
-import {
-  createAppServerControlResumeButton,
-  getAppServerControlResumeArgs,
-} from './appServerControlResumeButton';
-import { reconcileKeyedChildren } from '../../utils/domReconcile';
+import { getAppServerControlResumeArgs } from './appServerControlResumeButton';
 import {
   insertSmartInputLineBreak,
   shouldInsertLineBreakOnEnter,
@@ -2341,45 +2337,10 @@ function shouldUseCompactAppServerControlStatusRail(
   return availableWidth <= 720;
 }
 
-function syncAppServerControlQuickSettingsActions(sessionId: string): void {
+function syncAppServerControlQuickSettingsActions(_sessionId: string): void {
   if (!appServerControlQuickSettingsActions) return;
-  const actions: Array<{
-    key: string;
-    label: string;
-    title: string;
-    create: () => HTMLButtonElement;
-  }> = [];
-  const resume = appServerControlResumeConversationHandler
-    ? getAppServerControlResumeArgs(sessionId)
-    : null;
-  if (resume) {
-    const resumeLabel =
-      resume.provider === 'claude'
-        ? t('sessionLauncher.claudeTitle')
-        : resume.provider === 'codex'
-          ? t('sessionLauncher.codexTitle')
-          : resume.providerLabel?.trim() || resume.provider;
-    actions.push({
-      key: `${sessionId}:resume:${resume.provider}:${resume.workingDirectory}`,
-      label: t('smartInput.resume'),
-      title: `${t('smartInput.resumeConversation')} ${resumeLabel}`,
-      create: () =>
-        createAppServerControlResumeButton(resume, (args) => {
-          void appServerControlResumeConversationHandler?.(args);
-        }),
-    });
-  }
-  reconcileKeyedChildren(appServerControlQuickSettingsActions, actions, {
-    key: (action) => action.key,
-    create: (action) => action.create(),
-    patch: (button, action) => {
-      if (button.textContent !== action.label) button.textContent = action.label;
-      if (button.title !== action.title) button.title = action.title;
-      if (button.getAttribute('aria-label') !== action.title)
-        button.setAttribute('aria-label', action.title);
-    },
-  });
-  appServerControlQuickSettingsActions.hidden = actions.length === 0;
+  appServerControlQuickSettingsActions.replaceChildren();
+  appServerControlQuickSettingsActions.hidden = true;
 }
 
 function setToolsPanelOpen(open: boolean): void {
