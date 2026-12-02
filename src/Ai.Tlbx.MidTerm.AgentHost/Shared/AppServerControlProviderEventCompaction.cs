@@ -38,7 +38,9 @@ public static class AppServerControlProviderEventCompaction
             {
                 AgentName = source.AgentMetadataUpdated.AgentName,
                 Usage = source.AgentMetadataUpdated.Usage?.Clone(),
-                AvailableCommands = source.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(source.AgentMetadataUpdated.AvailableCommands)
+                AvailableCommands = source.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(source.AgentMetadataUpdated.AvailableCommands),
+                SupportsSessionList = source.AgentMetadataUpdated.SupportsSessionList,
+                SupportsSessionResume = source.AgentMetadataUpdated.SupportsSessionResume
             },
             SessionState = source.SessionState is null ? null : new AppServerControlProviderSessionStatePayload
             {

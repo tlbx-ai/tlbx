@@ -1,15 +1,17 @@
-import { getProviderResumeCandidates } from '../../api/client';
+import { getProviderResumeCandidates, listAppServerControlSessions } from '../../api/client';
 import type { ProviderResumeCatalogEntryDto } from '../../api/types';
 import { escapeHtml } from '../../utils/dom';
 import { formatRelativeAge } from '../history/inputHistoryPanel';
 import { getCurrentLocale, t } from '../i18n';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
 
-export type ResumeProvider = 'codex' | 'claude';
+export type ResumeProvider = string;
 export type ProviderResumeScope = 'current' | 'all';
 
 export interface OpenProviderResumePickerOptions {
   provider: ResumeProvider;
+  providerLabel?: string | null;
+  sessionId?: string | null;
   workingDirectory?: string | null;
   initialScope?: ProviderResumeScope;
 }
@@ -43,7 +45,7 @@ function openProviderResumePickerInternal(
 ): Promise<ProviderResumeCatalogEntryDto | null> {
   return new Promise((resolve) => {
     const returnFocus = document.activeElement;
-    const providerLabel = getProviderLabel(options.provider);
+    const providerLabel = getProviderLabel(options.provider, options.providerLabel);
     const dateFormatter = new Intl.DateTimeFormat(getCurrentLocale(), {
       dateStyle: 'medium',
       timeStyle: 'short',
@@ -223,10 +225,18 @@ function openProviderResumePickerInternal(
       errorMessage = null;
       renderStatus();
       try {
-        const nextEntries = await getProviderResumeCandidates(options.provider, {
-          workingDirectory: options.workingDirectory ?? null,
-          scope: activeScope,
-        });
+        const nextEntries =
+          options.sessionId && options.provider !== 'codex' && options.provider !== 'claude'
+            ? await loadAgentSessionEntries(
+                options.sessionId,
+                options.provider,
+                options.workingDirectory ?? null,
+                activeScope,
+              )
+            : await getProviderResumeCandidates(options.provider, {
+                workingDirectory: options.workingDirectory ?? null,
+                scope: activeScope,
+              });
         if (currentToken !== requestToken) {
           return;
         }
@@ -340,8 +350,85 @@ function openProviderResumePickerInternal(
   });
 }
 
-function getProviderLabel(provider: ResumeProvider): string {
-  return t(provider === 'claude' ? 'sessionLauncher.claudeTitle' : 'sessionLauncher.codexTitle');
+function getProviderLabel(provider: ResumeProvider, customLabel?: string | null): string {
+  if (provider === 'claude') return t('sessionLauncher.claudeTitle');
+  if (provider === 'codex') return t('sessionLauncher.codexTitle');
+  return customLabel?.trim() || provider;
+}
+
+function normalizeComparableDirectory(path: string): string {
+  let normalized = path.trim().replace(/\\/g, '/');
+  if (/^\/[A-Za-z]:(?:\/|$)/.test(normalized)) {
+    normalized = normalized.slice(1);
+  }
+  return normalized.replace(/\/+$/, '').toLowerCase();
+}
+
+function normalizeDisplayDirectory(path: string): string {
+  const trimmed = path.trim();
+  if (/^\/[A-Za-z]:(?:\/|\\|$)/.test(trimmed)) {
+    return trimmed.slice(1).replace(/\//g, '\\');
+  }
+  return trimmed;
+}
+
+function mapAgentSessionEntry(
+  item: { sessionId: string; cwd: string; title?: string | null; updatedAt?: string | null },
+  provider: string,
+  workingDirectory: string | null,
+  targetDir: string | null,
+): ProviderResumeCatalogEntryDto | null {
+  if (!item.sessionId) return null;
+  const itemDir = normalizeDisplayDirectory(item.cwd);
+  if (targetDir && itemDir && normalizeComparableDirectory(itemDir) !== targetDir) {
+    return null;
+  }
+  return {
+    provider,
+    sessionId: item.sessionId,
+    workingDirectory: itemDir || workingDirectory || '',
+    title: item.title?.trim() || item.sessionId,
+    previewText: null,
+    updatedAtUtc: item.updatedAt ?? '',
+  };
+}
+
+function parseEntryTimestamp(value: string): number {
+  const parsed = value ? Date.parse(value) : 0;
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+async function loadAgentSessionEntries(
+  sessionId: string,
+  provider: string,
+  workingDirectory: string | null,
+  scope: ProviderResumeScope,
+): Promise<ProviderResumeCatalogEntryDto[]> {
+  const targetDir =
+    scope === 'current' && workingDirectory ? normalizeComparableDirectory(workingDirectory) : null;
+  const collected: ProviderResumeCatalogEntryDto[] = [];
+  const seen = new Set<string>();
+  let cursor: string | null = null;
+  for (let page = 0; page < 4 && collected.length < 60; page += 1) {
+    const response = await listAppServerControlSessions(sessionId, {
+      cwd: scope === 'current' ? workingDirectory : null,
+      cursor,
+    });
+    for (const item of response.sessions) {
+      if (seen.has(item.sessionId)) continue;
+      const mapped = mapAgentSessionEntry(item, provider, workingDirectory, targetDir);
+      if (!mapped) continue;
+      seen.add(item.sessionId);
+      collected.push(mapped);
+      if (collected.length >= 60) break;
+    }
+    if (!response.nextCursor) break;
+    cursor = response.nextCursor;
+  }
+
+  return collected.sort(
+    (a, b) => parseEntryTimestamp(b.updatedAtUtc) - parseEntryTimestamp(a.updatedAtUtc),
+  );
 }
 
 function formatAbsolute(value: string, formatter: Intl.DateTimeFormat): string {

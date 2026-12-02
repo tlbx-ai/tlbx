@@ -734,7 +734,9 @@ internal sealed class AppServerControlAgentHostServer : IAsyncDisposable
             {
                 AgentName = appServerControlEvent.AgentMetadataUpdated.AgentName,
                 Usage = appServerControlEvent.AgentMetadataUpdated.Usage?.Clone(),
-                AvailableCommands = appServerControlEvent.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(appServerControlEvent.AgentMetadataUpdated.AvailableCommands)
+                AvailableCommands = appServerControlEvent.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(appServerControlEvent.AgentMetadataUpdated.AvailableCommands),
+                SupportsSessionList = appServerControlEvent.AgentMetadataUpdated.SupportsSessionList,
+                SupportsSessionResume = appServerControlEvent.AgentMetadataUpdated.SupportsSessionResume
             },
             SessionState = appServerControlEvent.SessionState is null ? null : new AppServerControlProviderSessionStatePayload
             {

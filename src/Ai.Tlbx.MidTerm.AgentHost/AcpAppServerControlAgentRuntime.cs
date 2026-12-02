@@ -316,7 +316,9 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                     e.AgentMetadataUpdated = new AppServerControlProviderAgentMetadataPayload
                     {
                         AgentName = _agentName,
-                        AvailableCommands = AppServerControlCommand.CloneMany(_availableCommands)
+                        AvailableCommands = AppServerControlCommand.CloneMany(_availableCommands),
+                        SupportsSessionList = _supportsSessionList,
+                        SupportsSessionResume = _supportsSessionResume
                     };
                 }),
                 CreateEvent("session.started", null, null, null, "mtagenthost.acp", "runtime.attach", attach, appServerControlEvent =>

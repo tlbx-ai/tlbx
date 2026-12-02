@@ -183,8 +183,19 @@ function renderProgressSnapshot(overlay: HTMLDivElement, snapshot: UpdateProgres
   });
 }
 
+function notifyHostRestarting(): void {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    typeof Event === 'function'
+  ) {
+    window.dispatchEvent(new Event('tlbx-host-restarting'));
+  }
+}
+
 export function beginUpdateProgressOverlay(targetVersion?: string | null): void {
   clearUpdateProgressOverlay();
+  notifyHostRestarting();
   if (typeof document === 'undefined') {
     return;
   }
@@ -510,6 +521,7 @@ export function beginServerRestartLifecycle(
 ): void {
   clearUpdateProgressOverlay();
   clearLifecycle();
+  notifyHostRestarting();
 
   const expectedServerVersion = normalizeVersion(options?.expectedServerVersion ?? null);
 

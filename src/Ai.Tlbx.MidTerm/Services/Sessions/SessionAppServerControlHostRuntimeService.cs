@@ -1389,6 +1389,7 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
     {
         if (_states.TryGetValue(sessionId, out var state) && state.ProviderReady &&
             state.CachedHistoryWindow is { } history &&
+            history.Session.SupportsSessionResume != false &&
             !string.IsNullOrWhiteSpace(history.Thread.ThreadId) && history.Thread.ThreadId != sessionId)
         {
             return (history.Thread.ThreadId, history.QuickSettings.PermissionMode);
@@ -2433,6 +2434,8 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
             Usage = source.Usage?.Clone(),
             AvailableCommands = AppServerControlCommand.CloneMany(source.AvailableCommands),
             AvailableCommandsOmitted = source.AvailableCommandsOmitted,
+            SupportsSessionList = source.SupportsSessionList,
+            SupportsSessionResume = source.SupportsSessionResume,
             State = source.State,
             StateLabel = source.StateLabel,
             Reason = source.Reason,

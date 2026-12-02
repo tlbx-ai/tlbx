@@ -343,7 +343,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             }),
             CreateQuickSettingsUpdatedEvent(_quickSettings, "midterm.appServerControl", "runtime.attach", attach),
             CreateEvent("agent.metadata.updated", null, null, null, "codex.app-server", "initialize", default,
-                e => e.AgentMetadataUpdated = new AppServerControlProviderAgentMetadataPayload { AgentName = "Codex" })
+                e => e.AgentMetadataUpdated = new AppServerControlProviderAgentMetadataPayload { AgentName = "Codex", SupportsSessionResume = true })
         };
 
         PublishAttachedHistory(events);

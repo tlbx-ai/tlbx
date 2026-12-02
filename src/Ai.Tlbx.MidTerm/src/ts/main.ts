@@ -1068,27 +1068,24 @@ async function spawnFromHistory(
 async function resumeAppServerControlConversationFromCommandBay(args: {
   sessionId: string;
   provider: ResumeProvider;
+  providerLabel?: string | null;
   workingDirectory: string;
 }): Promise<void> {
-  const sourceSession = getSession(args.sessionId);
-  if (!sourceSession) return;
-
+  if (!getSession(args.sessionId)) return;
   const candidate = await openProviderResumePicker({
     provider: args.provider,
+    providerLabel: args.providerLabel ?? null,
+    sessionId: args.sessionId,
     workingDirectory: args.workingDirectory,
     initialScope: 'current',
   });
   if (!candidate) return;
+  const dir = candidate.workingDirectory.trim() || args.workingDirectory;
   try {
-    await resumeAgentConversation(
-      args.sessionId,
-      candidate.sessionId,
-      candidate.workingDirectory.trim() || args.workingDirectory,
-    );
+    await resumeAgentConversation(args.sessionId, candidate.sessionId, dir);
   } catch (error) {
-    void showAlert(error instanceof Error ? error.message : String(error), {
-      title: t('providerResume.title'),
-    });
+    const title = t('providerResume.title');
+    void showAlert(error instanceof Error ? error.message : String(error), { title });
   }
 }
 

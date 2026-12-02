@@ -11,7 +11,7 @@ import {
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
 import { getLaunchableHubMachines, refreshHubState, subscribeHubState } from '../hub/runtime';
 import type { HubMachineState } from '../hub/types';
-import { openProviderResumePicker, type ResumeProvider } from '../providerResume';
+import { openProviderResumePicker } from '../providerResume';
 
 export type LauncherProvider = string;
 export type LauncherLaunchMode = 'new' | 'resume';
@@ -1088,7 +1088,7 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
         }
 
         const resumeEntry = await openProviderResumePicker({
-          provider: provider as ResumeProvider,
+          provider,
           workingDirectory,
           initialScope: 'current',
         });

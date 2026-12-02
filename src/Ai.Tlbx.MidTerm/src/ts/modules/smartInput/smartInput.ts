@@ -240,6 +240,7 @@ let appServerControlResumeConversationHandler:
   | ((args: {
       sessionId: string;
       provider: ResumeProvider;
+      providerLabel?: string | null;
       workingDirectory: string;
     }) => void | Promise<void>)
   | null = null;
@@ -344,6 +345,7 @@ export function setAppServerControlResumeConversationHandler(
     | ((args: {
         sessionId: string;
         provider: ResumeProvider;
+        providerLabel?: string | null;
         workingDirectory: string;
       }) => void | Promise<void>)
     | null,
@@ -2351,14 +2353,16 @@ function syncAppServerControlQuickSettingsActions(sessionId: string): void {
     ? getAppServerControlResumeArgs(sessionId)
     : null;
   if (resume) {
+    const resumeLabel =
+      resume.provider === 'claude'
+        ? t('sessionLauncher.claudeTitle')
+        : resume.provider === 'codex'
+          ? t('sessionLauncher.codexTitle')
+          : resume.providerLabel?.trim() || resume.provider;
     actions.push({
       key: `${sessionId}:resume:${resume.provider}:${resume.workingDirectory}`,
       label: t('smartInput.resume'),
-      title: `${t('smartInput.resumeConversation')} ${
-        resume.provider === 'claude'
-          ? t('sessionLauncher.claudeTitle')
-          : t('sessionLauncher.codexTitle')
-      }`,
+      title: `${t('smartInput.resumeConversation')} ${resumeLabel}`,
       create: () =>
         createAppServerControlResumeButton(resume, (args) => {
           void appServerControlResumeConversationHandler?.(args);
