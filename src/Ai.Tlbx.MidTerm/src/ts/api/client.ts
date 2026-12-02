@@ -33,6 +33,7 @@ import type {
   AppServerControlConfigureRequest,
   AppServerControlConfigureResponse,
   AppServerControlUsageSummary,
+  AppServerControlSessionListResponse,
   AppServerControlHistoryDelta,
   AppServerControlRequestDecisionRequest,
   AppServerControlUserInputAnswerRequest,
@@ -468,6 +469,37 @@ export async function getProviderResumeCandidates(
   }
 
   return (await response.json()) as ProviderResumeCatalogEntryDto[];
+}
+
+export async function listAppServerControlSessions(
+  sessionId: string,
+  options?: {
+    cwd?: string | null;
+    cursor?: string | null;
+    archived?: string | null;
+  },
+): Promise<AppServerControlSessionListResponse> {
+  const params = new URLSearchParams();
+  const cwd = options?.cwd?.trim();
+  if (cwd) {
+    params.set('cwd', cwd);
+  }
+  if (options?.cursor) {
+    params.set('cursor', options.cursor);
+  }
+  if (options?.archived) {
+    params.set('archived', options.archived);
+  }
+
+  const suffix = params.size > 0 ? `?${params.toString()}` : '';
+  const response = await fetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/agent-control/sessions${suffix}`,
+  );
+  if (!response.ok) {
+    await throwApiProblem(response, 'Failed to list agent sessions.');
+  }
+
+  return (await response.json()) as AppServerControlSessionListResponse;
 }
 
 export async function deleteSession(id: string): ClientDeleteResult<'/api/sessions/{id}'> {

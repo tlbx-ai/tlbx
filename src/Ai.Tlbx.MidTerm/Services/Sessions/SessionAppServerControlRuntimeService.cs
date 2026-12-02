@@ -73,31 +73,73 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
         ArgumentNullException.ThrowIfNull(sessionManager);
 
         var recovered = 0;
-        foreach (var session in sessionManager.GetSessionList().Sessions)
+        var pendingAutoResume = new List<SessionInfoDto>();
+        foreach (var session in sessionManager.GetSessionList(includeHidden: true).Sessions)
         {
             ct.ThrowIfCancellationRequested();
 
             var profile = ResolveAttachProfile(session);
-            if (!_hostRuntime.IsEnabledFor(profile) || !_hostRuntime.MayHaveRecoverableHost(session.Id))
+            if (!_hostRuntime.IsEnabledFor(profile))
             {
                 continue;
             }
 
-            try
+            if (_hostRuntime.MayHaveRecoverableHost(session.Id))
             {
-                if (await _hostRuntime.RecoverExistingHostAsync(session.Id, profile, session, ct: ct).ConfigureAwait(false))
+                try
                 {
-                    recovered++;
+                    if (await _hostRuntime.RecoverExistingHostAsync(session.Id, profile, session, ct: ct).ConfigureAwait(false))
+                    {
+                        recovered++;
+                    }
                 }
+                catch (Exception ex)
+                {
+                    Log.Warn(() => $"App Server Controller runtime recovery failed for {session.Id}: {ex.Message}");
+                    await _hostRuntime.DetachAsync(session.Id, ct).ConfigureAwait(false);
+                }
+
+                continue;
             }
-            catch (Exception ex)
+
+            if (session.AppServerControlOnly && !string.IsNullOrWhiteSpace(session.AppServerControlResumeThreadId))
             {
-                Log.Warn(() => $"App Server Controller runtime recovery failed for {session.Id}: {ex.Message}");
-                await _hostRuntime.DetachAsync(session.Id, ct).ConfigureAwait(false);
+                pendingAutoResume.Add(session);
             }
         }
 
-        Log.Info(() => string.Create(CultureInfo.InvariantCulture, $"SessionAppServerControlRuntimeService: Recovered {recovered} owned App Server Controller runtimes on startup."));
+        var resumed = 0;
+        if (pendingAutoResume.Count > 0)
+        {
+            using var gate = new SemaphoreSlim(3, 3);
+            var tasks = pendingAutoResume.Select(async session =>
+            {
+                await gate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    if (await EnsureAttachedAsync(session.Id, session, session.AppServerControlResumeThreadId, ct).ConfigureAwait(false))
+                    {
+                        Interlocked.Increment(ref resumed);
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(() => $"App Server Controller auto-resume failed for {session.Id}: {ex.Message}");
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }).ToArray();
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+
+        Log.Info(() => string.Create(CultureInfo.InvariantCulture,
+            $"SessionAppServerControlRuntimeService: Recovered {recovered} existing and auto-resumed {resumed} restored App Server Controller runtimes on startup."));
     }
 
     public bool IsAttached(string sessionId)

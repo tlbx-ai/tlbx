@@ -295,12 +295,28 @@ export interface AppServerControlSessionSummary {
   agentName?: string | null;
   availableCommands?: AppServerControlCommand[];
   availableCommandsOmitted?: boolean;
+  supportsSessionList?: boolean | null;
+  supportsSessionResume?: boolean | null;
   usage?: AppServerControlUsageSummary | null;
   state: string;
   stateLabel: string;
   reason?: string | null;
   lastError?: string | null;
   lastEventAt?: string | null;
+}
+
+export interface AppServerControlSessionListEntry {
+  sessionId: string;
+  cwd: string;
+  title?: string | null;
+  updatedAt?: string | null;
+  archived?: boolean;
+  additionalDirectories?: string[];
+}
+
+export interface AppServerControlSessionListResponse {
+  sessions: AppServerControlSessionListEntry[];
+  nextCursor?: string | null;
 }
 
 export interface AppServerControlCommand {

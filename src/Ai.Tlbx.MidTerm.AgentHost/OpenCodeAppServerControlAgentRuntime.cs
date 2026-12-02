@@ -95,6 +95,8 @@ internal sealed partial class OpenCodeAppServerControlAgentRuntime : IAppServerC
                     }, ct).ConfigureAwait(false);
                 case "thread.compact":
                     return await CompactAsync(command, ct).ConfigureAwait(false);
+                case "session.list":
+                    return await ListSessionsAsync(command, ct).ConfigureAwait(false);
                 case "request.resolve":
                 case "user-input.resolve":
                     return await ResolveAsync(command, ct).ConfigureAwait(false);
@@ -156,7 +158,13 @@ internal sealed partial class OpenCodeAppServerControlAgentRuntime : IAppServerC
             await LoadChildSessionsAsync(_threadId, ct).ConfigureAwait(false);
             lock (_state)
             {
-                Publish("agent.metadata.updated", e => e.AgentMetadataUpdated = new() { AgentName = "OpenCode", AvailableCommands = AppServerControlCommand.CloneMany(_availableCommands) });
+                Publish("agent.metadata.updated", e => e.AgentMetadataUpdated = new()
+                {
+                    AgentName = "OpenCode",
+                    AvailableCommands = AppServerControlCommand.CloneMany(_availableCommands),
+                    SupportsSessionList = true,
+                    SupportsSessionResume = true
+                });
                 PublishSettings();
                 Publish("thread.ready", e => e.ThreadState = new() { State = "ready", StateLabel = "Ready", ProviderThreadId = _threadId });
             }
@@ -450,6 +458,67 @@ internal sealed partial class OpenCodeAppServerControlAgentRuntime : IAppServerC
             }
         }
     }
+    private async Task<HostCommandOutcome> ListSessionsAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)
+    {
+        var req = command.ListSessions ?? new AppServerControlSessionListRequest();
+        var raw = await SendAsync(HttpMethod.Get, "/session", null, ct).ConfigureAwait(false);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string? normalizedFilter = null;
+        if (!string.IsNullOrWhiteSpace(req.Cwd))
+        {
+            try { normalizedFilter = Path.GetFullPath(req.Cwd.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+            catch { normalizedFilter = req.Cwd.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+        }
+
+        var entries = new List<(AppServerControlSessionListEntry Entry, double SortKey)>();
+        foreach (var item in Array(raw))
+        {
+            var id = Text(item, "id");
+            if (string.IsNullOrWhiteSpace(id) || !string.IsNullOrWhiteSpace(Text(item, "parentID")))
+                continue;
+            var directory = Text(item, "directory") ?? string.Empty;
+            if (normalizedFilter is not null)
+            {
+                string normalizedDir;
+                try { normalizedDir = Path.GetFullPath(directory.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+                catch { normalizedDir = directory.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+                if (!string.Equals(normalizedDir, normalizedFilter, comparison))
+                    continue;
+            }
+            var updatedMs = Number(Value(item, "time", "updated")) ?? Number(Value(item, "time", "created"));
+            string? updatedAt = null;
+            if (updatedMs is { } ms && ms > 0)
+            {
+                try { updatedAt = DateTimeOffset.FromUnixTimeMilliseconds((long)ms).ToString("O", CultureInfo.InvariantCulture); }
+                catch { /* ignore invalid timestamps */ }
+            }
+            entries.Add((new AppServerControlSessionListEntry
+            {
+                SessionId = id,
+                Cwd = directory,
+                Title = Text(item, "title"),
+                UpdatedAt = updatedAt
+            }, updatedMs ?? 0));
+        }
+
+        var response = new AppServerControlSessionListResponse();
+        foreach (var (entry, _) in entries.OrderByDescending(static pair => pair.SortKey))
+        {
+            response.Sessions.Add(entry);
+        }
+
+        return new HostCommandOutcome
+        {
+            Result = new AppServerControlHostCommandResultEnvelope
+            {
+                CommandId = command.CommandId,
+                SessionId = command.SessionId,
+                Status = "accepted",
+                SessionList = response
+            }
+        };
+    }
+
     private static string? Text(JsonElement root, string property) => Value(root, property) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
     private static JsonElement Value(JsonElement root, params string[] path)
     {
