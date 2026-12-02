@@ -55,7 +55,12 @@ import { setLocale, t } from '../i18n';
 import { renderUpdatePanel } from '../updating/checker';
 import { createLogger } from '../logging';
 import { setDevMode } from '../sidebar/voiceSection';
-import { buildAgentMessageFontStack } from '../agentView/fontConfig';
+import {
+  buildAgentCodeFontStack,
+  buildAgentMessageFontStack,
+  DEFAULT_AGENT_CODE_FONT_FAMILY,
+  normalizeAgentCodeFontFamily,
+} from '../agentView/fontConfig';
 import { mountAgentChatAppearance } from './agentChatAppearance';
 import { syncInlineTextInputWrappers, updateInlineTextInputWrapperState } from './inlineInputState';
 import {
@@ -659,6 +664,16 @@ export function applySettingsToTerminals(settingsOverride?: MidTermSettingsPubli
     '--agent-ui-font-family',
     buildAgentMessageFontStack(settings.agentMessageFontFamily),
   );
+  const agentCodeFontFamily = normalizeAgentCodeFontFamily(settings.agentCodeFontFamily);
+  const agentCodeFontStack = buildAgentCodeFontStack(agentCodeFontFamily);
+  if (agentCodeFontStack) {
+    document.documentElement.style.setProperty('--agent-code-font-family', agentCodeFontStack);
+    if (agentCodeFontFamily !== DEFAULT_AGENT_CODE_FONT_FAMILY) {
+      void ensureTerminalFontLoaded(agentCodeFontFamily, fontSize);
+    }
+  } else {
+    document.documentElement.style.removeProperty('--agent-code-font-family');
+  }
   document.documentElement.style.setProperty(
     '--agent-image-preview-width',
     `${Number.isFinite(settings.agentImagePreviewWidth) ? settings.agentImagePreviewWidth : 520}px`,

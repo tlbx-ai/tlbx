@@ -251,6 +251,7 @@ FONTS - See fonts/OFL.txt for the SIL Open Font License
 The following fonts are licensed under the SIL Open Font License 1.1:
 - JetBrains Mono (Copyright 2020 The JetBrains Mono Project Authors)
 - Cascadia Code (Copyright 2019 Microsoft Corporation)
+- OpenMono (Copyright 2026 Anomaly; built on Iosevka, Copyright 2015-2026 Renzhi Li / Belleve Invis, Copyright 2025 Ahmed Hatem)
 - Terminus (Copyright 2010-2020 Dimitar Toshkov Zhekov)
 
 The full OFL license text is included in fonts/OFL.txt

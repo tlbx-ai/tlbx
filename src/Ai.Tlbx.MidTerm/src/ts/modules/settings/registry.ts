@@ -141,6 +141,12 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     validation: 'known agent message font family',
     applyMode: 'immediate',
   }),
+  controlEntry('agentCodeFontFamily', 'setting-agent-code-font-family', 'select', 'terminal', {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'known agent code font family',
+    applyMode: 'immediate',
+  }),
   controlEntry(
     'showAgentMessageTimestamps',
     'setting-show-agent-message-timestamps',

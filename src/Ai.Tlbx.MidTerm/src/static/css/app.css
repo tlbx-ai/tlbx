@@ -264,6 +264,22 @@
 }
 
 @font-face {
+  font-family: 'OpenMono';
+  src: url('../fonts/OpenMono-Regular.woff2?v=__MIDTERM_ASSET_VERSION__') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'OpenMono';
+  src: url('../fonts/OpenMono-Bold.woff2?v=__MIDTERM_ASSET_VERSION__') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   font-family: 'Terminus';
   src: url('../fonts/Terminus.woff2?v=__MIDTERM_ASSET_VERSION__') format('woff2');
   font-weight: 400;
@@ -14045,7 +14061,10 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   --agent-appServerControl-live: color-mix(in srgb, var(--accent-blue) 82%, white 10%);
   --agent-appServerControl-warning: color-mix(in srgb, var(--accent-gold) 84%, white 8%);
   --agent-appServerControl-attention: color-mix(in srgb, var(--accent-red) 82%, white 6%);
-  --agent-history-mono-font-family: var(--terminal-font-family, var(--font-mono));
+  --agent-history-mono-font-family: var(
+    --agent-code-font-family,
+    var(--terminal-font-family, var(--font-mono))
+  );
   background: transparent;
 }
 

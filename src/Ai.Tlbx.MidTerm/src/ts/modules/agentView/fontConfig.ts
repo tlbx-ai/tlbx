@@ -2,6 +2,7 @@ import { $currentSettings } from '../../stores';
 import { buildTerminalFontStack, getBundledTerminalFontFamilies } from '../terminal/fontConfig';
 
 export const DEFAULT_AGENT_MESSAGE_FONT_FAMILY = 'default';
+export const DEFAULT_AGENT_CODE_FONT_FAMILY = 'terminal';
 
 const AGENT_MESSAGE_FONT_FAMILY_OPTIONS = [
   DEFAULT_AGENT_MESSAGE_FONT_FAMILY,
@@ -13,6 +14,11 @@ const AGENT_MESSAGE_FONT_FAMILY_OPTIONS = [
   'Verdana',
   'Tahoma',
   'Trebuchet MS',
+  ...getBundledTerminalFontFamilies(),
+];
+
+const AGENT_CODE_FONT_FAMILY_OPTIONS = [
+  DEFAULT_AGENT_CODE_FONT_FAMILY,
   ...getBundledTerminalFontFamilies(),
 ];
 
@@ -68,4 +74,42 @@ export function buildAgentMessageFontStack(
     default:
       return buildTerminalFontStack(normalized);
   }
+}
+
+export function getAgentCodeFontFamilies(): readonly string[] {
+  return AGENT_CODE_FONT_FAMILY_OPTIONS;
+}
+
+export function normalizeAgentCodeFontFamily(
+  value: string | null | undefined,
+  fallback: string = DEFAULT_AGENT_CODE_FONT_FAMILY,
+): string {
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return fallback;
+  }
+
+  const match = AGENT_CODE_FONT_FAMILY_OPTIONS.find(
+    (candidate) => candidate.toLowerCase() === trimmed.toLowerCase(),
+  );
+  return match ?? fallback;
+}
+
+export function getConfiguredAgentCodeFontFamily(): string {
+  return normalizeAgentCodeFontFamily($currentSettings.get()?.agentCodeFontFamily);
+}
+
+export function buildAgentCodeFontStack(
+  fontFamily: string = getConfiguredAgentCodeFontFamily(),
+): string | null {
+  const normalized = normalizeAgentCodeFontFamily(fontFamily);
+  if (normalized === DEFAULT_AGENT_CODE_FONT_FAMILY) {
+    return null;
+  }
+
+  return buildTerminalFontStack(normalized);
 }

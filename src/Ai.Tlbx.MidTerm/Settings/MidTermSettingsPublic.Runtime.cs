@@ -9,6 +9,7 @@ public sealed partial class MidTermSettingsPublic
     private const string NormalFontWeight = "normal";
     private const string BoldFontWeight = "bold";
     private const string DefaultAgentMessageFontFamily = "default";
+    private const string DefaultAgentCodeFontFamily = "terminal";
     private const int DefaultToolCallOutputLines = 5;
     private const int MinToolCallOutputLines = 0;
     private const int MaxToolCallOutputLines = 20;
@@ -26,6 +27,16 @@ public sealed partial class MidTermSettingsPublic
         "Cascadia Code",
         "Cascadia Code SemiBold",
         "JetBrains Mono",
+        "OpenMono",
+        "Terminus"
+    ];
+    private static readonly string[] AllowedAgentCodeFontFamilies =
+    [
+        DefaultAgentCodeFontFamily,
+        "Cascadia Code",
+        "Cascadia Code SemiBold",
+        "JetBrains Mono",
+        "OpenMono",
         "Terminus"
     ];
     private static readonly HashSet<string> BuiltInTerminalColorSchemeNames = new(StringComparer.OrdinalIgnoreCase)
@@ -57,6 +68,7 @@ public sealed partial class MidTermSettingsPublic
             CodexDefaultAppServerControlModel = settings.CodexDefaultAppServerControlModel,
             CodexEnvironmentVariables = settings.CodexEnvironmentVariables,
             AgentMessageFontFamily = NormalizeAgentMessageFontFamily(settings.AgentMessageFontFamily),
+            AgentCodeFontFamily = NormalizeAgentCodeFontFamily(settings.AgentCodeFontFamily),
             ShowAgentMessageTimestamps = settings.ShowAgentMessageTimestamps,
             ShowAgentTechnicalDetails = settings.ShowAgentTechnicalDetails,
             ToolCallOutputLines = NormalizeToolCallOutputLines(settings.ToolCallOutputLines),
@@ -171,6 +183,9 @@ public sealed partial class MidTermSettingsPublic
         settings.AgentMessageFontFamily = NormalizeAgentMessageFontFamily(
             AgentMessageFontFamily,
             DefaultAgentMessageFontFamily);
+        settings.AgentCodeFontFamily = NormalizeAgentCodeFontFamily(
+            AgentCodeFontFamily,
+            DefaultAgentCodeFontFamily);
         settings.ShowAgentMessageTimestamps = ShowAgentMessageTimestamps;
         settings.ShowAgentTechnicalDetails = ShowAgentTechnicalDetails;
         settings.ToolCallOutputLines = NormalizeToolCallOutputLines(ToolCallOutputLines);
@@ -430,6 +445,27 @@ public sealed partial class MidTermSettingsPublic
 
         var trimmed = value.Trim();
         foreach (var candidate in AllowedAgentMessageFontFamilies)
+        {
+            if (string.Equals(candidate, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                return candidate;
+            }
+        }
+
+        return fallback;
+    }
+
+    private static string NormalizeAgentCodeFontFamily(
+        string? value,
+        string fallback = DefaultAgentCodeFontFamily)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return fallback;
+        }
+
+        var trimmed = value.Trim();
+        foreach (var candidate in AllowedAgentCodeFontFamilies)
         {
             if (string.Equals(candidate, trimmed, StringComparison.OrdinalIgnoreCase))
             {
