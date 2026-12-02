@@ -41,8 +41,10 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
     public event Action<string>? TextActivity;
     public event Action<string>? StateChanged;
     public event Action<TerminalNotificationMessage>? NotificationRequested;
+    public event Action<string, string, string, AppServerControlHistoryWindowResponse>? HistoryWindowCached;
 
     private readonly ConcurrentDictionary<string, HostRuntimeState> _states = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _pendingHandoffEnvelopes = new(StringComparer.Ordinal);
     private readonly SettingsService _settingsService;
     private readonly AcpAgentCatalogService _acpAgentCatalog;
     private readonly MidTermInstanceIdentity _instanceIdentity;
@@ -252,6 +254,45 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         string threadId, Action prepareReplacement, CancellationToken ct) =>
         EnsureAttachedAsync(sessionId, profile, session, threadId, allowSpawn: true, ct, prepareReplacement);
 
+    public Task<bool> SwitchHarnessAsync(
+        string sessionId,
+        string targetProfile,
+        SessionInfoDto session,
+        string? resumeThreadIdOverride,
+        Dictionary<string, string?>? targetPreferencesOverride,
+        Action prepareReplacement,
+        CancellationToken ct) =>
+        EnsureAttachedAsync(
+            sessionId,
+            targetProfile,
+            session,
+            resumeThreadIdOverride,
+            allowSpawn: true,
+            ct,
+            prepareReplacement,
+            targetPreferencesOverride);
+
+    public void StagePendingHandoff(string sessionId, string envelope)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(envelope))
+        {
+            return;
+        }
+
+        _pendingHandoffEnvelopes[sessionId] = envelope;
+    }
+
+    public void ClearPendingHandoff(string sessionId)
+    {
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            _pendingHandoffEnvelopes.TryRemove(sessionId, out _);
+        }
+    }
+
+    public bool HasPendingHandoff(string sessionId) =>
+        !string.IsNullOrWhiteSpace(sessionId) && _pendingHandoffEnvelopes.ContainsKey(sessionId);
+
     public bool MayHaveRecoverableHost(string sessionId)
     {
         if (OwnsSession(sessionId))
@@ -290,7 +331,8 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         string? resumeThreadIdOverride,
         bool allowSpawn,
         CancellationToken ct,
-        Action? prepareReplacement = null)
+        Action? prepareReplacement = null,
+        Dictionary<string, string?>? targetPreferencesOverride = null)
     {
         var workingDirectory = session.CurrentDirectory;
         if (!IsEnabledFor(profile) ||
@@ -507,9 +549,17 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
                 state.LastAttachError = null;
                 await RefreshCachedHistoryWindowAsync(state, ct).ConfigureAwait(false);
                 if (newThread)
-                    await RestorePreferencesAsync(state, profile, _settingsService.ReadAppServerControlProviderPreferences(profile), ct).ConfigureAwait(false);
+                {
+                    var prefs = MergePreferences(
+                        _settingsService.ReadAppServerControlProviderPreferences(profile),
+                        targetPreferencesOverride);
+                    await RestorePreferencesAsync(state, profile, prefs, ct).ConfigureAwait(false);
+                }
                 else if (session.AppServerControlOnly && !reconnected)
-                    await RestoreResumedSessionSettingsAsync(state, profile, preResumePreferences, ct).ConfigureAwait(false);
+                {
+                    var resumedPrefs = MergePreferences(preResumePreferences, targetPreferencesOverride);
+                    await RestoreResumedSessionSettingsAsync(state, profile, resumedPrefs, ct).ConfigureAwait(false);
+                }
             }
             state.ProviderReady = attachResult.Status == "accepted";
             state.Status = state.ProviderReady ? HostRuntimeStatus.Ready : HostRuntimeStatus.Error;
@@ -609,6 +659,7 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         await state.Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            var effectiveRequest = ApplyPendingHandoffIfEligible(sessionId, request, out var deliveredPendingHandoff);
             var result = await SendCommandAsync(
                 state,
                 commandId => new AppServerControlHostCommandEnvelope
@@ -616,9 +667,14 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
                     CommandId = commandId,
                     SessionId = sessionId,
                     Type = "turn.start",
-                    StartTurn = request
+                    StartTurn = effectiveRequest
                 },
                 ct).ConfigureAwait(false);
+
+            if (deliveredPendingHandoff)
+            {
+                _pendingHandoffEnvelopes.TryRemove(sessionId, out _);
+            }
 
             state.Status = HostRuntimeStatus.Running;
             var turnStarted = result.TurnStarted
@@ -658,12 +714,16 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
                 throw new InvalidOperationException("Active Agent Controller turn has no steering identity.");
             }
 
+            var deliveredPendingHandoff = false;
+            var effectiveStartRequest = running
+                ? null
+                : ApplyPendingHandoffIfEligible(sessionId, request, out deliveredPendingHandoff);
             var sent = await SendCommandAsync(state, id => new AppServerControlHostCommandEnvelope
             {
                 CommandId = id,
                 SessionId = sessionId,
                 Type = running ? "turn.steer" : "turn.start",
-                StartTurn = running ? null : request,
+                StartTurn = effectiveStartRequest,
                 SteerTurn = running ? new AppServerControlSteerRequest
                 {
                     Text = request.Text,
@@ -671,6 +731,10 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
                     ExpectedTurnId = turn.TurnId
                 } : null
             }, ct).ConfigureAwait(false);
+            if (deliveredPendingHandoff)
+            {
+                _pendingHandoffEnvelopes.TryRemove(sessionId, out _);
+            }
             state.Status = HostRuntimeStatus.Running;
             return sent.TurnStarted ?? new AppServerControlTurnStartResponse
             {
@@ -1066,6 +1130,73 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         {
             await RestorePreferencesAsync(state, profile, fallback, ct).ConfigureAwait(false);
         }
+    }
+
+    private static Dictionary<string, string?> MergePreferences(
+        IReadOnlyDictionary<string, string?>? basePrefs,
+        IReadOnlyDictionary<string, string?>? overrides)
+    {
+        var merged = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (basePrefs is not null)
+        {
+            foreach (var pair in basePrefs)
+            {
+                if (!string.IsNullOrWhiteSpace(pair.Value))
+                {
+                    merged[pair.Key] = pair.Value;
+                }
+            }
+        }
+
+        if (overrides is not null)
+        {
+            foreach (var pair in overrides)
+            {
+                if (!string.IsNullOrWhiteSpace(pair.Value))
+                {
+                    merged[pair.Key] = pair.Value;
+                }
+            }
+        }
+
+        return merged;
+    }
+
+    private AppServerControlTurnRequest ApplyPendingHandoffIfEligible(
+        string sessionId,
+        AppServerControlTurnRequest request,
+        out bool applied)
+    {
+        applied = false;
+        if (!_pendingHandoffEnvelopes.TryGetValue(sessionId, out var envelope) ||
+            string.IsNullOrWhiteSpace(envelope))
+        {
+            return request;
+        }
+
+        var trimmedText = (request.Text ?? string.Empty).TrimStart();
+        // Slash commands (e.g. /compact, /usage, /resume) must open the prompt; defer handoff to the next regular turn.
+        if (trimmedText.StartsWith("/", StringComparison.Ordinal))
+        {
+            return request;
+        }
+
+        applied = true;
+        var combinedText = string.IsNullOrWhiteSpace(request.Text)
+            ? envelope
+            : $"{envelope}\n\n{request.Text}";
+        return new AppServerControlTurnRequest
+        {
+            Text = combinedText,
+            Model = request.Model,
+            Effort = request.Effort,
+            PlanMode = request.PlanMode,
+            PermissionMode = request.PermissionMode,
+            FastMode = request.FastMode,
+            ConfigValues = new Dictionary<string, JsonElement>(request.ConfigValues, StringComparer.Ordinal),
+            Attachments = [.. request.Attachments],
+            TerminalReplay = [.. request.TerminalReplay]
+        };
     }
 
     private async Task RestorePreferencesAsync(HostRuntimeState state, string provider,
@@ -2084,6 +2215,10 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         if (result.HistoryWindow is not null)
         {
             UpdateCachedHistoryWindow(state, result.HistoryWindow);
+            if (!string.IsNullOrWhiteSpace(state.Profile))
+            {
+                HistoryWindowCached?.Invoke(state.SessionId, state.Profile, state.WorkingDirectory ?? string.Empty, result.HistoryWindow);
+            }
             return;
         }
 
@@ -2153,7 +2288,14 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
             }
             RefreshRuntimeStatusFromHistory(state);
         }
-        if (notifyStateChanged) StateChanged?.Invoke(state.SessionId);
+        if (notifyStateChanged)
+        {
+            StateChanged?.Invoke(state.SessionId);
+            if (state.CachedHistoryWindow is { } updatedWindow && !string.IsNullOrWhiteSpace(state.Profile))
+            {
+                HistoryWindowCached?.Invoke(state.SessionId, state.Profile, state.WorkingDirectory ?? string.Empty, updatedWindow);
+            }
+        }
         if (notifyActivity) TextActivity?.Invoke(state.SessionId);
         if (notificationToSend is not null) NotificationRequested?.Invoke(notificationToSend);
         FanOutHistoryPatch(state, patch);

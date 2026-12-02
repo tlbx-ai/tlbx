@@ -23635,3 +23635,564 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   flex-direction: column;
   min-height: 0;
 }
+
+/* =============================================================================
+   Global History & Resume Workspace
+   ============================================================================= */
+
+.global-history-workspace {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  display: flex;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+
+.global-history-workspace[hidden] {
+  display: none;
+}
+
+.global-history-shell {
+  display: flex;
+  flex-direction: column;
+  width: min(920px, 100%);
+  height: 100%;
+  padding: 20px 24px 16px;
+  gap: 12px;
+  min-height: 0;
+}
+
+.global-history-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.global-history-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.global-history-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.global-history-subtitle {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.global-history-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.global-history-action-btn {
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.global-history-action-btn:hover:not(:disabled) {
+  border-color: var(--accent-blue);
+  background: var(--bg-hover);
+}
+
+.global-history-action-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.global-history-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.global-history-search {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+}
+
+.global-history-search:focus {
+  outline: none;
+  border-color: var(--accent-blue);
+}
+
+.global-history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.global-history-filter-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.global-history-filter-chip:hover {
+  border-color: var(--accent-blue);
+  color: var(--text-primary);
+}
+
+.global-history-filter-chip.active {
+  border-color: var(--accent-blue);
+  background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
+  color: var(--text-primary);
+}
+
+.global-history-status {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.global-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 4px;
+  padding-bottom: 16px;
+}
+
+.global-history-empty {
+  padding: 36px 16px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+}
+
+.global-history-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 72%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.global-history-row:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent-blue) 68%, transparent);
+  background: color-mix(in srgb, var(--bg-hover) 88%, var(--bg-surface));
+}
+
+.global-history-row:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.global-history-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.global-history-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.global-history-harness-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent-blue) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-blue) 42%, transparent);
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.global-history-model-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent-violet) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-violet) 34%, transparent);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+}
+
+.global-history-trail-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  color: var(--text-muted);
+  font-size: 0.69rem;
+}
+
+.global-history-active-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent-green) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-green) 44%, transparent);
+  color: color-mix(in srgb, var(--accent-green) 78%, white 22%);
+  font-size: 0.69rem;
+  font-weight: 600;
+}
+
+.global-history-time {
+  flex-shrink: 0;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.global-history-topics {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.global-history-topic-primary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.global-history-topic-secondary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.77rem;
+  color: var(--text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.global-history-topic-tag {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 0.64rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.global-history-topic-tag-tlbx {
+  background: color-mix(in srgb, var(--accent-cyan) 18%, transparent);
+  color: color-mix(in srgb, var(--accent-cyan) 78%, white 22%);
+}
+
+.global-history-topic-tag-agent {
+  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+  color: var(--text-muted);
+}
+
+.global-history-row-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.global-history-cwd {
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  color: var(--text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.global-history-row-cta {
+  flex-shrink: 0;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--accent-blue);
+}
+
+/* =============================================================================
+   Two-Level Harness & Model Selector (Prompt Box)
+   ============================================================================= */
+
+.smart-input-harness-trigger-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
+  color: color-mix(in srgb, var(--accent-blue) 76%, white 24%);
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.smart-input-harness-trigger-badge[hidden] {
+  display: none;
+}
+
+.smart-input-harness-model-menu {
+  display: grid;
+  grid-template-columns: minmax(146px, 176px) minmax(200px, 1fr);
+  padding: 0;
+  overflow: hidden;
+}
+
+.smart-input-harness-model-menu.hidden {
+  display: none;
+}
+
+.smart-input-harness-pane,
+.smart-input-model-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  max-height: 320px;
+}
+
+.smart-input-harness-pane {
+  border-right: 1px solid color-mix(in srgb, var(--border-color) 72%, transparent);
+  background: color-mix(in srgb, var(--bg-primary) 50%, var(--bg-surface));
+}
+
+.smart-input-harness-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px 5px;
+  font-size: 0.67rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 48%, transparent);
+  flex-shrink: 0;
+}
+
+.smart-input-harness-list,
+.smart-input-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.smart-input-harness-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.smart-input-harness-option:hover,
+.smart-input-harness-option.is-focused {
+  background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
+  color: var(--text-primary);
+}
+
+.smart-input-harness-option.is-current .smart-input-harness-option-name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.smart-input-harness-option-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.smart-input-harness-current-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent-green);
+}
+
+.smart-input-harness-chevron {
+  font-size: 0.85rem;
+  opacity: 0.65;
+}
+
+.smart-input-handoff-pill {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent-violet) 22%, transparent);
+  color: color-mix(in srgb, var(--accent-violet) 78%, white 22%);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.smart-input-model-handoff-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+.smart-input-model-option-label {
+  font-size: 0.78rem;
+  color: var(--text-primary);
+}
+
+.smart-input-model-option-desc {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+  white-space: normal;
+}
+
+@media (max-width: 560px) {
+  .smart-input-harness-model-menu {
+    grid-template-columns: 1fr;
+  }
+
+  .smart-input-harness-pane {
+    border-right: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 72%, transparent);
+    max-height: 132px;
+  }
+
+  .global-history-shell {
+    padding: 14px 12px;
+  }
+}
+
+/* =============================================================================
+   Agent Chat Harness Handoff Divider
+   ============================================================================= */
+
+.agent-history-entry.agent-history-harness-handoff {
+  padding: 6px var(--agent-history-column-inset, 18px);
+  border: 0;
+  background: transparent;
+}
+
+.agent-history-handoff-disclosure {
+  width: 100%;
+}
+
+.agent-history-handoff-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.agent-history-handoff-summary::-webkit-details-marker {
+  display: none;
+}
+
+.agent-history-handoff-line {
+  flex: 1 1 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--accent-violet) 36%, var(--border-color));
+}
+
+.agent-history-handoff-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-violet) 42%, transparent);
+  background: color-mix(in srgb, var(--accent-violet) 12%, var(--bg-surface));
+  font-size: 0.73rem;
+}
+
+.agent-history-handoff-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.agent-history-handoff-meta {
+  color: var(--text-muted);
+  font-size: 0.7rem;
+}
+
+.agent-history-handoff-body {
+  margin: 8px 0 2px;
+  padding: 10px 12px;
+  max-height: 280px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent);
+  background: var(--agent-glass-code-bg);
+  color: var(--text-secondary);
+  font-family: var(--agent-history-mono-font-family, var(--font-mono));
+  font-size: 0.74rem;
+  line-height: 1.48;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

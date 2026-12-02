@@ -1,5 +1,6 @@
 import { recoverSettingsAfterBrowserResume } from './modules/comms/settingsChannel';
 import { initBoards, initDetachedBoard } from './modules/boards';
+import { initGlobalHistoryView } from './modules/globalHistory';
 import { initMobileFullscreen } from './modules/fullscreen';
 /**
  * tlbx Terminal Client
@@ -206,6 +207,7 @@ import {
 import {
   $activeSessionId,
   $boardsOpen,
+  $globalHistoryOpen,
   $settingsOpen,
   $operatorOpen,
   $sessionList,
@@ -366,6 +368,7 @@ async function init(): Promise<void> {
   await initI18n();
   if (await initDetachedBoard()) return;
   initBoards(selectSession);
+  initGlobalHistoryView(selectSession, activateNewAppServerControlSession);
   initUpdateUi();
   initUpdateRuntime();
   initAppShellStatePersistence();
@@ -590,7 +593,7 @@ async function initShared(): Promise<void> {
 }
 
 function getVisibleTerminalSessionIds(): string[] {
-  if ($settingsOpen.get() || $operatorOpen.get() || $boardsOpen.get()) {
+  if ($settingsOpen.get() || $operatorOpen.get() || $boardsOpen.get() || $globalHistoryOpen.get()) {
     return [];
   }
 
@@ -646,11 +649,10 @@ function bindTerminalVisibilitySync(): void {
     syncMuxTerminalVisibility();
   });
 
-  $settingsOpen.subscribe(() => {
-    syncMuxTerminalVisibility();
-  });
+  $settingsOpen.subscribe(syncMuxTerminalVisibility);
   $operatorOpen.subscribe(syncMuxTerminalVisibility);
   $boardsOpen.subscribe(syncMuxTerminalVisibility);
+  $globalHistoryOpen.subscribe(syncMuxTerminalVisibility);
 
   let lastResumeMode = $currentSettings.get()?.resumeMode ?? null;
   $currentSettings.subscribe((settings) => {

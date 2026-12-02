@@ -1,5 +1,6 @@
 import { t } from '../i18n';
 import { getSafeViewportBounds } from '../../utils/safeViewport';
+import { createHarnessModelPickerDropdown } from './harnessModelPicker';
 
 export type ToolKind = 'mic' | 'attach' | 'photo';
 
@@ -38,6 +39,8 @@ interface CreateSmartInputDomArgs {
   onAppServerControlEffortChange: () => void;
   onAppServerControlFastToggle: () => void;
   onAppServerControlModelChange: () => void;
+  onAppServerControlHarnessSwitch: (targetProvider: string, targetModel: string | null) => void;
+  getAppServerControlActiveProvider: () => string | null;
   onAppServerControlPermissionChange: () => void;
   onAppServerControlPlanChange: () => void;
   onPhotoInputChange: (files: FileList) => void;
@@ -150,11 +153,12 @@ export function createSmartInputDom(args: CreateSmartInputDomArgs): SmartInputDo
   );
   appServerControlFastToggle.addEventListener('click', args.onAppServerControlFastToggle);
 
-  const appServerControlModelDropdown = createAppServerControlQuickSettingsDropdown(
-    appServerControlModelSelect,
-    'model',
-  );
-  appServerControlModelDropdown.classList.add('smart-input-appServerControl-model');
+  const appServerControlModelDropdown = createHarnessModelPickerDropdown({
+    select: appServerControlModelSelect,
+    iconSvg: QUICK_SETTINGS_FIELD_ICONS.model,
+    getActiveProvider: args.getAppServerControlActiveProvider,
+    onSwitchHarness: args.onAppServerControlHarnessSwitch,
+  });
   appServerControlQuickSettingsRow.appendChild(
     createAppServerControlQuickSettingsField(
       t('smartInput.fieldModel'),

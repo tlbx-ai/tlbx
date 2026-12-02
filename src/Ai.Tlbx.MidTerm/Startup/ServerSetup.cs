@@ -164,6 +164,7 @@ public static class ServerSetup
         builder.Services.AddSingleton<AiCliCapabilityService>();
         builder.Services.AddSingleton<AcpAgentCatalogService>();
         builder.Services.AddSingleton<AgentControllerInstallationService>();
+        builder.Services.AddSingleton<ConversationIndexService>();
         builder.Services.AddSingleton<SessionForegroundProcessService>();
         builder.Services.AddSingleton<SessionAgentFeedService>();
         builder.Services.AddSingleton<SessionAppServerControlHostRuntimeService>();

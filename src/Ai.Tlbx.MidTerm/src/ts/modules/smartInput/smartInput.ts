@@ -39,6 +39,7 @@ import {
   $currentSettings,
   $activeSessionId,
   $boardsOpen,
+  $globalHistoryOpen,
   $settingsOpen,
   $voiceAvailable,
 } from '../../stores';
@@ -58,6 +59,10 @@ import {
   hasInterruptibleAppServerControlTurnWork,
   isAppServerControlActiveSession,
 } from '../appServerControl/input';
+import {
+  getAppServerControlActiveProvider,
+  switchAppServerControlSessionHarness,
+} from '../agentView';
 import {
   APP_SERVER_CONTROL_QUICK_SETTINGS_CHANGED_EVENT,
   getAppServerControlStartupState,
@@ -366,6 +371,7 @@ function isFooterSuppressed(): boolean {
     $settingsOpen.get() ||
     $actionGraphsOpen.get() ||
     $boardsOpen.get() ||
+    $globalHistoryOpen.get() ||
     (!!sessionId && getActiveTab(sessionId) === 'files')
   );
 }
@@ -1298,6 +1304,7 @@ export function initSmartInput(): void {
     syncSmartInputVisibility();
   });
   $boardsOpen.subscribe(syncSmartInputVisibility);
+  $globalHistoryOpen.subscribe(syncSmartInputVisibility);
 
   $voiceAvailable.subscribe(() => {
     syncVoiceInputAvailability();
@@ -1668,6 +1675,21 @@ function createDockedDOM(): void {
       void configureAppServerControlQuickSettings(sessionId, {
         model: appServerControlModelSelect?.value ?? null,
       });
+    },
+    getAppServerControlActiveProvider: () => {
+      const sessionId = $activeSessionId.get();
+      if (!sessionId) return null;
+      return (
+        getAppServerControlQuickSettingsProvider(sessionId) ??
+        getAppServerControlActiveProvider(sessionId)
+      );
+    },
+    onAppServerControlHarnessSwitch: (targetProvider: string, targetModel: string | null) => {
+      const sessionId = $activeSessionId.get();
+      if (!sessionId || !isAppServerControlActiveSession(sessionId)) {
+        return;
+      }
+      void switchAppServerControlSessionHarness(sessionId, targetProvider, targetModel);
     },
     onAppServerControlPermissionChange: () => {
       const sessionId = $activeSessionId.get();

@@ -49,6 +49,9 @@ export const $actionGraphsOpen = atom(false);
 /** Boards occupies the workspace while terminal sessions remain running. */
 export const $boardsOpen = atom(false);
 
+/** Global cross-harness conversation history & resume view occupies the workspace. */
+export const $globalHistoryOpen = atom(false);
+
 /**
  * Pending renames awaiting server confirmation.
  * Maps sessionId -> pending name (empty string means clearing the name).
