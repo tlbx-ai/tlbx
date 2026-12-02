@@ -62,7 +62,7 @@ public sealed partial class SessionUpdateStateService
         bool fullUpdate,
         bool tryResumeNonAiAgentProcesses,
         SessionLayoutState? layout = null,
-        Func<string, (string? ThreadId, string? PermissionMode)>? resolveProviderResumeState = null,
+        Func<string, AppServerControlResumePermission?>? resolveProviderResumeState = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(sessionManager);
@@ -197,7 +197,7 @@ public sealed partial class SessionUpdateStateService
     internal static List<SessionDecorationState> CaptureSessionDecorations(
         TtyHostSessionManager sessionManager,
         GitWatcherService gitWatcher,
-        Func<string, (string? ThreadId, string? PermissionMode)>? resolveProviderResumeState = null)
+        Func<string, AppServerControlResumePermission?>? resolveProviderResumeState = null)
     {
         var visibleById = sessionManager.GetSessionList(includeHidden: true).Sessions
             .ToDictionary(static session => session.Id, StringComparer.Ordinal);
@@ -233,7 +233,10 @@ public sealed partial class SessionUpdateStateService
                 AppServerControlOnly = dto?.AppServerControlOnly ?? false,
                 ProfileHint = dto?.ProfileHint,
                 AppServerControlResumeThreadId = resume?.ThreadId ?? dto?.AppServerControlResumeThreadId,
-                AppServerControlResumePermissionMode = resume?.PermissionMode,
+                AppServerControlResumePermissionMode = resume?.Mode,
+                AppServerControlResumeModel = resume?.Model,
+                AppServerControlResumeEffort = resume?.Effort,
+                AppServerControlResumeFastMode = resume?.FastMode,
                 ForegroundName = dto?.ForegroundName ?? session.ForegroundName,
                 ForegroundCommandLine = dto?.ForegroundCommandLine ?? session.ForegroundCommandLine,
                 ForegroundDisplayName = dto?.ForegroundDisplayName ?? session.ForegroundDisplayName,
@@ -1007,9 +1010,19 @@ public sealed partial class SessionUpdateStateService
         sessionManager.SetProfileHint(targetSessionId, decoration.ProfileHint);
         sessionManager.SetAppServerControlResumeThreadId(targetSessionId, decoration.AppServerControlResumeThreadId);
         if (decoration.AppServerControlOnly && decoration.AppServerControlResumeThreadId is { Length: > 0 } nativeThread &&
-            decoration.AppServerControlResumePermissionMode is { Length: > 0 } mode)
+            (!string.IsNullOrWhiteSpace(decoration.AppServerControlResumePermissionMode) ||
+             !string.IsNullOrWhiteSpace(decoration.AppServerControlResumeModel) ||
+             !string.IsNullOrWhiteSpace(decoration.AppServerControlResumeEffort) ||
+             !string.IsNullOrWhiteSpace(decoration.AppServerControlResumeFastMode)))
         {
-            _sessionControlState?.SetAppServerControlResumePermission(targetSessionId, new(nativeThread, mode));
+            _sessionControlState?.SetAppServerControlResumePermission(
+                targetSessionId,
+                new(
+                    nativeThread,
+                    decoration.AppServerControlResumePermissionMode,
+                    decoration.AppServerControlResumeModel,
+                    decoration.AppServerControlResumeEffort,
+                    decoration.AppServerControlResumeFastMode));
         }
         sessionManager.SetSpaceId(targetSessionId, decoration.SpaceId);
         sessionManager.SetWorkspacePath(targetSessionId, decoration.WorkspacePath);
@@ -1469,6 +1482,9 @@ public sealed class SessionDecorationState
     public string? ProfileHint { get; set; }
     public string? AppServerControlResumeThreadId { get; set; }
     public string? AppServerControlResumePermissionMode { get; set; }
+    public string? AppServerControlResumeModel { get; set; }
+    public string? AppServerControlResumeEffort { get; set; }
+    public string? AppServerControlResumeFastMode { get; set; }
     public string? ForegroundName { get; set; }
     public string? ForegroundCommandLine { get; set; }
     public string? ForegroundDisplayName { get; set; }

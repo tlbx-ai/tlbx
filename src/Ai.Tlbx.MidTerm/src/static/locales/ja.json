@@ -1892,6 +1892,7 @@
   "connect.setup.requestFailed": "リクエストに失敗しました。ローカルで再試行してください。",
   "connect.setup.loadFailed": "Link設定を読み込めませんでした。設定をもう一度開いて再試行してください。",
   "smartInput.agentStarting": "エージェントを起動中…",
+  "smartInput.agentResuming": "会話を再開しています…",
   "smartInput.agentStartupFailed": "エージェントを利用できません",
   "agentSession.command.handoff": "コンテキストを別のセッションに引き継ぐ",
   "git.aheadBehind": "{ahead}先行、{behind}遅れ",

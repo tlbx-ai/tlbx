@@ -1780,6 +1780,7 @@
   "providerResume.count": "Matches: {count}",
   "providerResume.keyboardHint": "↑↓ select · Enter resume · Esc close",
   "smartInput.agentStarting": "Starting agent…",
+  "smartInput.agentResuming": "Resuming conversation…",
   "smartInput.agentStartupFailed": "Agent unavailable",
   "smartInput.settingPending": "Setting…",
   "smartInput.settingPartial": "Partly confirmed",

@@ -111,6 +111,7 @@ import {
 import {
   removeAppServerControlQuickSettingsSessionState,
   syncAppServerControlQuickSettingsFromHistory,
+  setAppServerControlResuming,
   setAppServerControlStartupFailed,
   syncAppServerControlQuickSettingsFromSnapshot,
   disconnectAppServerControlQuickSettingsRuntime,
@@ -595,12 +596,41 @@ export function destroyAgentView(sessionId: string, detachRuntime = true): void 
 }
 /* eslint-enable complexity */
 
+const resumingSessions = new Set<string>();
+
+function attachAgentViewResumingBanner(panel: HTMLDivElement | null): void {
+  if (!panel) return;
+  panel.classList.add('agent-view-resuming');
+  panel.setAttribute('aria-busy', 'true');
+  if (panel.querySelector('.agent-view-resuming-banner')) return;
+  const banner = document.createElement('div');
+  banner.className = 'agent-view-resuming-banner';
+  banner.setAttribute('role', 'status');
+  banner.setAttribute('aria-live', 'polite');
+  const label = document.createElement('span');
+  label.className = 'agent-view-resuming-label';
+  label.textContent = appServerControlText('smartInput.agentResuming', 'Resuming conversation…');
+  banner.appendChild(label);
+  panel.appendChild(banner);
+}
+
+function clearAgentViewResumingBanner(panel: HTMLDivElement | null): void {
+  if (!panel) return;
+  panel.classList.remove('agent-view-resuming');
+  panel.removeAttribute('aria-busy');
+  panel.querySelector('.agent-view-resuming-banner')?.remove();
+}
+
 export async function resumeAgentConversation(
   sessionId: string,
   threadId: string,
   workingDirectory: string,
 ): Promise<void> {
+  if (resumingSessions.has(sessionId)) return;
+  resumingSessions.add(sessionId);
   let resumed = false;
+  setAppServerControlResuming(sessionId, true);
+  attachAgentViewResumingBanner(getTabPanel(sessionId, 'agent'));
   closeAppServerControlStream(sessionId);
   try {
     const response = await fetch(
@@ -619,17 +649,25 @@ export async function resumeAgentConversation(
     // Both rejection and a lost acknowledgement reload the server's actual conversation.
     // Never replay the resume mutation or detach a replacement host during cleanup.
     destroyAgentView(sessionId, false);
+    setAppServerControlResuming(sessionId, true);
     const panel = getTabPanel(sessionId, 'agent');
-    if (panel) {
-      panel.replaceChildren();
-      delete panel.dataset.agentViewReady;
-      ensureAgentViewSkeleton(sessionId, panel, (id) => {
-        void handleAppServerControlEscape(id);
-      });
-      const state = getOrCreateViewState(sessionId, panel);
-      bindHistoryViewport(sessionId, state);
-      prepareAppServerControlForForeground(state);
-      await activateAgentView(sessionId, resumed);
+    try {
+      if (panel) {
+        panel.replaceChildren();
+        delete panel.dataset.agentViewReady;
+        ensureAgentViewSkeleton(sessionId, panel, (id) => {
+          void handleAppServerControlEscape(id);
+        });
+        attachAgentViewResumingBanner(panel);
+        const state = getOrCreateViewState(sessionId, panel);
+        bindHistoryViewport(sessionId, state);
+        prepareAppServerControlForForeground(state);
+        await activateAgentView(sessionId, resumed);
+      }
+    } finally {
+      clearAgentViewResumingBanner(getTabPanel(sessionId, 'agent'));
+      resumingSessions.delete(sessionId);
+      setAppServerControlResuming(sessionId, false);
     }
   }
 }

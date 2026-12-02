@@ -16,7 +16,12 @@ public sealed class SessionControlState
     public Dictionary<string, Dictionary<string, SessionPreviewState>> Previews { get; set; } = new(StringComparer.Ordinal);
 }
 
-public sealed record AppServerControlResumePermission(string ThreadId, string Mode);
+public sealed record AppServerControlResumePermission(
+    string ThreadId,
+    string? Mode,
+    string? Model = null,
+    string? Effort = null,
+    string? FastMode = null);
 
 // Only authoritative configuration survives a web restart. Capabilities, route
 // keys, connected clients and cookies are deliberately not part of this record.

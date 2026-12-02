@@ -719,24 +719,27 @@ async function stageRichComposerText(
   return attachment;
 }
 
-function syncRichComposerInputLock(): void {
-  const sessionId = $activeSessionId.get();
-  const locked = Boolean(
-    sessionId && richComposer?.isActive(sessionId) && richComposer.isSubmitting(sessionId),
-  );
-  if (sendBtn) {
-    sendBtn.disabled = Boolean(
-      sessionId &&
-      isAppServerControlActiveSession(sessionId) &&
-      (locked || getAppServerControlStartupState(sessionId) !== 'ready'),
-    );
-  }
-  if (sharedAttachInput) sharedAttachInput.disabled = locked;
-  if (sharedPhotoInput) sharedPhotoInput.disabled = locked;
+function setComposerMediaInputsDisabled(disabled: boolean): void {
+  if (sharedAttachInput) sharedAttachInput.disabled = disabled;
+  if (sharedPhotoInput) sharedPhotoInput.disabled = disabled;
   for (const button of footerDock?.querySelectorAll<HTMLButtonElement>(
     '[data-tool="attach"], [data-tool="photo"]',
   ) ?? [])
-    button.disabled = locked;
+    button.disabled = disabled;
+}
+
+function syncRichComposerInputLock(): void {
+  const sessionId = $activeSessionId.get();
+  const appServerActive = Boolean(sessionId && isAppServerControlActiveSession(sessionId));
+  const startupState = sessionId ? getAppServerControlStartupState(sessionId) : 'loading';
+  const resuming = appServerActive && startupState === 'resuming';
+  const submitting = Boolean(
+    sessionId && richComposer?.isActive(sessionId) && richComposer.isSubmitting(sessionId),
+  );
+  const locked = resuming || submitting;
+  if (sendBtn) sendBtn.disabled = appServerActive && (locked || startupState !== 'ready');
+  if (footerDock) footerDock.dataset.appServerControlResuming = resuming ? 'true' : 'false';
+  setComposerMediaInputsDisabled(locked);
 }
 
 function insertAgentCommand(sessionId: string, text: string): void {
@@ -748,6 +751,7 @@ function insertAgentCommand(sessionId: string, text: string): void {
 
 async function executeAgentSessionTool(sessionId: string, action: SessionTool): Promise<void> {
   if ($activeSessionId.get() !== sessionId) return;
+  if (getAppServerControlStartupState(sessionId) === 'resuming') return;
   if (action === 'status' || action === 'usage' || action === 'help') {
     openAgentSessionDetails(sessionId, action);
     return;
@@ -2245,13 +2249,17 @@ function syncStatusRow(layoutState: AdaptiveFooterLayoutState): void {
   footerStatusHost.toggleAttribute('hidden', !renderedTerminalStatus);
 }
 
-function createAgentStartupStatus(state: 'loading' | 'failed'): HTMLElement {
+function createAgentStartupStatus(state: 'loading' | 'resuming' | 'failed'): HTMLElement {
   const status = document.createElement('span');
   status.className = 'adaptive-footer-agent-startup';
   status.dataset.state = state;
   status.setAttribute('role', 'status');
   status.textContent = t(
-    state === 'loading' ? 'smartInput.agentStarting' : 'smartInput.agentStartupFailed',
+    state === 'resuming'
+      ? 'smartInput.agentResuming'
+      : state === 'loading'
+        ? 'smartInput.agentStarting'
+        : 'smartInput.agentStartupFailed',
   );
   return status;
 }

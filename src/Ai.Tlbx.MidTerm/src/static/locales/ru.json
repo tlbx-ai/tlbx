@@ -1892,6 +1892,7 @@
   "connect.setup.requestFailed": "Запрос не выполнен. Повторите попытку локально.",
   "connect.setup.loadFailed": "Не удалось загрузить настройку Link. Откройте настройки снова, чтобы повторить.",
   "smartInput.agentStarting": "Запуск агента…",
+  "smartInput.agentResuming": "Возобновление разговора…",
   "smartInput.agentStartupFailed": "Агент недоступен",
   "agentSession.command.handoff": "Передать контекст в другую сессию",
   "git.aheadBehind": "впереди на {ahead}, позади на {behind}",

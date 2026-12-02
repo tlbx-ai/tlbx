@@ -34,6 +34,7 @@ interface AppServerControlQuickSettingsSessionState {
   draftDirty: boolean;
   runtime?: RuntimeSettingsState;
   startupFailed?: boolean;
+  resuming?: boolean;
 }
 
 const runtimeFields = ['model', 'effort', 'planMode', 'permissionMode', 'fastMode'] as const;
@@ -391,10 +392,21 @@ function ensureProviderSeeded(
   return state;
 }
 
-export function getAppServerControlStartupState(sessionId: string): 'loading' | 'ready' | 'failed' {
+export type AppServerControlStartupState = 'loading' | 'resuming' | 'ready' | 'failed';
+
+export function getAppServerControlStartupState(sessionId: string): AppServerControlStartupState {
   const state = sessionStates.get(sessionId);
+  if (state?.resuming) return 'resuming';
   if (state?.startupFailed) return 'failed';
   return state?.runtime?.initialTarget ? 'ready' : 'loading';
+}
+
+export function setAppServerControlResuming(sessionId: string, resuming: boolean): void {
+  const state = getOrCreateSessionState(sessionId);
+  if (Boolean(state.resuming) === resuming) return;
+  state.resuming = resuming;
+  if (resuming) state.startupFailed = false;
+  dispatchQuickSettingsChange(sessionId, state, 'sync');
 }
 
 export function setAppServerControlStartupFailed(sessionId: string, failed: boolean): void {
