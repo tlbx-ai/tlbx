@@ -15655,12 +15655,6 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   .agent-history-command-disclosure > .agent-history-disclosure-summary { min-height: 44px; }
 }
 
-:root:not([data-agent-show-message-timestamps='true'])
-  .agent-history-assistant
-  .agent-history-meta {
-  display: none;
-}
-
 .agent-history-disclosure-shell {
   margin-top: 2px;
 }
