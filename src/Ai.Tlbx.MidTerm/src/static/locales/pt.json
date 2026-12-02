@@ -1892,6 +1892,7 @@
   "connect.setup.requestFailed": "A solicitação falhou. Tente novamente localmente.",
   "connect.setup.loadFailed": "Não foi possível carregar a configuração do Link. Abra Configurações novamente para tentar de novo.",
   "smartInput.agentStarting": "Iniciando agente…",
+  "smartInput.agentResuming": "Retomando conversa…",
   "smartInput.agentStartupFailed": "Agente indisponível",
   "agentSession.command.handoff": "Transferir contexto para outra sessão",
   "git.aheadBehind": "{ahead} à frente, {behind} atrás",

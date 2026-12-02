@@ -1892,6 +1892,7 @@
   "connect.setup.requestFailed": "অনুরোধটি ব্যর্থ হয়েছে। স্থানীয়ভাবে আবার চেষ্টা করুন।",
   "connect.setup.loadFailed": "Link সেটআপ লোড করা যায়নি। পুনরায় চেষ্টা করতে সেটিংস আবার খুলুন।",
   "smartInput.agentStarting": "এজেন্ট শুরু হচ্ছে…",
+  "smartInput.agentResuming": "কথোপকথন পুনরায় শুরু হচ্ছে…",
   "smartInput.agentStartupFailed": "এজেন্ট উপলব্ধ নয়",
   "agentSession.command.handoff": "অন্য সেশনে প্রেক্ষাপট হস্তান্তর করুন",
   "git.aheadBehind": "{ahead} এগিয়ে, {behind} পিছিয়ে",

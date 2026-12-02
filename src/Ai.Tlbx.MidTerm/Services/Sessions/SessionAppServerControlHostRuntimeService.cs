@@ -303,10 +303,12 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
 
         var state = _states.GetOrAdd(sessionId, static id => new HostRuntimeState(id));
         await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        Dictionary<string, string?>? preResumePreferences = null;
         if (prepareReplacement is not null)
         {
             try
             {
+                AppServerControlQuickSettingsSummary? previousSettings = state.CachedHistoryWindow?.QuickSettings;
                 if (state.ProviderReady)
                 {
                     var current = await SendCommandAsync(state, id => new AppServerControlHostCommandEnvelope
@@ -317,7 +319,11 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
                     if (current.HistoryWindow?.CurrentTurn.State?.ToLowerInvariant() is
                         "running" or "in_progress" or "started" or "submitted")
                         throw new InvalidOperationException("Interrupt the active turn before resuming another conversation.");
+                    previousSettings = current.HistoryWindow?.QuickSettings ?? previousSettings;
                 }
+                preResumePreferences = BuildResumeSettingsPreferences(
+                    previousSettings,
+                    _settingsService.ReadAppServerControlProviderPreferences(profile));
                 prepareReplacement();
                 await DisposeOwnedStateAsync(state, terminateHost: true).ConfigureAwait(false);
                 state.LastActivityNotificationAt = null;
@@ -502,8 +508,8 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
                 await RefreshCachedHistoryWindowAsync(state, ct).ConfigureAwait(false);
                 if (newThread)
                     await RestorePreferencesAsync(state, profile, _settingsService.ReadAppServerControlProviderPreferences(profile), ct).ConfigureAwait(false);
-                else if (session.AppServerControlOnly)
-                    await RestoreSessionPermissionAsync(state, profile, ct).ConfigureAwait(false);
+                else if (session.AppServerControlOnly && !reconnected)
+                    await RestoreResumedSessionSettingsAsync(state, profile, preResumePreferences, ct).ConfigureAwait(false);
             }
             state.ProviderReady = attachResult.Status == "accepted";
             state.Status = state.ProviderReady ? HostRuntimeStatus.Ready : HostRuntimeStatus.Error;
@@ -985,23 +991,81 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         finally { state.Gate.Release(); }
     }
 
-    private async Task RestoreSessionPermissionAsync(HostRuntimeState state, string profile, CancellationToken ct)
+    private static Dictionary<string, string?> BuildResumeSettingsPreferences(
+        AppServerControlQuickSettingsSummary? source,
+        IReadOnlyDictionary<string, string?> fallbackPreferences)
     {
-        var snapshot = _sessionControlState?.GetAppServerControlResumePermission(state.SessionId);
-        if (snapshot is null || snapshot.ThreadId != state.CachedHistoryWindow?.Thread.ThreadId ||
-            AppServerControlQuickSettings.NormalizePermissionMode(snapshot.Mode) != snapshot.Mode)
-            return;
-
-        if (state.CachedHistoryWindow!.QuickSettings.PermissionMode != snapshot.Mode)
+        var merged = new Dictionary<string, string?>(fallbackPreferences, StringComparer.Ordinal);
+        if (source is null)
         {
-            await RestorePreferencesAsync(state, profile, new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["permissionMode"] = snapshot.Mode
-            }, ct).ConfigureAwait(false);
+            return merged;
         }
 
-        if (state.CachedHistoryWindow?.QuickSettings.PermissionMode == snapshot.Mode)
+        if (!string.IsNullOrWhiteSpace(source.Model))
+            merged["model"] = source.Model.Trim();
+        if (!string.IsNullOrWhiteSpace(source.Effort))
+            merged["effort"] = source.Effort.Trim();
+        var normalizedPermission = AppServerControlQuickSettings.NormalizePermissionMode(source.PermissionMode);
+        if (!string.IsNullOrWhiteSpace(normalizedPermission))
+            merged["permissionMode"] = normalizedPermission;
+        var normalizedFast = AppServerControlQuickSettings.NormalizeFastMode(source.FastMode);
+        if (!string.IsNullOrWhiteSpace(normalizedFast) && normalizedFast != AppServerControlQuickSettings.FastModeOff)
+            merged["fastMode"] = normalizedFast;
+        return merged;
+    }
+
+    private async Task RestoreResumedSessionSettingsAsync(
+        HostRuntimeState state,
+        string profile,
+        IReadOnlyDictionary<string, string?>? preResumePreferences,
+        CancellationToken ct)
+    {
+        var history = state.CachedHistoryWindow;
+        if (history is null || string.IsNullOrWhiteSpace(history.Thread.ThreadId) || history.Thread.ThreadId == state.SessionId)
+        {
+            return;
+        }
+
+        if (preResumePreferences is { Count: > 0 })
+        {
+            await RestorePreferencesAsync(state, profile, preResumePreferences, ct).ConfigureAwait(false);
             _sessionControlState?.SetAppServerControlResumePermission(state.SessionId, null);
+            return;
+        }
+
+        var fallback = _settingsService.ReadAppServerControlProviderPreferences(profile);
+        var snapshot = _sessionControlState?.GetAppServerControlResumePermission(state.SessionId);
+        if (snapshot is not null && snapshot.ThreadId == history.Thread.ThreadId)
+        {
+            var merged = new Dictionary<string, string?>(fallback, StringComparer.Ordinal);
+            if (!string.IsNullOrWhiteSpace(snapshot.Model))
+                merged["model"] = snapshot.Model.Trim();
+            if (!string.IsNullOrWhiteSpace(snapshot.Effort))
+                merged["effort"] = snapshot.Effort.Trim();
+            if (!string.IsNullOrWhiteSpace(snapshot.Mode) &&
+                AppServerControlQuickSettings.NormalizePermissionMode(snapshot.Mode) == snapshot.Mode)
+                merged["permissionMode"] = snapshot.Mode;
+            if (!string.IsNullOrWhiteSpace(snapshot.FastMode) &&
+                snapshot.FastMode != AppServerControlQuickSettings.FastModeOff)
+                merged["fastMode"] = snapshot.FastMode;
+
+            if (merged.Count > 0)
+            {
+                await RestorePreferencesAsync(state, profile, merged, ct).ConfigureAwait(false);
+            }
+
+            if (string.IsNullOrWhiteSpace(snapshot.Mode) ||
+                state.CachedHistoryWindow?.QuickSettings.PermissionMode == snapshot.Mode)
+            {
+                _sessionControlState?.SetAppServerControlResumePermission(state.SessionId, null);
+            }
+            return;
+        }
+
+        if (fallback.Count > 0)
+        {
+            await RestorePreferencesAsync(state, profile, fallback, ct).ConfigureAwait(false);
+        }
     }
 
     private async Task RestorePreferencesAsync(HostRuntimeState state, string provider,
@@ -1011,12 +1075,32 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         if (preferences.Count == 0 || history is null || string.IsNullOrWhiteSpace(history.Thread.ThreadId) || history.Thread.ThreadId == state.SessionId)
             return;
 
+        var current = history.QuickSettings;
+        var filtered = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var pair in preferences)
+        {
+            if (string.IsNullOrWhiteSpace(pair.Value))
+                continue;
+            var currentValue = pair.Key switch
+            {
+                "model" => current.Model,
+                "effort" => current.Effort,
+                "permissionMode" => current.PermissionMode,
+                "fastMode" => current.FastMode,
+                _ => null
+            };
+            if (string.Equals(currentValue, pair.Value, StringComparison.Ordinal))
+                continue;
+            filtered[pair.Key] = JsonSerializer.SerializeToElement(pair.Value, AppServerControlHostJsonContext.Default.String);
+        }
+
+        if (filtered.Count == 0)
+            return;
+
         var request = new AppServerControlConfigureRequest
         {
             ExpectedThreadId = history.Thread.ThreadId,
-            Settings = preferences.ToDictionary(pair => pair.Key,
-                pair => JsonSerializer.SerializeToElement(pair.Value, AppServerControlHostJsonContext.Default.String),
-                StringComparer.Ordinal)
+            Settings = filtered
         };
         try
         {
@@ -1044,7 +1128,7 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         if (settings is null) return;
 
         var patch = new Dictionary<string, string?>(StringComparer.Ordinal);
-        foreach (var field in new[] { "model", "effort", "permissionMode" })
+        foreach (var field in new[] { "model", "effort", "permissionMode", "fastMode" })
         {
             if (!request.Settings.ContainsKey(field) || response.UnconfirmedFields.Contains(field))
                 continue;
@@ -1385,18 +1469,22 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         };
     }
 
-    internal (string? ThreadId, string? PermissionMode) GetProviderResumeStateForUpdate(string sessionId)
+    internal AppServerControlResumePermission? GetProviderResumeStateForUpdate(string sessionId)
     {
         if (_states.TryGetValue(sessionId, out var state) && state.ProviderReady &&
             state.CachedHistoryWindow is { } history &&
             history.Session.SupportsSessionResume != false &&
             !string.IsNullOrWhiteSpace(history.Thread.ThreadId) && history.Thread.ThreadId != sessionId)
         {
-            return (history.Thread.ThreadId, history.QuickSettings.PermissionMode);
+            return new AppServerControlResumePermission(
+                history.Thread.ThreadId,
+                history.QuickSettings.PermissionMode,
+                history.QuickSettings.Model,
+                history.QuickSettings.Effort,
+                history.QuickSettings.FastMode);
         }
 
-        var pending = _sessionControlState?.GetAppServerControlResumePermission(sessionId);
-        return (pending?.ThreadId, pending?.Mode);
+        return _sessionControlState?.GetAppServerControlResumePermission(sessionId);
     }
 
     public bool TryGetCachedHistoryWindow(string sessionId, out AppServerControlHistoryWindowResponse historyWindow)

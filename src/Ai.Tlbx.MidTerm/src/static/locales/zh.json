@@ -1892,6 +1892,7 @@
   "connect.setup.requestFailed": "请求失败。请在本地重试。",
   "connect.setup.loadFailed": "无法加载 Link 设置。请重新打开设置以重试。",
   "smartInput.agentStarting": "正在启动代理…",
+  "smartInput.agentResuming": "正在恢复对话…",
   "smartInput.agentStartupFailed": "代理不可用",
   "agentSession.command.handoff": "将上下文交接到另一个会话",
   "git.aheadBehind": "领先 {ahead}，落后 {behind}",

@@ -1892,6 +1892,7 @@
   "connect.setup.requestFailed": "अनुरोध विफल रहा। स्थानीय रूप से पुनः प्रयास करें।",
   "connect.setup.loadFailed": "Link सेटअप लोड नहीं हो सका। पुनः प्रयास के लिए सेटिंग्स फिर खोलें।",
   "smartInput.agentStarting": "एजेंट शुरू हो रहा है…",
+  "smartInput.agentResuming": "बातचीत फिर से शुरू हो रही है…",
   "smartInput.agentStartupFailed": "एजेंट अनुपलब्ध",
   "agentSession.command.handoff": "संदर्भ को किसी अन्य सत्र में हस्तांतरित करें",
   "git.aheadBehind": "{ahead} आगे, {behind} पीछे",
