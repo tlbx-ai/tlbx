@@ -22,6 +22,7 @@ const BUNDLED_TERMINAL_FONT_FAMILIES = [
   DEFAULT_TERMINAL_FONT_FAMILY,
   'Cascadia Code SemiBold',
   'JetBrains Mono',
+  'OpenMono',
   'Terminus',
 ] as const;
 

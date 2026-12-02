@@ -202,6 +202,8 @@
     <EmbeddedResource Include="wwwroot\fonts\CascadiaCode-Regular.woff2" />
     <EmbeddedResource Include="wwwroot\fonts\CascadiaCode-SemiBold.woff2" />
     <EmbeddedResource Include="wwwroot\fonts\JetBrainsMono-Regular.woff2" />
+    <EmbeddedResource Include="wwwroot\fonts\OpenMono-Regular.woff2" />
+    <EmbeddedResource Include="wwwroot\fonts\OpenMono-Bold.woff2" />
   </ItemGroup>
 
   <!-- Clean generated wwwroot folder -->
