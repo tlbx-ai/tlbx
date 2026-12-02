@@ -428,5 +428,70 @@ describe('ACP UI and markdown regressions', () => {
       'Q:\\repos\\tlbx-1\\a.ts',
       'Q:\\repos\\tlbx-1\\b.ts',
     ]);
+
+    const failedShell = {
+      id: 'shell-fail',
+      order: 3.5,
+      kind: 'tool',
+      tone: 'attention',
+      label: 'Tool',
+      title: 'Shell',
+      body: "@'",
+      meta: '',
+      sourceTurnId: 'turn-1',
+      sourceItemId: 'shell-fail',
+      sourceStatus: 'failed',
+      toolPresentation: {
+        category: 'command',
+        label: 'Shell',
+        toolName: "@'",
+        exitCode: 1,
+        evidenceKind: 'error',
+        totalLineCount: 1,
+        omittedLineCount: 0,
+        paths: [],
+      },
+    } as unknown as AppServerControlHistoryEntry;
+    const mcpCall = {
+      id: 'mcp-1',
+      order: 4.5,
+      kind: 'tool',
+      tone: 'info',
+      label: 'Tool',
+      title: 'MCP',
+      body: '',
+      meta: '',
+      sourceTurnId: 'turn-1',
+      sourceItemId: 'mcp-1',
+      sourceStatus: 'completed',
+      toolPresentation: {
+        category: 'other',
+        label: 'MCP',
+        toolName: 'mcp_tlbx_sessions_list',
+        mcp: { server: 'tlbx', tool: 'sessions_list' },
+        totalLineCount: 0,
+        omittedLineCount: 0,
+        paths: [],
+      },
+    } as unknown as AppServerControlHistoryEntry;
+
+    const withShellAndMcp = filterReadingHistory(
+      [
+        tool('t1', 1),
+        failedShell,
+        mcpCall,
+        tool('t2', 5),
+        edit('e1', 6, 'Q:\\repos\\tlbx-1\\a.ts'),
+        assistant,
+      ],
+      [],
+      false,
+    );
+    expect(withShellAndMcp.map((entry) => entry.id)).toEqual([
+      'tool-activity:t1',
+      'e1',
+      'assistant-1',
+    ]);
+    expect(withShellAndMcp[0]!.toolActivityCount).toBe(4);
   });
 });
