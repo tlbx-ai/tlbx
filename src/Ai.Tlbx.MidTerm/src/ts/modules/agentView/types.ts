@@ -29,6 +29,7 @@ export interface SessionAppServerControlViewState {
   historyViewportSyncSuppressUntil: number;
   disconnectStream: (() => void) | null;
   streamConnected: boolean;
+  needsForegroundRefresh?: boolean;
   refreshInFlight: boolean;
   requestBusyIds: Set<string>;
   requestDraftAnswersById: Record<string, Record<string, string[]>>;

@@ -6,7 +6,8 @@
  * Completely isolated from sidebar rendering.
  */
 import { onWsTraffic, resetWsAccum, setWsRateEma } from '../../state';
-import { $muxWsConnected } from '../../stores';
+import { $muxWsConnected, $stateWsConnected } from '../../stores';
+import { initTrafficMonitor } from '../comms/trafficMonitor';
 
 const UPDATE_MS = 500;
 
@@ -71,13 +72,15 @@ function scheduleTrafficSample(): void {
 }
 
 export function initTrafficIndicator(): void {
+  initTrafficMonitor();
   const wsTraffic = document.getElementById('ws-traffic');
   if (!wsTraffic) return;
   el = wsTraffic;
 
   unsubscribeTraffic = onWsTraffic(scheduleTrafficSample);
 
-  $muxWsConnected.subscribe((connected) => {
+  const syncConnectivity = (): void => {
+    const connected = $muxWsConnected.get() || $stateWsConnected.get();
     if (el) el.style.opacity = connected ? '1' : '0.3';
     if (!connected) {
       setWsRateEma(0, 0);
@@ -86,7 +89,10 @@ export function initTrafficIndicator(): void {
       clearIdleTimer();
       if (el) el.textContent = '0 B/s';
     }
-  });
+  };
+
+  $muxWsConnected.subscribe(syncConnectivity);
+  $stateWsConnected.subscribe(syncConnectivity);
 }
 
 export function destroyTrafficIndicator(): void {

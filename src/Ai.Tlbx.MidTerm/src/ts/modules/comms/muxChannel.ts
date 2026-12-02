@@ -117,8 +117,6 @@ import {
   setMuxWs,
   setServerProtocolVersion,
   setBellNotificationsSuppressed,
-  addWsRxBytes,
-  addWsTxBytes,
 } from '../../state';
 import {
   $muxWsConnected,
@@ -1799,7 +1797,6 @@ export function connectMuxWebSocket(): void {
   ws.onmessage = (event) => {
     if (muxWs !== ws) return;
     if (!(event.data instanceof ArrayBuffer)) return;
-    addWsRxBytes(event.data.byteLength);
 
     const data = new Uint8Array(event.data);
     if (data.length < MUX_HEADER_SIZE) return;
@@ -1873,7 +1870,6 @@ export function connectMuxWebSocket(): void {
  */
 function sendFrame(frame: Uint8Array<ArrayBuffer>): void {
   if (!muxWs || muxWs.readyState !== WebSocket.OPEN) return;
-  addWsTxBytes(frame.byteLength);
   muxWs.send(frame);
 }
 

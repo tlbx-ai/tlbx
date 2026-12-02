@@ -486,6 +486,17 @@ function collectHistoryMeasurementChanges(args: {
   return changes;
 }
 
+function shouldReconcileMeasuredHistory(
+  current: SessionAppServerControlViewState,
+  bucketChanged: boolean,
+): boolean {
+  if (bucketChanged || current.historyReaderResizeMeasurementPending) return true;
+  if (current.historyEntries.length > HISTORY_VIRTUALIZE_AFTER) return true;
+  const leading = current.historyLeadingPlaceholders as readonly unknown[] | undefined;
+  const trailing = current.historyTrailingPlaceholders as readonly unknown[] | undefined;
+  return (leading?.length ?? 0) > 0 || (trailing?.length ?? 0) > 0;
+}
+
 export function syncHistoryMeasurementObserver(args: {
   sessionId: string;
   state: SessionAppServerControlViewState;
@@ -531,14 +542,20 @@ export function syncHistoryMeasurementObserver(args: {
       changes: measurementChanges,
       anchorAbsoluteIndex: browseAnchorIndex ?? undefined,
     });
-    if (!current.historyAutoScrollPinned && compensationDelta !== 0) {
+    if (current.historyAutoScrollPinned) {
+      suppressViewportWindowSync(current);
+      syncViewportScrollPosition(viewport, viewport.scrollHeight - viewport.clientHeight);
+      current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
+    } else if (compensationDelta !== 0) {
       suppressViewportWindowSync(current);
       syncViewportScrollPosition(viewport, viewport.scrollTop + compensationDelta);
       current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
       confirmHistoryReaderAnchor(current);
     }
 
-    args.scheduleHistoryRender(args.sessionId);
+    if (shouldReconcileMeasuredHistory(current, bucketChanged)) {
+      args.scheduleHistoryRender(args.sessionId);
+    }
   });
 
   const observed = (args.state.historyObservedNodes ??= new Set());

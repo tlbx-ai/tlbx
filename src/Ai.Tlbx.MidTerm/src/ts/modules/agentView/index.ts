@@ -824,13 +824,19 @@ async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean
     return;
   }
 
-  if (state.snapshot && state.disconnectStream && state.streamConnected) {
+  if (
+    state.snapshot &&
+    state.disconnectStream &&
+    state.streamConnected &&
+    !state.needsForegroundRefresh
+  ) {
     renderCurrentAgentView(sessionId, { immediate: true });
     if (state.historyAutoScrollPinned && state.snapshot.hasNewerHistory) {
       void refreshAppServerControlSnapshot(sessionId, { latestWindow: true });
     }
     return;
   }
+  state.needsForegroundRefresh = false;
 
   state.activationRunId += 1;
   const activationRunId = state.activationRunId;
@@ -2044,9 +2050,14 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
 
 export function recoverAppServerControlAfterBrowserResume(): void {
   const generation = ++appServerControlBrowserRecoveryGeneration;
+  const activeSessionId = $activeSessionId.get();
+  viewStates.forEach((state) => {
+    state.needsForegroundRefresh = true;
+  });
   const visibleStates = [...viewStates].filter(
     ([sessionId, state]) =>
-      getActiveTab(sessionId) === 'agent' && state.panel.getClientRects().length > 0,
+      getActiveTab(sessionId) === 'agent' &&
+      (state.panel.getClientRects().length > 0 || sessionId === activeSessionId),
   );
   const recovery = recoverAppServerControlConnection();
   if (!visibleStates.length) {
@@ -2060,7 +2071,7 @@ export function recoverAppServerControlAfterBrowserResume(): void {
     const isCurrent = (): boolean =>
       generation === appServerControlBrowserRecoveryGeneration &&
       getActiveTab(sessionId) === 'agent' &&
-      state.panel.getClientRects().length > 0 &&
+      (state.panel.getClientRects().length > 0 || sessionId === $activeSessionId.get()) &&
       viewStates.get(sessionId) === state &&
       state.activationRunId === activationRunId;
     state.streamConnected = false;
@@ -2088,6 +2099,7 @@ export function suspendAppServerControlForBrowserBackground(): void {
   appServerControlBrowserRecoveryGeneration += 1;
   viewStates.forEach((state, sessionId) => {
     state.streamConnected = false;
+    state.needsForegroundRefresh = true;
     disconnectAppServerControlQuickSettingsRuntime(sessionId);
   });
   suspendAppServerControlConnectionForBrowserBackground();
@@ -2277,13 +2289,16 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
         return;
       }
 
+      const isNewerSequence = snapshot.latestSequence > (current.snapshot?.latestSequence ?? -1);
       if (
         applyFetchedAppServerControlHistoryWindow(sessionId, current, snapshot, {
-          requireRevisionMatch: true,
+          requireRevisionMatch: !isNewerSequence,
         })
       ) {
+        current.needsForegroundRefresh = false;
+        syncAppServerControlTurnExecutionState(sessionId, snapshot.currentTurn);
         traceAppServerControlHistoryFetch(sessionId, snapshot, 'stream-window');
-        scheduleHistoryRender(sessionId);
+        renderCurrentAgentView(sessionId);
       }
     },
     onPatch: (delta) => {
@@ -2482,6 +2497,7 @@ async function refreshAppServerControlSnapshot(
       options.latestWindow ? 'latest' : 'refresh',
     );
     if (applyFetchedAppServerControlHistoryWindow(sessionId, state, nextSnapshot)) {
+      state.needsForegroundRefresh = false;
       if (state.activationState !== 'ready') {
         setActivationState(
           state,
