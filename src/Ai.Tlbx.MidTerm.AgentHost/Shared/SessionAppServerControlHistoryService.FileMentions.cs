@@ -153,9 +153,9 @@ public sealed partial class SessionAppServerControlHistoryService
     private readonly TtyHostSessionManager? _sessionManager;
     private readonly SessionPathAllowlistService? _allowlistService;
 
-    private AppServerControlHistoryItem CloneHistoryEntry(string sessionId, AppServerControlHistoryItem source)
+    private AppServerControlHistoryItem CloneHistoryEntry(string sessionId, AppServerControlHistoryItem source, bool allowTreeSearch = true)
     {
-        var enriched = EnrichHistoryEntry(sessionId, source);
+        var enriched = EnrichHistoryEntry(sessionId, source, allowTreeSearch);
         return new AppServerControlHistoryItem
         {
             EntryId = enriched.EntryId,
@@ -182,7 +182,7 @@ public sealed partial class SessionAppServerControlHistoryService
         };
     }
 
-    private AppServerControlHistoryItem EnrichHistoryEntry(string sessionId, AppServerControlHistoryItem entry)
+    private AppServerControlHistoryItem EnrichHistoryEntry(string sessionId, AppServerControlHistoryItem entry, bool allowTreeSearch = true)
     {
         var nextSignature = string.Create(
             System.Globalization.CultureInfo.InvariantCulture,
@@ -201,10 +201,13 @@ public sealed partial class SessionAppServerControlHistoryService
         }
 
         var workingDirectory = ResolveSessionWorkingDirectory(sessionId);
+        // Recursive tree search is expensive on large workspaces and must never stall
+        // history replay or tool/command output ingestion.
+        var useTreeSearch = allowTreeSearch && entry.Kind is "user" or "assistant" or "plan";
         var fileMentions = new List<AppServerControlInlineFileReference>(MaxInlineMentionsPerField);
-        fileMentions.AddRange(CollectFieldFileMentions(sessionId, "title", entry.Title, workingDirectory));
-        fileMentions.AddRange(CollectFieldFileMentions(sessionId, "body", entry.Body, workingDirectory));
-        fileMentions.AddRange(CollectFieldFileMentions(sessionId, "commandText", entry.CommandText, workingDirectory));
+        fileMentions.AddRange(CollectFieldFileMentions(sessionId, "title", entry.Title, workingDirectory, useTreeSearch));
+        fileMentions.AddRange(CollectFieldFileMentions(sessionId, "body", entry.Body, workingDirectory, useTreeSearch));
+        fileMentions.AddRange(CollectFieldFileMentions(sessionId, "commandText", entry.CommandText, workingDirectory, useTreeSearch));
 
         entry.FileMentions = fileMentions;
         entry.ImagePreviews = fileMentions
@@ -239,7 +242,8 @@ public sealed partial class SessionAppServerControlHistoryService
         string sessionId,
         string field,
         string? text,
-        string? workingDirectory)
+        string? workingDirectory,
+        bool allowTreeSearch)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -276,7 +280,7 @@ public sealed partial class SessionAppServerControlHistoryService
                 Column = candidate.Column
             };
 
-            if (TryResolveFileReference(sessionId, candidate.Path, candidate.PathKind, workingDirectory, out var resolvedPath, out var info))
+            if (TryResolveFileReference(sessionId, candidate.Path, candidate.PathKind, workingDirectory, allowTreeSearch, out var resolvedPath, out var info))
             {
                 reference.ResolvedPath = resolvedPath;
                 reference.Exists = info.Exists;
@@ -416,6 +420,7 @@ public sealed partial class SessionAppServerControlHistoryService
         string path,
         string pathKind,
         string? workingDirectory,
+        bool allowTreeSearch,
         out string? resolvedPath,
         out FilePathInfo info)
     {
@@ -433,7 +438,19 @@ public sealed partial class SessionAppServerControlHistoryService
             {
                 foreach (var candidate in FileService.GetSlashVariants(path))
                 {
+                    // Never probe UNC/network paths (e.g. \\repos\\tlbx-1 or //comment/path) on disk:
+                    // Windows SMB resolution blocks for 15-30s per nonexistent host and leaks NTLM metadata.
+                    if (IsUncOrNetworkPath(candidate))
+                    {
+                        continue;
+                    }
+
                     var fullPath = Path.GetFullPath(candidate);
+                    if (IsUncOrNetworkPath(fullPath))
+                    {
+                        continue;
+                    }
+
                     var fileInfo = FileService.GetFileInfo(fullPath);
                     if (!fileInfo.Exists)
                     {
@@ -473,23 +490,23 @@ public sealed partial class SessionAppServerControlHistoryService
                 return true;
             }
 
-            foreach (var relativeCandidate in FileService.GetSlashVariants(path))
+            if (!allowTreeSearch)
             {
-                var found = FileService.SearchTree(workingDirectory, relativeCandidate, maxDepth: 5);
-                if (string.IsNullOrWhiteSpace(found) || !FileService.IsWithinDirectory(found, workingDirectory))
-                {
-                    continue;
-                }
+                return false;
+            }
 
+            // SearchTree already normalizes backslashes to forward slashes internally;
+            // calling it once avoids duplicate full-tree walks on Windows.
+            var found = FileService.SearchTree(workingDirectory, path, maxDepth: 5);
+            if (!string.IsNullOrWhiteSpace(found) && FileService.IsWithinDirectory(found, workingDirectory))
+            {
                 var foundInfo = FileService.GetFileInfo(found);
-                if (!foundInfo.Exists)
+                if (foundInfo.Exists)
                 {
-                    continue;
+                    resolvedPath = found;
+                    info = foundInfo;
+                    return true;
                 }
-
-                resolvedPath = found;
-                info = foundInfo;
-                return true;
             }
         }
         catch
@@ -497,6 +514,12 @@ public sealed partial class SessionAppServerControlHistoryService
         }
 
         return false;
+    }
+
+    private static bool IsUncOrNetworkPath(string path)
+    {
+        return path.StartsWith(@"\\", StringComparison.Ordinal) ||
+               path.StartsWith("//", StringComparison.Ordinal);
     }
 
     private void RegisterAccessibleResolvedPath(string sessionId, string? workingDirectory, string resolvedPath)

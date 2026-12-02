@@ -1210,7 +1210,9 @@ public sealed partial class SessionAppServerControlHistoryService
             Streams = new AppServerControlStreamsSummary { StreamsOmitted = true },
             HistoryUpserts = historyIds
                 .Where(id => !string.Equals(id, deltaHandledEntryId, StringComparison.Ordinal))
-                .Select(id => state.HistoryEntries.TryGetValue(id, out var entry) ? CloneHistoryEntry(sessionId, entry) : null)
+                .Select(id => state.HistoryEntries.TryGetValue(id, out var entry)
+                    ? CloneHistoryEntry(sessionId, entry, allowTreeSearch: !appServerControlEvent.IsReplay)
+                    : null)
                 .Where(static entry => entry is not null)
                 .Select(static entry => entry!)
                 .OrderBy(entry => entry.Order)

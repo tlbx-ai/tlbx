@@ -149,7 +149,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                 }
                 AppServerControlMcpConfiguration.WriteAcp(writer, _mcpServer, _protocolGeneration, _additionalMcpHttpServers);
                 writer.WriteEndObject();
-            }, AttachRequestTimeout, ct).ConfigureAwait(false);
+            }, method == "session/new" ? AttachRequestTimeout : SessionLoadTimeout, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -195,7 +195,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                             _tools.Clear();
                             events.Add(CreateEvent("turn.started", replayTurnId, null, null, "acp", "session/load", root, e =>
                             {
-                                e.TurnStarted = new AppServerControlProviderTurnStartedPayload();
+                                e.TurnStarted = new AppServerControlProviderTurnStartedPayload { IsReplay = true };
                             }, raw));
                         }
 
