@@ -1974,5 +1974,6 @@
   "globalHistory.openActive": "打开",
   "globalHistory.resuming": "正在恢复…",
   "globalHistory.resumeError": "恢复对话失败。",
-  "globalHistory.handoffTrailTooltip": "已跨 {count} 个框架片段切换"
+  "globalHistory.handoffTrailTooltip": "已跨 {count} 个框架片段切换",
+  "globalHistory.close": "关闭"
 }

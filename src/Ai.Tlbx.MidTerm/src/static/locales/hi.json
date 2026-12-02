@@ -1974,5 +1974,6 @@
   "globalHistory.openActive": "खोलें",
   "globalHistory.resuming": "जारी किया जा रहा है…",
   "globalHistory.resumeError": "वार्तालाप फिर से शुरू करने में विफल।",
-  "globalHistory.handoffTrailTooltip": "{count} हार्नेस सेगमेंट में स्विच किया गया"
+  "globalHistory.handoffTrailTooltip": "{count} हार्नेस सेगमेंट में स्विच किया गया",
+  "globalHistory.close": "बंद करें"
 }

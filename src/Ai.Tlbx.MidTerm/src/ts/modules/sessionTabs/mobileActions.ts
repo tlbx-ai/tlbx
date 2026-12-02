@@ -1,6 +1,7 @@
 import { $activeSessionId, $sessionList, getSession } from '../../stores';
 import { t } from '../i18n';
 import { closeBoardsView } from '../boards';
+import { closeGlobalHistoryView } from '../globalHistory';
 import { getAgentSurfaceLabel, resolveSessionSurfaceMode } from '../sessionSurface';
 import { getActiveTab, getTabLabelForSession, isTabAvailable, switchTab } from './tabManager';
 
@@ -66,6 +67,7 @@ export function activateMobileTab(tab: MobileSessionTab): void {
   }
 
   closeBoardsView();
+  closeGlobalHistoryView();
   switchTab(activeId, tab);
   syncMobileTabActionState();
 }

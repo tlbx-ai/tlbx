@@ -1974,5 +1974,6 @@
   "globalHistory.openActive": "Öffnen",
   "globalHistory.resuming": "Wird fortgesetzt…",
   "globalHistory.resumeError": "Konversation konnte nicht fortgesetzt werden.",
-  "globalHistory.handoffTrailTooltip": "Über {count} Harness-Segmente gewechselt"
+  "globalHistory.handoffTrailTooltip": "Über {count} Harness-Segmente gewechselt",
+  "globalHistory.close": "Schließen"
 }

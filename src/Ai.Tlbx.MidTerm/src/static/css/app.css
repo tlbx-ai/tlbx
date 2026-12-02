@@ -23641,13 +23641,22 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
    ============================================================================= */
 
 .global-history-workspace {
+  --text-primary: var(--workspace-reading-text-primary, #d4d7e8);
+  --text-secondary: var(--workspace-reading-text-secondary, #a0a4b8);
+  --text-muted: var(--workspace-reading-text-muted, #8c91a5);
   position: absolute;
   inset: 0;
-  z-index: 35;
+  z-index: 90;
   display: flex;
   justify-content: center;
   overflow: hidden;
-  background: var(--bg-primary);
+  color: var(--text-primary);
+  background: var(--bg-primary-opaque, #0d0e14);
+}
+
+.terminals-area.global-history-open > :not(.global-history-workspace) {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .global-history-workspace[hidden] {
@@ -23657,10 +23666,10 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 .global-history-shell {
   display: flex;
   flex-direction: column;
-  width: min(920px, 100%);
+  width: min(1040px, 100%);
   height: 100%;
-  padding: 20px 24px 16px;
-  gap: 12px;
+  padding: 24px 28px 18px;
+  gap: 14px;
   min-height: 0;
 }
 
@@ -23798,10 +23807,10 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   flex-direction: column;
   gap: 6px;
   width: 100%;
-  padding: 12px 14px;
+  padding: 13px 16px;
   border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--border-color) 72%, transparent);
-  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-color) 85%, transparent);
+  background: var(--bg-secondary, #161822);
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
@@ -23809,8 +23818,8 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 }
 
 .global-history-row:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--accent-blue) 68%, transparent);
-  background: color-mix(in srgb, var(--bg-hover) 88%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--accent-blue) 75%, transparent);
+  background: var(--bg-hover, #1e2130);
 }
 
 .global-history-row:disabled {
@@ -23990,6 +23999,9 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   grid-template-columns: minmax(146px, 176px) minmax(200px, 1fr);
   padding: 0;
   overflow: hidden;
+  background: var(--bg-secondary, #161822);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 55%);
 }
 
 .smart-input-harness-model-menu.hidden {
@@ -24007,7 +24019,7 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 
 .smart-input-harness-pane {
   border-right: 1px solid color-mix(in srgb, var(--border-color) 72%, transparent);
-  background: color-mix(in srgb, var(--bg-primary) 50%, var(--bg-surface));
+  background: var(--bg-primary-opaque, #0d0e14);
 }
 
 .smart-input-harness-pane-header {

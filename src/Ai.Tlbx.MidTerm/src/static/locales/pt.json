@@ -1974,5 +1974,6 @@
   "globalHistory.openActive": "Abrir",
   "globalHistory.resuming": "Retomando…",
   "globalHistory.resumeError": "Falha ao retomar a conversa.",
-  "globalHistory.handoffTrailTooltip": "Alternada em {count} segmentos de harness"
+  "globalHistory.handoffTrailTooltip": "Alternada em {count} segmentos de harness",
+  "globalHistory.close": "Fechar"
 }

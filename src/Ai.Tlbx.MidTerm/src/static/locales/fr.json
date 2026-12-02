@@ -1974,5 +1974,6 @@
   "globalHistory.openActive": "Ouvrir",
   "globalHistory.resuming": "Reprise…",
   "globalHistory.resumeError": "Impossible de reprendre la conversation.",
-  "globalHistory.handoffTrailTooltip": "Transférée sur {count} segments de harness"
+  "globalHistory.handoffTrailTooltip": "Transférée sur {count} segments de harness",
+  "globalHistory.close": "Fermer"
 }

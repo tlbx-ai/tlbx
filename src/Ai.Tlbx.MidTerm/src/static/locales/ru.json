@@ -1974,5 +1974,6 @@
   "globalHistory.openActive": "Открыть",
   "globalHistory.resuming": "Возобновление…",
   "globalHistory.resumeError": "Не удалось возобновить диалог.",
-  "globalHistory.handoffTrailTooltip": "Переключалось между {count} сегментами харнесса"
+  "globalHistory.handoffTrailTooltip": "Переключалось между {count} сегментами харнесса",
+  "globalHistory.close": "Закрыть"
 }
