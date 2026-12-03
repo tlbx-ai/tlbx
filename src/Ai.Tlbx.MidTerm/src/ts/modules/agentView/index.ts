@@ -135,8 +135,9 @@ import type { AgentHarnessHandoffResponse } from '../../api/types';
 import { invalidateHarnessCatalogCache } from '../smartInput/harnessModelPicker';
 import { showDropToast } from '../terminal/fileDrop';
 import { t } from '../i18n';
-import type { Session } from '../../types';
-import { setSession, $activeSessionId, getSession } from '../../stores';
+import type { LayoutNode, Session } from '../../types';
+import { $activeSessionId, $focusedSessionId, $layout, getSession, setSession } from '../../stores';
+import { clearAgentTileComposerDraft, syncAgentTileComposer } from './tileComposer';
 
 const log = createLogger('agentView');
 const viewStates = new Map<string, SessionAppServerControlViewState>();
@@ -468,6 +469,15 @@ export function initAgentView(): void {
     state.panel = panel;
     bindHistoryViewport(sessionId, state);
     prepareAppServerControlForForeground(state);
+    syncAgentTileComposer(
+      panel,
+      sessionId,
+      state.snapshot,
+      isSessionVisibleInTilingLayout(sessionId),
+      (id) => {
+        $focusedSessionId.set(id);
+      },
+    );
     void activateAgentView(sessionId).catch((error: unknown) => {
       if (!isStaleAppServerControlActivationError(error)) {
         throw error;
@@ -595,6 +605,7 @@ export function destroyAgentView(sessionId: string, detachRuntime = true): void 
   viewStates.delete(sessionId);
   activationFlights.delete(sessionId);
   resetAppServerControlHistoryTrace(sessionId);
+  clearAgentTileComposerDraft(sessionId);
   clearAppServerControlTurnSessionState(sessionId);
   removeAppServerControlQuickSettingsSessionState(sessionId);
 }
@@ -767,6 +778,7 @@ export function resetAgentViewRuntimeForTests(): void {
     state.historyMeasurementObserver?.disconnect();
     state.historyObservedNodes?.clear();
     state.historyViewportResizeObserver?.disconnect();
+    clearAgentTileComposerDraft(sessionId);
     clearAppServerControlTurnSessionState(sessionId);
     removeAgentSessionTools(sessionId);
     removeAppServerControlQuickSettingsSessionState(sessionId);
@@ -3154,14 +3166,44 @@ function clearHistoryWheelWhenHidden(): void {
   }
 }
 
+function collectTilingLayoutSessionIds(node: LayoutNode | null, target: Set<string>): void {
+  if (!node) {
+    return;
+  }
+
+  if (node.type === 'leaf') {
+    target.add(node.sessionId);
+    return;
+  }
+
+  for (const child of node.children) {
+    collectTilingLayoutSessionIds(child, target);
+  }
+}
+
+function getTilingLayoutSessionIdSet(): Set<string> {
+  const ids = new Set<string>();
+  collectTilingLayoutSessionIds($layout.get().root, ids);
+  return ids;
+}
+
+function isSessionVisibleInTilingLayout(sessionId: string): boolean {
+  if (!sessionId) {
+    return false;
+  }
+
+  return getTilingLayoutSessionIdSet().has(sessionId);
+}
+
 function bindActiveAppServerControlSessionRendering(): void {
   if (appServerControlActiveSessionBound) {
     return;
   }
 
   $activeSessionId.subscribe((sessionId) => {
+    const tiledIds = getTilingLayoutSessionIdSet();
     for (const [candidateSessionId, candidateState] of viewStates) {
-      if (candidateSessionId === sessionId) {
+      if (candidateSessionId === sessionId || tiledIds.has(candidateSessionId)) {
         continue;
       }
 
@@ -3180,6 +3222,76 @@ function bindActiveAppServerControlSessionRendering(): void {
 
     renderCurrentAgentView(sessionId, { immediate: true });
   });
+
+  const activateAllTiledAgentPanels = (): void => {
+    const currentTiledIds = getTilingLayoutSessionIdSet();
+    for (const tiledSessionId of currentTiledIds) {
+      if (getActiveTab(tiledSessionId) !== 'agent') {
+        continue;
+      }
+
+      const panel = getTabPanel(tiledSessionId, 'agent');
+      if (!panel) {
+        continue;
+      }
+
+      const existing = viewStates.get(tiledSessionId);
+      if (!existing || !existing.streamConnected || !existing.snapshot) {
+        ensureAgentViewSkeleton(tiledSessionId, panel, (targetSessionId) => {
+          void handleAppServerControlEscape(targetSessionId);
+        });
+        const state = getOrCreateViewState(tiledSessionId, panel);
+        state.panel = panel;
+        bindHistoryViewport(tiledSessionId, state);
+        prepareAppServerControlForForeground(state);
+        syncAgentTileComposer(panel, tiledSessionId, state.snapshot, true, (id) => {
+          $focusedSessionId.set(id);
+        });
+        void activateAgentView(tiledSessionId).catch((error: unknown) => {
+          if (!isStaleAppServerControlActivationError(error)) {
+            throw error;
+          }
+        });
+      } else {
+        syncAgentTileComposer(panel, tiledSessionId, existing.snapshot, true, (id) => {
+          $focusedSessionId.set(id);
+        });
+        renderCurrentAgentView(tiledSessionId, { immediate: true });
+      }
+    }
+  };
+
+  $layout.subscribe(() => {
+    const tiledIds = getTilingLayoutSessionIdSet();
+    const activeId = $activeSessionId.get();
+
+    for (const [candidateSessionId, candidateState] of viewStates) {
+      const isVisible = tiledIds.has(candidateSessionId) || candidateSessionId === activeId;
+      if (!isVisible) {
+        releaseHiddenAppServerControlRenderState(candidateState);
+        void compactHiddenAppServerControlSessionHistory(candidateSessionId, candidateState);
+      } else if (getActiveTab(candidateSessionId) === 'agent') {
+        syncAgentTileComposer(
+          candidateState.panel,
+          candidateSessionId,
+          candidateState.snapshot,
+          tiledIds.has(candidateSessionId),
+          (id) => {
+            $focusedSessionId.set(id);
+          },
+        );
+        renderCurrentAgentView(candidateSessionId, { immediate: true });
+      }
+    }
+
+    // Immediately activate and wake any ACP session newly placed in the tiling grid.
+    window.requestAnimationFrame(activateAllTiledAgentPanels);
+  });
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('midterm:layout-rendered', activateAllTiledAgentPanels);
+  }
+
   document.addEventListener('visibilitychange', clearHistoryWheelWhenHidden);
   appServerControlActiveSessionBound = true;
 }
@@ -3232,6 +3344,10 @@ function bindAppServerControlSettingsRendering(): void {
 function isAppServerControlViewVisible(sessionId: string): boolean {
   if (getActiveTab(sessionId) !== 'agent') {
     return false;
+  }
+
+  if (isSessionVisibleInTilingLayout(sessionId)) {
+    return true;
   }
 
   const activeSessionId = $activeSessionId.get();
@@ -3302,8 +3418,18 @@ function renderAgentView(
   });
   if (!historyOnly) historyDom.renderRuntimeStats(panel, runtimeStats);
   historyRender.renderHistory(panel, renderedEntries, snapshot.sessionId);
-  if (!historyOnly)
+  if (!historyOnly) {
     historyRender.renderComposerInterruption(panel, snapshot.sessionId, snapshot.requests, state);
+    syncAgentTileComposer(
+      panel,
+      snapshot.sessionId,
+      snapshot,
+      isSessionVisibleInTilingLayout(snapshot.sessionId),
+      (id) => {
+        $focusedSessionId.set(id);
+      },
+    );
+  }
   // Run after the caller's refresh finally block; each successful bounded page is measured before another request.
   queueMicrotask(() => {
     void fillHistoryViewportIfNeeded(snapshot.sessionId, state);

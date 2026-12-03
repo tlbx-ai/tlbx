@@ -26,6 +26,7 @@ public sealed class SessionCodexHandoffService
         AiCliProfileService profileService,
         SessionForegroundProcessService foregroundProcessService,
         SessionAppServerControlRuntimeService appServerControlRuntime,
+        Settings.SettingsService? settingsService = null,
         string? codexHome = null)
     {
         _sessionManager = sessionManager;
@@ -33,10 +34,31 @@ public sealed class SessionCodexHandoffService
         _profileService = profileService;
         _foregroundProcessService = foregroundProcessService;
         _appServerControlRuntime = appServerControlRuntime;
-        _codexHome = string.IsNullOrWhiteSpace(codexHome)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex")
-            : codexHome;
+        _codexHome = ResolveCodexHomeDirectory(settingsService, codexHome);
         _sessionManager.OnSessionClosed += Forget;
+    }
+
+    private static string ResolveCodexHomeDirectory(Settings.SettingsService? settingsService, string? codexHome)
+    {
+        if (!string.IsNullOrWhiteSpace(codexHome))
+        {
+            return codexHome;
+        }
+
+        var settings = settingsService?.Load() ?? new Settings.MidTermSettings();
+        var configured = ProviderResumeCatalogService.ResolveConfiguredCodexHome(settings);
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            return configured;
+        }
+
+        var profileDir = ProviderResumeCatalogService.ResolveProviderProfileDirectory(settings, "codex");
+        if (!string.IsNullOrWhiteSpace(profileDir))
+        {
+            return Path.Combine(profileDir, ".codex");
+        }
+
+        return Path.Combine(LauncherPathResolver.ResolveHomePath(settings), ".codex");
     }
 
     public async Task<string?> PrepareForAppServerControlAsync(SessionInfoDto session, CancellationToken ct = default)

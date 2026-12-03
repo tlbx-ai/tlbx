@@ -24204,3 +24204,95 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* =============================================================================
+   Per-Tile ACP Inline Composer (Tiling Mode on Desktop)
+   ============================================================================= */
+
+.agent-tile-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  background: var(--bg-primary-opaque, #0d0e14);
+}
+
+.agent-tile-composer[hidden] {
+  display: none;
+}
+
+.agent-tile-composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.agent-tile-composer-input {
+  flex: 1 1 auto;
+  min-height: 34px;
+  max-height: 112px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 85%, transparent);
+  background: var(--bg-secondary, #161822);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.84rem;
+  line-height: 1.35;
+  resize: none;
+  outline: none;
+}
+
+.agent-tile-composer-input:focus {
+  border-color: var(--accent-blue, #58a6ff);
+}
+
+.agent-tile-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.agent-tile-composer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 80%, transparent);
+  background: var(--bg-secondary, #161822);
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 0.82rem;
+}
+
+.agent-tile-composer-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-blue, #58a6ff) 18%, var(--bg-secondary, #161822));
+  border-color: var(--accent-blue, #58a6ff);
+}
+
+.agent-tile-composer-stop {
+  color: var(--accent-red, #f85149);
+}
+
+.agent-tile-composer-btn[hidden] {
+  display: none;
+}
+
+.agent-tile-composer-meta {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  padding: 0 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 768px) {
+  .agent-tile-composer {
+    display: none;
+  }
+}

@@ -304,12 +304,7 @@ internal static class GrokUsageReader
 
     private static string? ResolveUserProfileDirectory(MidTermSettings settings)
     {
-        if (OperatingSystem.IsWindows()
-            && (!string.IsNullOrWhiteSpace(settings.RunAsUser) || !string.IsNullOrWhiteSpace(settings.RunAsUserSid)))
-        {
-            return AppServerControlHostEnvironmentResolver.ResolveWindowsProfileDirectory(settings.RunAsUser, settings.RunAsUserSid);
-        }
-        return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return ProviderResumeCatalogService.ResolveProviderProfileDirectory(settings, "grok");
     }
 
     private static bool TryReadLong(JsonElement element, string name, out long value)

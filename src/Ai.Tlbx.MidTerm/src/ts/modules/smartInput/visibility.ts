@@ -2,10 +2,17 @@ export interface SmartInputVisibilityState {
   activeSessionId: string | null | undefined;
   inputMode: string | null | undefined;
   appServerControlActive: boolean;
+  tilingActive?: boolean;
 }
 
 export function shouldShowDockedSmartInput(state: SmartInputVisibilityState): boolean {
   if (!state.activeSessionId) {
+    return false;
+  }
+
+  // In tiling mode, desktop ACP tiles render their own per-tile composer while
+  // terminal tiles and compact/mobile layouts use direct input without a docked prompt box.
+  if (state.tilingActive) {
     return false;
   }
 
@@ -17,5 +24,9 @@ export function shouldShowDockedSmartInput(state: SmartInputVisibilityState): bo
 }
 
 export function shouldShowAppServerControlQuickSettings(state: SmartInputVisibilityState): boolean {
+  if (state.tilingActive) {
+    return false;
+  }
+
   return Boolean(state.activeSessionId) && state.appServerControlActive;
 }
