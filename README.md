@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/marketing/readme/tlbx-wordmark.svg" alt="tlbx — your ADE, in any browser" width="100%">
+  <img src="docs/marketing/readme/tlbx-wordmark.svg" alt="tlbx — self-hosted, browser-first Agentic Development Environment" width="100%">
 </p>
 
 <p align="center">say &ldquo;toolbox&rdquo;</p>
@@ -26,22 +26,22 @@
   <img src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-ready-80b6f2?style=flat-square" alt="Windows, macOS and Linux">
 </p>
 
-# Your agents. Your machines. One workspace.
+# tlbx — Self-hosted, browser-first ADE
 
-tlbx is a free, open-source **[Agentic Development Environment (ADE)](https://tlbx.ai/agentic-development-environment)** and **[self-hosted web terminal](https://tlbx.ai/self-hosted-web-terminal)** for Windows, macOS and Linux. Run Codex, Claude Code, OpenCode and other agents on your own machines, and work with them from any browser.
+tlbx is a free, open-source, self-hosted **[Agentic Development Environment (ADE)](https://tlbx.ai/agentic-development-environment)** and **[web terminal](https://tlbx.ai/self-hosted-web-terminal)** for Windows, macOS and Linux. Run structured coding agents and real native terminals on your own machines, and work with them from any browser.
 
-Your ADE keeps the work together: give an agent a task, follow its progress, review the Git diff and try the running app beside the conversation. Terminals, files, prompts and app previews stay within reach as you move from one task to the next.
+Instead of splitting agent chats, terminal CLIs, diffs and app previews across separate tools, tlbx brings them into one browser workspace: direct structured agents, switch models or harnesses mid-thread, resume conversations across harnesses, inspect Git diffs and verify the running app in the built-in Dev Browser.
 
-Open the same workspace from your desktop, tablet or phone, directly or through **[tlbx Link](https://lnk.tlbx.ai)**. Tools keep running when you close the browser, while the host stays awake and online. Your agent provider's usual charges still apply.
+Open the same workspace from desktop, tablet or phone over a trusted LAN, private VPN or **[tlbx Link](https://lnk.tlbx.ai)** (encrypted WebRTC, no inbound port forwarding). Sessions stay alive on the host when the browser disconnects, while the host remains awake and online. Your agent provider's usual charges still apply.
 
-**[Install tlbx](https://tlbx.ai/install)** · **[ADE guide](https://tlbx.ai/agentic-development-environment)** · **[Explore the features](https://tlbx.ai/features)** · **[How it works](https://tlbx.ai/architecture)** · **[tlbx vs T3 Code](https://tlbx.ai/t3code-alternative)**
+**[Install tlbx](https://tlbx.ai/install)** · **[Agent Controller & ACP](https://tlbx.ai/agent-controller)** · **[ADE guide](https://tlbx.ai/agentic-development-environment)** · **[Explore the features](https://tlbx.ai/features)** · **[How it works](https://tlbx.ai/architecture)** · **[tlbx vs T3 Code](https://tlbx.ai/t3code-alternative)**
 
 ## Product screenshots
 
-Follow agent conversations, review changes and check the running app in one browser tab.
+Follow structured agent conversations, review collapsed tool and file-change groups, switch harnesses on the fly, run native terminals and check the running app in one browser tab.
 
 <p align="center">
-  <img src="docs/marketing/readme/agent-controller.webp" alt="A tlbx Agent Controller session showing structured agent history, a read-only tool call and a concise assistant response beside normal terminal sessions" width="100%">
+  <img src="docs/marketing/readme/agent-controller.webp" alt="A tlbx v11.8.3 Agent Controller session showing a Codex-to-Antigravity handoff divider, collapsed Tools group, inline shell approval and the 2-level Harness and Model selector beside live terminal sessions" width="100%">
 </p>
 
 <p align="center">
@@ -60,10 +60,19 @@ Follow agent conversations, review changes and check the running app in one brow
 
 | Session type | Use it for | What tlbx renders |
 | ------------ | ---------- | ----------------- |
-| **Terminal Session** | Shells, command-line agents, editors, tests and servers | Your usual terminal, with output retained on the host |
-| **Agent Controller Session** | Supported coding agents | A conversation view with tool calls, code changes, questions and approval buttons |
+| **Agent Controller Session** | Structured coding agents (ACP and native protocols) | Streamed conversation timeline, collapsed **Tools** & **Changes** groups, inline diffs, approvals, `/usage`, **Global Resume**, and token-saving mid-thread harness handoff |
+| **Terminal Session** | Shells, Claude Code, Codex, OpenCode, `btop`, `vim`, `lazygit`, tests and dev servers | Real native PTY (ConPTY / Unix PTY), with output retained on the host |
 
-Choose the session type when you launch a tool. Both share the sidebar, files, Git view and app preview. [See supported agents and ACP details](https://tlbx.ai/agent-controller).
+Choose the session type when you launch a tool. Both share the sidebar, files, Git view, Global Resume and Dev Browser. [See supported agents and ACP details](https://tlbx.ai/agent-controller).
+
+### Structured Agent Controller & ACP
+
+The **[Agent Client Protocol (ACP)](https://agentclientprotocol.com/)** lets compatible coding agents exchange structured turns, tool calls, file changes and approvals with a client instead of raw terminal text. tlbx runs an ACP client directly in `mtagenthost` alongside native integrations for **Codex** (app-server), **Claude Code** (Claude Agent SDK) and **OpenCode** (HTTP/SSE):
+
+- **Global Resume (`Resume` in the sidebar):** Search and continue recent conversations across Codex, Claude Code, Google Antigravity and other harnesses in one view—showing both the live tlbx topic and the agent's own topic, working directory, harness and model.
+- **2-level Harness & Model Selector:** Pick harness on the left and model on the right directly in the prompt bar. Same-harness changes reconfigure live; picking another harness triggers an in-place handoff.
+- **Token-saving Harness Handoff:** Switch harnesses mid-conversation (or use `/handoff` and terminal-to-agent handoff). tlbx transfers user/assistant turns, changed file paths and errors while omitting routine tool noise, rendered as a clean collapsible divider.
+- **Collapsed Tools & Changes + inline viewers:** Keep long turns readable with expandable tool and diff groups, live `/usage` quota info, timestamps on user and agent turns, and built-in code, image and PDF viewers.
 
 ## Any shell, any terminal app
 
@@ -88,7 +97,7 @@ Keep several agents running and make their work easier to follow:
 - **Check the result:** open your app beside the agent, try different window sizes and inspect screenshots or browser logs.
 - **Continue elsewhere:** reconnect to the same work from another browser.
 
-Agent Controller has built-in launch options for **Codex**, **Claude Code**, **Grok Build**, **OpenCode**, **Google Antigravity**, **Gemini CLI** and **GitHub Copilot CLI**. Features depend on the agent and its configured provider. You can add compatible [ACP](https://agentclientprotocol.com/) agents through `acp-agents.json`. **Claude Code** uses the official Claude Agent SDK; **OpenCode** uses its native HTTP/SSE server and requires CLI 1.14.19 or newer.
+Agent Controller has built-in launch options for **Codex**, **Claude Code**, **OpenCode**, **Google Antigravity** (official `agy acp`), **Grok Build**, **Gemini CLI** and **GitHub Copilot CLI**. Features depend on the agent and its configured provider. You can add custom [ACP](https://agentclientprotocol.com/) agents through `acp-agents.json`. **Claude Code** uses the official Claude Agent SDK; **OpenCode** uses its native HTTP/SSE server and requires CLI 1.14.19 or newer.
 
 ## Access your working machines
 
@@ -116,7 +125,7 @@ These commands install the current stable release. Add `--dev` on macOS/Linux or
 
 ## Private remote access
 
-**[tlbx Link — lnk.tlbx.ai](https://lnk.tlbx.ai)** opens your real tlbx workspace through encrypted WebRTC. A direct connection is preferred; relay fallback carries encrypted traffic when the networks prevent a direct path. The host needs no inbound port forwarding. Link is available in the current **dev channel**; the install commands above default to stable.
+**[tlbx Link — lnk.tlbx.ai](https://lnk.tlbx.ai)** opens your real tlbx workspace through encrypted WebRTC. A direct connection is preferred; relay fallback carries encrypted traffic when the networks prevent a direct path. The host needs no inbound port forwarding.
 
 1. On the host, open `https://localhost:<port>` and go to **Settings → Security & Access → tlbx Link**, or open `https://localhost:<port>/connect.html` directly. Confirm the installation password and generate the connection files.
 2. Open Link and upload the **public registration** file. Import the **private access** file in a trusted browser, then choose the saved computer.
