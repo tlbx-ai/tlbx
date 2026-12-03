@@ -431,11 +431,36 @@ public sealed class ConversationIndexService : IDisposable
                         Label = x.Label,
                         Description = x.Description
                     }).ToList()
-                    : [];
+                    : ReadLocalProviderModels(inst.Profile);
 
-                if (!hasCached && preferredModel is not null)
+                if (models.Count > 0 && !hasCached)
                 {
-                    models.Add(new AgentHarnessModelOptionDto
+                    hasCached = true;
+                }
+
+                // Merge any models observed in stored conversation segments for this provider.
+                var seenIds = new HashSet<string>(models.Select(static x => x.Id), StringComparer.OrdinalIgnoreCase);
+                foreach (var conv in _conversations.Values)
+                {
+                    foreach (var seg in conv.Segments)
+                    {
+                        if (string.Equals(seg.Provider, inst.Profile, StringComparison.OrdinalIgnoreCase) &&
+                            !string.IsNullOrWhiteSpace(seg.Model) &&
+                            seenIds.Add(seg.Model.Trim()))
+                        {
+                            var segModel = seg.Model.Trim();
+                            models.Add(new AgentHarnessModelOptionDto
+                            {
+                                Id = segModel,
+                                Label = segModel
+                            });
+                        }
+                    }
+                }
+
+                if (preferredModel is not null && seenIds.Add(preferredModel))
+                {
+                    models.Insert(0, new AgentHarnessModelOptionDto
                     {
                         Id = preferredModel,
                         Label = preferredModel
@@ -449,13 +474,225 @@ public sealed class ConversationIndexService : IDisposable
                     Protocol = inst.Protocol,
                     SupportsResume = inst.SupportsResume,
                     PreferredModel = preferredModel,
-                    ModelsCached = hasCached,
+                    ModelsCached = hasCached || models.Count > 0,
                     Models = models
                 });
             }
         }
 
         return result;
+    }
+
+    internal static List<AgentHarnessModelOptionDto> ReadLocalProviderModels(string provider, string? userHomeOverride = null)
+    {
+        var normalized = (provider ?? string.Empty).Trim().ToLowerInvariant();
+        var home = !string.IsNullOrWhiteSpace(userHomeOverride)
+            ? userHomeOverride
+            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrWhiteSpace(home))
+        {
+            return [];
+        }
+
+        try
+        {
+            return normalized switch
+            {
+                "codex" => ReadCodexLocalModels(home),
+                "claude" => ReadClaudeLocalModels(home),
+                "gemini" => ReadGeminiLocalModels(home),
+                "copilot" => ReadCopilotLocalModels(home),
+                _ => []
+            };
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private static List<AgentHarnessModelOptionDto> ReadCodexLocalModels(string home)
+    {
+        var path = Path.Combine(home, ".codex", "models_cache.json");
+        if (!File.Exists(path))
+        {
+            return [];
+        }
+
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        if (!doc.RootElement.TryGetProperty("models", out var modelsEl) ||
+            modelsEl.ValueKind != System.Text.Json.JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var entries = new List<(int Priority, AgentHarnessModelOptionDto Option)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var modelsEnum = modelsEl.EnumerateArray();
+        foreach (var item in modelsEnum)
+        {
+            if (item.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            if (item.TryGetProperty("visibility", out var visEl) &&
+                visEl.ValueKind == System.Text.Json.JsonValueKind.String &&
+                string.Equals(visEl.GetString(), "hide", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!item.TryGetProperty("slug", out var slugEl) ||
+                slugEl.ValueKind != System.Text.Json.JsonValueKind.String)
+            {
+                continue;
+            }
+
+            var slug = (slugEl.GetString() ?? string.Empty).Trim();
+            if (slug.Length == 0 || !seen.Add(slug))
+            {
+                continue;
+            }
+
+            var displayName = item.TryGetProperty("display_name", out var dnEl) &&
+                              dnEl.ValueKind == System.Text.Json.JsonValueKind.String &&
+                              !string.IsNullOrWhiteSpace(dnEl.GetString())
+                ? dnEl.GetString()!.Trim()
+                : slug;
+            var description = item.TryGetProperty("description", out var descEl) &&
+                              descEl.ValueKind == System.Text.Json.JsonValueKind.String &&
+                              !string.IsNullOrWhiteSpace(descEl.GetString())
+                ? descEl.GetString()!.Trim()
+                : null;
+            var priority = item.TryGetProperty("priority", out var prioEl) &&
+                           prioEl.ValueKind == System.Text.Json.JsonValueKind.Number &&
+                           prioEl.TryGetInt32(out var p)
+                ? p
+                : int.MaxValue;
+
+            entries.Add((priority, new AgentHarnessModelOptionDto
+            {
+                Id = slug,
+                Label = displayName,
+                Description = description
+            }));
+        }
+
+        return entries
+            .OrderBy(static x => x.Priority)
+            .Select(static x => x.Option)
+            .ToList();
+    }
+
+    private static List<AgentHarnessModelOptionDto> ReadClaudeLocalModels(string home)
+    {
+        var result = new List<AgentHarnessModelOptionDto>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddModel(string? id, string? label = null)
+        {
+            var trimmed = (id ?? string.Empty).Trim();
+            if (trimmed.Length == 0 || !seen.Add(trimmed))
+            {
+                return;
+            }
+
+            result.Add(new AgentHarnessModelOptionDto
+            {
+                Id = trimmed,
+                Label = string.IsNullOrWhiteSpace(label) ? trimmed : label.Trim()
+            });
+        }
+
+        var settingsPath = Path.Combine(home, ".claude", "settings.json");
+        if (File.Exists(settingsPath))
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(settingsPath));
+            if (doc.RootElement.TryGetProperty("model", out var modelEl) &&
+                modelEl.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                AddModel(modelEl.GetString());
+            }
+
+            if (doc.RootElement.TryGetProperty("availableModels", out var availEl) &&
+                availEl.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                using var availEnum = availEl.EnumerateArray();
+                foreach (var item in availEnum)
+                {
+                    if (item.ValueKind == System.Text.Json.JsonValueKind.String)
+                    {
+                        AddModel(item.GetString());
+                    }
+                }
+            }
+        }
+
+        var statsPath = Path.Combine(home, ".claude", "stats-cache.json");
+        if (File.Exists(statsPath))
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(statsPath));
+            if (doc.RootElement.TryGetProperty("modelUsage", out var usageEl) &&
+                usageEl.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                using var usageEnum = usageEl.EnumerateObject();
+                foreach (var prop in usageEnum)
+                {
+                    AddModel(prop.Name);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static List<AgentHarnessModelOptionDto> ReadGeminiLocalModels(string home)
+    {
+        var path = Path.Combine(home, ".gemini", "settings.json");
+        if (!File.Exists(path))
+        {
+            return [];
+        }
+
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        if (doc.RootElement.TryGetProperty("model", out var modelEl))
+        {
+            var id = modelEl.ValueKind == System.Text.Json.JsonValueKind.String
+                ? modelEl.GetString()
+                : modelEl.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                  modelEl.TryGetProperty("name", out var nameEl) &&
+                  nameEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? nameEl.GetString()
+                    : null;
+            if (!string.IsNullOrWhiteSpace(id))
+            {
+                var trimmed = id.Trim();
+                return [new AgentHarnessModelOptionDto { Id = trimmed, Label = trimmed }];
+            }
+        }
+
+        return [];
+    }
+
+    private static List<AgentHarnessModelOptionDto> ReadCopilotLocalModels(string home)
+    {
+        var path = Path.Combine(home, ".copilot", "config.json");
+        if (!File.Exists(path))
+        {
+            return [];
+        }
+
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        if (doc.RootElement.TryGetProperty("model", out var modelEl) &&
+            modelEl.ValueKind == System.Text.Json.JsonValueKind.String &&
+            !string.IsNullOrWhiteSpace(modelEl.GetString()))
+        {
+            var trimmed = modelEl.GetString()!.Trim();
+            return [new AgentHarnessModelOptionDto { Id = trimmed, Label = trimmed }];
+        }
+
+        return [];
     }
 
     public async Task<GlobalHistoryResponseDto> GetGlobalHistoryAsync(

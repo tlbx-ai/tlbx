@@ -275,4 +275,41 @@ public sealed class HarnessHandoffAndConversationIndexTests : IDisposable
         Assert.Equal(@"Q:\repos\Jpa", all[0].WorkingDirectory);
         Assert.Equal("conv-top-2", all[1].SessionId);
     }
+
+    [Fact]
+    public void ReadLocalProviderModels_LoadsCodexAndClaudeCaches()
+    {
+        var fakeHome = Path.Combine(_tempDir, "model-home");
+        Directory.CreateDirectory(Path.Combine(fakeHome, ".codex"));
+        File.WriteAllText(
+            Path.Combine(fakeHome, ".codex", "models_cache.json"),
+            """
+            {
+              "models": [
+                { "slug": "gpt-6-sol", "display_name": "GPT-6-Sol", "description": "Older", "visibility": "list", "priority": 2 },
+                { "slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide", "priority": 0 },
+                { "slug": "gpt-6.2-astra", "display_name": "GPT-6.2-Astra", "description": "Flagship", "visibility": "list", "priority": 1 }
+              ]
+            }
+            """);
+
+        Directory.CreateDirectory(Path.Combine(fakeHome, ".claude"));
+        File.WriteAllText(
+            Path.Combine(fakeHome, ".claude", "settings.json"),
+            """{ "model": "sonnet" }""");
+        File.WriteAllText(
+            Path.Combine(fakeHome, ".claude", "stats-cache.json"),
+            """{ "modelUsage": { "claude-opus-4-6": {}, "claude-sonnet-4-6": {} } }""");
+
+        var codexModels = ConversationIndexService.ReadLocalProviderModels("codex", fakeHome);
+        Assert.Equal(2, codexModels.Count);
+        Assert.Equal("gpt-6.2-astra", codexModels[0].Id);
+        Assert.Equal("GPT-6.2-Astra", codexModels[0].Label);
+        Assert.Equal("gpt-6-sol", codexModels[1].Id);
+
+        var claudeModels = ConversationIndexService.ReadLocalProviderModels("claude", fakeHome);
+        Assert.Contains(claudeModels, m => m.Id == "sonnet");
+        Assert.Contains(claudeModels, m => m.Id == "claude-opus-4-6");
+        Assert.Contains(claudeModels, m => m.Id == "claude-sonnet-4-6");
+    }
 }

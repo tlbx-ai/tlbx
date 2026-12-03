@@ -23990,7 +23990,7 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 
 .smart-input-harness-model-menu {
   display: grid;
-  grid-template-columns: minmax(146px, 176px) minmax(200px, 1fr);
+  grid-template-columns: 172px minmax(0, 1fr);
   padding: 0;
   overflow: hidden;
   background: var(--bg-secondary, #161822);
@@ -24008,7 +24008,8 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  max-height: 320px;
+  height: 100%;
+  max-height: none;
 }
 
 .smart-input-harness-pane {
@@ -24119,12 +24120,13 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 @media (max-width: 560px) {
   .smart-input-harness-model-menu {
     grid-template-columns: 1fr;
+    grid-template-rows: 132px minmax(0, 1fr);
   }
 
   .smart-input-harness-pane {
     border-right: 0;
     border-bottom: 1px solid color-mix(in srgb, var(--border-color) 72%, transparent);
-    max-height: 132px;
+    max-height: none;
   }
 
   .global-history-shell {
