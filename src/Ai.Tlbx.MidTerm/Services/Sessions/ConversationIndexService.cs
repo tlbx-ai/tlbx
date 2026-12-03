@@ -495,8 +495,8 @@ public sealed class ConversationIndexService : IDisposable
         var normalized = (provider ?? string.Empty).Trim().ToLowerInvariant();
         var home = !string.IsNullOrWhiteSpace(userHomeOverride)
             ? userHomeOverride
-            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(home))
+            : null;
+        if (string.IsNullOrWhiteSpace(home) && string.IsNullOrWhiteSpace(configuredCodexHome))
         {
             return [];
         }
@@ -505,11 +505,11 @@ public sealed class ConversationIndexService : IDisposable
         {
             return normalized switch
             {
-                "codex" => ReadCodexLocalModels(home, configuredCodexHome),
-                "claude" => ReadClaudeLocalModels(home),
-                "gemini" => ReadGeminiLocalModels(home),
-                "copilot" => ReadCopilotLocalModels(home),
-                "opencode" => ReadOpenCodeLocalModels(home),
+                "codex" => ReadCodexLocalModels(home ?? string.Empty, configuredCodexHome),
+                "claude" => string.IsNullOrWhiteSpace(home) ? [] : ReadClaudeLocalModels(home),
+                "gemini" => string.IsNullOrWhiteSpace(home) ? [] : ReadGeminiLocalModels(home),
+                "copilot" => string.IsNullOrWhiteSpace(home) ? [] : ReadCopilotLocalModels(home),
+                "opencode" => string.IsNullOrWhiteSpace(home) ? [] : ReadOpenCodeLocalModels(home),
                 _ => []
             };
         }
