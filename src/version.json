@@ -1,7 +1,6 @@
 {
-  "web": "11.8.10-dev",
-  "pty": "11.7.5",
+  "web": "11.8.11-dev",
+  "pty": "11.8.11-dev",
   "protocol": 1,
-  "minCompatiblePty": "11.7.5-dev",
-  "webOnly": true
+  "minCompatiblePty": "11.8.11-dev"
 }
