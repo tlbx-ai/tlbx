@@ -1948,7 +1948,7 @@
   "appServerControl.activity.statusRunning": "চলছে",
   "appServerControl.activity.copyCommand": "কপি",
   "appServerControl.activity.copied": "কপি হয়েছে",
-  "sidebar.globalHistory": "ইতিহাস",
+  "sidebar.globalHistory": "Resume",
   "smartInput.harnessLevelTitle": "হার্নেস",
   "smartInput.modelLevelTitle": "মডেল",
   "smartInput.harnessHandoffBadge": "হ্যান্ডঅফ",

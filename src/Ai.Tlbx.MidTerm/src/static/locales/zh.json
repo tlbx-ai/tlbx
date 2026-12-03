@@ -1948,7 +1948,7 @@
   "appServerControl.activity.statusRunning": "运行中",
   "appServerControl.activity.copyCommand": "复制",
   "appServerControl.activity.copied": "已复制",
-  "sidebar.globalHistory": "历史记录",
+  "sidebar.globalHistory": "Resume",
   "smartInput.harnessLevelTitle": "框架",
   "smartInput.modelLevelTitle": "模型",
   "smartInput.harnessHandoffBadge": "交接",

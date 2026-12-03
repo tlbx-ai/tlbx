@@ -546,7 +546,12 @@ public sealed class ConversationIndexService : IDisposable
 
         if (includeExternal)
         {
-            var externalProviders = new[] { AiCliProfileService.CodexProfile, AiCliProfileService.ClaudeProfile };
+            var externalProviders = new[]
+            {
+                AiCliProfileService.CodexProfile,
+                AiCliProfileService.ClaudeProfile,
+                "antigravity"
+            };
             foreach (var extProvider in externalProviders)
             {
                 if (!string.IsNullOrWhiteSpace(providerFilter) &&

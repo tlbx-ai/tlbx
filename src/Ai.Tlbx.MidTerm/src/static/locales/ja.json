@@ -1948,7 +1948,7 @@
   "appServerControl.activity.statusRunning": "実行中",
   "appServerControl.activity.copyCommand": "コピー",
   "appServerControl.activity.copied": "コピー済",
-  "sidebar.globalHistory": "履歴",
+  "sidebar.globalHistory": "Resume",
   "smartInput.harnessLevelTitle": "ハーネス",
   "smartInput.modelLevelTitle": "モデル",
   "smartInput.harnessHandoffBadge": "引き継ぎ",
