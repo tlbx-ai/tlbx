@@ -25,7 +25,7 @@ public sealed class ConnectProvisioningGate(SettingsService settings, AuthServic
             return 401;
         }
         auth.ResetAttempts(rateKey);
-        var token = ConnectKeyProtocol.Encode(RandomNumberGenerator.GetBytes(32));
+        var token = ConnectLinkCrypto.Encode(RandomNumberGenerator.GetBytes(32));
         lock (_gate)
         {
             foreach (var expired in _unlocks.Where(pair => pair.Value.ExpiresAt <= _time.GetUtcNow()).Select(pair => pair.Key).ToArray()) _unlocks.Remove(expired);
@@ -36,7 +36,12 @@ public sealed class ConnectProvisioningGate(SettingsService settings, AuthServic
         return 200;
     }
 
-    internal bool Consume(HttpContext context, string? token)
+    internal bool Consume(HttpContext context, string? token) => Check(context, token, consume: true);
+
+    /// <summary>Validates a grant without spending it, for operations that store nothing.</summary>
+    internal bool IsUnlocked(HttpContext context, string? token) => Check(context, token, consume: false);
+
+    private bool Check(HttpContext context, string? token, bool consume)
     {
         var authentication = auth.AuthenticateRequestWithContext(context.Request);
         if (authentication.Method != RequestAuthMethod.SessionCookie || authentication.SessionTokenId is null || token is null || token.Length > 128) return false;
@@ -44,7 +49,7 @@ public sealed class ConnectProvisioningGate(SettingsService settings, AuthServic
         {
             if (!_unlocks.TryGetValue(authentication.SessionTokenId, out var unlock) || unlock.ExpiresAt <= _time.GetUtcNow()) return false;
             if (!CryptographicOperations.FixedTimeEquals(unlock.Hash, SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)))) return false;
-            _unlocks.Remove(authentication.SessionTokenId);
+            if (consume) _unlocks.Remove(authentication.SessionTokenId);
             return true;
         }
     }

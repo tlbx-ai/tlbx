@@ -33,12 +33,27 @@ public static class ConnectEndpoints
             try
             {
                 var request = await ReadAsync(context, ConnectJsonContext.Default.ConnectGenerateRequest);
-                if (!gate.Consume(context, request.UnlockToken)) return Results.Problem("Confirm your installation password again.", statusCode: 403);
-                return Results.Json(await connect.GenerateAsync(request, context.RequestAborted), ConnectJsonContext.Default.ConnectGenerateResponse);
+                // Generating reveals nothing and stores nothing, so the grant stays valid for activation.
+                if (!gate.IsUnlocked(context, request.UnlockToken)) return Results.Problem("Confirm your installation password again.", statusCode: 403);
+                return Results.Json(connect.GenerateKey(), ConnectJsonContext.Default.ConnectGenerateResponse);
             }
+            catch (InvalidOperationException ex) { return Results.Problem(ex.Message, statusCode: 400); }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException) { return Results.BadRequest(); }
+        });
+        app.MapPost("/api/connect/activate", async (HttpContext context, ConnectService connect, ConnectProvisioningGate gate) =>
+        {
+            try
+            {
+                var request = await ReadAsync(context, ConnectJsonContext.Default.ConnectActivateRequest);
+                if (!gate.Consume(context, request.UnlockToken)) return Results.Problem("Confirm your installation password again.", statusCode: 403);
+                await connect.ActivateAsync(request, context.RequestAborted);
+                return Results.NoContent();
+            }
+            catch (ConnectActivationException ex) { return Results.Problem(ex.Message, statusCode: ex.StatusCode); }
             catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException or InvalidDataException)
             {
-                return Results.Problem("The key request is invalid. Use an HTTPS server origin and a computer name of 1-100 characters.", statusCode: 400);
+                return Results.Problem(ex is InvalidOperationException ? ex.Message
+                    : "The setup request is invalid. Use an HTTPS Link server origin and a computer name of 1-100 characters.", statusCode: 400);
             }
         });
         app.MapPost("/api/connect/disconnect", async (HttpContext context, ConnectService connect, ConnectProvisioningGate gate) =>

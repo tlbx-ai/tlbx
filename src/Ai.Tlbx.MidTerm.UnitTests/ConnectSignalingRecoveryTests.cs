@@ -33,7 +33,7 @@ public sealed class ConnectSignalingRecoveryTests
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
         await using var app = builder.Build();
-        app.MapPost("/api/keys/challenge", async context =>
+        app.MapGet("/ws/device", async context =>
         {
             Interlocked.Increment(ref requests);
             await attempts.Writer.WriteAsync(Stopwatch.GetTimestamp(), context.RequestAborted);
@@ -47,8 +47,11 @@ public sealed class ConnectSignalingRecoveryTests
         try
         {
             var settings = new SettingsService(directory);
-            var (configuration, _) = ConnectKeyProtocol.Generate(origin, "recovery-fixture");
-            settings.SecretStorage.SetSecret("connect.keys.v1",
+            var configuration = new ConnectDeviceConfiguration(origin, "recovery-fixture",
+                Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)),
+                Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
+                ConnectLinkCrypto.Encode(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)));
+            settings.SecretStorage.SetSecret("connect.keys.v2",
                 JsonSerializer.Serialize(configuration, ConnectJsonContext.Default.ConnectDeviceConfiguration));
             var auth = new AuthService(settings, new ApiKeyService(settings));
             using var service = new ConnectService(settings, auth, new ServerBindingInfo(2100, "127.0.0.1"),
