@@ -414,6 +414,9 @@ public sealed class ConversationIndexService : IDisposable
         var installed = installations.GetInstalled();
         var result = new List<AgentHarnessCatalogEntryDto>(installed.Count);
 
+        var settings = settingsService.Load();
+        var configuredCodexHome = ProviderResumeCatalogService.ResolveConfiguredCodexHome(settings);
+
         lock (_lock)
         {
             foreach (var inst in installed)
@@ -424,6 +427,7 @@ public sealed class ConversationIndexService : IDisposable
                     : null;
 
                 var hasCached = _providerModels.TryGetValue(inst.Profile, out var cached) && cached.Count > 0;
+                var profileHome = ProviderResumeCatalogService.ResolveProviderProfileDirectory(settings, inst.Profile);
                 var models = hasCached
                     ? cached!.Select(static x => new AgentHarnessModelOptionDto
                     {
@@ -431,7 +435,7 @@ public sealed class ConversationIndexService : IDisposable
                         Label = x.Label,
                         Description = x.Description
                     }).ToList()
-                    : ReadLocalProviderModels(inst.Profile);
+                    : ReadLocalProviderModels(inst.Profile, profileHome, configuredCodexHome);
 
                 if (models.Count > 0 && !hasCached)
                 {
@@ -483,7 +487,10 @@ public sealed class ConversationIndexService : IDisposable
         return result;
     }
 
-    internal static List<AgentHarnessModelOptionDto> ReadLocalProviderModels(string provider, string? userHomeOverride = null)
+    internal static List<AgentHarnessModelOptionDto> ReadLocalProviderModels(
+        string provider,
+        string? userHomeOverride = null,
+        string? configuredCodexHome = null)
     {
         var normalized = (provider ?? string.Empty).Trim().ToLowerInvariant();
         var home = !string.IsNullOrWhiteSpace(userHomeOverride)
@@ -498,10 +505,11 @@ public sealed class ConversationIndexService : IDisposable
         {
             return normalized switch
             {
-                "codex" => ReadCodexLocalModels(home),
+                "codex" => ReadCodexLocalModels(home, configuredCodexHome),
                 "claude" => ReadClaudeLocalModels(home),
                 "gemini" => ReadGeminiLocalModels(home),
                 "copilot" => ReadCopilotLocalModels(home),
+                "opencode" => ReadOpenCodeLocalModels(home),
                 _ => []
             };
         }
@@ -511,9 +519,12 @@ public sealed class ConversationIndexService : IDisposable
         }
     }
 
-    private static List<AgentHarnessModelOptionDto> ReadCodexLocalModels(string home)
+    private static List<AgentHarnessModelOptionDto> ReadCodexLocalModels(string home, string? configuredCodexHome)
     {
-        var path = Path.Combine(home, ".codex", "models_cache.json");
+        var codexRoot = !string.IsNullOrWhiteSpace(configuredCodexHome)
+            ? configuredCodexHome
+            : Path.Combine(home, ".codex");
+        var path = Path.Combine(codexRoot, "models_cache.json");
         if (!File.Exists(path))
         {
             return [];
@@ -693,6 +704,65 @@ public sealed class ConversationIndexService : IDisposable
         }
 
         return [];
+    }
+
+    private static List<AgentHarnessModelOptionDto> ReadOpenCodeLocalModels(string home)
+    {
+        var path = Path.Combine(home, ".local", "state", "opencode", "model.json");
+        if (!File.Exists(path))
+        {
+            return [];
+        }
+
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        var result = new List<AgentHarnessModelOptionDto>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void ReadList(string propertyName)
+        {
+            if (!doc.RootElement.TryGetProperty(propertyName, out var arr) ||
+                arr.ValueKind != System.Text.Json.JsonValueKind.Array)
+            {
+                return;
+            }
+
+            using var enumerator = arr.EnumerateArray();
+            foreach (var item in enumerator)
+            {
+                if (item.ValueKind != System.Text.Json.JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var modelId = item.TryGetProperty("modelID", out var mEl) && mEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? (mEl.GetString() ?? string.Empty).Trim()
+                    : string.Empty;
+                var providerId = item.TryGetProperty("providerID", out var pEl) && pEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? (pEl.GetString() ?? string.Empty).Trim()
+                    : string.Empty;
+                if (modelId.Length == 0)
+                {
+                    continue;
+                }
+
+                var fullId = providerId.Length > 0 ? $"{providerId}/{modelId}" : modelId;
+                if (!seen.Add(fullId))
+                {
+                    continue;
+                }
+
+                result.Add(new AgentHarnessModelOptionDto
+                {
+                    Id = fullId,
+                    Label = modelId,
+                    Description = providerId.Length > 0 ? providerId : null
+                });
+            }
+        }
+
+        ReadList("favorite");
+        ReadList("recent");
+        return result;
     }
 
     public async Task<GlobalHistoryResponseDto> GetGlobalHistoryAsync(
