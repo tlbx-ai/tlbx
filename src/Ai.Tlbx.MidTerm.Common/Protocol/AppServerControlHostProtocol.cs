@@ -123,6 +123,10 @@ public sealed class AppServerControlSessionSummary
     public AppServerControlUsageSummary? Usage { get; set; }
     public List<AppServerControlCommand> AvailableCommands { get; set; } = [];
     public bool AvailableCommandsOmitted { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SupportsSessionList { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SupportsSessionResume { get; set; }
     public string State { get; set; } = string.Empty;
     public string StateLabel { get; set; } = string.Empty;
     public string? Reason { get; set; }

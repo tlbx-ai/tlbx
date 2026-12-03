@@ -63,6 +63,22 @@ export function selectOpenAgentSession(
   return false;
 }
 
+export function getAgentSessionResumeCapability(sessionId: string): {
+  supported: boolean;
+  agentName: string | null;
+} {
+  const snapshot = views.get(sessionId)?.snapshot;
+  const provider = snapshot?.provider;
+  const agentName = snapshot?.session.agentName?.trim() || null;
+  if (provider === 'codex' || provider === 'claude' || provider === 'opencode') {
+    return { supported: true, agentName };
+  }
+  const supported = Boolean(
+    snapshot?.session.supportsSessionList && snapshot.session.supportsSessionResume,
+  );
+  return { supported, agentName };
+}
+
 export function getAgentSessionCommands(sessionId: string): AgentCommand[] {
   const snapshot = views.get(sessionId)?.snapshot;
   const commands: AgentCommand[] = ['status', 'usage', 'help', 'handoff'].map((name) => ({
@@ -73,6 +89,12 @@ export function getAgentSessionCommands(sessionId: string): AgentCommand[] {
   if (snapshot?.provider === 'codex' || snapshot?.provider === 'claude') {
     for (const name of ['resume', 'compact', 'goal'])
       commands.push({ name, description: sessionToolText(`command.${name}`), local: true });
+  } else if (getAgentSessionResumeCapability(sessionId).supported) {
+    commands.push({
+      name: 'resume',
+      description: sessionToolText('command.resume'),
+      local: true,
+    });
   }
   for (const command of snapshot?.session.availableCommands ?? []) {
     const name = command.name.replace(/^\/+/, '');
@@ -116,7 +138,7 @@ export function createAgentSessionInfoButton(sessionId: string): HTMLButtonEleme
     button.className = 'agent-session-info-trigger';
     button.setAttribute('aria-haspopup', 'dialog');
     button.addEventListener('click', () => {
-      openAgentSessionDetails(sessionId, 'status');
+      openAgentSessionDetails(sessionId, 'usage');
     });
     triggers.set(sessionId, button);
   }
@@ -154,7 +176,7 @@ export function closeAgentSessionDetails(): void {
 
 export function openAgentSessionDetails(
   sessionId: string,
-  section: 'status' | 'usage' | 'help' = 'status',
+  section: 'status' | 'usage' | 'help' = 'usage',
 ): void {
   if ($activeSessionId.get() !== sessionId || !views.has(sessionId)) return;
   if (opened?.sessionId === sessionId) {
@@ -181,7 +203,7 @@ export function openAgentSessionDetails(
   const tabs = document.createElement('div');
   tabs.className = 'agent-session-tabs';
   tabs.setAttribute('role', 'tablist');
-  for (const tab of ['status', 'usage', 'help'] as const) {
+  for (const tab of ['usage', 'status', 'help'] as const) {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.section = tab;

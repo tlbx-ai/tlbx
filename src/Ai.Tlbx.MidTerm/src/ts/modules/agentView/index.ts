@@ -111,6 +111,7 @@ import {
 import {
   removeAppServerControlQuickSettingsSessionState,
   syncAppServerControlQuickSettingsFromHistory,
+  setAppServerControlResuming,
   setAppServerControlStartupFailed,
   syncAppServerControlQuickSettingsFromSnapshot,
   disconnectAppServerControlQuickSettingsRuntime,
@@ -126,9 +127,13 @@ import {
   openAppServerControlHistoryStream,
   recoverAppServerControlConnection,
   suspendAppServerControlConnectionForBrowserBackground,
+  switchAgentSessionHarness,
   updateAppServerControlHistoryStreamWindow,
   type AppServerControlHistorySnapshot,
 } from '../../api/client';
+import type { AgentHarnessHandoffResponse } from '../../api/types';
+import { invalidateHarnessCatalogCache } from '../smartInput/harnessModelPicker';
+import { showDropToast } from '../terminal/fileDrop';
 import { t } from '../i18n';
 import type { Session } from '../../types';
 import { setSession, $activeSessionId, getSession } from '../../stores';
@@ -595,12 +600,41 @@ export function destroyAgentView(sessionId: string, detachRuntime = true): void 
 }
 /* eslint-enable complexity */
 
+const resumingSessions = new Set<string>();
+
+function attachAgentViewResumingBanner(panel: HTMLDivElement | null): void {
+  if (!panel) return;
+  panel.classList.add('agent-view-resuming');
+  panel.setAttribute('aria-busy', 'true');
+  if (panel.querySelector('.agent-view-resuming-banner')) return;
+  const banner = document.createElement('div');
+  banner.className = 'agent-view-resuming-banner';
+  banner.setAttribute('role', 'status');
+  banner.setAttribute('aria-live', 'polite');
+  const label = document.createElement('span');
+  label.className = 'agent-view-resuming-label';
+  label.textContent = appServerControlText('smartInput.agentResuming', 'Resuming conversation…');
+  banner.appendChild(label);
+  panel.appendChild(banner);
+}
+
+function clearAgentViewResumingBanner(panel: HTMLDivElement | null): void {
+  if (!panel) return;
+  panel.classList.remove('agent-view-resuming');
+  panel.removeAttribute('aria-busy');
+  panel.querySelector('.agent-view-resuming-banner')?.remove();
+}
+
 export async function resumeAgentConversation(
   sessionId: string,
   threadId: string,
   workingDirectory: string,
 ): Promise<void> {
+  if (resumingSessions.has(sessionId)) return;
+  resumingSessions.add(sessionId);
   let resumed = false;
+  setAppServerControlResuming(sessionId, true);
+  attachAgentViewResumingBanner(getTabPanel(sessionId, 'agent'));
   closeAppServerControlStream(sessionId);
   try {
     const response = await fetch(
@@ -619,19 +653,98 @@ export async function resumeAgentConversation(
     // Both rejection and a lost acknowledgement reload the server's actual conversation.
     // Never replay the resume mutation or detach a replacement host during cleanup.
     destroyAgentView(sessionId, false);
+    setAppServerControlResuming(sessionId, true);
     const panel = getTabPanel(sessionId, 'agent');
-    if (panel) {
-      panel.replaceChildren();
-      delete panel.dataset.agentViewReady;
-      ensureAgentViewSkeleton(sessionId, panel, (id) => {
-        void handleAppServerControlEscape(id);
-      });
-      const state = getOrCreateViewState(sessionId, panel);
-      bindHistoryViewport(sessionId, state);
-      prepareAppServerControlForForeground(state);
-      await activateAgentView(sessionId, resumed);
+    try {
+      if (panel) {
+        panel.replaceChildren();
+        delete panel.dataset.agentViewReady;
+        ensureAgentViewSkeleton(sessionId, panel, (id) => {
+          void handleAppServerControlEscape(id);
+        });
+        attachAgentViewResumingBanner(panel);
+        const state = getOrCreateViewState(sessionId, panel);
+        bindHistoryViewport(sessionId, state);
+        prepareAppServerControlForForeground(state);
+        await activateAgentView(sessionId, resumed);
+      }
+    } finally {
+      clearAgentViewResumingBanner(getTabPanel(sessionId, 'agent'));
+      resumingSessions.delete(sessionId);
+      setAppServerControlResuming(sessionId, false);
     }
   }
+}
+
+export function getAppServerControlActiveProvider(sessionId: string): string | null {
+  const session = getSession(sessionId);
+  return session?.profileHint ?? null;
+}
+
+export async function switchAppServerControlSessionHarness(
+  sessionId: string,
+  targetProvider: string,
+  targetModel: string | null,
+): Promise<AgentHarnessHandoffResponse | null> {
+  if (resumingSessions.has(sessionId)) return null;
+  resumingSessions.add(sessionId);
+  let switched = false;
+  let result: AgentHarnessHandoffResponse | null = null;
+  setAppServerControlResuming(sessionId, true);
+  attachAgentViewResumingBanner(getTabPanel(sessionId, 'agent'));
+  closeAppServerControlStream(sessionId);
+  try {
+    result = await switchAgentSessionHarness(sessionId, {
+      targetProvider,
+      targetModel: targetModel || null,
+    });
+    const current = getSession(sessionId);
+    if (current) {
+      setSession({
+        ...current,
+        profileHint: result.toProvider,
+      });
+    }
+    invalidateHarnessCatalogCache();
+    switched = true;
+    const targetLabel = result.toModel
+      ? `${result.toProvider} (${result.toModel})`
+      : result.toProvider;
+    const stats =
+      result.includedTurns > 0
+        ? t('smartInput.harnessHandoffToastStats')
+            .replace('{target}', targetLabel)
+            .replace('{turns}', String(result.includedTurns))
+            .replace('{skipped}', String(result.skippedToolCalls))
+        : t('smartInput.harnessHandoffToastSimple').replace('{target}', targetLabel);
+    showDropToast(stats);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : t('smartInput.harnessHandoffError');
+    showDropToast(message);
+  } finally {
+    destroyAgentView(sessionId, false);
+    setAppServerControlResuming(sessionId, true);
+    const panel = getTabPanel(sessionId, 'agent');
+    try {
+      if (panel) {
+        panel.replaceChildren();
+        delete panel.dataset.agentViewReady;
+        ensureAgentViewSkeleton(sessionId, panel, (id) => {
+          void handleAppServerControlEscape(id);
+        });
+        attachAgentViewResumingBanner(panel);
+        const state = getOrCreateViewState(sessionId, panel);
+        bindHistoryViewport(sessionId, state);
+        prepareAppServerControlForForeground(state);
+        await activateAgentView(sessionId, switched);
+      }
+    } finally {
+      clearAgentViewResumingBanner(getTabPanel(sessionId, 'agent'));
+      resumingSessions.delete(sessionId);
+      setAppServerControlResuming(sessionId, false);
+    }
+  }
+  return result;
 }
 
 export function resetAgentViewRuntimeForTests(): void {
@@ -824,13 +937,19 @@ async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean
     return;
   }
 
-  if (state.snapshot && state.disconnectStream && state.streamConnected) {
+  if (
+    state.snapshot &&
+    state.disconnectStream &&
+    state.streamConnected &&
+    !state.needsForegroundRefresh
+  ) {
     renderCurrentAgentView(sessionId, { immediate: true });
     if (state.historyAutoScrollPinned && state.snapshot.hasNewerHistory) {
       void refreshAppServerControlSnapshot(sessionId, { latestWindow: true });
     }
     return;
   }
+  state.needsForegroundRefresh = false;
 
   state.activationRunId += 1;
   const activationRunId = state.activationRunId;
@@ -2044,9 +2163,14 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
 
 export function recoverAppServerControlAfterBrowserResume(): void {
   const generation = ++appServerControlBrowserRecoveryGeneration;
+  const activeSessionId = $activeSessionId.get();
+  viewStates.forEach((state) => {
+    state.needsForegroundRefresh = true;
+  });
   const visibleStates = [...viewStates].filter(
     ([sessionId, state]) =>
-      getActiveTab(sessionId) === 'agent' && state.panel.getClientRects().length > 0,
+      getActiveTab(sessionId) === 'agent' &&
+      (state.panel.getClientRects().length > 0 || sessionId === activeSessionId),
   );
   const recovery = recoverAppServerControlConnection();
   if (!visibleStates.length) {
@@ -2060,7 +2184,7 @@ export function recoverAppServerControlAfterBrowserResume(): void {
     const isCurrent = (): boolean =>
       generation === appServerControlBrowserRecoveryGeneration &&
       getActiveTab(sessionId) === 'agent' &&
-      state.panel.getClientRects().length > 0 &&
+      (state.panel.getClientRects().length > 0 || sessionId === $activeSessionId.get()) &&
       viewStates.get(sessionId) === state &&
       state.activationRunId === activationRunId;
     state.streamConnected = false;
@@ -2088,6 +2212,7 @@ export function suspendAppServerControlForBrowserBackground(): void {
   appServerControlBrowserRecoveryGeneration += 1;
   viewStates.forEach((state, sessionId) => {
     state.streamConnected = false;
+    state.needsForegroundRefresh = true;
     disconnectAppServerControlQuickSettingsRuntime(sessionId);
   });
   suspendAppServerControlConnectionForBrowserBackground();
@@ -2277,13 +2402,16 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
         return;
       }
 
+      const isNewerSequence = snapshot.latestSequence > (current.snapshot?.latestSequence ?? -1);
       if (
         applyFetchedAppServerControlHistoryWindow(sessionId, current, snapshot, {
-          requireRevisionMatch: true,
+          requireRevisionMatch: !isNewerSequence,
         })
       ) {
+        current.needsForegroundRefresh = false;
+        syncAppServerControlTurnExecutionState(sessionId, snapshot.currentTurn);
         traceAppServerControlHistoryFetch(sessionId, snapshot, 'stream-window');
-        scheduleHistoryRender(sessionId);
+        renderCurrentAgentView(sessionId);
       }
     },
     onPatch: (delta) => {
@@ -2482,6 +2610,7 @@ async function refreshAppServerControlSnapshot(
       options.latestWindow ? 'latest' : 'refresh',
     );
     if (applyFetchedAppServerControlHistoryWindow(sessionId, state, nextSnapshot)) {
+      state.needsForegroundRefresh = false;
       if (state.activationState !== 'ready') {
         setActivationState(
           state,

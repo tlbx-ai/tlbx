@@ -737,7 +737,10 @@ Start-Service -Name $serviceName -ErrorAction Stop
                 return Results.NotFound();
             }
 
-            return Results.File(imagePath, "image/webp", enableRangeProcessing: false);
+            var contentType = string.Equals(Path.GetExtension(imagePath), ".webp", StringComparison.OrdinalIgnoreCase)
+                ? "image/webp"
+                : "image/jpeg";
+            return Results.File(imagePath, contentType, enableRangeProcessing: false);
         });
 
         app.MapPost("/api/settings/background-image", async (IFormFile file, BackgroundImageService backgroundImageService) =>

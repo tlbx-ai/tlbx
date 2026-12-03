@@ -17,10 +17,12 @@ import {
   configureAppServerControlQuickSettings,
   getAppServerControlQuickSettingsEffective,
   getAppServerControlRuntimeSettingStatus,
+  getAppServerControlStartupState,
   createAppServerControlTurnRequestWithQuickSettings,
   getAppServerControlQuickSettingsDraft,
   removeAppServerControlQuickSettingsSessionState,
   setAppServerControlQuickSettingsDraft,
+  setAppServerControlResuming,
   syncAppServerControlQuickSettingsFromSnapshot,
   syncAppServerControlQuickSettingsFromHistory,
 } from './quickSettings';
@@ -748,6 +750,15 @@ describe('runtime quick-settings acknowledgements', () => {
     });
     expect(getAppServerControlQuickSettingsDraft(id).permissionMode).toBe('manual');
     expect(getAppServerControlRuntimeSettingStatus(id, 'permissionMode')?.state).toBe('unconfirmed');
+  });
+
+  it('reports resuming startup state while a conversation resume is in flight', () => {
+    seed('antigravity');
+    expect(getAppServerControlStartupState(id)).toBe('ready');
+    setAppServerControlResuming(id, true);
+    expect(getAppServerControlStartupState(id)).toBe('resuming');
+    setAppServerControlResuming(id, false);
+    expect(getAppServerControlStartupState(id)).toBe('ready');
   });
 
 });

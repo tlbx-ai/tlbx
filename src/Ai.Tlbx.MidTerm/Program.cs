@@ -637,7 +637,7 @@ public class Program
                 await gitWatcher.RestoreSessionExtraReposAsync(session.Id, persistedRepos);
             }
         }
-        await sessionUpdateStateService.RestoreAsync(sessionManager, gitWatcher, ct: shutdownService.Token);
+        await sessionUpdateStateService.RestoreAsync(sessionManager, gitWatcher, layoutStateService, shutdownService.Token);
         app.Services.GetRequiredService<SessionControlStateService>()
             .PrunePreviewsToValidSessions(sessionManager.GetAllSessions().Select(session => session.Id));
         await spaceService.ReconcileSessionBindingsAsync(sessionManager, shutdownService.Token);

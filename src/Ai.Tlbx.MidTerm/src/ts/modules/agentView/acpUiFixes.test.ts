@@ -380,5 +380,118 @@ describe('ACP UI and markdown regressions', () => {
       'Q:\\repos\\tlbx-1\\b.ts',
     ]);
     expect(filtered[2]!.id).toBe('assistant-1');
+
+    const failedEdit = (id: string, order: number, path: string): AppServerControlHistoryEntry =>
+      ({
+        id,
+        order,
+        kind: 'diff',
+        tone: 'attention',
+        label: 'Changes',
+        title: 'Edit failed',
+        body: 'target content not found in the file',
+        meta: '',
+        sourceTurnId: 'turn-1',
+        sourceStatus: 'failed',
+        toolPresentation: {
+          category: 'edit',
+          label: 'Edit',
+          evidenceKind: 'error',
+          totalLineCount: 1,
+          omittedLineCount: 0,
+          paths: [path],
+        },
+      }) as unknown as AppServerControlHistoryEntry;
+
+    const withRetries = filterReadingHistory(
+      [
+        tool('t1', 1),
+        edit('e1', 2, 'Q:\\repos\\tlbx-1\\a.ts'),
+        failedEdit('f1', 3, 'Q:\\repos\\tlbx-1\\b.ts'),
+        tool('t2', 4),
+        edit('e2', 5, 'Q:\\repos\\tlbx-1\\b.ts'),
+        failedEdit('f2', 6, 'Q:\\repos\\tlbx-1\\c.ts'),
+        tool('t3', 7),
+        assistant,
+      ],
+      [],
+      false,
+    );
+    expect(withRetries.map((entry) => entry.id)).toEqual([
+      'tool-activity:t1',
+      'e1',
+      'f2',
+      'assistant-1',
+    ]);
+    expect(withRetries[0]!.toolActivityCount).toBe(3);
+    expect(getHistoryChangedFiles(withRetries[1]!).map((f) => f.path)).toEqual([
+      'Q:\\repos\\tlbx-1\\a.ts',
+      'Q:\\repos\\tlbx-1\\b.ts',
+    ]);
+
+    const failedShell = {
+      id: 'shell-fail',
+      order: 3.5,
+      kind: 'tool',
+      tone: 'attention',
+      label: 'Tool',
+      title: 'Shell',
+      body: "@'",
+      meta: '',
+      sourceTurnId: 'turn-1',
+      sourceItemId: 'shell-fail',
+      sourceStatus: 'failed',
+      toolPresentation: {
+        category: 'command',
+        label: 'Shell',
+        toolName: "@'",
+        exitCode: 1,
+        evidenceKind: 'error',
+        totalLineCount: 1,
+        omittedLineCount: 0,
+        paths: [],
+      },
+    } as unknown as AppServerControlHistoryEntry;
+    const mcpCall = {
+      id: 'mcp-1',
+      order: 4.5,
+      kind: 'tool',
+      tone: 'info',
+      label: 'Tool',
+      title: 'MCP',
+      body: '',
+      meta: '',
+      sourceTurnId: 'turn-1',
+      sourceItemId: 'mcp-1',
+      sourceStatus: 'completed',
+      toolPresentation: {
+        category: 'other',
+        label: 'MCP',
+        toolName: 'mcp_tlbx_sessions_list',
+        mcp: { server: 'tlbx', tool: 'sessions_list' },
+        totalLineCount: 0,
+        omittedLineCount: 0,
+        paths: [],
+      },
+    } as unknown as AppServerControlHistoryEntry;
+
+    const withShellAndMcp = filterReadingHistory(
+      [
+        tool('t1', 1),
+        failedShell,
+        mcpCall,
+        tool('t2', 5),
+        edit('e1', 6, 'Q:\\repos\\tlbx-1\\a.ts'),
+        assistant,
+      ],
+      [],
+      false,
+    );
+    expect(withShellAndMcp.map((entry) => entry.id)).toEqual([
+      'tool-activity:t1',
+      'e1',
+      'assistant-1',
+    ]);
+    expect(withShellAndMcp[0]!.toolActivityCount).toBe(4);
   });
 });

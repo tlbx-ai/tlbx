@@ -24,7 +24,8 @@ public sealed class BackgroundImageService
     private const long MaxUploadBytes = 10 * 1024 * 1024;
     private const int MinimumBackgroundImageTransparency = 50;
     // The filename records the encoding policy so older installations migrate once.
-    private const string NormalizedFileName = "app-background-v2.webp";
+    private const string NormalizedFileName = "app-background-v2.jpg";
+    private const string NormalizedWebpFileName = "app-background-v2.webp";
     // Bound peak decode memory across simultaneous uploads and serialize replacements.
     private static readonly SemaphoreSlim UploadLock = new(1, 1);
     private readonly SettingsService _settingsService;
@@ -33,7 +34,6 @@ public sealed class BackgroundImageService
     public BackgroundImageService(SettingsService settingsService)
     {
         _settingsService = settingsService;
-        SkiaNativeLoader.EnsureLoaded(settingsService.SettingsDirectory);
     }
 
     public string GetDirectory()
@@ -83,7 +83,7 @@ public sealed class BackgroundImageService
         {
             var settings = _settingsService.Load();
             var path = GetCurrentImagePath(settings);
-            if (path is null || settings.BackgroundImageFileName == NormalizedFileName)
+            if (path is null || settings.BackgroundImageFileName is NormalizedFileName or NormalizedWebpFileName)
             {
                 return path;
             }
@@ -101,8 +101,8 @@ public sealed class BackgroundImageService
                 {
                     throw new ArgumentException("Stored background image exceeds the 10 MB limit.");
                 }
-                var webp = BackgroundImageEncoder.Encode(await File.ReadAllBytesAsync(path));
-                await StoreNormalizedAsync(webp, settings);
+                var (encoded, ext) = BackgroundImageEncoder.Encode(await File.ReadAllBytesAsync(path));
+                await StoreNormalizedAsync(encoded, ext, settings);
                 return GetCurrentImagePath(settings);
             }
             catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
@@ -157,27 +157,30 @@ public sealed class BackgroundImageService
         await using var upload = file.OpenReadStream();
         using var input = new MemoryStream();
         await upload.CopyToAsync(input);
-        var webp = BackgroundImageEncoder.Encode(input.ToArray());
+        var (encoded, ext) = BackgroundImageEncoder.Encode(input.ToArray());
         var settings = _settingsService.Load();
         settings.BackgroundImageEnabled = true;
         EnsureMinimumBackgroundImageTransparency(settings);
-        await StoreNormalizedAsync(webp, settings);
+        await StoreNormalizedAsync(encoded, ext, settings);
         _failedMigrationPath = null;
         return GetInfo(settings);
     }
 
-    private async Task StoreNormalizedAsync(byte[] webp, MidTermSettings settings)
+    private async Task StoreNormalizedAsync(byte[] encoded, string extension, MidTermSettings settings)
     {
         var previousPath = GetCurrentImagePath(settings);
         var directory = GetDirectory();
         Directory.CreateDirectory(directory);
 
+        var fileName = string.Equals(extension, ".webp", StringComparison.OrdinalIgnoreCase)
+            ? NormalizedWebpFileName
+            : NormalizedFileName;
         var tempPath = Path.Combine(directory, $"{Guid.NewGuid():N}.tmp");
-        var finalPath = Path.Combine(directory, NormalizedFileName);
+        var finalPath = Path.Combine(directory, fileName);
 
         try
         {
-            await File.WriteAllBytesAsync(tempPath, webp);
+            await File.WriteAllBytesAsync(tempPath, encoded);
             File.Move(tempPath, finalPath, overwrite: true);
         }
         finally
@@ -188,7 +191,7 @@ public sealed class BackgroundImageService
             }
         }
 
-        settings.BackgroundImageFileName = NormalizedFileName;
+        settings.BackgroundImageFileName = fileName;
         settings.BackgroundImageRevision = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), settings.BackgroundImageRevision + 1);
         _settingsService.Save(settings);
 

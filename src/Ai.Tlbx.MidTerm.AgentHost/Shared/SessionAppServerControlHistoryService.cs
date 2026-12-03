@@ -757,6 +757,8 @@ public sealed partial class SessionAppServerControlHistoryService
             if (metadata.AgentName is not null) state.Session.AgentName = metadata.AgentName;
             if (metadata.Usage is not null) state.Session.Usage = metadata.Usage.Clone();
             if (metadata.AvailableCommands is not null) state.Session.AvailableCommands = AppServerControlCommand.CloneMany(metadata.AvailableCommands);
+            if (metadata.SupportsSessionList is not null) state.Session.SupportsSessionList = metadata.SupportsSessionList;
+            if (metadata.SupportsSessionResume is not null) state.Session.SupportsSessionResume = metadata.SupportsSessionResume;
         }
         if (appServerControlEvent.GoalUpdated is { } goal &&
             string.Equals(goal.ThreadId, state.Thread.ThreadId, StringComparison.Ordinal))
@@ -1208,7 +1210,9 @@ public sealed partial class SessionAppServerControlHistoryService
             Streams = new AppServerControlStreamsSummary { StreamsOmitted = true },
             HistoryUpserts = historyIds
                 .Where(id => !string.Equals(id, deltaHandledEntryId, StringComparison.Ordinal))
-                .Select(id => state.HistoryEntries.TryGetValue(id, out var entry) ? CloneHistoryEntry(sessionId, entry) : null)
+                .Select(id => state.HistoryEntries.TryGetValue(id, out var entry)
+                    ? CloneHistoryEntry(sessionId, entry, allowTreeSearch: !appServerControlEvent.IsReplay)
+                    : null)
                 .Where(static entry => entry is not null)
                 .Select(static entry => entry!)
                 .OrderBy(entry => entry.Order)
@@ -1946,7 +1950,9 @@ public sealed partial class SessionAppServerControlHistoryService
             {
                 AgentName = source.AgentMetadataUpdated.AgentName,
                 Usage = source.AgentMetadataUpdated.Usage?.Clone(),
-                AvailableCommands = source.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(source.AgentMetadataUpdated.AvailableCommands)
+                AvailableCommands = source.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(source.AgentMetadataUpdated.AvailableCommands),
+                SupportsSessionList = source.AgentMetadataUpdated.SupportsSessionList,
+                SupportsSessionResume = source.AgentMetadataUpdated.SupportsSessionResume
             },
             SessionState = source.SessionState is null ? null : new AppServerControlProviderSessionStatePayload
             {
@@ -2135,6 +2141,8 @@ public sealed partial class SessionAppServerControlHistoryService
         Usage = source.Usage?.Clone(),
         AvailableCommands = includeCommands ? AppServerControlCommand.CloneMany(source.AvailableCommands) : [],
         AvailableCommandsOmitted = !includeCommands,
+        SupportsSessionList = source.SupportsSessionList,
+        SupportsSessionResume = source.SupportsSessionResume,
         State = source.State,
         StateLabel = source.StateLabel,
         Reason = source.Reason,
@@ -2151,6 +2159,8 @@ public sealed partial class SessionAppServerControlHistoryService
             Usage = source.Usage?.Clone(),
             AvailableCommands = AppServerControlCommand.CloneMany(source.AvailableCommands),
             AvailableCommandsOmitted = source.AvailableCommandsOmitted,
+            SupportsSessionList = source.SupportsSessionList,
+            SupportsSessionResume = source.SupportsSessionResume,
             State = source.State,
             StateLabel = source.StateLabel,
             Reason = source.Reason,
@@ -2168,6 +2178,8 @@ public sealed partial class SessionAppServerControlHistoryService
         {
             target.AvailableCommands = AppServerControlCommand.CloneMany(source.AvailableCommands);
         }
+        target.SupportsSessionList = source.SupportsSessionList;
+        target.SupportsSessionResume = source.SupportsSessionResume;
         target.State = source.State;
         target.StateLabel = source.StateLabel;
         target.Reason = source.Reason;

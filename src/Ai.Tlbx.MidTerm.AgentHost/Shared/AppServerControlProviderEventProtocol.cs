@@ -50,6 +50,10 @@ public sealed class AppServerControlProviderAgentMetadataPayload
     public string? AgentName { get; set; }
     public AppServerControlUsageSummary? Usage { get; set; }
     public List<AppServerControlCommand>? AvailableCommands { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SupportsSessionList { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SupportsSessionResume { get; set; }
 }
 
 public sealed class AppServerControlProviderSessionStatePayload

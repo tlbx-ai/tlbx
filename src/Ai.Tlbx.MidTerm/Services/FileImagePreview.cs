@@ -1,4 +1,6 @@
-using SkiaSharp;
+using StbImageSharp;
+using StbImageWriteSharp;
+using WriteColorComponents = StbImageWriteSharp.ColorComponents;
 
 namespace Ai.Tlbx.MidTerm.Services;
 
@@ -14,22 +16,22 @@ internal static class FileImagePreview
     private static readonly SemaphoreSlim DecodeGate = new(1, 1);
     private static int _cacheBytes;
     private static long _sequence;
-    private readonly record struct Entry(long Length, long Stamp, byte[] Bytes, long Sequence);
+    private readonly record struct Entry(long Length, long Stamp, byte[] Bytes, string ContentType, long Sequence);
 
-    internal static async Task<byte[]?> GetAsync(FileInfo file, CancellationToken ct)
+    internal static async Task<(byte[] Bytes, string ContentType)?> GetAsync(FileInfo file, CancellationToken ct)
     {
         var path = file.FullName;
         // Cache hits must still prove OS read access under the session's identity.
         using var access = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         if (access.Length > MaxEncodedBytes) return null;
         var stamp = file.LastWriteTimeUtc.Ticks;
-        byte[]? Cached()
+        (byte[] Bytes, string ContentType)? Cached()
         {
             lock (CacheLock)
             {
                 if (!Cache.TryGetValue(path, out var value) || value.Length != file.Length || value.Stamp != stamp) return null;
                 Cache[path] = value with { Sequence = ++_sequence };
-                return value.Bytes;
+                return (value.Bytes, value.ContentType);
             }
         }
         if (Cached() is { } cached) return cached;
@@ -39,13 +41,13 @@ internal static class FileImagePreview
         {
             if (Cached() is { } queued) return queued;
             ct.ThrowIfCancellationRequested();
-            var bytes = Encode(path);
-            if (bytes is null) return null;
+            var encoded = Encode(path);
+            if (encoded is null) return null;
             lock (CacheLock)
             {
                 if (Cache.Remove(path, out var previous)) _cacheBytes -= previous.Bytes.Length;
-                Cache[path] = new(file.Length, stamp, bytes, ++_sequence);
-                _cacheBytes += bytes.Length;
+                Cache[path] = new(file.Length, stamp, encoded.Value.Bytes, encoded.Value.ContentType, ++_sequence);
+                _cacheBytes += encoded.Value.Bytes.Length;
                 while (Cache.Count > 64 || _cacheBytes > MaxCacheBytes)
                 {
                     var oldest = Cache.MinBy(static pair => pair.Value.Sequence);
@@ -53,47 +55,73 @@ internal static class FileImagePreview
                     _cacheBytes -= oldest.Value.Bytes.Length;
                 }
             }
-            return bytes;
+            return encoded;
         }
         finally { DecodeGate.Release(); }
     }
 
-    private static byte[]? Encode(string path)
+    private static (byte[] Bytes, string ContentType)? Encode(string path)
     {
-        using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var stream = new SKManagedStream(file);
-        using var codec = SKCodec.Create(stream);
-        if (codec is null) return null;
-        var original = codec.Info;
-        if (original.Width <= 0 || original.Height <= 0 || (long)original.Width * original.Height > MaxPixels) return null;
-        var orientation = (int)codec.EncodedOrigin;
-        var swapped = orientation is >= 5 and <= 8;
-        var maxWidth = swapped ? MaxHeight : MaxWidth;
-        var maxHeight = swapped ? MaxWidth : MaxHeight;
-        var scale = Math.Min(1f, Math.Min((float)maxWidth / original.Width, (float)maxHeight / original.Height));
-        var width = Math.Max(1, (int)Math.Round(original.Width * scale));
-        var height = Math.Max(1, (int)Math.Round(original.Height * scale));
-        var size = codec.GetScaledDimensions(scale);
-        // Some codecs round down to their nearest native decode size.
-        while (scale < 1f && (size.Width < width || size.Height < height))
+        try
         {
-            scale = Math.Min(1f, scale * 2);
-            size = codec.GetScaledDimensions(scale);
+            var raw = File.ReadAllBytes(path);
+            if (BackgroundImageEncoder.IsWebp(raw))
+            {
+                return (raw, "image/webp");
+            }
+
+            using var infoStream = new MemoryStream(raw, writable: false);
+            var info = ImageInfo.FromStream(infoStream);
+            if (!info.HasValue || info.Value.Width <= 0 || info.Value.Height <= 0 ||
+                (long)info.Value.Width * info.Value.Height > MaxPixels)
+            {
+                return null;
+            }
+
+            var decoded = ImageResult.FromMemory(raw, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
+            var orientation = BackgroundImageEncoder.IsJpeg(raw)
+                ? BackgroundImageEncoder.ReadJpegExifOrientation(raw)
+                : 1;
+            var (rgba, width, height) = BackgroundImageEncoder.ApplyOrientation(
+                decoded.Data, decoded.Width, decoded.Height, orientation);
+
+            var scale = Math.Min(1f, Math.Min((float)MaxWidth / width, (float)MaxHeight / height));
+            if (scale < 1f)
+            {
+                var targetW = Math.Max(1, (int)Math.Round(width * scale));
+                var targetH = Math.Max(1, (int)Math.Round(height * scale));
+                rgba = BackgroundImageEncoder.ResizeBilinear(rgba, width, height, targetW, targetH);
+                width = targetW;
+                height = targetH;
+            }
+
+            var hasAlpha = false;
+            for (var i = 3; i < rgba.Length; i += 4)
+            {
+                if (rgba[i] < 255) { hasAlpha = true; break; }
+            }
+
+            using var output = new MemoryStream();
+            var writer = new ImageWriter();
+            if (hasAlpha)
+            {
+                writer.WritePng(rgba, width, height, WriteColorComponents.RedGreenBlueAlpha, output);
+                return (output.ToArray(), "image/png");
+            }
+
+            var rgb = new byte[width * height * 3];
+            for (int s = 0, d = 0; s < rgba.Length; s += 4, d += 3)
+            {
+                rgb[d] = rgba[s];
+                rgb[d + 1] = rgba[s + 1];
+                rgb[d + 2] = rgba[s + 2];
+            }
+            writer.WriteJpg(rgb, width, height, WriteColorComponents.RedGreenBlue, output, 82);
+            return (output.ToArray(), "image/jpeg");
         }
-        if (size.Width <= 0 || size.Height <= 0 || (long)size.Width * size.Height > MaxPixels) return null;
-        var info = new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
-        using var decoded = new SKBitmap(info);
-        if (codec.GetPixels(info, decoded.GetPixels()) != SKCodecResult.Success) return null;
-        using var output = new SKBitmap(swapped ? height : width, swapped ? width : height, SKColorType.Rgba8888, SKAlphaType.Premul);
-        using (var canvas = new SKCanvas(output))
-        using (var image = SKImage.FromBitmap(decoded))
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
-            canvas.Clear(SKColors.Transparent);
-            canvas.SetMatrix(BackgroundImageEncoder.OrientationMatrix(width, height, orientation));
-            canvas.DrawImage(image, new SKRect(0, 0, width, height), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+            return null;
         }
-        using var pixels = output.PeekPixels();
-        using var encoded = SKWebpEncoder.Encode(pixels, new SKWebpEncoderOptions(SKWebpEncoderCompression.Lossy, 80));
-        return encoded?.ToArray();
     }
 }

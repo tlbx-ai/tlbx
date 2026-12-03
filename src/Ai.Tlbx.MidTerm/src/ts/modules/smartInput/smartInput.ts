@@ -39,15 +39,11 @@ import {
   $currentSettings,
   $activeSessionId,
   $boardsOpen,
+  $globalHistoryOpen,
   $settingsOpen,
   $voiceAvailable,
 } from '../../stores';
-import {
-  GOAL_CHANGED_EVENT,
-  goalControlLabel,
-  goalControlTitle,
-  openAppServerControlGoalEditor,
-} from '../appServerControl/goals';
+import { GOAL_CHANGED_EVENT, openAppServerControlGoalEditor } from '../appServerControl/goals';
 import { t } from '../i18n';
 import { sendCommandBayPrompt } from '../commandBay/queue';
 import { submitSessionText } from '../input/submit';
@@ -63,6 +59,10 @@ import {
   hasInterruptibleAppServerControlTurnWork,
   isAppServerControlActiveSession,
 } from '../appServerControl/input';
+import {
+  getAppServerControlActiveProvider,
+  switchAppServerControlSessionHarness,
+} from '../agentView';
 import {
   APP_SERVER_CONTROL_QUICK_SETTINGS_CHANGED_EVENT,
   getAppServerControlStartupState,
@@ -144,11 +144,7 @@ import {
   updateAutoSendVisibility as updateAutoSendVisibilitySupport,
   updateFooterReservedHeight as updateFooterReservedHeightSupport,
 } from './footerSupport';
-import {
-  createAppServerControlResumeButton,
-  getAppServerControlResumeArgs,
-} from './appServerControlResumeButton';
-import { reconcileKeyedChildren } from '../../utils/domReconcile';
+import { getAppServerControlResumeArgs } from './appServerControlResumeButton';
 import {
   insertSmartInputLineBreak,
   shouldInsertLineBreakOnEnter,
@@ -245,6 +241,7 @@ let appServerControlResumeConversationHandler:
   | ((args: {
       sessionId: string;
       provider: ResumeProvider;
+      providerLabel?: string | null;
       workingDirectory: string;
     }) => void | Promise<void>)
   | null = null;
@@ -349,6 +346,7 @@ export function setAppServerControlResumeConversationHandler(
     | ((args: {
         sessionId: string;
         provider: ResumeProvider;
+        providerLabel?: string | null;
         workingDirectory: string;
       }) => void | Promise<void>)
     | null,
@@ -373,6 +371,7 @@ function isFooterSuppressed(): boolean {
     $settingsOpen.get() ||
     $actionGraphsOpen.get() ||
     $boardsOpen.get() ||
+    $globalHistoryOpen.get() ||
     (!!sessionId && getActiveTab(sessionId) === 'files')
   );
 }
@@ -726,24 +725,27 @@ async function stageRichComposerText(
   return attachment;
 }
 
-function syncRichComposerInputLock(): void {
-  const sessionId = $activeSessionId.get();
-  const locked = Boolean(
-    sessionId && richComposer?.isActive(sessionId) && richComposer.isSubmitting(sessionId),
-  );
-  if (sendBtn) {
-    sendBtn.disabled = Boolean(
-      sessionId &&
-      isAppServerControlActiveSession(sessionId) &&
-      (locked || getAppServerControlStartupState(sessionId) !== 'ready'),
-    );
-  }
-  if (sharedAttachInput) sharedAttachInput.disabled = locked;
-  if (sharedPhotoInput) sharedPhotoInput.disabled = locked;
+function setComposerMediaInputsDisabled(disabled: boolean): void {
+  if (sharedAttachInput) sharedAttachInput.disabled = disabled;
+  if (sharedPhotoInput) sharedPhotoInput.disabled = disabled;
   for (const button of footerDock?.querySelectorAll<HTMLButtonElement>(
     '[data-tool="attach"], [data-tool="photo"]',
   ) ?? [])
-    button.disabled = locked;
+    button.disabled = disabled;
+}
+
+function syncRichComposerInputLock(): void {
+  const sessionId = $activeSessionId.get();
+  const appServerActive = Boolean(sessionId && isAppServerControlActiveSession(sessionId));
+  const startupState = sessionId ? getAppServerControlStartupState(sessionId) : 'loading';
+  const resuming = appServerActive && startupState === 'resuming';
+  const submitting = Boolean(
+    sessionId && richComposer?.isActive(sessionId) && richComposer.isSubmitting(sessionId),
+  );
+  const locked = resuming || submitting;
+  if (sendBtn) sendBtn.disabled = appServerActive && (locked || startupState !== 'ready');
+  if (footerDock) footerDock.dataset.appServerControlResuming = resuming ? 'true' : 'false';
+  setComposerMediaInputsDisabled(locked);
 }
 
 function insertAgentCommand(sessionId: string, text: string): void {
@@ -755,6 +757,7 @@ function insertAgentCommand(sessionId: string, text: string): void {
 
 async function executeAgentSessionTool(sessionId: string, action: SessionTool): Promise<void> {
   if ($activeSessionId.get() !== sessionId) return;
+  if (getAppServerControlStartupState(sessionId) === 'resuming') return;
   if (action === 'status' || action === 'usage' || action === 'help') {
     openAgentSessionDetails(sessionId, action);
     return;
@@ -831,8 +834,8 @@ function initializeRichComposer(textarea: HTMLTextAreaElement): void {
     stageFile: stageRichComposerFile,
     stageText: stageRichComposerText,
     attachments: getAppServerControlDraftAttachments,
-    open: (sessionId, attachment) => {
-      void openAppServerControlDraftAttachment(sessionId, attachment);
+    open: (sessionId, attachment, imageAnnotation) => {
+      void openAppServerControlDraftAttachment(sessionId, attachment, imageAnnotation);
     },
     pending: enqueueComposerPendingOperation,
   });
@@ -1301,6 +1304,7 @@ export function initSmartInput(): void {
     syncSmartInputVisibility();
   });
   $boardsOpen.subscribe(syncSmartInputVisibility);
+  $globalHistoryOpen.subscribe(syncSmartInputVisibility);
 
   $voiceAvailable.subscribe(() => {
     syncVoiceInputAvailability();
@@ -1671,6 +1675,21 @@ function createDockedDOM(): void {
       void configureAppServerControlQuickSettings(sessionId, {
         model: appServerControlModelSelect?.value ?? null,
       });
+    },
+    getAppServerControlActiveProvider: () => {
+      const sessionId = $activeSessionId.get();
+      if (!sessionId) return null;
+      return (
+        getAppServerControlQuickSettingsProvider(sessionId) ??
+        getAppServerControlActiveProvider(sessionId)
+      );
+    },
+    onAppServerControlHarnessSwitch: (targetProvider: string, targetModel: string | null) => {
+      const sessionId = $activeSessionId.get();
+      if (!sessionId || !isAppServerControlActiveSession(sessionId)) {
+        return;
+      }
+      void switchAppServerControlSessionHarness(sessionId, targetProvider, targetModel);
     },
     onAppServerControlPermissionChange: () => {
       const sessionId = $activeSessionId.get();
@@ -2252,15 +2271,25 @@ function syncStatusRow(layoutState: AdaptiveFooterLayoutState): void {
   footerStatusHost.toggleAttribute('hidden', !renderedTerminalStatus);
 }
 
-function createAgentStartupStatus(state: 'loading' | 'failed'): HTMLElement {
+function createAgentStartupStatus(state: 'loading' | 'resuming' | 'failed'): HTMLElement {
   const status = document.createElement('span');
   status.className = 'adaptive-footer-agent-startup';
   status.dataset.state = state;
   status.setAttribute('role', 'status');
   status.textContent = t(
-    state === 'loading' ? 'smartInput.agentStarting' : 'smartInput.agentStartupFailed',
+    state === 'resuming'
+      ? 'smartInput.agentResuming'
+      : state === 'loading'
+        ? 'smartInput.agentStarting'
+        : 'smartInput.agentStartupFailed',
   );
   return status;
+}
+
+function attachAgentSessionInfoToQuickSettingsRow(row: HTMLDivElement, sessionId: string): void {
+  const existing = row.querySelector('.agent-session-info-trigger');
+  if (existing) existing.remove();
+  row.appendChild(createAgentSessionInfoButton(sessionId));
 }
 
 function renderAppServerControlStatusRow(layoutState: AdaptiveFooterLayoutState): void {
@@ -2288,8 +2317,8 @@ function renderAppServerControlStatusRow(layoutState: AdaptiveFooterLayoutState)
       'smart-input-appServerControl-settings-sheet',
     );
     appServerControlQuickSettingsRow.hidden = false;
+    attachAgentSessionInfoToQuickSettingsRow(appServerControlQuickSettingsRow, sessionId);
     footerStatusHost.appendChild(appServerControlQuickSettingsRow);
-    footerStatusHost.appendChild(createAgentSessionInfoButton(sessionId));
     return;
   }
 
@@ -2338,87 +2367,10 @@ function shouldUseCompactAppServerControlStatusRail(
   return availableWidth <= 720;
 }
 
-function syncAppServerControlQuickSettingsActions(sessionId: string): void {
+function syncAppServerControlQuickSettingsActions(_sessionId: string): void {
   if (!appServerControlQuickSettingsActions) return;
-  const actions: Array<{
-    key: string;
-    label: string;
-    title: string;
-    create: () => HTMLButtonElement;
-  }> = [];
-  const provider = getAppServerControlQuickSettingsProvider(sessionId);
-  if (provider === 'codex' || provider === 'claude') {
-    const label = goalControlLabel(sessionId);
-    const title = goalControlTitle(sessionId);
-    actions.push({
-      key: `${sessionId}:goal:${provider}`,
-      label,
-      title,
-      create: () =>
-        createAppServerControlActionButton(
-          label,
-          title,
-          () => {
-            openAppServerControlGoalEditor(sessionId);
-          },
-          false,
-          { pressed: false },
-        ),
-    });
-  }
-  const resume = appServerControlResumeConversationHandler
-    ? getAppServerControlResumeArgs(sessionId)
-    : null;
-  if (resume) {
-    actions.push({
-      key: `${sessionId}:resume:${resume.provider}:${resume.workingDirectory}`,
-      label: t('smartInput.resume'),
-      title: `${t('smartInput.resumeConversation')} ${
-        resume.provider === 'claude'
-          ? t('sessionLauncher.claudeTitle')
-          : t('sessionLauncher.codexTitle')
-      }`,
-      create: () =>
-        createAppServerControlResumeButton(resume, (args) => {
-          void appServerControlResumeConversationHandler?.(args);
-        }),
-    });
-  }
-  reconcileKeyedChildren(appServerControlQuickSettingsActions, actions, {
-    key: (action) => action.key,
-    create: (action) => action.create(),
-    patch: (button, action) => {
-      if (button.textContent !== action.label) button.textContent = action.label;
-      if (button.title !== action.title) button.title = action.title;
-      if (button.getAttribute('aria-label') !== action.title)
-        button.setAttribute('aria-label', action.title);
-    },
-  });
-  appServerControlQuickSettingsActions.hidden = actions.length === 0;
-}
-function createAppServerControlActionButton(
-  label: string,
-  title: string,
-  onClick: () => void,
-  disabled: boolean,
-  options: { pressed?: boolean } = {},
-): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'smart-input-appServerControl-action';
-  button.textContent = label;
-  button.title = title;
-  button.setAttribute('aria-label', title);
-  button.setAttribute('aria-pressed', options.pressed ? 'true' : 'false');
-  button.disabled = disabled;
-  button.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (!disabled) {
-      onClick();
-    }
-  });
-  return button;
+  appServerControlQuickSettingsActions.replaceChildren();
+  appServerControlQuickSettingsActions.hidden = true;
 }
 
 function setToolsPanelOpen(open: boolean): void {

@@ -173,7 +173,8 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime
                 e.AgentMetadataUpdated = new AppServerControlProviderAgentMetadataPayload
                 {
                     AgentName = "Claude",
-                    AvailableCommands = AppServerControlCommand.CloneMany(_nativeCommands.Where(command => !_terminalCommands.Contains(command.Name)))
+                    AvailableCommands = AppServerControlCommand.CloneMany(_nativeCommands.Where(command => !_terminalCommands.Contains(command.Name))),
+                    SupportsSessionResume = true
                 };
                 if (GetString(root, "sdkVersion") is { } version)
                     e.RuntimeNoticeOnly = new AppServerControlProviderRuntimeMessagePayload

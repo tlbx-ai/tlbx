@@ -24,14 +24,12 @@ Use is subject to Anthropic's legal agreements documented at
 https://code.claude.com/docs/en/legal-and-compliance.
 
 ================================================================================
-Background image normalization
+Image decoding and encoding
 ================================================================================
-SkiaSharp 4.151.2: https://github.com/mono/SkiaSharp
-SkiaSharp.NativeAssets.Win32, SkiaSharp.NativeAssets.macOS and
-SkiaSharp.NativeAssets.Linux.NoDependencies 4.151.2.
-SkiaSharp is MIT licensed; its native Skia build includes permissively licensed
-image codecs including libwebp. Full upstream notices and licenses are reproduced
-in THIRD-PARTY-LICENSES.txt.
+StbImageSharp 2.30.16: https://github.com/StbSharp/StbImageSharp
+StbImageWriteSharp 1.16.7: https://github.com/StbSharp/StbImageWriteSharp
+Managed C# ports of Sean Barrett's stb_image / stb_image_write, dedicated to the
+public domain (Unlicense / MIT).
 
 ================================================================================
 PDF.js 6.4.299

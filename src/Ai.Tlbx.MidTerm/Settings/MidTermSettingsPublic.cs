@@ -20,6 +20,7 @@ public sealed partial class MidTermSettingsPublic
     public string CodexDefaultAppServerControlModel { get; set; } = "";
     public string CodexEnvironmentVariables { get; set; } = "";
     public string AgentMessageFontFamily { get; set; } = "default";
+    public string AgentCodeFontFamily { get; set; } = "terminal";
     public bool ShowAgentMessageTimestamps { get; set; } = false;
     public bool ShowAgentTechnicalDetails { get; set; } = false;
     public int ToolCallOutputLines { get; set; } = 5;

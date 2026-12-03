@@ -11,17 +11,41 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
     private readonly TtyHostSessionManager _sessionManager;
     private readonly AiCliProfileService _profileService;
     private readonly SessionAppServerControlHostRuntimeService _hostRuntime;
+    private readonly ConversationIndexService? _conversationIndex;
 
     public SessionAppServerControlRuntimeService(
         TtyHostSessionManager sessionManager,
         AiCliProfileService profileService,
         SessionAppServerControlHostRuntimeService hostRuntime,
-        SettingsService? settingsService = null)
+        SettingsService? settingsService = null,
+        ConversationIndexService? conversationIndex = null)
     {
         _sessionManager = sessionManager;
         _profileService = profileService;
         _hostRuntime = hostRuntime;
+        _conversationIndex = conversationIndex;
         sessionManager.OnSessionClosed += Forget;
+        _hostRuntime.HistoryWindowCached += OnHistoryWindowCached;
+    }
+
+    private void OnHistoryWindowCached(
+        string sessionId,
+        string profile,
+        string workingDirectory,
+        AppServerControlHistoryWindowResponse window)
+    {
+        if (_conversationIndex is null)
+        {
+            return;
+        }
+
+        var session = _sessionManager.GetSession(sessionId);
+        _conversationIndex.RecordSessionWindowSnapshot(
+            sessionId,
+            profile,
+            string.IsNullOrWhiteSpace(workingDirectory) ? (session?.CurrentDirectory ?? string.Empty) : workingDirectory,
+            session?.Topic,
+            window);
     }
 
     public async Task<bool> EnsureAttachedAsync(
@@ -73,31 +97,73 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
         ArgumentNullException.ThrowIfNull(sessionManager);
 
         var recovered = 0;
-        foreach (var session in sessionManager.GetSessionList().Sessions)
+        var pendingAutoResume = new List<SessionInfoDto>();
+        foreach (var session in sessionManager.GetSessionList(includeHidden: true).Sessions)
         {
             ct.ThrowIfCancellationRequested();
 
             var profile = ResolveAttachProfile(session);
-            if (!_hostRuntime.IsEnabledFor(profile) || !_hostRuntime.MayHaveRecoverableHost(session.Id))
+            if (!_hostRuntime.IsEnabledFor(profile))
             {
                 continue;
             }
 
-            try
+            if (_hostRuntime.MayHaveRecoverableHost(session.Id))
             {
-                if (await _hostRuntime.RecoverExistingHostAsync(session.Id, profile, session, ct: ct).ConfigureAwait(false))
+                try
                 {
-                    recovered++;
+                    if (await _hostRuntime.RecoverExistingHostAsync(session.Id, profile, session, ct: ct).ConfigureAwait(false))
+                    {
+                        recovered++;
+                    }
                 }
+                catch (Exception ex)
+                {
+                    Log.Warn(() => $"App Server Controller runtime recovery failed for {session.Id}: {ex.Message}");
+                    await _hostRuntime.DetachAsync(session.Id, ct).ConfigureAwait(false);
+                }
+
+                continue;
             }
-            catch (Exception ex)
+
+            if (session.AppServerControlOnly && !string.IsNullOrWhiteSpace(session.AppServerControlResumeThreadId))
             {
-                Log.Warn(() => $"App Server Controller runtime recovery failed for {session.Id}: {ex.Message}");
-                await _hostRuntime.DetachAsync(session.Id, ct).ConfigureAwait(false);
+                pendingAutoResume.Add(session);
             }
         }
 
-        Log.Info(() => string.Create(CultureInfo.InvariantCulture, $"SessionAppServerControlRuntimeService: Recovered {recovered} owned App Server Controller runtimes on startup."));
+        var resumed = 0;
+        if (pendingAutoResume.Count > 0)
+        {
+            using var gate = new SemaphoreSlim(3, 3);
+            var tasks = pendingAutoResume.Select(async session =>
+            {
+                await gate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    if (await EnsureAttachedAsync(session.Id, session, session.AppServerControlResumeThreadId, ct).ConfigureAwait(false))
+                    {
+                        Interlocked.Increment(ref resumed);
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(() => $"App Server Controller auto-resume failed for {session.Id}: {ex.Message}");
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }).ToArray();
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+
+        Log.Info(() => string.Create(CultureInfo.InvariantCulture,
+            $"SessionAppServerControlRuntimeService: Recovered {recovered} existing and auto-resumed {resumed} restored App Server Controller runtimes on startup."));
     }
 
     public bool IsAttached(string sessionId)
@@ -135,6 +201,288 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
             _sessionManager.SetAppServerControlResumeThreadId(session.Id, threadId);
             _sessionManager.SetAgentWorkingDirectory(session.Id, workingDirectory);
         }, ct);
+    }
+
+    public async Task<AgentHarnessHandoffResponse> SwitchHarnessAsync(
+        SessionInfoDto session,
+        AgentHarnessHandoffRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (!session.AppServerControlOnly)
+        {
+            throw new InvalidOperationException("Harness handoff requires a dedicated Agent Controller session.");
+        }
+
+        var targetProfile = (request.TargetProvider ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(targetProfile) || !IsAttachableProfile(targetProfile))
+        {
+            throw new InvalidOperationException($"Target harness '{request.TargetProvider}' is not installed or enabled.");
+        }
+
+        var fromProfile = ResolveAttachProfile(session);
+        if (string.IsNullOrWhiteSpace(fromProfile))
+        {
+            fromProfile = session.ProfileHint?.Trim().ToLowerInvariant() ?? "unknown";
+        }
+
+        var cwd = session.CurrentDirectory ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(cwd) || !Directory.Exists(cwd))
+        {
+            throw new InvalidOperationException("Session working directory is missing or unavailable.");
+        }
+
+        // Snapshot canonical RAM history before swapping the underlying AgentHost.
+        var historyItems = new List<AppServerControlHistoryItem>();
+        string? fromModel = null;
+        string? fromThreadId = session.AppServerControlResumeThreadId;
+        string? agentTopic = null;
+
+        if (_hostRuntime.OwnsSession(session.Id))
+        {
+            var latestWindow = await GetHistoryWindowAsync(session.Id, startIndex: null, count: 128, updateCache: false, ct: ct).ConfigureAwait(false);
+            if (latestWindow is not null)
+            {
+                fromModel = latestWindow.QuickSettings?.Model;
+                if (!string.IsNullOrWhiteSpace(latestWindow.Thread?.ThreadId))
+                {
+                    fromThreadId = latestWindow.Thread.ThreadId;
+                }
+
+                var pages = new List<List<AppServerControlHistoryItem>> { latestWindow.History };
+                var cursorEnd = latestWindow.HistoryWindowStart;
+                while (cursorEnd > 0)
+                {
+                    var pageStart = Math.Max(0, cursorEnd - 128);
+                    var page = await GetHistoryWindowAsync(session.Id, pageStart, cursorEnd - pageStart, updateCache: false, ct: ct).ConfigureAwait(false);
+                    if (page is null || page.History.Count == 0)
+                    {
+                        break;
+                    }
+
+                    pages.Add(page.History);
+                    cursorEnd = page.HistoryWindowStart;
+                }
+
+                pages.Reverse();
+                foreach (var page in pages)
+                {
+                    historyItems.AddRange(page);
+                }
+
+                foreach (var item in historyItems)
+                {
+                    if (string.Equals(item.Kind, "user", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var cleaned = HarnessHandoffBuilder.StripExistingHandoffEnvelope(item.Body);
+                        if (!string.IsNullOrWhiteSpace(cleaned))
+                        {
+                            agentTopic = cleaned.Length <= 120 ? cleaned : cleaned[..119] + "…";
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        var existingConversationId = _conversationIndex?.GetConversationIdForSession(session.Id);
+        var conversationId = !string.IsNullOrWhiteSpace(existingConversationId)
+            ? existingConversationId
+            : _conversationIndex?.EnsureConversationForSession(
+                session.Id,
+                fromProfile,
+                fromThreadId,
+                cwd,
+                tlbxTopic: session.Topic,
+                agentTopic: agentTopic,
+                model: fromModel) ?? $"conv_{Guid.NewGuid():N}"[..17];
+
+        // Check if we previously ran on targetProfile in this conversation -> delta resume (A -> B -> A).
+        var previousTargetSegment = _conversationIndex?.TryFindPreviousSegmentForProvider(session.Id, targetProfile);
+        var resumeSegmentThreadId = previousTargetSegment?.NativeThreadId;
+        var isDelta = !string.IsNullOrWhiteSpace(resumeSegmentThreadId);
+
+        var handoff = HarnessHandoffBuilder.Build(new HarnessHandoffBuildInput(
+            ConversationId: conversationId,
+            FromProvider: fromProfile,
+            FromModel: fromModel,
+            FromThreadId: fromThreadId,
+            ToProvider: targetProfile,
+            ToModel: request.TargetModel,
+            WorkingDirectory: cwd,
+            TlbxTopic: session.Topic,
+            AgentTopic: agentTopic,
+            HandoffNote: request.HandoffNote,
+            IsDelta: isDelta,
+            AfterOrder: isDelta ? previousTargetSegment?.LastHandedOffOrder : null,
+            HistoryItems: historyItems));
+
+        var targetPreferences = BuildTargetPreferencesOverride(request);
+        session.ProfileHint = targetProfile;
+        session.AgentAttachPoint = null;
+
+        var resumedExistingSegment = false;
+        var attached = false;
+        if (!string.IsNullOrWhiteSpace(resumeSegmentThreadId))
+        {
+            attached = await _hostRuntime.SwitchHarnessAsync(
+                session.Id,
+                targetProfile,
+                session,
+                resumeSegmentThreadId,
+                targetPreferences,
+                () =>
+                {
+                    _sessionManager.SetProfileHint(session.Id, targetProfile);
+                    _sessionManager.SetAppServerControlResumeThreadId(session.Id, resumeSegmentThreadId);
+                },
+                ct).ConfigureAwait(false);
+            resumedExistingSegment = attached;
+        }
+
+        if (!attached)
+        {
+            // Fallback (or fresh first switch): start a clean native thread on targetProfile with a full handoff.
+            if (isDelta)
+            {
+                handoff = HarnessHandoffBuilder.Build(new HarnessHandoffBuildInput(
+                    ConversationId: conversationId,
+                    FromProvider: fromProfile,
+                    FromModel: fromModel,
+                    FromThreadId: fromThreadId,
+                    ToProvider: targetProfile,
+                    ToModel: request.TargetModel,
+                    WorkingDirectory: cwd,
+                    TlbxTopic: session.Topic,
+                    AgentTopic: agentTopic,
+                    HandoffNote: request.HandoffNote,
+                    IsDelta: false,
+                    AfterOrder: null,
+                    HistoryItems: historyItems));
+            }
+
+            attached = await _hostRuntime.SwitchHarnessAsync(
+                session.Id,
+                targetProfile,
+                session,
+                resumeThreadIdOverride: null,
+                targetPreferences,
+                () =>
+                {
+                    _sessionManager.SetProfileHint(session.Id, targetProfile);
+                    _sessionManager.SetAppServerControlResumeThreadId(session.Id, null);
+                },
+                ct).ConfigureAwait(false);
+        }
+
+        if (!attached)
+        {
+            throw new InvalidOperationException($"Failed to attach target harness '{targetProfile}'.");
+        }
+
+        var newWindow = _hostRuntime.TryGetCachedHistoryWindow(session.Id, out var cached) ? cached : null;
+        var newThreadId = newWindow?.Thread?.ThreadId;
+        var resolvedModel = !string.IsNullOrWhiteSpace(newWindow?.QuickSettings?.Model)
+            ? newWindow.QuickSettings.Model
+            : request.TargetModel;
+
+        if (!string.IsNullOrWhiteSpace(newThreadId))
+        {
+            _sessionManager.SetAppServerControlResumeThreadId(session.Id, newThreadId);
+        }
+
+        var hasHandoffEnvelope = !string.Equals(handoff.HandoffMode, "none", StringComparison.Ordinal);
+        if (hasHandoffEnvelope)
+        {
+            _hostRuntime.StagePendingHandoff(session.Id, handoff.Envelope);
+        }
+        else
+        {
+            _hostRuntime.ClearPendingHandoff(session.Id);
+        }
+
+        _conversationIndex?.RecordHarnessSwitch(
+            sessionId: session.Id,
+            fromProvider: fromProfile,
+            fromNativeThreadId: fromThreadId,
+            fromLastHandedOffOrder: handoff.MaxObservedOrder,
+            toProvider: targetProfile,
+            toNativeThreadId: newThreadId,
+            toModel: resolvedModel,
+            toEffort: request.TargetEffort ?? newWindow?.QuickSettings?.Effort,
+            toPermissionMode: request.TargetPermissionMode ?? newWindow?.QuickSettings?.PermissionMode,
+            toFastMode: request.TargetFastMode,
+            workingDirectory: cwd,
+            tlbxTopic: session.Topic,
+            agentTopic: agentTopic,
+            handoffSnapshot: hasHandoffEnvelope ? handoff.Envelope : null);
+
+        string? immediateTurnId = null;
+        if (!string.IsNullOrWhiteSpace(request.Message))
+        {
+            var turnStart = await StartTurnAsync(
+                session.Id,
+                new AppServerControlTurnRequest
+                {
+                    Text = request.Message.Trim(),
+                    Model = request.TargetModel,
+                    Effort = request.TargetEffort,
+                    PermissionMode = request.TargetPermissionMode,
+                    FastMode = request.TargetFastMode is bool fm
+                        ? (fm ? AppServerControlQuickSettings.FastModeOn : AppServerControlQuickSettings.FastModeOff)
+                        : null,
+                    Attachments = []
+                },
+                ct).ConfigureAwait(false);
+            immediateTurnId = turnStart.TurnId;
+        }
+
+        return new AgentHarnessHandoffResponse
+        {
+            SessionId = session.Id,
+            ConversationId = conversationId,
+            FromProvider = fromProfile,
+            FromModel = fromModel,
+            ToProvider = targetProfile,
+            ToModel = resolvedModel,
+            ResumedExistingSegment = resumedExistingSegment,
+            HandoffMode = handoff.HandoffMode,
+            IncludedTurns = handoff.IncludedTurns,
+            SkippedToolCalls = handoff.SkippedToolCalls,
+            HandoffChars = handoff.Envelope.Length,
+            PendingInlineDelivery = _hostRuntime.HasPendingHandoff(session.Id),
+            ImmediateTurnId = immediateTurnId
+        };
+    }
+
+    private static Dictionary<string, string?>? BuildTargetPreferencesOverride(AgentHarnessHandoffRequest request)
+    {
+        var prefs = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(request.TargetModel))
+        {
+            prefs["model"] = request.TargetModel.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.TargetEffort))
+        {
+            prefs["effort"] = request.TargetEffort.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.TargetPermissionMode))
+        {
+            prefs["permissionMode"] = request.TargetPermissionMode.Trim();
+        }
+
+        if (request.TargetFastMode is bool fastMode)
+        {
+            prefs["fastMode"] = fastMode
+                ? AppServerControlQuickSettings.FastModeOn
+                : AppServerControlQuickSettings.FastModeOff;
+        }
+
+        return prefs.Count > 0 ? prefs : null;
     }
 
     public Task DetachAsync(string sessionId, CancellationToken ct = default)
@@ -450,6 +798,8 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
 
     public void Forget(string sessionId)
     {
+        _conversationIndex?.ClearActiveSession(sessionId);
+        _hostRuntime.ClearPendingHandoff(sessionId);
         _hostRuntime.Forget(sessionId);
     }
 

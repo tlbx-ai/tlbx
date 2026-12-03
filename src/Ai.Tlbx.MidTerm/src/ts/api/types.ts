@@ -59,6 +59,107 @@ export interface ProviderResumeCatalogEntryDto {
   previewText?: string | null;
   updatedAtUtc: string;
 }
+
+export interface ConversationSegmentDto {
+  provider: string;
+  providerName?: string | null;
+  nativeThreadId: string;
+  model?: string | null;
+  effort?: string | null;
+  permissionMode?: string | null;
+  fastMode?: boolean | null;
+  startedAtUtc: string;
+  endedAtUtc?: string | null;
+  lastHandedOffOrder?: number | null;
+}
+
+export interface AgentHarnessModelOptionDto {
+  id: string;
+  label: string;
+  description?: string | null;
+}
+
+export interface AgentHarnessCatalogEntryDto {
+  profile: string;
+  name: string;
+  protocol: string;
+  supportsResume: boolean;
+  preferredModel?: string | null;
+  modelsCached: boolean;
+  models: AgentHarnessModelOptionDto[];
+}
+
+export interface AgentHarnessCatalogResponseDto {
+  harnesses: AgentHarnessCatalogEntryDto[];
+}
+
+export interface GlobalHistoryEntryDto {
+  conversationId: string;
+  source: string;
+  workingDirectory: string;
+  tlbxTopic?: string | null;
+  agentTopic?: string | null;
+  previewText?: string | null;
+  updatedAtUtc: string;
+  resumeProvider: string;
+  resumeProviderName: string;
+  resumeModel?: string | null;
+  resumeEffort?: string | null;
+  resumePermissionMode?: string | null;
+  resumeFastMode?: boolean | null;
+  resumeThreadId: string;
+  activeSessionId?: string | null;
+  segments: ConversationSegmentDto[];
+}
+
+export interface GlobalHistoryResponseDto {
+  entries: GlobalHistoryEntryDto[];
+  harnesses: AgentHarnessCatalogEntryDto[];
+}
+
+export interface AgentHarnessHandoffRequest {
+  targetProvider: string;
+  targetModel?: string | null;
+  targetEffort?: string | null;
+  targetPermissionMode?: string | null;
+  targetFastMode?: boolean | null;
+  handoffNote?: string | null;
+  message?: string | null;
+}
+
+export interface AgentHarnessHandoffResponse {
+  sessionId: string;
+  conversationId: string;
+  fromProvider: string;
+  fromModel?: string | null;
+  toProvider: string;
+  toModel?: string | null;
+  resumedExistingSegment: boolean;
+  handoffMode: string;
+  includedTurns: number;
+  skippedToolCalls: number;
+  handoffChars: number;
+  pendingInlineDelivery: boolean;
+  immediateTurnId?: string | null;
+}
+
+export interface ResumeGlobalConversationRequest {
+  conversationId?: string | null;
+  provider: string;
+  resumeThreadId: string;
+  workingDirectory: string;
+  tlbxTopic?: string | null;
+  model?: string | null;
+  effort?: string | null;
+  permissionMode?: string | null;
+  fastMode?: boolean | null;
+}
+
+export interface ResumeGlobalConversationResponse {
+  alreadyOpen: boolean;
+  session: SessionInfoDto;
+  conversationId?: string | null;
+}
 export type RenameSessionRequest = Schemas['RenameSessionRequest'];
 export type ResizeRequest = Schemas['ResizeRequest'];
 export type ResizeResponse = Schemas['ResizeResponse'];
@@ -295,12 +396,28 @@ export interface AppServerControlSessionSummary {
   agentName?: string | null;
   availableCommands?: AppServerControlCommand[];
   availableCommandsOmitted?: boolean;
+  supportsSessionList?: boolean | null;
+  supportsSessionResume?: boolean | null;
   usage?: AppServerControlUsageSummary | null;
   state: string;
   stateLabel: string;
   reason?: string | null;
   lastError?: string | null;
   lastEventAt?: string | null;
+}
+
+export interface AppServerControlSessionListEntry {
+  sessionId: string;
+  cwd: string;
+  title?: string | null;
+  updatedAt?: string | null;
+  archived?: boolean;
+  additionalDirectories?: string[];
+}
+
+export interface AppServerControlSessionListResponse {
+  sessions: AppServerControlSessionListEntry[];
+  nextCursor?: string | null;
 }
 
 export interface AppServerControlCommand {

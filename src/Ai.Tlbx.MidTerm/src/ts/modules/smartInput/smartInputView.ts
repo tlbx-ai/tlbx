@@ -1,5 +1,6 @@
 import { t } from '../i18n';
 import { getSafeViewportBounds } from '../../utils/safeViewport';
+import { createHarnessModelPickerDropdown } from './harnessModelPicker';
 
 export type ToolKind = 'mic' | 'attach' | 'photo';
 
@@ -38,6 +39,8 @@ interface CreateSmartInputDomArgs {
   onAppServerControlEffortChange: () => void;
   onAppServerControlFastToggle: () => void;
   onAppServerControlModelChange: () => void;
+  onAppServerControlHarnessSwitch: (targetProvider: string, targetModel: string | null) => void;
+  getAppServerControlActiveProvider: () => string | null;
   onAppServerControlPermissionChange: () => void;
   onAppServerControlPlanChange: () => void;
   onPhotoInputChange: (files: FileList) => void;
@@ -150,10 +153,12 @@ export function createSmartInputDom(args: CreateSmartInputDomArgs): SmartInputDo
   );
   appServerControlFastToggle.addEventListener('click', args.onAppServerControlFastToggle);
 
-  const appServerControlModelDropdown = createAppServerControlQuickSettingsDropdown(
-    appServerControlModelSelect,
-  );
-  appServerControlModelDropdown.classList.add('smart-input-appServerControl-model');
+  const appServerControlModelDropdown = createHarnessModelPickerDropdown({
+    select: appServerControlModelSelect,
+    iconSvg: QUICK_SETTINGS_FIELD_ICONS.model,
+    getActiveProvider: args.getAppServerControlActiveProvider,
+    onSwitchHarness: args.onAppServerControlHarnessSwitch,
+  });
   appServerControlQuickSettingsRow.appendChild(
     createAppServerControlQuickSettingsField(
       t('smartInput.fieldModel'),
@@ -163,24 +168,19 @@ export function createSmartInputDom(args: CreateSmartInputDomArgs): SmartInputDo
   appServerControlQuickSettingsRow.appendChild(
     createAppServerControlQuickSettingsField(
       t('smartInput.fieldEffort'),
-      createAppServerControlQuickSettingsDropdown(appServerControlEffortSelect),
-    ),
-  );
-  appServerControlQuickSettingsRow.appendChild(
-    createAppServerControlQuickSettingsField(
-      t('smartInput.fieldPlan'),
-      createAppServerControlQuickSettingsDropdown(appServerControlPlanSelect),
+      createAppServerControlQuickSettingsDropdown(appServerControlEffortSelect, 'effort'),
     ),
   );
   appServerControlQuickSettingsRow.appendChild(
     createAppServerControlQuickSettingsField(
       t('smartInput.fieldPermissions'),
-      createAppServerControlQuickSettingsDropdown(appServerControlPermissionSelect),
+      createAppServerControlQuickSettingsDropdown(appServerControlPermissionSelect, 'permissions'),
     ),
   );
   const appServerControlFastField = createAppServerControlQuickSettingsField(
     t('smartInput.appServerControlFastMode'),
     appServerControlFastToggle,
+    'fast',
   );
   appServerControlFastField.dataset.appServerControlField = 'fast-mode';
   appServerControlQuickSettingsRow.appendChild(appServerControlFastField);
@@ -528,23 +528,43 @@ export function setAppServerControlQuickSettingsDropdownDisabled(
   select.dispatchEvent(new Event('midterm:disabled'));
 }
 
+type QuickSettingsFieldIconKind = 'model' | 'effort' | 'permissions' | 'fast';
+
+const QUICK_SETTINGS_FIELD_ICONS: Record<QuickSettingsFieldIconKind, string> = {
+  model:
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5l1.6 3.7L13.5 6.8l-3.9 1.6L8 12.1 6.4 8.4 2.5 6.8l3.9-1.6z"/><path d="M12.5 11.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z"/></svg>',
+  effort:
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 11.5a5.5 5.5 0 1 1 11 0"/><path d="M8 11.5l2.8-3.6"/><circle cx="8" cy="11.5" r="1"/></svg>',
+  permissions:
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8l5 2v4.1c0 3.1-2.1 5.3-5 6.3-2.9-1-5-3.2-5-6.3V3.8z"/></svg>',
+  fast: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1.8L3.8 9h4.1L7 14.2 12.2 7H8.1z"/></svg>',
+};
+
 function createAppServerControlQuickSettingsField(
   labelText: string,
   control: HTMLElement,
+  iconKind?: QuickSettingsFieldIconKind,
 ): HTMLDivElement {
   const field = document.createElement('div');
   field.className = 'smart-input-appServerControl-field';
+  field.title = labelText;
 
-  const label = document.createElement('span');
-  label.className = 'smart-input-appServerControl-label';
-  label.textContent = labelText;
+  if (iconKind) {
+    const label = document.createElement('span');
+    label.className = 'smart-input-appServerControl-label smart-input-appServerControl-label-icon';
+    label.innerHTML = QUICK_SETTINGS_FIELD_ICONS[iconKind];
+    label.setAttribute('aria-hidden', 'true');
+    field.appendChild(label);
+  }
 
-  field.appendChild(label);
   field.appendChild(control);
   return field;
 }
 
-function createAppServerControlQuickSettingsDropdown(select: HTMLSelectElement): HTMLDivElement {
+function createAppServerControlQuickSettingsDropdown(
+  select: HTMLSelectElement,
+  iconKind?: QuickSettingsFieldIconKind,
+): HTMLDivElement {
   const wrapper = document.createElement('div');
   wrapper.className = 'smart-input-appServerControl-dropdown';
 
@@ -558,6 +578,15 @@ function createAppServerControlQuickSettingsDropdown(select: HTMLSelectElement):
     'smart-input-appServerControl-control smart-input-appServerControl-dropdown-trigger';
   trigger.setAttribute('aria-haspopup', 'menu');
   trigger.setAttribute('aria-expanded', 'false');
+
+  if (iconKind) {
+    const triggerIcon = document.createElement('span');
+    triggerIcon.className =
+      'smart-input-appServerControl-label smart-input-appServerControl-label-icon';
+    triggerIcon.innerHTML = QUICK_SETTINGS_FIELD_ICONS[iconKind];
+    triggerIcon.setAttribute('aria-hidden', 'true');
+    trigger.appendChild(triggerIcon);
+  }
 
   const triggerLabel = document.createElement('span');
   triggerLabel.className = 'smart-input-appServerControl-dropdown-trigger-label';

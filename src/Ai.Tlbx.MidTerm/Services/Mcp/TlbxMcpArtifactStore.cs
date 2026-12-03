@@ -3,7 +3,9 @@ using System.Security.Cryptography;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
-using SkiaSharp;
+using StbImageSharp;
+using StbImageWriteSharp;
+using WriteColorComponents = StbImageWriteSharp.ColorComponents;
 
 namespace Ai.Tlbx.MidTerm.Services.Mcp;
 
@@ -68,27 +70,59 @@ internal sealed class TlbxMcpArtifactStore : IDisposable
 
     internal static ImageContentBlock? PreviewPng(byte[] bytes)
     {
-        using var data = SKData.CreateCopy(bytes);
-        using var codec = SKCodec.Create(data);
-        if (codec is null) return null;
-        var scale = Math.Min(1f, 1600f / Math.Max(codec.Info.Width, codec.Info.Height));
-        var size = codec.GetScaledDimensions(scale);
-        // Some codecs cannot decode a scaled bitmap. Never allocate an unbounded raster.
-        if ((long)size.Width * size.Height > 16_000_000) return null;
-        var info = new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
-        using var bitmap = new SKBitmap(info);
-        if (codec.GetPixels(info, bitmap.GetPixels()) != SKCodecResult.Success) return null;
-        using var image = SKImage.FromBitmap(bitmap);
-        var ratio = Math.Min(1f, 1600f / Math.Max(size.Width, size.Height));
-        var width = Math.Max(1, (int)(size.Width * ratio));
-        var height = Math.Max(1, (int)(size.Height * ratio));
-        using var surface = SKSurface.Create(new SKImageInfo(width, height));
-        if (surface is null) return null;
-        surface.Canvas.Clear(SKColors.White);
-        surface.Canvas.DrawImage(image, new SKRect(0, 0, width, height), new SKSamplingOptions(SKFilterMode.Linear));
-        using var thumbnail = surface.Snapshot();
-        using var encoded = thumbnail.Encode(SKEncodedImageFormat.Jpeg, 75);
-        return encoded is null ? null : ImageContentBlock.FromBytes(encoded.ToArray(), "image/jpeg");
+        try
+        {
+            using var infoStream = new MemoryStream(bytes, writable: false);
+            var info = ImageInfo.FromStream(infoStream);
+            if (!info.HasValue || info.Value.Width <= 0 || info.Value.Height <= 0 ||
+                (long)info.Value.Width * info.Value.Height > 16_000_000)
+            {
+                return null;
+            }
+
+            var decoded = ImageResult.FromMemory(bytes, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
+            var rgba = decoded.Data;
+            var width = decoded.Width;
+            var height = decoded.Height;
+            var ratio = Math.Min(1f, 1600f / Math.Max(width, height));
+            if (ratio < 1f)
+            {
+                var targetW = Math.Max(1, (int)(width * ratio));
+                var targetH = Math.Max(1, (int)(height * ratio));
+                rgba = BackgroundImageEncoder.ResizeBilinear(rgba, width, height, targetW, targetH);
+                width = targetW;
+                height = targetH;
+            }
+
+            // Composite onto white backdrop for JPEG preview.
+            var rgb = new byte[width * height * 3];
+            for (int s = 0, d = 0; s < rgba.Length; s += 4, d += 3)
+            {
+                var a = rgba[s + 3];
+                if (a == 255)
+                {
+                    rgb[d] = rgba[s];
+                    rgb[d + 1] = rgba[s + 1];
+                    rgb[d + 2] = rgba[s + 2];
+                }
+                else
+                {
+                    var inv = 255 - a;
+                    rgb[d] = (byte)((rgba[s] * a + 255 * inv) / 255);
+                    rgb[d + 1] = (byte)((rgba[s + 1] * a + 255 * inv) / 255);
+                    rgb[d + 2] = (byte)((rgba[s + 2] * a + 255 * inv) / 255);
+                }
+            }
+
+            using var output = new MemoryStream();
+            var writer = new ImageWriter();
+            writer.WriteJpg(rgb, width, height, WriteColorComponents.RedGreenBlue, output, 75);
+            return ImageContentBlock.FromBytes(output.ToArray(), "image/jpeg");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException)
+        {
+            return null;
+        }
     }
 
     private string Owner() => _contexts.HttpContext?.Items[TlbxMcpEndpoints.CallerIdentityItem] as string

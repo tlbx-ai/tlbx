@@ -258,7 +258,7 @@ if (-not $StaticOnly) {
 Write-Host "Bundling with esbuild (version: $Version, assets: $AssetVersion)..." -ForegroundColor Cyan
 
 $mainTs = Join-Path $TsSource "main.ts"
-$includeSourceMap = -not $Publish -or $DevRelease
+$includeSourceMap = -not $Publish
 $sourcemapArg = if ($includeSourceMap) { "--sourcemap=linked" } else { $null }
 # esbuild --define requires a valid JS expression. Use single quotes for the string
 # literal to avoid double-quote escaping issues across PowerShell + Windows cmd.exe.
@@ -635,7 +635,9 @@ foreach ($asset in @(
 foreach ($folder in @('cmaps', 'standard_fonts', 'wasm', 'web/images')) {
     $destination = if ($folder -eq 'web/images') { Join-Path $pdfOutput 'images' } else { Join-Path $pdfOutput $folder }
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
-    Get-ChildItem (Join-Path $pdfRoot $folder) -File | ForEach-Object {
+    Get-ChildItem (Join-Path $pdfRoot $folder) -File | Where-Object {
+        $_.Name -notin @('quickjs-eval.wasm', 'openjpeg_nowasm_fallback.js')
+    } | ForEach-Object {
         $target = Join-Path $destination $(if ($_.Name -like 'LICENSE*') { $_.Name + '.txt' } else { $_.Name })
         if ($_.Extension -in @('.js', '.json', '.svg', '.txt') -or $_.Name -like 'LICENSE*') {
             $null = Process-TextFile -Source $_.FullName -Destination $target -Compress $Publish

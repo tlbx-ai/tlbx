@@ -6797,6 +6797,7 @@
           "codexDefaultAppServerControlModel",
           "codexEnvironmentVariables",
           "agentMessageFontFamily",
+          "agentCodeFontFamily",
           "showAgentMessageTimestamps",
           "showAgentTechnicalDetails",
           "toolCallOutputLines",
@@ -6918,6 +6919,9 @@
             "type": "string"
           },
           "agentMessageFontFamily": {
+            "type": "string"
+          },
+          "agentCodeFontFamily": {
             "type": "string"
           },
           "showAgentMessageTimestamps": {

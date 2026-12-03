@@ -1,5 +1,6 @@
 import { recoverSettingsAfterBrowserResume } from './modules/comms/settingsChannel';
 import { initBoards, initDetachedBoard } from './modules/boards';
+import { initGlobalHistoryView } from './modules/globalHistory';
 import { initMobileFullscreen } from './modules/fullscreen';
 /**
  * tlbx Terminal Client
@@ -206,6 +207,7 @@ import {
 import {
   $activeSessionId,
   $boardsOpen,
+  $globalHistoryOpen,
   $settingsOpen,
   $operatorOpen,
   $sessionList,
@@ -366,6 +368,7 @@ async function init(): Promise<void> {
   await initI18n();
   if (await initDetachedBoard()) return;
   initBoards(selectSession);
+  initGlobalHistoryView(selectSession, activateNewAppServerControlSession);
   initUpdateUi();
   initUpdateRuntime();
   initAppShellStatePersistence();
@@ -590,7 +593,7 @@ async function initShared(): Promise<void> {
 }
 
 function getVisibleTerminalSessionIds(): string[] {
-  if ($settingsOpen.get() || $operatorOpen.get() || $boardsOpen.get()) {
+  if ($settingsOpen.get() || $operatorOpen.get() || $boardsOpen.get() || $globalHistoryOpen.get()) {
     return [];
   }
 
@@ -646,11 +649,10 @@ function bindTerminalVisibilitySync(): void {
     syncMuxTerminalVisibility();
   });
 
-  $settingsOpen.subscribe(() => {
-    syncMuxTerminalVisibility();
-  });
+  $settingsOpen.subscribe(syncMuxTerminalVisibility);
   $operatorOpen.subscribe(syncMuxTerminalVisibility);
   $boardsOpen.subscribe(syncMuxTerminalVisibility);
+  $globalHistoryOpen.subscribe(syncMuxTerminalVisibility);
 
   let lastResumeMode = $currentSettings.get()?.resumeMode ?? null;
   $currentSettings.subscribe((settings) => {
@@ -1068,27 +1070,24 @@ async function spawnFromHistory(
 async function resumeAppServerControlConversationFromCommandBay(args: {
   sessionId: string;
   provider: ResumeProvider;
+  providerLabel?: string | null;
   workingDirectory: string;
 }): Promise<void> {
-  const sourceSession = getSession(args.sessionId);
-  if (!sourceSession) return;
-
+  if (!getSession(args.sessionId)) return;
   const candidate = await openProviderResumePicker({
     provider: args.provider,
+    providerLabel: args.providerLabel ?? null,
+    sessionId: args.sessionId,
     workingDirectory: args.workingDirectory,
     initialScope: 'current',
   });
   if (!candidate) return;
+  const dir = candidate.workingDirectory.trim() || args.workingDirectory;
   try {
-    await resumeAgentConversation(
-      args.sessionId,
-      candidate.sessionId,
-      candidate.workingDirectory.trim() || args.workingDirectory,
-    );
+    await resumeAgentConversation(args.sessionId, candidate.sessionId, dir);
   } catch (error) {
-    void showAlert(error instanceof Error ? error.message : String(error), {
-      title: t('providerResume.title'),
-    });
+    const title = t('providerResume.title');
+    void showAlert(error instanceof Error ? error.message : String(error), { title });
   }
 }
 

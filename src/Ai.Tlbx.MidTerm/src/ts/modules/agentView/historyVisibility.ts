@@ -56,7 +56,11 @@ export function filterReadingHistory(
     if (entry.kind === 'user' || entry.kind === 'assistant' || entry.busyIndicator) {
       return true;
     }
-    if (entry.toolPresentation?.mcp || entry.sourceItemType === 'proposed_plan') {
+    if (
+      entry.toolPresentation?.mcp ||
+      entry.sourceItemType === 'proposed_plan' ||
+      entry.sourceItemType === 'harness_handoff'
+    ) {
       return true;
     }
     if (isFileChangeHistoryEntry(entry)) {
@@ -114,6 +118,41 @@ function mergeFileChangeEntries(
   };
 }
 
+function isEditRetrySuperseded(
+  errorEntry: AppServerControlHistoryEntry,
+  fileChangeSummary: AppServerControlHistoryEntry | null,
+): boolean {
+  if (!fileChangeSummary || !isFileChangeHistoryEntry(errorEntry)) return false;
+  const errorPaths = getHistoryChangedFiles(errorEntry).map((file) =>
+    file.path.replace(/\\/g, '/').toLowerCase(),
+  );
+  if (errorPaths.length === 0) return false;
+  const succeededPaths = new Set(
+    getHistoryChangedFiles(fileChangeSummary).map((file) =>
+      file.path.replace(/\\/g, '/').toLowerCase(),
+    ),
+  );
+  return errorPaths.every((path) => succeededPaths.has(path));
+}
+
+function isRecoveredMidTurnToolError(
+  errorEntry: AppServerControlHistoryEntry,
+  hasToolSummary: boolean,
+  activityIndex: number,
+  lastHealthyActivityIndex: number,
+): boolean {
+  return (
+    errorEntry.kind === 'tool' &&
+    !isFileChangeHistoryEntry(errorEntry) &&
+    hasToolSummary &&
+    lastHealthyActivityIndex > activityIndex
+  );
+}
+
+function isTurnToolOrEditError(entry: AppServerControlHistoryEntry): boolean {
+  return isHistoryError(entry) && (entry.kind === 'tool' || isFileChangeHistoryEntry(entry));
+}
+
 function groupTurnToolsAndChanges(
   entries: readonly AppServerControlHistoryEntry[],
   visible: readonly AppServerControlHistoryEntry[],
@@ -123,39 +162,12 @@ function groupTurnToolsAndChanges(
   let toolSummary: AppServerControlHistoryEntry | null = null;
   let fileChangeSummary: AppServerControlHistoryEntry | null = null;
   const calls = new Map<string, AppServerControlHistoryEntry>();
+  const deferredDiffs: AppServerControlHistoryEntry[] = [];
+  const deferredErrors: Array<{ entry: AppServerControlHistoryEntry; activityIndex: number }> = [];
+  let activityCounter = 0;
+  let lastHealthyActivityIndex = 0;
 
-  const flush = () => {
-    if (toolSummary) {
-      toolSummary.toolActivityEntries = [...calls.values()];
-      toolSummary.toolActivityCount = calls.size;
-      toolSummary.body = String(calls.size);
-      result.push(toolSummary);
-      toolSummary = null;
-      calls.clear();
-    }
-    if (fileChangeSummary) {
-      result.push(fileChangeSummary);
-      fileChangeSummary = null;
-    }
-  };
-
-  for (const entry of entries) {
-    if (visibleIds.has(entry.id)) {
-      if (canCoalesceFileChangeEntry(entry)) {
-        fileChangeSummary = fileChangeSummary
-          ? mergeFileChangeEntries(fileChangeSummary, entry)
-          : entry;
-        continue;
-      }
-      if (entry.busyIndicator) {
-        result.push(entry);
-        continue;
-      }
-      flush();
-      result.push(entry);
-      continue;
-    }
-    if (entry.kind !== 'tool') continue;
+  const addToolCall = (entry: AppServerControlHistoryEntry): void => {
     const identity = `${entry.sourceTurnId ?? ''}:${entry.sourceItemId || entry.id}`;
     calls.set(identity, entry);
     if (!toolSummary) {
@@ -174,6 +186,83 @@ function groupTurnToolsAndChanges(
         toolActivityEntries: [],
       };
     }
+  };
+
+  const flush = () => {
+    const unresolvedErrors: AppServerControlHistoryEntry[] = [];
+    for (const { entry: errorEntry, activityIndex } of deferredErrors) {
+      if (isEditRetrySuperseded(errorEntry, fileChangeSummary)) continue;
+      if (
+        isRecoveredMidTurnToolError(
+          errorEntry,
+          toolSummary !== null,
+          activityIndex,
+          lastHealthyActivityIndex,
+        )
+      ) {
+        addToolCall(errorEntry);
+        continue;
+      }
+      unresolvedErrors.push(errorEntry);
+    }
+    deferredErrors.length = 0;
+
+    if (toolSummary) {
+      toolSummary.toolActivityEntries = [...calls.values()];
+      toolSummary.toolActivityCount = calls.size;
+      toolSummary.body = String(calls.size);
+      result.push(toolSummary);
+      toolSummary = null;
+      calls.clear();
+    }
+    if (deferredDiffs.length > 0) {
+      result.push(...deferredDiffs);
+      deferredDiffs.length = 0;
+    }
+    if (fileChangeSummary) {
+      result.push(fileChangeSummary);
+      fileChangeSummary = null;
+    }
+    if (unresolvedErrors.length > 0) {
+      result.push(...unresolvedErrors);
+    }
+    lastHealthyActivityIndex = 0;
+  };
+
+  for (const entry of entries) {
+    if (visibleIds.has(entry.id)) {
+      if (canCoalesceFileChangeEntry(entry)) {
+        lastHealthyActivityIndex = ++activityCounter;
+        fileChangeSummary = fileChangeSummary
+          ? mergeFileChangeEntries(fileChangeSummary, entry)
+          : entry;
+        continue;
+      }
+      if (isFileChangeHistoryEntry(entry) && !isHistoryError(entry)) {
+        lastHealthyActivityIndex = ++activityCounter;
+        deferredDiffs.push(entry);
+        continue;
+      }
+      if (entry.kind === 'tool' && entry.toolPresentation?.mcp && !isHistoryError(entry)) {
+        lastHealthyActivityIndex = ++activityCounter;
+        addToolCall(entry);
+        continue;
+      }
+      if (isTurnToolOrEditError(entry)) {
+        deferredErrors.push({ entry, activityIndex: ++activityCounter });
+        continue;
+      }
+      if (entry.busyIndicator) {
+        result.push(entry);
+        continue;
+      }
+      flush();
+      result.push(entry);
+      continue;
+    }
+    if (entry.kind !== 'tool') continue;
+    lastHealthyActivityIndex = ++activityCounter;
+    addToolCall(entry);
   }
   flush();
   return result;

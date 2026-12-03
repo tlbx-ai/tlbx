@@ -590,6 +590,7 @@ public static partial class SessionApiEndpoints
         }
         app.MapPost("/api/workers/bootstrap", (WorkerBootstrapRequest request, CancellationToken ct) => BootstrapWorker(request, ct));
         BoardSessionEndpoints.Map(app, BootstrapWorker, SubmitPrompt);
+        ConversationHistoryEndpoints.Map(app, BootstrapWorker);
 
         app.MapGet("/api/providers/{provider}/resume-candidates", async Task<IResult> (
             string provider,
@@ -599,9 +600,10 @@ public static partial class SessionApiEndpoints
         {
             var normalizedProvider = aiCliProfileService.NormalizeProfile(provider);
             if (normalizedProvider is not AiCliProfileService.CodexProfile and
-                not AiCliProfileService.ClaudeProfile)
+                not AiCliProfileService.ClaudeProfile and
+                not "antigravity")
             {
-                return Results.BadRequest("Only Codex and Claude resume catalogs are supported.");
+                return Results.BadRequest("Only Codex, Claude, and Antigravity resume catalogs are supported.");
             }
 
             var includeAllDirectories = string.Equals(scope, "all", StringComparison.OrdinalIgnoreCase);
@@ -870,7 +872,8 @@ public static partial class SessionApiEndpoints
         {
             var session = TryGetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, id);
             if (session is null) return Results.NotFound();
-            var directory = request.WorkingDirectory?.Trim() ?? session.CurrentDirectory;
+            var rawDirectory = string.IsNullOrWhiteSpace(request.WorkingDirectory) ? session.CurrentDirectory : request.WorkingDirectory.Trim();
+            var directory = NormalizeWindowsLeadingSlashPath(rawDirectory);
             if (string.IsNullOrWhiteSpace(request.ResumeThreadId) || string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
                 return Results.BadRequest("A saved conversation and an available working directory are required.");
             try
@@ -1695,6 +1698,7 @@ public static partial class SessionApiEndpoints
             {
                 return Results.NotFound();
             }
+            app.Services.GetRequiredService<ConversationIndexService>().UpdateSessionTopic(id, request.Topic);
             return Results.Json(GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, id), AppJsonContext.Default.SessionInfoDto);
         });
 
@@ -2810,6 +2814,8 @@ public static partial class SessionApiEndpoints
                     Usage = history.Session.Usage,
                     AvailableCommands = [],
                     AvailableCommandsOmitted = true,
+                    SupportsSessionList = history.Session.SupportsSessionList,
+                    SupportsSessionResume = history.Session.SupportsSessionResume,
                     State = history.Session.State,
                     StateLabel = history.Session.StateLabel,
                     Reason = history.Session.Reason,
@@ -2845,6 +2851,8 @@ public static partial class SessionApiEndpoints
                 Usage = history.Session.Usage,
                 AvailableCommands = includeCommands ? history.Session.AvailableCommands : [],
                 AvailableCommandsOmitted = !includeCommands,
+                SupportsSessionList = history.Session.SupportsSessionList,
+                SupportsSessionResume = history.Session.SupportsSessionResume,
                 State = history.Session.State,
                 StateLabel = history.Session.StateLabel,
                 Reason = history.Session.Reason,
@@ -3040,6 +3048,23 @@ public static partial class SessionApiEndpoints
                        >= 'A' and <= 'Z' or
                        >= '0' and <= '9' or
                        '.' or '_' or '-');
+    }
+
+    private static string? NormalizeWindowsLeadingSlashPath(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath)) return rawPath;
+        var trimmed = rawPath.Trim();
+        if (OperatingSystem.IsWindows() &&
+            trimmed.Length >= 3 &&
+            trimmed[0] == '/' &&
+            char.IsAsciiLetter(trimmed[1]) &&
+            trimmed[2] == ':' &&
+            (trimmed.Length == 3 || trimmed[3] is '/' or '\\'))
+        {
+            return trimmed[1..].Replace('/', '\\');
+        }
+
+        return trimmed;
     }
 
     private static string BuildSessionLaunchFingerprint(

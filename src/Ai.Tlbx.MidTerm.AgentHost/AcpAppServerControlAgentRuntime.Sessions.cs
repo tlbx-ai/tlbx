@@ -17,6 +17,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
     private string? _systemPromptText;
     private List<AppServerControlHttpMcpServer> _additionalMcpHttpServers = [];
     private bool _supportsSessionList;
+    private bool _supportsSessionResume;
     private bool _supportsSessionClose;
     private bool _supportsSessionDelete;
     private bool _supportsAdditionalDirectories;
@@ -31,6 +32,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
             var sessionCaps = Traverse(initializeResult, "capabilities", "session");
             var hasSession = sessionCaps is { ValueKind: JsonValueKind.Object };
             _supportsSessionList = hasSession;
+            _supportsSessionResume = hasSession;
             _supportsSessionClose = hasSession;
             _supportsSessionDelete = Traverse(sessionCaps, "delete") is { ValueKind: JsonValueKind.Object or JsonValueKind.True };
             _supportsAdditionalDirectories = Traverse(sessionCaps, "additionalDirectories") is { ValueKind: JsonValueKind.Object or JsonValueKind.True };
@@ -43,6 +45,9 @@ internal sealed partial class AcpAppServerControlAgentRuntime
         {
             var sessionCaps = Traverse(initializeResult, "agentCapabilities", "sessionCapabilities");
             _supportsSessionList = Traverse(sessionCaps, "list") is { ValueKind: JsonValueKind.Object or JsonValueKind.True };
+            _supportsSessionResume =
+                Traverse(initializeResult, "agentCapabilities", "loadSession") is { ValueKind: JsonValueKind.True } ||
+                Traverse(sessionCaps, "resume") is { ValueKind: JsonValueKind.Object or JsonValueKind.True };
             _supportsSessionClose = Traverse(sessionCaps, "close") is { ValueKind: JsonValueKind.Object or JsonValueKind.True };
             _supportsSessionDelete = Traverse(sessionCaps, "delete") is { ValueKind: JsonValueKind.Object or JsonValueKind.True };
             _supportsAdditionalDirectories = false;
@@ -144,7 +149,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                 }
                 AppServerControlMcpConfiguration.WriteAcp(writer, _mcpServer, _protocolGeneration, _additionalMcpHttpServers);
                 writer.WriteEndObject();
-            }, AttachRequestTimeout, ct).ConfigureAwait(false);
+            }, method == "session/new" ? AttachRequestTimeout : SessionLoadTimeout, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -190,7 +195,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                             _tools.Clear();
                             events.Add(CreateEvent("turn.started", replayTurnId, null, null, "acp", "session/load", root, e =>
                             {
-                                e.TurnStarted = new AppServerControlProviderTurnStartedPayload();
+                                e.TurnStarted = new AppServerControlProviderTurnStartedPayload { IsReplay = true };
                             }, raw));
                         }
 
@@ -306,7 +311,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                 var entry = new AppServerControlSessionListEntry
                 {
                     SessionId = sessionId,
-                    Cwd = GetString(item, "cwd") ?? string.Empty,
+                    Cwd = NormalizeListedSessionPath(GetString(item, "cwd")),
                     Title = GetString(item, "title"),
                     UpdatedAt = GetString(item, "updatedAt"),
                     Archived = Traverse(item, "archived") is { ValueKind: JsonValueKind.True }
@@ -334,6 +339,23 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                 SessionList = response
             }
         };
+    }
+
+    internal static string NormalizeListedSessionPath(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath)) return string.Empty;
+        var trimmed = rawPath.Trim();
+        if (OperatingSystem.IsWindows() &&
+            trimmed.Length >= 3 &&
+            trimmed[0] == '/' &&
+            char.IsAsciiLetter(trimmed[1]) &&
+            trimmed[2] == ':' &&
+            (trimmed.Length == 3 || trimmed[3] is '/' or '\\'))
+        {
+            trimmed = trimmed[1..].Replace('/', '\\');
+        }
+
+        return trimmed;
     }
 
     private async Task<HostCommandOutcome> DeleteSessionAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)

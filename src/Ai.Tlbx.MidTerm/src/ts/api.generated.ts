@@ -5058,6 +5058,7 @@ export interface components {
       codexDefaultAppServerControlModel: string;
       codexEnvironmentVariables: string;
       agentMessageFontFamily: string;
+      agentCodeFontFamily: string;
       showAgentMessageTimestamps: boolean;
       showAgentTechnicalDetails: boolean;
       /** Format: int32 */
