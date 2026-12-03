@@ -397,6 +397,8 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
             throw new InvalidOperationException("App Server Controller turn input must include text or attachments.");
         }
 
+        FinishAntigravityBackgroundReply(default, string.Empty);
+
         var turnId = "turn-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
         _activeTurnId = turnId;
         _activeTurnCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1063,7 +1065,14 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
 
         // agy can send another assistant response on the same session after end_turn.
         // Its usage update marks the end of that response without another prompt RPC.
-        if (type != "agent_message_chunk" || (turnId is not null && _antigravityBackgroundReplyId is null))
+        // Never hijack chunks belonging to an active foreground turn.
+        if (turnId is not null)
+        {
+            FinishAntigravityBackgroundReply(root, rawLine);
+            return false;
+        }
+
+        if (type != "agent_message_chunk")
             return false;
 
         var delta = ExtractContentText(update);
@@ -1078,7 +1087,8 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
     {
         if (_antigravityBackgroundReplyId is not { } replyId) return;
         _antigravityBackgroundReplyId = null;
-        _emit(CreateEvent("item.completed", replyId, replyId, null, "acp", "usage_update", root,
+        _emit(CreateEvent("item.completed", replyId, replyId, null, "acp", "usage_update",
+            root.ValueKind == JsonValueKind.Undefined ? null : root,
             e => e.Item = new AppServerControlProviderItemPayload
             {
                 ItemType = "assistant_message",

@@ -1070,4 +1070,126 @@ rl.on('line', (line) => {
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public async Task AntigravityActiveTurnDoesNotHijackIntermediateNarrationIntoStaleBackgroundReply()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Path.Combine(Path.GetTempPath(), "tlbx-acp-bg-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var scriptPath = Path.Combine(tempDir, "fake-acp-bg.mjs");
+
+        var fakeServerJs = """
+import readline from 'node:readline';
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+function send(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
+let promptCount = 0;
+
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'Fake Antigravity', version: '1.0.0' }, agentCapabilities: {} } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'ses-bg-1' } });
+  } else if (msg.method === 'session/prompt') {
+    promptCount += 1;
+    if (promptCount === 1) {
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-bg-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Turn 1 answer' } } } });
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      setTimeout(() => {
+        send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-bg-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Background note after turn 1' } } } });
+      }, 25);
+    } else {
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-bg-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Turn 2 intermediate narration' } } } });
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-bg-1', update: { sessionUpdate: 'tool_call', toolCallId: 'tc-turn2', kind: 'execute', title: 'git status', status: 'in_progress' } } });
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-bg-1', update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-turn2', status: 'completed' } } });
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-bg-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Turn 2 final summary' } } } });
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+    }
+  }
+});
+""";
+
+        await File.WriteAllTextAsync(scriptPath, fakeServerJs, Encoding.UTF8, ct);
+        var node = ResolveNodeExecutable();
+        try
+        {
+            var events = new ConcurrentQueue<AppServerControlProviderEvent>();
+            var history = new SessionAppServerControlHistoryService();
+            await using var runtime = new AcpAppServerControlAgentRuntime(
+                "antigravity",
+                "Fake Antigravity",
+                [scriptPath],
+                evt =>
+                {
+                    events.Enqueue(evt);
+                    history.Append(evt);
+                });
+
+            await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
+            {
+                CommandId = "bg-attach",
+                SessionId = "s-bg",
+                Type = "runtime.attach",
+                AttachRuntime = new AppServerControlAttachRuntimeRequest
+                {
+                    SessionId = "s-bg",
+                    Provider = "antigravity",
+                    RuntimeKind = "acp-v1",
+                    WorkingDirectory = tempDir,
+                    ExecutablePath = node,
+                    ExecutableArguments = [scriptPath]
+                }
+            }, ct);
+
+            await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
+            {
+                CommandId = "bg-turn-1",
+                SessionId = "s-bg",
+                Type = "turn.start",
+                StartTurn = new AppServerControlTurnRequest { Text = "First turn" }
+            }, ct);
+
+            await WaitUntilAsync(() => events.Any(e => e.Type == "turn.completed"), ct);
+            await WaitUntilAsync(() =>
+                history.GetSnapshot("s-bg")?.History.Any(h => h.Kind == "assistant" && h.Body.Contains("Background note after turn 1", StringComparison.Ordinal)) == true, ct);
+
+            await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
+            {
+                CommandId = "bg-turn-2",
+                SessionId = "s-bg",
+                Type = "turn.start",
+                StartTurn = new AppServerControlTurnRequest { Text = "Second turn" }
+            }, ct);
+
+            await WaitUntilAsync(() => events.Count(e => e.Type == "turn.completed") >= 2, ct);
+
+            var window = history.GetSnapshot("s-bg");
+            Assert.NotNull(window);
+            var ordered = window!.History.OrderBy(static item => item.Order).ToList();
+            var idxTurn1 = ordered.FindIndex(static item => item.Kind == "assistant" && item.Body.Contains("Turn 1 answer", StringComparison.Ordinal));
+            var idxBg = ordered.FindIndex(static item => item.Kind == "assistant" && item.Body.Contains("Background note after turn 1", StringComparison.Ordinal));
+            var idxMid2 = ordered.FindIndex(static item => item.Kind == "assistant" && item.Body.Contains("Turn 2 intermediate narration", StringComparison.Ordinal));
+            var idxTool2 = ordered.FindIndex(static item => item.Kind == "tool" && item.ItemId == "tc-turn2");
+            var idxFinal2 = ordered.FindIndex(static item => item.Kind == "assistant" && item.Body.Contains("Turn 2 final summary", StringComparison.Ordinal));
+
+            Assert.True(idxTurn1 >= 0);
+            Assert.True(idxBg > idxTurn1);
+            Assert.DoesNotContain("Turn 2 intermediate narration", ordered[idxBg].Body, StringComparison.Ordinal);
+            Assert.Equal("completed", ordered[idxBg].Status);
+            Assert.True(idxMid2 > idxBg);
+            Assert.True(idxTool2 > idxMid2);
+            Assert.True(idxFinal2 > idxTool2);
+            Assert.Equal(ordered[idxTool2].TurnId, ordered[idxMid2].TurnId);
+            Assert.NotEqual(ordered[idxBg].TurnId, ordered[idxMid2].TurnId, StringComparer.Ordinal);
+            Assert.Equal("completed", ordered[idxMid2].Status);
+            Assert.Equal("completed", ordered[idxFinal2].Status);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 }
