@@ -1679,6 +1679,8 @@
   "connect.setup.storeHint": "Speichere diesen Schlüssel jetzt in deinem Passwortmanager oder an einem anderen sicheren Ort. tlbx bewahrt ihn nicht auf. Du brauchst ihn in der Link-App und für weitere Computer.",
   "connect.setup.copy": "Schlüssel kopieren",
   "connect.setup.copied": "Kopiert",
+  "connect.setup.download": "Schlüssel herunterladen",
+  "connect.setup.loadFile": "Schlüsseldatei laden",
   "connect.setup.stored": "Ich habe den Schlüssel gespeichert",
   "connect.setup.keyInput": "Link-Schlüssel",
   "connect.setup.reproduceHint": "Füge den Schlüssel aus deinem Speicherort ein. So prüfst du, dass er korrekt gespeichert wurde.",

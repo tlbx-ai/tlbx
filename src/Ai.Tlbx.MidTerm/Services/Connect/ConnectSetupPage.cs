@@ -28,15 +28,18 @@ internal static class ConnectSetupPage
               <p class="setting-hint" data-i18n="connect.setup.storeHint">Store this key now in your password manager or another safe place. tlbx does not keep it. You need it in the Link app and to add further computers.</p>
               <div class="connect-setup-actions">
                 <button id="connect-setup-copy" type="button" class="btn-secondary" data-i18n="connect.setup.copy">Copy key</button>
+                <button id="connect-setup-download" type="button" class="btn-secondary" data-i18n="connect.setup.download">Download key</button>
                 <button id="connect-setup-stored" type="button" class="btn-primary" data-i18n="connect.setup.stored">I have stored the key</button>
               </div>
             </div>
             <div id="connect-setup-entry" hidden>
               <div class="setting-row"><label for="connect-setup-key" data-i18n="connect.setup.keyInput">Link key</label>
                 <input id="connect-setup-key" type="password" autocomplete="off" spellcheck="false" maxlength="200" placeholder="tlbx-k2-…"></div>
+              <input id="connect-setup-file" type="file" accept=".txt,text/plain" hidden>
               <p id="connect-setup-reproduce" class="setting-hint" data-i18n="connect.setup.reproduceHint" hidden>Paste the key from where you stored it. This confirms that it was saved correctly.</p>
               <p id="connect-setup-warning" class="setting-hint"></p>
               <div class="connect-setup-actions">
+                <button id="connect-setup-load-file" type="button" class="btn-secondary" data-i18n="connect.setup.loadFile">Load key file</button>
                 <button id="connect-setup-activate" type="submit" class="btn-primary" data-i18n="connect.setup.activate" disabled>Activate Link on this computer</button>
                 <button id="connect-setup-back" type="button" class="btn-secondary" data-i18n="connect.setup.back">Back</button>
               </div>
@@ -58,9 +61,10 @@ internal static class ConnectSetupPage
         status.textContent = t('connect.setup.loading');
         const normalize = value => value.replace(/[\s-]/g, '').toUpperCase();
         function forgetKey() {
-          generated = null; newKey.value = ''; keyInput.value = ''; find('copy').textContent = t('connect.setup.copy');
+          generated = null; newKey.value = ''; keyInput.value = ''; find('file').value = ''; find('copy').textContent = t('connect.setup.copy');
           generatedPanel.hidden = true; entry.hidden = true; find('reproduce').hidden = true; activate.disabled = true;
           find('choice').hidden = false; find('choice-hint').hidden = false;
+          find('create').disabled = false; find('existing').disabled = false;
         }
         function lock() { unlockToken = null; forgetKey(); form.hidden = true; unlock.hidden = false; password.value = ''; clearTimeout(unlockTimer); }
         async function request(path, body) {
@@ -76,7 +80,9 @@ internal static class ConnectSetupPage
         }
         function show(next) {
           state = next;
-          if (state.name) find('name').value = state.name;
+          const nameInput = find('name');
+          if (state.name) nameInput.value = state.name;
+          else if (!nameInput.value.trim() && state.defaultName) nameInput.value = state.defaultName;
           let serverUrl = 'https://lnk.tlbx.ai';
           if (state.serverUrl) {
             try { const parsed = new URL(state.serverUrl); if (parsed.hostname.toLowerCase() !== 'connect.tlbx.ai') serverUrl = state.serverUrl; } catch {}
@@ -88,7 +94,8 @@ internal static class ConnectSetupPage
         }
         function openEntry(reproduce) {
           find('choice').hidden = true; find('choice-hint').hidden = true; generatedPanel.hidden = true;
-          entry.hidden = false; find('reproduce').hidden = !reproduce; keyInput.value = ''; activate.disabled = true;
+          find('create').disabled = true; find('existing').disabled = true;
+          entry.hidden = false; find('reproduce').hidden = !reproduce; keyInput.value = ''; find('file').value = ''; activate.disabled = true;
           find('warning').textContent = t('connect.setup.keyWarning').replace('{origin}', linkOrigin());
           keyInput.focus();
         }
@@ -114,6 +121,22 @@ internal static class ConnectSetupPage
           if (!generated) return;
           try { await navigator.clipboard.writeText(generated); find('copy').textContent = t('connect.setup.copied'); }
           catch { newKey.select(); }
+        });
+        find('download').addEventListener('click', () => {
+          if (!generated) return;
+          const slug = (find('name').value.trim() || state?.defaultName || 'tlbx').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'tlbx';
+          const url = URL.createObjectURL(new Blob([generated + '\n'], { type: 'text/plain;charset=utf-8' }));
+          const a = document.createElement('a'); a.href = url; a.download = slug + '-tlbx-link-key.txt';
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+        find('load-file').addEventListener('click', () => find('file').click());
+        find('file').addEventListener('change', async () => {
+          const file = find('file').files?.[0];
+          if (!file || file.size > 4096) return;
+          keyInput.value = (await file.text()).trim();
+          find('file').value = '';
+          keyInput.dispatchEvent(new Event('input'));
         });
         find('stored').addEventListener('click', () => { if (generated) { newKey.value = ''; openEntry(true); } });
         find('existing').addEventListener('click', () => { generated = null; openEntry(false); });

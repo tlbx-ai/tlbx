@@ -1766,6 +1766,8 @@
   "connect.setup.storeHint": "Store this key now in your password manager or another safe place. tlbx does not keep it. You need it in the Link app and to add further computers.",
   "connect.setup.copy": "Copy key",
   "connect.setup.copied": "Copied",
+  "connect.setup.download": "Download key",
+  "connect.setup.loadFile": "Load key file",
   "connect.setup.stored": "I have stored the key",
   "connect.setup.keyInput": "Link key",
   "connect.setup.reproduceHint": "Paste the key from where you stored it. This confirms that it was saved correctly.",

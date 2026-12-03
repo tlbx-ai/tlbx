@@ -10,7 +10,7 @@ public sealed record ConnectGenerateResponse(string Key);
 public sealed record ConnectActivateRequest(string? UnlockToken, string? Key, string? ServerUrl = null, string? Name = null);
 public sealed record ConnectDisconnectRequest(string? UnlockToken);
 public sealed record ConnectStatus(bool Configured, bool Online, string? ServerUrl, string? Name,
-    string? DeviceId, string? LastError, int ActiveConnections);
+    string? DeviceId, string? LastError, int ActiveConnections, string? DefaultName = null);
 /// <summary>Stored as connect.keys.v2. The Link key itself is never persisted.</summary>
 internal sealed record ConnectDeviceConfiguration(string ServerUrl, string Name, string DeviceId, string HostToken, string Psk);
 internal sealed record ConnectDeviceRegistration(string VaultToken, string DeviceId, string HostToken, string Record);
