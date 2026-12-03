@@ -126,6 +126,14 @@ internal static partial class TlbxMcpApiTools
         agentNew.Defaults["injectGuidance"] = true;
         agentNew.Defaults["profile"] = "codex";
         yield return agentNew;
+        yield return D("agent_resume_history", "GET", "/api/conversations", "Query the global cross-harness resume history (the same data shown in the sidebar Resume menu across Codex, Claude, Antigravity, OpenCode, and Copilot). Supports optional search query q, provider filter, includeExternal (default true), and limit (default 100).")
+            .With(
+                Q("q"),
+                Q("provider"),
+                Q("includeExternal", "boolean", "true"),
+                Q("limit", "integer", "100"));
+        yield return Body("agent_resume", "POST", "/api/conversations/resume", "Resume a conversation from the global cross-harness resume history into a live Agent Controller session, or return the already-open session when alreadyOpen is true. Pass provider, resumeThreadId, and workingDirectory (plus optional conversationId, tlbxTopic, model, effort, permissionMode, fastMode from agent_resume_history).", AppJsonContext.Default.ResumeGlobalConversationRequest);
+        yield return D("agent_harnesses_list", "GET", "/api/agent-controller/harnesses", "List available Agent Controller harnesses/providers and their discovered local models (the same catalog used by the sidebar Resume view and harness picker).");
         yield return Target("agent_history", "GET", "/api/sessions/{id}/agent-control/history", "Read canonical structured agent history, not terminal transcript scraping. Pass order:'newestFirst' (optionally with beforeIndex and comma-separated kind filter such as 'assistant,user') to walk messages backwards from newest. Omits command/model catalogs and verbose telemetry notices by default; pass includeMetadata:true for the full UI bootstrap payload, and includeCommands:false to omit availableCommands while keeping state/model/usage metadata.")
             .With(
                 Q("startIndex", "integer"),

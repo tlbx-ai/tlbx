@@ -186,6 +186,30 @@ public sealed class TlbxMcpApiProtocolTests
     }
 
     [Fact]
+    public void GlobalResumeHistoryAndHarnessMcpToolsBindToConversationEndpoints()
+    {
+        var history = Operation("agent_resume_history").Bind(
+            Args("""{"q":"link","provider":"antigravity","includeExternal":false,"limit":25}"""), null);
+        Assert.Equal("GET", history.Method);
+        Assert.Equal("/api/conversations", history.Path);
+        Assert.Equal("?q=link&provider=antigravity&includeExternal=false&limit=25", history.Query.Value);
+
+        var resume = Operation("agent_resume").Bind(
+            Args("""{"provider":"codex","resumeThreadId":"thread-42","workingDirectory":"Q:\\repos\\Jpa","tlbxTopic":"Fix"}"""), null);
+        Assert.Equal("POST", resume.Method);
+        Assert.Equal("/api/conversations/resume", resume.Path);
+        var body = JsonNode.Parse(resume.Body!)!.AsObject();
+        Assert.Equal("codex", body["provider"]!.GetValue<string>());
+        Assert.Equal("thread-42", body["resumeThreadId"]!.GetValue<string>());
+        Assert.Equal("Q:\\repos\\Jpa", body["workingDirectory"]!.GetValue<string>());
+        Assert.Equal("Fix", body["tlbxTopic"]!.GetValue<string>());
+
+        var harnesses = Operation("agent_harnesses_list").Bind(Args("{}"), null);
+        Assert.Equal("GET", harnesses.Method);
+        Assert.Equal("/api/agent-controller/harnesses", harnesses.Path);
+    }
+
+    [Fact]
     public void HubAndSchedulingArgumentsUseExistingRoutesAndNativeMilliseconds()
     {
         var remote = Operation("control_events").Bind(Args("{\"machineId\":\"host / ü\",\"after\":123,\"limit\":7}"), null);
