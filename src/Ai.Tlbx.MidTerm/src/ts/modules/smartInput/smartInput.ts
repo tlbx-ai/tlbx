@@ -40,6 +40,7 @@ import {
   $activeSessionId,
   $boardsOpen,
   $globalHistoryOpen,
+  $layout,
   $settingsOpen,
   $voiceAvailable,
 } from '../../stores';
@@ -361,6 +362,7 @@ function getSmartInputVisibilityState(): SmartInputVisibilityState {
     activeSessionId,
     inputMode: $currentSettings.get()?.inputMode,
     appServerControlActive: isAppServerControlActiveSession(activeSessionId),
+    tilingActive: Boolean($layout.get().root),
   };
 }
 
@@ -372,6 +374,7 @@ function isFooterSuppressed(): boolean {
     $actionGraphsOpen.get() ||
     $boardsOpen.get() ||
     $globalHistoryOpen.get() ||
+    Boolean($layout.get().root) ||
     (!!sessionId && getActiveTab(sessionId) === 'files')
   );
 }
@@ -1288,6 +1291,10 @@ export function initSmartInput(): void {
     syncSmartInputVisibility(
       isAppServerControlActiveSession(sessionId) && shouldAllowProgrammaticSmartInputFocus(),
     );
+  });
+
+  $layout.subscribe(() => {
+    syncSmartInputVisibility();
   });
 
   $currentSettings.subscribe((settings) => {

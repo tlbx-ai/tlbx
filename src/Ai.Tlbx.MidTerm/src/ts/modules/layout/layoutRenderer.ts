@@ -6,7 +6,14 @@
  */
 
 import type { LayoutNode, LayoutSplit, LayoutLeaf } from '../../types';
-import { $layout, $focusedSessionId, $activeSessionId, hasTerminalSizeControl } from '../../stores';
+import {
+  $layout,
+  $focusedSessionId,
+  $activeSessionId,
+  getSession,
+  hasTerminalSizeControl,
+} from '../../stores';
+import { resolveSessionSurfaceMode } from '../sessionSurface';
 import {
   dom,
   sessionTerminals,
@@ -77,6 +84,14 @@ export function cleanupLayoutRenderer(): void {
 export function renderLayout(root: LayoutNode | null): void {
   if (!layoutRoot) return;
 
+  // Park live session wrappers back into terminalsArea BEFORE clearing layoutRoot so
+  // mounted ACP views and terminals are never detached/destroyed across layout updates.
+  if (dom.terminalsArea) {
+    layoutRoot.querySelectorAll<HTMLDivElement>('.session-wrapper').forEach((wrapper) => {
+      dom.terminalsArea?.appendChild(wrapper);
+    });
+  }
+
   // Clear existing layout DOM
   layoutRoot.innerHTML = '';
 
@@ -130,6 +145,10 @@ export function renderLayout(root: LayoutNode | null): void {
     }
     fitTerminalsInLayout();
   });
+
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('midterm:layout-rendered'));
+  }
 }
 
 /**
@@ -200,6 +219,10 @@ function moveSessionWrappersToLayout(): void {
       }
       reparentTerminalContainer(sessionId, state.container);
       state.container.classList.remove('hidden');
+    } else if (resolveSessionSurfaceMode(getSession(sessionId)) === 'agent') {
+      if (getActiveTab(sessionId) !== 'agent') {
+        switchTab(sessionId, 'agent');
+      }
     }
 
     wrapper.classList.remove('hidden');
