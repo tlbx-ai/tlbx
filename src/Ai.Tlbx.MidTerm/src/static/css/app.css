@@ -6203,6 +6203,10 @@ body::before {
   margin-top: 12px;
 }
 
+#connect-setup [hidden] {
+  display: none;
+}
+
 #connect-setup .setting-row {
   flex-wrap: wrap;
 }

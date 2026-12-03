@@ -87,7 +87,7 @@ public sealed class ConnectService : BackgroundService
         lock (_gate)
         {
             return new ConnectStatus(_configuration is not null, _online, _configuration?.ServerUrl,
-                _configuration?.Name, _configuration?.DeviceId, _lastError, _connections.Count);
+                _configuration?.Name, _configuration?.DeviceId, _lastError, _connections.Count, Environment.MachineName);
         }
     }
 
