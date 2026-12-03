@@ -231,6 +231,31 @@ public sealed class AppServerControlWebSocketHandler
                 {
                     Log.Verbose(() => $"[AppServerControlWS] Stream subscription failed for {sessionId}: {ex.Message}");
                 }
+                finally
+                {
+                    if (!cancellation.Token.IsCancellationRequested &&
+                        !shutdownToken.IsCancellationRequested &&
+                        ws.State == WebSocketState.Open)
+                    {
+                        if (subscriptions.TryGetValue(sessionId, out var currentState) &&
+                            ReferenceEquals(currentState, state))
+                        {
+                            subscriptions.Remove(sessionId);
+                        }
+
+                        try
+                        {
+                            await SendErrorAsync(
+                                null,
+                                "subscribe",
+                                sessionId,
+                                "AppServerControl live stream ended; resubscribe required.").ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
             }, CancellationToken.None);
 
             if (currentHistoryWindow is not null)

@@ -1209,6 +1209,7 @@ export function syncBusyIndicatorTicker(args: {
   entries: readonly AppServerControlHistoryEntry[];
   renderCurrentAgentView: (sessionId: string, options?: { immediate?: boolean }) => void;
   updateBusyIndicatorElapsed: (sessionId: string, elapsedText: string) => boolean;
+  onBusyTick?: (sessionId: string) => void;
 }): void {
   const { snapshot, state, entries, renderCurrentAgentView, updateBusyIndicatorElapsed } = args;
   if (!entries.some((entry) => entry.busyIndicator)) {
@@ -1231,6 +1232,7 @@ export function syncBusyIndicatorTicker(args: {
       return;
     }
 
+    args.onBusyTick?.(snapshot.sessionId);
     syncBusyIndicatorTicker(args);
   }, 1000);
 }

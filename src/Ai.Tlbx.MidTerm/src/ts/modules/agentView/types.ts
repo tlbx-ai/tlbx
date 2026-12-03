@@ -102,6 +102,8 @@ export interface SessionAppServerControlViewState {
   historyExpandedEntries: Set<string>;
   runtimeStats: AppServerControlRuntimeStatsSummary | null;
   busyIndicatorTickHandle: number | null;
+  lastLiveUpdateAtMs: number;
+  lastStaleWatchdogProbeAtMs: number;
   completedTurnDurationEntries: Map<string, AppServerControlHistoryEntry>;
 }
 
