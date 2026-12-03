@@ -1303,6 +1303,8 @@ function getOrCreateViewState(
     historyExpandedEntries: new Set<string>(),
     runtimeStats: null,
     busyIndicatorTickHandle: null,
+    lastLiveUpdateAtMs: Date.now(),
+    lastStaleWatchdogProbeAtMs: 0,
     completedTurnDurationEntries: new Map<string, AppServerControlHistoryEntry>(),
   };
 
@@ -2402,6 +2404,7 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
         return;
       }
 
+      current.lastLiveUpdateAtMs = Date.now();
       const isNewerSequence = snapshot.latestSequence > (current.snapshot?.latestSequence ?? -1);
       if (
         applyFetchedAppServerControlHistoryWindow(sessionId, current, snapshot, {
@@ -2420,6 +2423,7 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
         return;
       }
 
+      current.lastLiveUpdateAtMs = Date.now();
       traceAppServerControlHistoryPush(sessionId, delta, current.snapshot);
       const requiresWindowRefresh = applyLiveAppServerControlHistoryDelta(current, delta);
       if (requiresWindowRefresh) {
@@ -2569,6 +2573,43 @@ async function compactHiddenAppServerControlSessionHistory(
   );
 }
 
+const BUSY_STREAM_STALE_WATCHDOG_MS = 20_000;
+
+function handleBusyStreamStale(sessionId: string): void {
+  const state = viewStates.get(sessionId);
+  if (!state || state.refreshInFlight || (typeof document !== 'undefined' && document.hidden)) {
+    return;
+  }
+
+  const now = Date.now();
+  if (
+    now - state.lastLiveUpdateAtMs < BUSY_STREAM_STALE_WATCHDOG_MS ||
+    now - state.lastStaleWatchdogProbeAtMs < BUSY_STREAM_STALE_WATCHDOG_MS
+  ) {
+    return;
+  }
+
+  state.lastStaleWatchdogProbeAtMs = now;
+  const prevSequence = state.snapshot?.latestSequence ?? -1;
+  void refreshAppServerControlSnapshot(sessionId, { latestWindow: true })
+    .then(() => {
+      const current = viewStates.get(sessionId);
+      if (!current) {
+        return;
+      }
+
+      const nextSequence = current.snapshot?.latestSequence ?? -1;
+      if (nextSequence > prevSequence || !current.streamConnected) {
+        // Live patches were missed while WORKING — replace the stale WebSocket transport.
+        recoverAppServerControlAfterBrowserResume();
+      }
+    })
+    .catch(() => {
+      // Snapshot fetch over the stalled WebSocket failed or timed out — force reconnect.
+      recoverAppServerControlAfterBrowserResume();
+    });
+}
+
 async function refreshAppServerControlSnapshot(
   sessionId: string,
   options: { latestWindow?: boolean } = {},
@@ -2610,6 +2651,7 @@ async function refreshAppServerControlSnapshot(
       options.latestWindow ? 'latest' : 'refresh',
     );
     if (applyFetchedAppServerControlHistoryWindow(sessionId, state, nextSnapshot)) {
+      state.lastLiveUpdateAtMs = Date.now();
       state.needsForegroundRefresh = false;
       if (state.activationState !== 'ready') {
         setActivationState(
@@ -2836,6 +2878,7 @@ async function syncHistoryWindowToViewport(
         );
         traceAppServerControlHistoryFetch(sessionId, nextSnapshot, 'scroll');
         if (applyFetchedAppServerControlHistoryWindow(sessionId, state, nextSnapshot)) {
+          state.lastLiveUpdateAtMs = Date.now();
           renderCurrentAgentView(sessionId, { immediate: true });
         }
       } catch (error) {
@@ -3255,6 +3298,7 @@ function renderAgentView(
     entries: renderedEntries,
     renderCurrentAgentView,
     updateBusyIndicatorElapsed: historyRender.updateBusyIndicatorElapsed,
+    onBusyTick: handleBusyStreamStale,
   });
   if (!historyOnly) historyDom.renderRuntimeStats(panel, runtimeStats);
   historyRender.renderHistory(panel, renderedEntries, snapshot.sessionId);

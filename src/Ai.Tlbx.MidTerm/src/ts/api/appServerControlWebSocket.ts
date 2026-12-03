@@ -254,10 +254,6 @@ function handleHistoryWindowMessage(
       return;
     }
 
-    subscription.afterSequence = Math.max(
-      subscription.afterSequence,
-      message.historyWindow.latestSequence,
-    );
     if (
       subscription.historyWindow?.windowRevision &&
       message.windowRevision &&
@@ -265,6 +261,11 @@ function handleHistoryWindowMessage(
     ) {
       return;
     }
+
+    subscription.afterSequence = Math.max(
+      subscription.afterSequence,
+      message.historyWindow.latestSequence,
+    );
     for (const listener of subscription.listeners) {
       listener.onHistoryWindow?.(
         normalizeHistoryWindowResponse(message.historyWindow, message.windowRevision),
@@ -296,6 +297,23 @@ function handleErrorMessage(
   message: Extract<AppServerControlServerMessage, { type: 'error' }>,
 ): void {
   if (!message.id) {
+    if (message.action === 'subscribe' && message.sessionId) {
+      const subscription = subscriptions.get(message.sessionId);
+      if (subscription) {
+        const errEvent = new Event('error');
+        for (const listener of subscription.listeners) {
+          listener.onError?.(errEvent);
+        }
+        if (ws?.readyState === WebSocket.OPEN && !browserBackgroundSuspended) {
+          sendRaw({
+            type: 'subscribe',
+            sessionId: message.sessionId,
+            afterSequence: subscription.afterSequence,
+            historyWindow: subscription.historyWindow,
+          });
+        }
+      }
+    }
     return;
   }
 
