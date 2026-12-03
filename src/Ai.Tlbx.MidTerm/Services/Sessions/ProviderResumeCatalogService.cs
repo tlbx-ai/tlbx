@@ -4,9 +4,11 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Ai.Tlbx.MidTerm.Common.Logging;
 using Ai.Tlbx.MidTerm.Common.Text;
 using Ai.Tlbx.MidTerm.Models.Sessions;
 using Ai.Tlbx.MidTerm.Settings;
+using Microsoft.Data.Sqlite;
 
 namespace Ai.Tlbx.MidTerm.Services.Sessions;
 
@@ -22,12 +24,14 @@ public sealed partial class ProviderResumeCatalogService
 
     private readonly Func<string, string?> _resolveProfileDirectory;
     private readonly Func<string?> _resolveConfiguredCodexHome;
+    private readonly string? _settingsDirectory;
     private readonly ConcurrentDictionary<string, CachedTranscript> _cache = new(StringComparer.OrdinalIgnoreCase);
 
     public ProviderResumeCatalogService(SettingsService settingsService)
         : this(
             provider => ResolveProviderProfileDirectory(settingsService.Load(), provider),
-            () => ResolveConfiguredCodexHome(settingsService.Load()))
+            () => ResolveConfiguredCodexHome(settingsService.Load()),
+            settingsDirectory: settingsService.SettingsDirectory)
     {
         _nativeCodex = (cwd, ct) => ReadNativeCodexAsync(settingsService.Load(),
             settingsService.SettingsDirectory, cwd, TtyHostSpawner.TryStartRedirectedProcess,
@@ -37,11 +41,13 @@ public sealed partial class ProviderResumeCatalogService
     internal ProviderResumeCatalogService(
         Func<string, string?> resolveProfileDirectory,
         Func<string?>? resolveConfiguredCodexHome = null,
-        Func<string?, CancellationToken, Task<IReadOnlyList<ProviderResumeCatalogEntryDto>?>>? nativeCodex = null)
+        Func<string?, CancellationToken, Task<IReadOnlyList<ProviderResumeCatalogEntryDto>?>>? nativeCodex = null,
+        string? settingsDirectory = null)
     {
         _resolveProfileDirectory = resolveProfileDirectory;
         _resolveConfiguredCodexHome = resolveConfiguredCodexHome ?? (static () => null);
         _nativeCodex = nativeCodex;
+        _settingsDirectory = settingsDirectory;
     }
 
     /// <summary>
@@ -68,7 +74,10 @@ public sealed partial class ProviderResumeCatalogService
         }
 
         var configuredProfile = AppServerControlHostEnvironmentResolver.ResolveConfiguredWindowsProfileDirectory(settings);
-        var executablePath = AiCliCommandLocator.FindExecutableInPath(provider, configuredProfile);
+        var commandName = string.Equals(provider, "antigravity", StringComparison.OrdinalIgnoreCase)
+            ? "agy"
+            : provider;
+        var executablePath = AiCliCommandLocator.FindExecutableInPath(commandName, configuredProfile);
         return AppServerControlHostEnvironmentResolver.ResolvePreferredWindowsProfileDirectory(settings, executablePath);
     }
 
@@ -79,6 +88,11 @@ public sealed partial class ProviderResumeCatalogService
         CancellationToken ct = default)
     {
         var normalizedProvider = (provider ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.Equals(normalizedProvider, "antigravity", StringComparison.Ordinal))
+        {
+            return GetAntigravityCandidates(workingDirectory, includeAllDirectories, ct);
+        }
+
         var isCodex = normalizedProvider == AiCliProfileService.CodexProfile;
         if (!isCodex && normalizedProvider != AiCliProfileService.ClaudeProfile)
         {
@@ -132,6 +146,198 @@ public sealed partial class ProviderResumeCatalogService
         }
 
         return candidates.OrderByDescending(static candidate => candidate.UpdatedAtUtc).ToList();
+    }
+
+    internal IReadOnlyList<ProviderResumeCatalogEntryDto> GetAntigravityCandidates(
+        string? workingDirectory,
+        bool includeAllDirectories,
+        CancellationToken ct = default)
+    {
+        var home = _resolveProfileDirectory("antigravity");
+        if (string.IsNullOrWhiteSpace(home))
+        {
+            return [];
+        }
+
+        var dbPath = Path.Combine(home, ".gemini", "antigravity-cli", "conversation_summaries.db");
+        if (!File.Exists(dbPath))
+        {
+            return [];
+        }
+
+        var directoryFilter = includeAllDirectories ? null : NormalizePathOrNull(workingDirectory);
+        if (!includeAllDirectories && directoryFilter is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_settingsDirectory))
+            {
+                SqliteNativeLoader.EnsureProvider(_settingsDirectory);
+            }
+
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = dbPath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false
+            };
+            using var connection = new SqliteConnection(builder.ToString());
+            connection.Open();
+
+            using (var pragma = connection.CreateCommand())
+            {
+                pragma.CommandText = "PRAGMA busy_timeout = 250;";
+                pragma.ExecuteNonQuery();
+            }
+
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText =
+                """
+                SELECT conversation_id, title, preview, last_modified_time, workspace_uris
+                FROM conversation_summaries
+                WHERE (app_data_dir = 'antigravity-cli' OR app_data_dir = '')
+                  AND parent_conversation_id = ''
+                  AND nesting_depth = 0
+                ORDER BY last_modified_time DESC
+                LIMIT 250
+                """;
+
+            var results = new List<ProviderResumeCatalogEntryDto>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                ct.ThrowIfCancellationRequested();
+                var id = reader.IsDBNull(0) ? string.Empty : reader.GetString(0).Trim();
+                if (id.Length == 0 || !seen.Add(id))
+                {
+                    continue;
+                }
+
+                var rawTitle = reader.IsDBNull(1) ? string.Empty : reader.GetString(1).Trim();
+                var rawPreview = reader.IsDBNull(2) ? string.Empty : reader.GetString(2).Trim();
+                var rawTime = reader.IsDBNull(3) ? string.Empty : reader.GetString(3).Trim();
+                var rawWorkspaces = reader.IsDBNull(4) ? string.Empty : reader.GetString(4).Trim();
+
+                var cwd = ExtractFirstWorkspacePath(rawWorkspaces);
+                if (directoryFilter is not null &&
+                    !string.Equals(NormalizePathOrNull(cwd), directoryFilter, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var cleanPreview = HarnessHandoffBuilder.StripExistingHandoffEnvelope(rawPreview);
+                var title = !string.IsNullOrWhiteSpace(rawTitle)
+                    ? TruncateText(rawTitle, TitleLength)
+                    : !string.IsNullOrWhiteSpace(cleanPreview)
+                        ? TruncateText(cleanPreview, TitleLength)
+                        : id;
+                var preview = !string.IsNullOrWhiteSpace(cleanPreview)
+                    ? TruncateText(cleanPreview, PreviewLength)
+                    : null;
+                var updatedAt = DateTimeOffset.TryParse(
+                    rawTime,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                    out var parsedTime)
+                    ? parsedTime
+                    : DateTimeOffset.UtcNow;
+
+                results.Add(new ProviderResumeCatalogEntryDto
+                {
+                    Provider = "antigravity",
+                    SessionId = id,
+                    WorkingDirectory = cwd,
+                    Title = title,
+                    PreviewText = preview,
+                    UpdatedAtUtc = updatedAt.UtcDateTime
+                });
+            }
+
+            return results;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(() => $"ProviderResumeCatalogService: Failed to read Antigravity summaries '{dbPath}': {ex.Message}");
+            return [];
+        }
+    }
+
+    private static string ExtractFirstWorkspacePath(string rawWorkspaceUris)
+    {
+        if (string.IsNullOrWhiteSpace(rawWorkspaceUris))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawWorkspaceUris);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                using var enumerator = doc.RootElement.EnumerateArray();
+                while (enumerator.MoveNext())
+                {
+                    var item = enumerator.Current;
+                    if (item.ValueKind != JsonValueKind.String)
+                    {
+                        continue;
+                    }
+
+                    var raw = item.GetString();
+                    var local = ConvertWorkspaceUriToLocalPath(raw);
+                    if (!string.IsNullOrWhiteSpace(local))
+                    {
+                        return local;
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignore malformed workspace_uris JSON and fall back to empty path.
+        }
+
+        return string.Empty;
+    }
+
+    private static string ConvertWorkspaceUriToLocalPath(string? uriOrPath)
+    {
+        if (string.IsNullOrWhiteSpace(uriOrPath))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = uriOrPath.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && uri.IsFile)
+        {
+            var localPath = uri.LocalPath;
+            if (OperatingSystem.IsWindows() &&
+                localPath.Length >= 3 &&
+                localPath[0] == '/' &&
+                char.IsAsciiLetter(localPath[1]) &&
+                localPath[2] == ':')
+            {
+                localPath = localPath[1..];
+            }
+
+            return localPath.Replace('/', Path.DirectorySeparatorChar);
+        }
+
+        return trimmed;
+    }
+
+    private static string TruncateText(string value, int maxLength)
+    {
+        var single = value.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\n', ' ').Trim();
+        return single.Length <= maxLength ? single : string.Concat(single.AsSpan(0, maxLength - 1).TrimEnd(), "…");
     }
 
     private static IEnumerable<FileInfo> EnumerateTranscripts(string root, bool excludeSubagents)

@@ -1,5 +1,7 @@
 using Ai.Tlbx.MidTerm.Common.Protocol;
+using Ai.Tlbx.MidTerm.Services;
 using Ai.Tlbx.MidTerm.Services.Sessions;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace Ai.Tlbx.MidTerm.UnitTests.Services.Sessions;
@@ -223,5 +225,54 @@ public sealed class HarnessHandoffAndConversationIndexTests : IDisposable
             Assert.Equal("agy-thread-1", prevAfterReload!.NativeThreadId);
             Assert.Equal(12, prevAfterReload.LastHandedOffOrder);
         }
+    }
+
+    [Fact]
+    public void AntigravityResumeCatalog_ReadsTopLevelConversationsAndSkipsSubagents()
+    {
+        var fakeHome = Path.Combine(_tempDir, "home");
+        var agyDir = Path.Combine(fakeHome, ".gemini", "antigravity-cli");
+        Directory.CreateDirectory(agyDir);
+        var dbPath = Path.Combine(agyDir, "conversation_summaries.db");
+
+        SqliteNativeLoader.EnsureProvider(_tempDir);
+        using (var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText =
+                """
+                CREATE TABLE conversation_summaries (
+                  conversation_id text PRIMARY KEY,
+                  title text NOT NULL DEFAULT '',
+                  preview text NOT NULL DEFAULT '',
+                  last_modified_time datetime NOT NULL,
+                  workspace_uris text NOT NULL,
+                  parent_conversation_id text NOT NULL DEFAULT '',
+                  nesting_depth integer NOT NULL DEFAULT 0,
+                  app_data_dir text NOT NULL DEFAULT ''
+                );
+                INSERT INTO conversation_summaries VALUES
+                  ('conv-top-1', 'T3code Checkout', 'T3code Checkout', '2026-12-03 00:27:10+00:00', '["file:///Q:/repos/Jpa"]', '', 0, 'antigravity-cli'),
+                  ('conv-sub-1', 'Research Subagent', 'Subagent', '2026-12-03 00:28:00+00:00', '["file:///Q:/repos/Jpa"]', 'conv-top-1', 1, 'antigravity-cli'),
+                  ('conv-top-2', 'Older Session', 'Old preview', '2026-12-02 10:00:00+00:00', '["file:///Q:/repos/tlbx-1"]', '', 0, 'antigravity-cli');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var catalog = new ProviderResumeCatalogService(
+            resolveProfileDirectory: _ => fakeHome,
+            settingsDirectory: _tempDir);
+
+        var all = catalog.GetCandidates(
+            "antigravity",
+            workingDirectory: null,
+            includeAllDirectories: true,
+            ct: TestContext.Current.CancellationToken);
+        Assert.Equal(2, all.Count);
+        Assert.Equal("conv-top-1", all[0].SessionId);
+        Assert.Equal("T3code Checkout", all[0].Title);
+        Assert.Equal(@"Q:\repos\Jpa", all[0].WorkingDirectory);
+        Assert.Equal("conv-top-2", all[1].SessionId);
     }
 }

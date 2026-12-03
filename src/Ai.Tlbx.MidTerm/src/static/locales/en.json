@@ -1948,7 +1948,7 @@
   "appServerControl.activity.statusRunning": "Running",
   "appServerControl.activity.copyCommand": "Copy",
   "appServerControl.activity.copied": "Copied",
-  "sidebar.globalHistory": "History",
+  "sidebar.globalHistory": "Resume",
   "smartInput.harnessLevelTitle": "Harness",
   "smartInput.modelLevelTitle": "Model",
   "smartInput.harnessHandoffBadge": "Handoff",

@@ -1948,7 +1948,7 @@
   "appServerControl.activity.statusRunning": "Выполняется",
   "appServerControl.activity.copyCommand": "Копировать",
   "appServerControl.activity.copied": "Скопировано",
-  "sidebar.globalHistory": "История",
+  "sidebar.globalHistory": "Resume",
   "smartInput.harnessLevelTitle": "Харнесс",
   "smartInput.modelLevelTitle": "Модель",
   "smartInput.harnessHandoffBadge": "Передача",
