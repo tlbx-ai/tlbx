@@ -182,23 +182,27 @@ export function createHarnessModelPickerDropdown(
     const availableBelow = Math.max(0, bottom - anchorRect.bottom - gap);
     const availableAbove = Math.max(0, anchorRect.top - gap - top);
 
+    const fixedWidth = Math.min(480, usableWidth);
+    const maxAllowedHeight = Math.min(340, usableHeight);
+    const bestAvailableHeight = Math.max(availableBelow, availableAbove);
+    const fixedHeight = Math.min(maxAllowedHeight, Math.max(200, bestAvailableHeight));
+    const openUp = availableBelow < fixedHeight && availableAbove >= availableBelow;
+
     menu.style.position = 'fixed';
     menu.style.right = 'auto';
     menu.style.bottom = 'auto';
-    menu.style.width = 'auto';
-    menu.style.minWidth = `${Math.min(380, usableWidth)}px`;
-    menu.style.maxWidth = `${Math.min(540, usableWidth)}px`;
-    menu.style.maxHeight = `${Math.min(usableHeight, Math.max(180, availableBelow, availableAbove))}px`;
+    menu.style.width = `${fixedWidth}px`;
+    menu.style.minWidth = `${fixedWidth}px`;
+    menu.style.maxWidth = `${fixedWidth}px`;
+    menu.style.height = `${fixedHeight}px`;
+    menu.style.maxHeight = `${fixedHeight}px`;
 
-    const menuRect = menu.getBoundingClientRect();
-    const openUp =
-      availableBelow < Math.min(menuRect.height, 260) && availableAbove > availableBelow;
-    menu.style.left = `${Math.max(left, Math.min(triggerRect.left, right - menuRect.width))}px`;
+    menu.style.left = `${Math.max(left, Math.min(triggerRect.left, right - fixedWidth))}px`;
     menu.style.top = `${Math.max(
       top,
       Math.min(
-        openUp ? anchorRect.top - gap - menuRect.height : anchorRect.bottom + gap,
-        bottom - menuRect.height,
+        openUp ? anchorRect.top - gap - fixedHeight : anchorRect.bottom + gap,
+        bottom - fixedHeight,
       ),
     )}px`;
     wrapper.classList.toggle('smart-input-appServerControl-dropdown-open-up', openUp);
@@ -362,7 +366,6 @@ export function createHarnessModelPickerDropdown(
           );
         }
         renderModelsForHarness(selectedHarness);
-        updateMenuPlacement();
       };
 
       btn.addEventListener('mouseenter', activateHarnessPane);
