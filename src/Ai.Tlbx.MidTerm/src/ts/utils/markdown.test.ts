@@ -61,4 +61,14 @@ describe('renderMarkdown ordered list numbering', () => {
     expect(html).toContain('<ol start="5" style="--ol-start:4"><li><strong>Fifth item:</strong></li></ol>');
     expect(html).toContain('<ol start="6" style="--ol-start:5"><li><strong>Sixth item:</strong></li></ol>');
   });
+
+  it('wraps fenced code blocks with default word wrap and a subtle hover gear toggle', () => {
+    const html = renderMarkdown('```text\nThis is a very long email draft line without manual breaks.\n```');
+
+    expect(html).toContain('<div class="agent-markdown-codeblock" data-code-wrap="on">');
+    expect(html).toContain('class="agent-markdown-codeblock-gear"');
+    expect(html).toContain('data-action="toggle-code-wrap"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('<pre class="agent-markdown-pre"><code data-language="text">');
+  });
 });

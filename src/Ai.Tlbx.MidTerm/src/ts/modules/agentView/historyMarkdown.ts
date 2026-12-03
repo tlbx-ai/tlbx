@@ -1,4 +1,5 @@
 import { renderMarkdownFragment } from '../../utils/markdown';
+import { bindMarkdownCodeBlockControls } from '../../utils/markdownCodeBlock';
 import { buildAssistantEnrichedHtml } from './assistantEnrichment';
 import { usesMarkdownPresentation } from './historyContent';
 import { getHistoryImagePreviewToken, getUserHistoryReadingBody } from './userHistoryReading';
@@ -9,6 +10,9 @@ function renderHistoryMarkdown(
   fileMentions: NonNullable<AppServerControlHistoryEntry['fileMentions']>,
   technicalDetails: boolean,
 ): string {
+  if (typeof document !== 'undefined') {
+    bindMarkdownCodeBlockControls(document);
+  }
   const html = renderMarkdownFragment(getUserHistoryReadingBody(entry, technicalDetails), {
     paginateTables: true,
     preserveRawWindowsPaths: entry.kind === 'user',

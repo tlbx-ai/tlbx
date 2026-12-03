@@ -11875,15 +11875,25 @@ body.shared-session-mode .session-tab-bar {
   background: var(--bg-primary);
   padding: 12px 16px;
   border-radius: 4px;
-  overflow-x: auto;
+  overflow-x: hidden;
   margin: 1em 0;
 }
 
 .md-content pre code {
+  display: block;
   background: none;
   padding: 0;
   font-size: var(--fs-base);
   line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 520px) {
+  .md-content pre {
+    overflow-x: auto;
+  }
 }
 
 .md-content blockquote {
@@ -15901,9 +15911,57 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   box-decoration-break: clone;
 }
 
+.agent-markdown-codeblock {
+  position: relative;
+  margin: 0.35em 0 0.6em;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.agent-markdown-codeblock-gear {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg-primary) 78%, transparent);
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.agent-markdown-codeblock:hover .agent-markdown-codeblock-gear,
+.agent-markdown-codeblock:focus-within .agent-markdown-codeblock-gear {
+  opacity: 0.72;
+  pointer-events: auto;
+}
+
+.agent-markdown-codeblock[data-code-wrap='off'] .agent-markdown-codeblock-gear {
+  opacity: 0.52;
+  pointer-events: auto;
+  color: var(--text-secondary);
+}
+
+.agent-markdown-codeblock-gear:hover,
+.agent-markdown-codeblock-gear:focus-visible {
+  opacity: 1 !important;
+  color: var(--text-primary);
+  border-color: var(--border-emphasis);
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+}
+
 .agent-history-markdown pre {
   margin: 0.35em 0 0.6em;
-  overflow: auto hidden;
+  overflow: hidden;
   padding: 10px 14px;
   border: 0;
   border-radius: 6px;
@@ -15911,10 +15969,14 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   scrollbar-width: thin;
 }
 
+.agent-markdown-codeblock > pre {
+  margin: 0;
+}
+
 .agent-history-markdown pre code {
   display: block;
-  inline-size: max-content;
-  min-inline-size: 100%;
+  inline-size: 100%;
+  min-inline-size: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -15922,8 +15984,28 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   color: color-mix(in srgb, white 92%, var(--text-primary) 8%);
   font-size: 0.86rem;
   line-height: 1.55;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   font-family: var(--agent-history-mono-font-family, var(--font-mono));
+}
+
+.agent-markdown-codeblock[data-code-wrap='off'] > pre {
+  overflow-x: auto;
+}
+
+.agent-markdown-codeblock[data-code-wrap='off'] > pre code {
+  inline-size: max-content;
+  min-inline-size: 100%;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+@media (max-width: 520px) {
+  .agent-history-markdown pre {
+    overflow-x: auto;
+  }
 }
 
 .agent-history-markdown blockquote {
@@ -16231,6 +16313,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 .agent-history-markdown ol,
 .agent-history-markdown blockquote,
 .agent-history-markdown pre,
+.agent-history-markdown .agent-markdown-codeblock,
 .agent-history-markdown figure {
   margin-top: 0;
   margin-bottom: 0.5em;

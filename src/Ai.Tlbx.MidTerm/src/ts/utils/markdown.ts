@@ -1,5 +1,6 @@
 import MarkdownIt from 'markdown-it';
 import { renderMarkdownLists } from './markdownLists';
+import { renderMarkdownCodeBlock } from './markdownCodeBlock';
 
 export interface MarkdownRenderOptions {
   preserveRawWindowsPaths?: boolean;
@@ -1320,11 +1321,7 @@ export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}
         return pushBlock(csvTable);
       }
       const languageAttr = language ? ` data-language="${escapeMarkdownHtml(language)}"` : '';
-      return pushBlock(
-        `<pre class="agent-markdown-pre"><code${languageAttr}>${escapeMarkdownHtml(
-          code.trim(),
-        )}</code></pre>`,
-      );
+      return pushBlock(renderMarkdownCodeBlock(escapeMarkdownHtml(code.trim()), languageAttr));
     },
   );
 
