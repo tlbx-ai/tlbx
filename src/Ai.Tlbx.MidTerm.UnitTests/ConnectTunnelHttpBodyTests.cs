@@ -162,7 +162,7 @@ public sealed class ConnectTunnelHttpBodyTests
             var pongDone = new TaskCompletionSource<ConnectEnvelope>(TaskCreationOptions.RunContinuationsAsynchronously);
             var httpDone = new TaskCompletionSource<(byte Version, ConnectEnvelope Meta, byte[] Body)>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            var peer = ConnectKeySecurityTests.CreateUnauthenticatedPeer(out var signProof);
+            var peer = ConnectKeySecurityTests.CreateUnauthenticatedPeer(out var prove);
             await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"),
                 new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), auth, http,
                 (signal, _) =>
@@ -190,7 +190,8 @@ public sealed class ConnectTunnelHttpBodyTests
             var challenge = JsonSerializer.Deserialize(challengeFrame.Payload, ConnectJsonContext.Default.ConnectEnvelope)!;
 
             var sender = new ConnectFrames();
-            var proof = new ConnectEnvelope { Type = "authProof", Data = signProof(challenge.Data!), BinaryFrames = true };
+            var proof = prove(challenge.Data!);
+            proof.BinaryFrames = true;
             foreach (var f in sender.Encode(JsonSerializer.SerializeToUtf8Bytes(proof, ConnectJsonContext.Default.ConnectEnvelope)))
                 await tunnel.ReceiveFrameAsync(f);
             await authDone.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);

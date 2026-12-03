@@ -16,124 +16,135 @@ namespace Ai.Tlbx.MidTerm.UnitTests;
 
 public sealed class ConnectKeySecurityTests
 {
-    private static string Sdp(char digit) => "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat(new string(digit, 2), 32)) + "\r\n";
+    internal const string Origin = "https://lnk.tlbx.ai";
+    internal const string DeviceId = "00112233445566778899aabbccddeeff";
+
+    internal static string Sdp(char digit) => "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat(new string(digit, 2), 32)) + "\r\n";
+
+    internal static ConnectDeviceConfiguration Configuration(byte[] psk) =>
+        new(Origin, "fixture", DeviceId, new string('a', 64), ConnectLinkCrypto.Encode(psk));
+
+    /// <summary>The browser side of the v2 handshake, computed independently of the host's state.</summary>
+    internal static ConnectEnvelope Prove(byte[] psk, string challengeData, byte[]? nonce = null)
+    {
+        nonce ??= RandomNumberGenerator.GetBytes(32);
+        return new ConnectEnvelope
+        {
+            Type = "authProof",
+            Nonce = ConnectLinkCrypto.Encode(nonce),
+            Data = ConnectLinkCrypto.Encode(ConnectLinkCrypto.BrowserProof(psk, ConnectLinkCrypto.Decode(challengeData), nonce))
+        };
+    }
 
     internal static ConnectPeerAuthentication CreateAuthenticatedPeer()
     {
-        var generated = ConnectKeyProtocol.Generate("https://lnk.tlbx.ai", "fixture");
-        var peer = new ConnectPeerAuthentication(generated.Configuration, "fixture-connection");
-        peer.SetOffer(Sdp('a')); peer.SetAnswer(Sdp('b'));
-        var challenge = peer.CreateChallenge();
-        using var access = ConnectKeyProtocol.PrivateKey(generated.Downloads.AccessKey.PrivateKey);
-        peer.AcceptProof(new ConnectEnvelope { Type = "authProof", Data = ConnectKeyProtocol.Encode(ConnectKeyProtocol.Sign(access, ConnectKeyProtocol.Decode(challenge.Data!))) });
+        var peer = CreateUnauthenticatedPeer(out var prove);
+        peer.AcceptProof(prove(peer.CreateChallenge().Data!));
         return peer;
     }
 
-    internal static ConnectPeerAuthentication CreateUnauthenticatedPeer(out Func<string, string> signChallenge)
+    internal static ConnectPeerAuthentication CreateUnauthenticatedPeer(out Func<string, ConnectEnvelope> prove)
     {
-        var generated = ConnectKeyProtocol.Generate("https://lnk.tlbx.ai", "fixture");
-        var peer = new ConnectPeerAuthentication(generated.Configuration, "fixture-connection");
+        var psk = RandomNumberGenerator.GetBytes(32);
+        var peer = new ConnectPeerAuthentication(Configuration(psk), "fixture-connection");
         peer.SetOffer(Sdp('a')); peer.SetAnswer(Sdp('b'));
-        var privateKey = generated.Downloads.AccessKey.PrivateKey;
-        signChallenge = challengeData =>
-        {
-            using var access = ConnectKeyProtocol.PrivateKey(privateKey);
-            return ConnectKeyProtocol.Encode(ConnectKeyProtocol.Sign(access, ConnectKeyProtocol.Decode(challengeData)));
-        };
+        prove = challengeData => Prove(psk, challengeData);
         return peer;
-    }
-
-    [Fact]
-    public void GeneratedRegistrationHasStandardP256SignatureAndSeparateAccessPrivateKey()
-    {
-        var (configuration, downloads) = ConnectKeyProtocol.Generate("https://lnk.tlbx.ai", "fixture");
-        var payload = ConnectKeyProtocol.Decode(downloads.Registration.Payload);
-        var registration = JsonSerializer.Deserialize(payload, ConnectJsonContext.Default.ConnectRegistrationPayload)!;
-        using var host = ConnectKeyProtocol.PublicKey(registration.HostPublicKey);
-        using var access = ConnectKeyProtocol.PrivateKey(downloads.AccessKey.PrivateKey);
-        Assert.True(ConnectKeyProtocol.Verify(host, payload, downloads.Registration.Signature));
-        Assert.Equal(64, ConnectKeyProtocol.Decode(downloads.Registration.Signature).Length);
-        Assert.Equal(registration.AccessPublicKey, ConnectKeyProtocol.Encode(access.ExportSubjectPublicKeyInfo()));
-        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(host.ExportSubjectPublicKeyInfo()))[..32], configuration.DeviceId);
-        Assert.NotEqual(configuration.HostPrivateKey, downloads.AccessKey.PrivateKey, StringComparer.Ordinal);
-        Assert.DoesNotContain(configuration.HostPrivateKey, JsonSerializer.Serialize(downloads, ConnectJsonContext.Default.ConnectGenerateResponse), StringComparison.Ordinal);
-        var replacement = ConnectKeyProtocol.Generate("https://lnk.tlbx.ai", "fixture");
-        Assert.NotEqual(configuration.DeviceId, replacement.Configuration.DeviceId, StringComparer.Ordinal);
     }
 
     [Fact]
     public void PeerChallengePinsBothFingerprintsAndAcceptsOnlyOneCorrectProof()
     {
-        var generated = ConnectKeyProtocol.Generate("https://lnk.tlbx.ai", "fixture");
-        var peer = new ConnectPeerAuthentication(generated.Configuration, "connection-one");
+        var psk = RandomNumberGenerator.GetBytes(32);
+        var clock = new FakeTimeProvider(DateTimeOffset.FromUnixTimeSeconds(1_900_000_000));
+        using var peer = new ConnectPeerAuthentication(Configuration(psk), "connection-one", clock);
         peer.SetOffer(Sdp('a')); peer.SetAnswer(Sdp('b'));
         var challenge = peer.CreateChallenge();
-        var bytes = ConnectKeyProtocol.Decode(challenge.Data!);
-        var payload = JsonSerializer.Deserialize(bytes, ConnectJsonContext.Default.ConnectPeerPayload)!;
-        Assert.Equal(new string('a', 64), payload.BrowserFingerprint);
-        Assert.Equal(new string('b', 64), payload.HostFingerprint);
-        Assert.Equal("connection-one", payload.ConnectionId);
-        using var host = ConnectKeyProtocol.PublicKey(generated.Configuration.HostPublicKey);
-        Assert.True(ConnectKeyProtocol.Verify(host, bytes, challenge.Signature!));
-        using var access = ConnectKeyProtocol.PrivateKey(generated.Downloads.AccessKey.PrivateKey);
-        var proof = new ConnectEnvelope { Type = "authProof", Data = ConnectKeyProtocol.Encode(ConnectKeyProtocol.Sign(access, bytes)) };
+        Assert.Equal("authChallenge", challenge.Type);
+        var transcript = ConnectLinkCrypto.Decode(challenge.Data!);
+        Assert.Equal(ConnectLinkCrypto.HostProof(psk, transcript), ConnectLinkCrypto.Decode(challenge.Signature!));
+        using var document = JsonDocument.Parse(transcript);
+        var payload = document.RootElement;
+        Assert.Equal("tlbx-link-peer", payload.GetProperty("kind").GetString());
+        Assert.Equal(2, payload.GetProperty("version").GetInt32());
+        Assert.Equal("connection-one", payload.GetProperty("connectionId").GetString());
+        Assert.Equal(DeviceId, payload.GetProperty("deviceId").GetString());
+        Assert.Equal(32, ConnectLinkCrypto.Decode(payload.GetProperty("nonce").GetString()).Length);
+        Assert.Equal(1_900_000_030, payload.GetProperty("expiresAt").GetInt64());
+        Assert.Equal(new string('a', 64), payload.GetProperty("browserFingerprint").GetString());
+        Assert.Equal(new string('b', 64), payload.GetProperty("hostFingerprint").GetString());
+
+        var proof = Prove(psk, challenge.Data!);
+        Assert.False(peer.Authenticated);
         peer.AcceptProof(proof);
         Assert.True(peer.Authenticated);
         Assert.Throws<InvalidDataException>(() => peer.AcceptProof(proof));
-        var other = new ConnectPeerAuthentication(generated.Configuration, "connection-two");
+
+        // A proof for another transcript (different DTLS identity) is useless.
+        using var other = new ConnectPeerAuthentication(Configuration(psk), "connection-two");
         other.SetOffer(Sdp('a')); other.SetAnswer(Sdp('c')); other.CreateChallenge();
         Assert.Throws<InvalidDataException>(() => other.AcceptProof(proof));
         Assert.False(other.Authenticated);
+    }
+
+    [Fact]
+    public void ExpiredWrongNonceAndWrongKeyProofsAreRejectedAndConsumeTheChallenge()
+    {
+        var psk = RandomNumberGenerator.GetBytes(32);
+        var clock = new FakeTimeProvider();
+        using var expired = new ConnectPeerAuthentication(Configuration(psk), "connection", clock);
+        expired.SetOffer(Sdp('a')); expired.SetAnswer(Sdp('b'));
+        var proof = Prove(psk, expired.CreateChallenge().Data!);
+        clock.Advance(TimeSpan.FromSeconds(31));
+        Assert.Throws<InvalidDataException>(() => expired.AcceptProof(proof));
+        Assert.False(expired.Authenticated);
+
+        ConnectPeerAuthentication Fresh(out string data)
+        {
+            var peer = new ConnectPeerAuthentication(Configuration(psk), "connection");
+            peer.SetOffer(Sdp('a')); peer.SetAnswer(Sdp('b'));
+            data = peer.CreateChallenge().Data!;
+            return peer;
+        }
+
+        using (var peer = Fresh(out var data))
+        {
+            var mismatched = Prove(psk, data, RandomNumberGenerator.GetBytes(32));
+            mismatched.Nonce = ConnectLinkCrypto.Encode(RandomNumberGenerator.GetBytes(32));
+            Assert.Throws<InvalidDataException>(() => peer.AcceptProof(mismatched));
+            // The challenge is single use even after a failed attempt.
+            Assert.Throws<InvalidDataException>(() => peer.AcceptProof(Prove(psk, data)));
+            Assert.False(peer.Authenticated);
+        }
+        using (var peer = Fresh(out var data))
+            Assert.Throws<InvalidDataException>(() => peer.AcceptProof(Prove(psk, data, RandomNumberGenerator.GetBytes(16))));
+        using (var peer = Fresh(out var data))
+            Assert.Throws<InvalidDataException>(() => peer.AcceptProof(Prove(RandomNumberGenerator.GetBytes(32), data)));
+        using (var peer = Fresh(out var data))
+        {
+            var missingNonce = Prove(psk, data); missingNonce.Nonce = null;
+            Assert.Throws<InvalidDataException>(() => peer.AcceptProof(missingNonce));
+        }
+        using (var peer = Fresh(out var data))
+        {
+            var wrongType = Prove(psk, data); wrongType.Type = "authChallenge";
+            Assert.Throws<InvalidDataException>(() => peer.AcceptProof(wrongType));
+        }
     }
 
     [Theory]
     [InlineData("")]
     [InlineData("a=fingerprint:sha-1 AA:BB\r\n")]
     [InlineData("a=fingerprint:sha-256 AA:BB\r\n")]
-    public void MissingOrUnsupportedDtlsFingerprintIsRejected(string sdp) => Assert.Throws<InvalidDataException>(() => ConnectKeyProtocol.Fingerprint(sdp));
+    public void MissingOrUnsupportedDtlsFingerprintIsRejected(string sdp) => Assert.Throws<InvalidDataException>(() => ConnectPeerAuthentication.Fingerprint(sdp));
 
     [Fact]
     public void ConflictingFingerprintsAndRepeatedOfferAreRejected()
     {
-        Assert.Throws<InvalidDataException>(() => ConnectKeyProtocol.Fingerprint(Sdp('a') + Sdp('b')));
-        var generated = ConnectKeyProtocol.Generate("https://lnk.tlbx.ai", "fixture");
-        var peer = new ConnectPeerAuthentication(generated.Configuration, "connection");
+        Assert.Throws<InvalidDataException>(() => ConnectPeerAuthentication.Fingerprint(Sdp('a') + Sdp('b')));
+        using var peer = new ConnectPeerAuthentication(Configuration(RandomNumberGenerator.GetBytes(32)), "connection");
         peer.SetOffer(Sdp('a'));
         Assert.Throws<InvalidDataException>(() => peer.SetOffer(Sdp('b')));
-    }
-
-    [Fact]
-    public void ExpiredProofAndProofFromAnotherAccessKeyAreRejected()
-    {
-        var generated = ConnectKeyProtocol.Generate("https://lnk.tlbx.ai", "fixture");
-        var clock = new FakeTimeProvider();
-        var peer = new ConnectPeerAuthentication(generated.Configuration, "connection", clock);
-        peer.SetOffer(Sdp('a')); peer.SetAnswer(Sdp('b'));
-        var challenge = peer.CreateChallenge();
-        using var access = ConnectKeyProtocol.PrivateKey(generated.Downloads.AccessKey.PrivateKey);
-        var proof = new ConnectEnvelope { Type = "authProof", Data = ConnectKeyProtocol.Encode(ConnectKeyProtocol.Sign(access, ConnectKeyProtocol.Decode(challenge.Data!))) };
-        clock.Advance(TimeSpan.FromSeconds(31));
-        Assert.Throws<InvalidDataException>(() => peer.AcceptProof(proof));
-        Assert.False(peer.Authenticated);
-        var other = new ConnectPeerAuthentication(generated.Configuration, "other"); other.SetOffer(Sdp('a')); other.SetAnswer(Sdp('b'));
-        var otherChallenge = other.CreateChallenge();
-        using var wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        Assert.Throws<InvalidDataException>(() => other.AcceptProof(new ConnectEnvelope { Type = "authProof", Data = ConnectKeyProtocol.Encode(ConnectKeyProtocol.Sign(wrongKey, ConnectKeyProtocol.Decode(otherChallenge.Data!))) }));
-        Assert.False(other.Authenticated);
-    }
-
-    [Theory]
-    [InlineData("browser", "https://lnk.tlbx.ai", 60)]
-    [InlineData("host", "https://other.test", 60)]
-    [InlineData("host", "https://lnk.tlbx.ai", -1)]
-    [InlineData("host", "https://lnk.tlbx.ai", 600)]
-    public void HostNeverSignsAnUnboundOrExpiredPortalChallenge(string role, string origin, int expiry)
-    {
-        var generated = ConnectKeyProtocol.Generate("https://lnk.tlbx.ai", "fixture");
-        var payload = new ConnectAuthenticationPayload("tlbx-connect-auth", 1, role, origin, generated.Configuration.DeviceId,
-            ConnectKeyProtocol.Encode(RandomNumberGenerator.GetBytes(32)), DateTimeOffset.UtcNow.AddSeconds(expiry).ToUnixTimeSeconds());
-        var encoded = ConnectKeyProtocol.Encode(JsonSerializer.SerializeToUtf8Bytes(payload, ConnectJsonContext.Default.ConnectAuthenticationPayload));
-        Assert.Throws<InvalidDataException>(() => ConnectKeyProtocol.ValidateHostChallenge(generated.Configuration, encoded));
     }
 
     [Theory]
@@ -259,8 +270,10 @@ public sealed class ConnectKeySecurityTests
         try
         {
             var settings = new SettingsService(directory); var auth = new AuthService(settings, new ApiKeyService(settings));
-            var generated = ConnectKeyProtocol.Generate("https://lnk.tlbx.ai", "fixture");
-            var peer = new ConnectPeerAuthentication(generated.Configuration, "connection"); peer.SetOffer(Sdp('a')); peer.SetAnswer(Sdp('b'));
+            var psk = RandomNumberGenerator.GetBytes(32);
+            using var peer = new ConnectPeerAuthentication(Configuration(psk), "connection"); peer.SetOffer(Sdp('a')); peer.SetAnswer(Sdp('b'));
+            // Browser side of the inner channel, composed like ConnectService's connection owner.
+            ConnectFrameCipher? browserSend = null, browserReceive = null;
             var envelopes = new List<ConnectEnvelope>(); var receive = new ConnectFrames();
             using var envelopeSignal = new SemaphoreSlim(0);
             async Task<ConnectEnvelope> NextEnvelopeAsync()
@@ -275,7 +288,8 @@ public sealed class ConnectKeySecurityTests
             await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"), new BrowserPreviewOriginService(2100),
                 new BrowserPreviewRegistry(), auth, http, (signal, _) =>
                 {
-                    var bytes = receive.Receive(signal.Span);
+                    var wire = peer.SealOutgoing(signal);
+                    var bytes = receive.Receive(browserReceive is null ? wire.Span : browserReceive.Open(wire.Span));
                     if (bytes is not null)
                     {
                         envelopes.Add(JsonSerializer.Deserialize(bytes, ConnectJsonContext.Default.ConnectEnvelope)!);
@@ -283,33 +297,43 @@ public sealed class ConnectKeySecurityTests
                     }
                     return Task.CompletedTask;
                 }, peer, TestContext.Current.CancellationToken);
+            Task DeliverAsync(byte[] frame) => tunnel.ReceiveFrameAsync(peer.OpenIncoming(browserSend is null ? frame : browserSend.Seal(frame)));
             var frames = new ConnectFrames();
             var early = frames.Encode(JsonSerializer.SerializeToUtf8Bytes(new ConnectEnvelope { Type = "http", Id = "early", Path = "/api/version" }, ConnectJsonContext.Default.ConnectEnvelope)).Single();
-            await Assert.ThrowsAsync<InvalidDataException>(() => tunnel.ReceiveFrameAsync(early));
+            await Assert.ThrowsAsync<InvalidDataException>(() => DeliverAsync(early));
             var oversized = new byte[ConnectFrames.HeaderSize + 1]; oversized[0] = 1; BinaryPrimitives.WriteUInt32LittleEndian(oversized.AsSpan(9), 32 * 1024 * 1024);
-            await Assert.ThrowsAsync<InvalidDataException>(() => tunnel.ReceiveFrameAsync(oversized));
+            await Assert.ThrowsAsync<InvalidDataException>(() => DeliverAsync(oversized));
             Assert.Equal(0, handler.RequestCount);
             await tunnel.BeginAuthenticationAsync();
             var challenge = await NextEnvelopeAsync(); Assert.Equal("authChallenge", challenge.Type);
-            using var access = ConnectKeyProtocol.PrivateKey(generated.Downloads.AccessKey.PrivateKey);
-            var proof = new ConnectEnvelope { Type = "authProof", Data = ConnectKeyProtocol.Encode(ConnectKeyProtocol.Sign(access, ConnectKeyProtocol.Decode(challenge.Data!))) };
-            foreach (var frame in frames.Encode(JsonSerializer.SerializeToUtf8Bytes(proof, ConnectJsonContext.Default.ConnectEnvelope))) await tunnel.ReceiveFrameAsync(frame);
+            var nonce = RandomNumberGenerator.GetBytes(32);
+            var proof = Prove(psk, challenge.Data!, nonce);
+            var (clientToHost, hostToClient, _) = ConnectLinkCrypto.ChannelKeys(psk, ConnectLinkCrypto.Decode(challenge.Data!), nonce);
+            using var browserSendCipher = new ConnectFrameCipher(clientToHost);
+            using var browserReceiveCipher = new ConnectFrameCipher(hostToClient);
+            browserReceive = browserReceiveCipher;
+            // The proof itself is plaintext; authOk is the first K_h2c message (counter 0).
+            foreach (var frame in frames.Encode(JsonSerializer.SerializeToUtf8Bytes(proof, ConnectJsonContext.Default.ConnectEnvelope))) await DeliverAsync(frame);
             Assert.Equal("authOk", (await NextEnvelopeAsync()).Type);
-            var denied = new ConnectEnvelope { Type = "http", Id = "denied", Method = "POST", Path = "/api/connect/generate", Body = "bm90LWpzb24=" };
-            foreach (var frame in frames.Encode(JsonSerializer.SerializeToUtf8Bytes(denied, ConnectJsonContext.Default.ConnectEnvelope))) await tunnel.ReceiveFrameAsync(frame);
+            browserSend = browserSendCipher;
+            var denied = new ConnectEnvelope { Type = "http", Id = "denied", Method = "POST", Path = "/api/connect/activate", Body = "bm90LWpzb24=" };
+            foreach (var frame in frames.Encode(JsonSerializer.SerializeToUtf8Bytes(denied, ConnectJsonContext.Default.ConnectEnvelope))) await DeliverAsync(frame);
             Assert.Equal(403, (await NextEnvelopeAsync()).Status); Assert.Equal(0, handler.RequestCount);
             var allowed = new ConnectEnvelope { Type = "http", Id = "allowed", Method = "GET", Path = "/api/version" };
-            foreach (var frame in frames.Encode(JsonSerializer.SerializeToUtf8Bytes(allowed, ConnectJsonContext.Default.ConnectEnvelope))) await tunnel.ReceiveFrameAsync(frame);
+            foreach (var frame in frames.Encode(JsonSerializer.SerializeToUtf8Bytes(allowed, ConnectJsonContext.Default.ConnectEnvelope))) await DeliverAsync(frame);
             Assert.Equal(200, (await NextEnvelopeAsync()).Status); Assert.Equal(1, handler.RequestCount);
             Assert.True(auth.ValidateSessionToken(handler.SessionToken));
             var browserClientId = handler.BrowserClientId;
             Assert.True(Guid.TryParse(browserClientId, out _));
             var next = new ConnectEnvelope { Type = "http", Id = "allowed-next", Method = "GET", Path = "/api/version" };
-            foreach (var frame in frames.Encode(JsonSerializer.SerializeToUtf8Bytes(next, ConnectJsonContext.Default.ConnectEnvelope))) await tunnel.ReceiveFrameAsync(frame);
+            foreach (var frame in frames.Encode(JsonSerializer.SerializeToUtf8Bytes(next, ConnectJsonContext.Default.ConnectEnvelope))) await DeliverAsync(frame);
             Assert.Equal(200, (await NextEnvelopeAsync()).Status);
             Assert.Equal(2, handler.RequestCount);
             Assert.Equal(browserClientId, handler.BrowserClientId);
             Assert.True(auth.ValidateSessionToken(handler.SessionToken));
+            // After authentication a plaintext (unsealed) frame fails authentication.
+            var plaintext = frames.Encode(JsonSerializer.SerializeToUtf8Bytes(new ConnectEnvelope { Type = "ping", Id = "plain" }, ConnectJsonContext.Default.ConnectEnvelope)).Single();
+            await Assert.ThrowsAsync<InvalidDataException>(() => tunnel.ReceiveFrameAsync(peer.OpenIncoming(plaintext)));
         }
         finally { Directory.Delete(directory, true); }
     }

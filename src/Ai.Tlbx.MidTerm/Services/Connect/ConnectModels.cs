@@ -5,25 +5,18 @@ namespace Ai.Tlbx.MidTerm.Services.Connect;
 
 public sealed record ConnectUnlockRequest(string? Password);
 public sealed record ConnectUnlockResponse(string UnlockToken, int ExpiresIn);
-public sealed record ConnectGenerateRequest(string? UnlockToken, string? ServerUrl = null, string? Name = null);
+public sealed record ConnectGenerateRequest(string? UnlockToken);
+public sealed record ConnectGenerateResponse(string Key);
+public sealed record ConnectActivateRequest(string? UnlockToken, string? Key, string? ServerUrl = null, string? Name = null);
 public sealed record ConnectDisconnectRequest(string? UnlockToken);
 public sealed record ConnectStatus(bool Configured, bool Online, string? ServerUrl, string? Name,
     string? DeviceId, string? LastError, int ActiveConnections);
-public sealed record ConnectRegistration(int Version, string Payload, string Signature);
-public sealed record ConnectAccessKey(int Version, string Kind, ConnectRegistration Registration, string PrivateKey);
-public sealed record ConnectGenerateResponse(ConnectRegistration Registration, ConnectAccessKey AccessKey);
-internal sealed record ConnectRegistrationPayload(string Kind, int Version, string ServerUrl, string DeviceId,
-    string Name, string HostPublicKey, string AccessPublicKey);
-internal sealed record ConnectDeviceConfiguration(string ServerUrl, string Name, string DeviceId,
-    string HostPrivateKey, string HostPublicKey, string AccessPublicKey);
-internal sealed record ConnectChallengeRequest(string DeviceId, string Role);
-internal sealed record ConnectChallengeResponse(string ChallengeId, string Payload);
-internal sealed record ConnectAuthenticationRequest(string ChallengeId, string Signature);
-internal sealed record ConnectAuthenticationPayload(string Kind, int Version, string Role, string Origin,
-    string DeviceId, string Nonce, long ExpiresAt);
+/// <summary>Stored as connect.keys.v2. The Link key itself is never persisted.</summary>
+internal sealed record ConnectDeviceConfiguration(string ServerUrl, string Name, string DeviceId, string HostToken, string Psk);
+internal sealed record ConnectDeviceRegistration(string VaultToken, string DeviceId, string HostToken, string Record);
+internal sealed record ConnectRecordPayload(string Name);
 internal sealed record ConnectPeerPayload(string Kind, int Version, string ConnectionId, string DeviceId,
     string Nonce, long ExpiresAt, string BrowserFingerprint, string HostFingerprint);
-internal sealed record ConnectTokenResponse(string DeviceId, string DeviceToken);
 internal sealed record ConnectIceServer(string[] Urls, string? Username = null, string? Credential = null);
 
 internal sealed class ConnectSignal
@@ -59,6 +52,7 @@ internal sealed class ConnectEnvelope
     public bool? Binary { get; set; }
     public string? Data { get; set; }
     public string? Signature { get; set; }
+    public string? Nonce { get; set; }
     public int? Code { get; set; }
     public string? Reason { get; set; }
 }
@@ -69,18 +63,13 @@ internal sealed class ConnectEnvelope
 [JsonSerializable(typeof(ConnectUnlockResponse))]
 [JsonSerializable(typeof(ConnectGenerateRequest))]
 [JsonSerializable(typeof(ConnectDisconnectRequest))]
-[JsonSerializable(typeof(ConnectRegistration))]
-[JsonSerializable(typeof(ConnectAccessKey))]
 [JsonSerializable(typeof(ConnectGenerateResponse))]
-[JsonSerializable(typeof(ConnectRegistrationPayload))]
-[JsonSerializable(typeof(ConnectChallengeRequest))]
-[JsonSerializable(typeof(ConnectChallengeResponse))]
-[JsonSerializable(typeof(ConnectAuthenticationRequest))]
-[JsonSerializable(typeof(ConnectAuthenticationPayload))]
+[JsonSerializable(typeof(ConnectActivateRequest))]
+[JsonSerializable(typeof(ConnectDeviceRegistration))]
+[JsonSerializable(typeof(ConnectRecordPayload))]
 [JsonSerializable(typeof(ConnectPeerPayload))]
 [JsonSerializable(typeof(ConnectStatus))]
 [JsonSerializable(typeof(ConnectDeviceConfiguration))]
-[JsonSerializable(typeof(ConnectTokenResponse))]
 [JsonSerializable(typeof(ConnectWorkerInitialization))]
 [JsonSerializable(typeof(ConnectSignal))]
 [JsonSerializable(typeof(ConnectEnvelope))]
