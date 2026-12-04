@@ -34,6 +34,10 @@ const DRIVE_SVG =
   '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="14" height="10" rx="2"/><circle cx="13.8" cy="10" r="1" fill="currentColor" stroke="none"/></svg>';
 const PLAY_SVG =
   '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M4.5 3.2 12.6 8l-8.1 4.8V3.2Z"/></svg>';
+const TERMINAL_SVG =
+  '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 6.5 4 3.5-4 3.5M10.5 13.5h5"/></svg>';
+const AGENT_SVG =
+  '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2 11.7 8l4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L3.5 9.7 8.3 8 10 3.2Z"/></svg>';
 
 export function buildProviderBarHtml(args: {
   definitions: ReadonlyArray<LauncherRenderProviderDef>;
@@ -59,18 +63,19 @@ export function buildProviderBarHtml(args: {
     .map((def, idx) => {
       const supported = isProviderSupported(def.provider);
       const active = activeDef?.provider === def.provider;
-      const shortcut = idx < 9 ? `<span class="sl-pill-key">${idx + 1}</span>` : '';
+      const icon = def.provider === 'terminal' ? TERMINAL_SVG : AGENT_SVG;
+      const shortcutHint = idx < 9 ? ` [${idx + 1}]` : '';
       return `
         <button
           type="button"
           class="sl-provider-pill${active ? ' active' : ''}"
           data-select-provider="${escapeHtml(def.provider)}"
-          title="${escapeHtml(def.description)}"
+          title="${escapeHtml(def.description + shortcutHint)}"
           aria-pressed="${active ? 'true' : 'false'}"
           ${supported ? '' : 'disabled'}
         >
+          <span class="sl-pill-icon">${icon}</span>
           <span class="sl-pill-label">${escapeHtml(def.title)}</span>
-          ${shortcut}
         </button>
       `;
     })
