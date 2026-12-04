@@ -424,4 +424,91 @@ public sealed class HarnessHandoffAndConversationIndexTests : IDisposable
         Assert.Contains("earlier messages omitted due to context budget", result.Envelope, StringComparison.Ordinal);
         Assert.Equal(64_000, HarnessHandoffBuilder.DefaultMaxChars);
     }
+
+    [Fact]
+    public void MergeHandoffPrefixIntoWindow_PreservesPriorHistoryOnEmptyTargetHostAndOffsetsNewTurns()
+    {
+        var prefix = new List<AppServerControlHistoryItem>
+        {
+            new() { EntryId = "handoff:1:0:u1", Order = 0, Kind = "user", Body = "First prompt" },
+            new() { EntryId = "handoff:1:1:a1", Order = 1, Kind = "assistant", Body = "First reply" },
+            new() { EntryId = "handoff:1:2:div", Order = 2, Kind = "notice", ItemType = "harness_handoff", Title = "antigravity → codex" }
+        };
+
+        var emptyTarget = new AppServerControlHistoryWindowResponse
+        {
+            SessionId = "s1",
+            Provider = "codex",
+            HistoryCount = 0,
+            HistoryWindowStart = 0,
+            HistoryWindowEnd = 0,
+            History = []
+        };
+
+        var mergedInitial = SessionAppServerControlHostRuntimeService.MergeHandoffPrefixIntoWindow(
+            prefix, emptyTarget, startIndex: null, count: 80);
+
+        Assert.Equal(3, mergedInitial.HistoryCount);
+        Assert.Equal(0, mergedInitial.HistoryWindowStart);
+        Assert.Equal(3, mergedInitial.HistoryWindowEnd);
+        Assert.False(mergedInitial.HasOlderHistory);
+        Assert.False(mergedInitial.HasNewerHistory);
+        Assert.Equal(["First prompt", "First reply", ""], mergedInitial.History.Select(item => item.Body));
+        Assert.Equal("harness_handoff", mergedInitial.History[2].ItemType);
+
+        var targetWithNewTurn = new AppServerControlHistoryWindowResponse
+        {
+            SessionId = "s1",
+            Provider = "codex",
+            HistoryCount = 2,
+            HistoryWindowStart = 0,
+            HistoryWindowEnd = 2,
+            History =
+            [
+                new AppServerControlHistoryItem { EntryId = "codex-u1", Order = 0, Kind = "user", Body = "Second prompt" },
+                new AppServerControlHistoryItem { EntryId = "codex-a1", Order = 1, Kind = "assistant", Body = "Second reply" }
+            ]
+        };
+
+        var mergedWithNewTurn = SessionAppServerControlHostRuntimeService.MergeHandoffPrefixIntoWindow(
+            prefix, targetWithNewTurn, startIndex: null, count: 80);
+
+        Assert.Equal(5, mergedWithNewTurn.HistoryCount);
+        Assert.Equal(0, mergedWithNewTurn.HistoryWindowStart);
+        Assert.Equal(5, mergedWithNewTurn.HistoryWindowEnd);
+        Assert.Equal([0, 1, 2, 3, 4], mergedWithNewTurn.History.Select(item => item.Order));
+        Assert.Equal("Second reply", mergedWithNewTurn.History[4].Body);
+
+        var slicedMiddle = SessionAppServerControlHostRuntimeService.MergeHandoffPrefixIntoWindow(
+            prefix, targetWithNewTurn, startIndex: 1, count: 3);
+
+        Assert.Equal(5, slicedMiddle.HistoryCount);
+        Assert.Equal(1, slicedMiddle.HistoryWindowStart);
+        Assert.Equal(4, slicedMiddle.HistoryWindowEnd);
+        Assert.True(slicedMiddle.HasOlderHistory);
+        Assert.True(slicedMiddle.HasNewerHistory);
+        Assert.Equal(["handoff:1:1:a1", "handoff:1:2:div", "codex-u1"], slicedMiddle.History.Select(item => item.EntryId));
+    }
+
+    [Fact]
+    public void OffsetPatchForHandoffPrefix_OffsetsHistoryCountAndUpsertOrders()
+    {
+        var patch = new AppServerControlHistoryPatch
+        {
+            SessionId = "s1",
+            HistoryCount = 2,
+            HistoryUpserts =
+            [
+                new AppServerControlHistoryItem { EntryId = "u1", Order = 0, Kind = "user", Body = "Next" },
+                new AppServerControlHistoryItem { EntryId = "a1", Order = 1, Kind = "assistant", Body = "Reply" }
+            ]
+        };
+
+        var offset = SessionAppServerControlHostRuntimeService.OffsetPatchForHandoffPrefix(patch, prefixCount: 5);
+
+        Assert.Equal(7, offset.HistoryCount);
+        Assert.Equal([5, 6], offset.HistoryUpserts.Select(item => item.Order));
+        Assert.Equal(2, patch.HistoryCount);
+        Assert.Equal([0, 1], patch.HistoryUpserts.Select(item => item.Order));
+    }
 }

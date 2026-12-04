@@ -668,15 +668,23 @@ export async function resumeAgentConversation(
     const panel = getTabPanel(sessionId, 'agent');
     try {
       if (panel) {
-        panel.replaceChildren();
-        delete panel.dataset.agentViewReady;
         ensureAgentViewSkeleton(sessionId, panel, (id) => {
           void handleAppServerControlEscape(id);
         });
+        panel.querySelector<HTMLDivElement>('[data-agent-field="history"]')?.replaceChildren();
         attachAgentViewResumingBanner(panel);
         const state = getOrCreateViewState(sessionId, panel);
         bindHistoryViewport(sessionId, state);
         prepareAppServerControlForForeground(state);
+        syncAgentTileComposer(
+          panel,
+          sessionId,
+          state.snapshot,
+          isSessionVisibleInTilingLayout(sessionId),
+          (id) => {
+            $focusedSessionId.set(id);
+          },
+        );
         await activateAgentView(sessionId, resumed);
       }
     } finally {
@@ -738,8 +746,6 @@ export async function switchAppServerControlSessionHarness(
     const panel = getTabPanel(sessionId, 'agent');
     try {
       if (panel) {
-        panel.replaceChildren();
-        delete panel.dataset.agentViewReady;
         ensureAgentViewSkeleton(sessionId, panel, (id) => {
           void handleAppServerControlEscape(id);
         });
@@ -747,6 +753,15 @@ export async function switchAppServerControlSessionHarness(
         const state = getOrCreateViewState(sessionId, panel);
         bindHistoryViewport(sessionId, state);
         prepareAppServerControlForForeground(state);
+        syncAgentTileComposer(
+          panel,
+          sessionId,
+          state.snapshot,
+          isSessionVisibleInTilingLayout(sessionId),
+          (id) => {
+            $focusedSessionId.set(id);
+          },
+        );
         await activateAgentView(sessionId, switched);
       }
     } finally {

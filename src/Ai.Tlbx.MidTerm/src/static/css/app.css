@@ -20203,8 +20203,11 @@ button.agent-history-attachment-image {
 }
 
 .agent-view-resuming > :not(.agent-view-resuming-banner) {
-  opacity: 0.42;
   pointer-events: none;
+}
+
+.agent-view-resuming .agent-history {
+  opacity: 0.55;
   transition: opacity 0.15s ease;
 }
 
@@ -20215,6 +20218,7 @@ button.agent-history-attachment-image {
   display: flex;
   align-items: center;
   justify-content: center;
+  background: color-mix(in srgb, var(--bg-primary) 24%, transparent);
   pointer-events: all;
 }
 

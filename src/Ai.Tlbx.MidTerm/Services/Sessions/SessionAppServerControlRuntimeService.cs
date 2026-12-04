@@ -413,6 +413,35 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
             _hostRuntime.ClearPendingHandoff(session.Id);
         }
 
+        if (!resumedExistingSegment || (newWindow?.HistoryCount ?? 0) == 0)
+        {
+            var carriedHistory = new List<AppServerControlHistoryItem>(historyItems.Count + 1);
+            carriedHistory.AddRange(historyItems);
+            if (historyItems.Count > 0 || hasHandoffEnvelope)
+            {
+                var fromSide = string.IsNullOrWhiteSpace(fromModel) ? fromProfile : $"{fromProfile} ({fromModel})";
+                var toSide = string.IsNullOrWhiteSpace(resolvedModel) ? targetProfile : $"{targetProfile} ({resolvedModel})";
+                var metaParts = new List<string>(2);
+                if (handoff.IncludedTurns > 0) metaParts.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{handoff.IncludedTurns} turns"));
+                if (handoff.SkippedToolCalls > 0) metaParts.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{handoff.SkippedToolCalls} tools omitted"));
+                carriedHistory.Add(new AppServerControlHistoryItem
+                {
+                    EntryId = $"handoff-divider:{Guid.NewGuid():N}",
+                    Kind = "notice",
+                    ItemType = "harness_handoff",
+                    Title = $"{fromSide} → {toSide}",
+                    Status = metaParts.Count > 0 ? string.Join(" · ", metaParts) : string.Empty,
+                    Body = ExtractHandoffDividerBody(handoff.Envelope),
+                    UpdatedAt = DateTimeOffset.UtcNow
+                });
+            }
+            _hostRuntime.SetHandoffHistoryPrefix(session.Id, carriedHistory);
+        }
+        else
+        {
+            _hostRuntime.ClearHandoffHistoryPrefix(session.Id);
+        }
+
         _conversationIndex?.RecordHarnessSwitch(
             sessionId: session.Id,
             fromProvider: fromProfile,
@@ -465,6 +494,25 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
             PendingInlineDelivery = _hostRuntime.HasPendingHandoff(session.Id),
             ImmediateTurnId = immediateTurnId
         };
+    }
+
+    private static string ExtractHandoffDividerBody(string envelope)
+    {
+        if (string.IsNullOrWhiteSpace(envelope))
+        {
+            return string.Empty;
+        }
+
+        const string startEnd = "-->";
+        const string endMarker = "<!-- /tlbx:handoff -->";
+        var startEndIdx = envelope.IndexOf(startEnd, StringComparison.Ordinal);
+        var endIdx = envelope.IndexOf(endMarker, StringComparison.Ordinal);
+        if (startEndIdx >= 0 && endIdx > startEndIdx + startEnd.Length)
+        {
+            return envelope[(startEndIdx + startEnd.Length)..endIdx].Trim();
+        }
+
+        return envelope.Trim();
     }
 
     private static Dictionary<string, string?>? BuildTargetPreferencesOverride(AgentHarnessHandoffRequest request)
@@ -810,6 +858,7 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
     {
         _conversationIndex?.ClearActiveSession(sessionId);
         _hostRuntime.ClearPendingHandoff(sessionId);
+        _hostRuntime.ClearHandoffHistoryPrefix(sessionId);
         _hostRuntime.Forget(sessionId);
     }
 
