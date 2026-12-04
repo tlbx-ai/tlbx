@@ -510,6 +510,7 @@ public sealed class ConversationIndexService : IDisposable
                 "gemini" => string.IsNullOrWhiteSpace(home) ? [] : ReadGeminiLocalModels(home),
                 "copilot" => string.IsNullOrWhiteSpace(home) ? [] : ReadCopilotLocalModels(home),
                 "opencode" => string.IsNullOrWhiteSpace(home) ? [] : ReadOpenCodeLocalModels(home),
+                "grok" => string.IsNullOrWhiteSpace(home) ? [] : ReadGrokLocalModels(home),
                 _ => []
             };
         }
@@ -517,6 +518,70 @@ public sealed class ConversationIndexService : IDisposable
         {
             return [];
         }
+    }
+
+    private static List<AgentHarnessModelOptionDto> ReadGrokLocalModels(string home)
+    {
+        var path = Path.Combine(home, ".grok", "models_cache.json");
+        if (!File.Exists(path))
+        {
+            return [];
+        }
+
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        if (!doc.RootElement.TryGetProperty("models", out var modelsEl) ||
+            modelsEl.ValueKind != System.Text.Json.JsonValueKind.Object)
+        {
+            return [];
+        }
+
+        var result = new List<AgentHarnessModelOptionDto>();
+        using var props = modelsEl.EnumerateObject();
+        foreach (var prop in props)
+        {
+            var entry = prop.Value;
+            var info = entry.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                entry.TryGetProperty("info", out var infoEl) &&
+                infoEl.ValueKind == System.Text.Json.JsonValueKind.Object
+                ? infoEl
+                : entry;
+
+            if (info.TryGetProperty("hidden", out var hiddenEl) &&
+                hiddenEl.ValueKind == System.Text.Json.JsonValueKind.True)
+            {
+                continue;
+            }
+
+            if (info.TryGetProperty("supported_in_api", out var supportedEl) &&
+                supportedEl.ValueKind == System.Text.Json.JsonValueKind.False)
+            {
+                continue;
+            }
+
+            var value = info.TryGetProperty("id", out var idEl) && idEl.ValueKind == System.Text.Json.JsonValueKind.String
+                ? idEl.GetString()
+                : prop.Name;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                continue;
+            }
+
+            var label = info.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == System.Text.Json.JsonValueKind.String
+                ? nameEl.GetString()
+                : null;
+            var description = info.TryGetProperty("description", out var descEl) && descEl.ValueKind == System.Text.Json.JsonValueKind.String
+                ? descEl.GetString()
+                : null;
+
+            result.Add(new AgentHarnessModelOptionDto
+            {
+                Id = value.Trim(),
+                Label = string.IsNullOrWhiteSpace(label) ? value.Trim() : label.Trim(),
+                Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim()
+            });
+        }
+
+        return result;
     }
 
     private static List<AgentHarnessModelOptionDto> ReadCodexLocalModels(string home, string? configuredCodexHome)

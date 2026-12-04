@@ -121,6 +121,8 @@ internal sealed partial class CodexAppServerControlAgentRuntime
             if (patch.ContainsKey("approvalPolicy") || patch.ContainsKey("sandboxPolicy") || patch.ContainsKey("permissions"))
                 throw new InvalidOperationException("Use permissionMode or native permission settings, not both.");
             var mode = permission.GetString();
+            if (string.Equals(mode, AppServerControlQuickSettings.PermissionModeFullAccess, StringComparison.Ordinal))
+                mode = AppServerControlQuickSettings.PermissionModeAuto;
             if (mode is not ("auto" or "manual")) throw new InvalidOperationException("permissionMode must be auto or manual.");
             patch["approvalPolicy"] = SettingsValue(writer => writer.WriteStringValue(mode == "auto" ? "never" : "on-request"));
             patch["sandboxPolicy"] = SettingsValue(writer =>

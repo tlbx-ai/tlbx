@@ -116,6 +116,15 @@ public static class HarnessHandoffBuilder
             {
                 case "user":
                 {
+                    if (!input.IsDelta)
+                    {
+                        foreach (var priorLine in ExtractPriorHandoffTranscriptLines(item.Body))
+                        {
+                            blocks.Add(priorLine);
+                            includedTurns++;
+                        }
+                    }
+
                     var cleaned = StripExistingHandoffEnvelope(item.Body);
                     if (string.IsNullOrWhiteSpace(cleaned))
                     {
@@ -305,6 +314,60 @@ public static class HarnessHandoffBuilder
             IncludedTurns: includedTurns,
             SkippedToolCalls: skippedTools,
             MaxObservedOrder: maxObservedOrder);
+    }
+
+    private static IEnumerable<string> ExtractPriorHandoffTranscriptLines(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            yield break;
+        }
+
+        var markerStart = text.IndexOf(MarkerStartPrefix, StringComparison.Ordinal);
+        if (markerStart < 0)
+        {
+            yield break;
+        }
+
+        var markerEnd = text.IndexOf(MarkerEnd, markerStart, StringComparison.Ordinal);
+        if (markerEnd < 0)
+        {
+            yield break;
+        }
+
+        var envelope = text.Substring(markerStart, markerEnd - markerStart);
+        var firstDivider = envelope.IndexOf("\n---\n", StringComparison.Ordinal);
+        if (firstDivider < 0)
+        {
+            firstDivider = envelope.IndexOf("\r\n---\r\n", StringComparison.Ordinal);
+        }
+
+        if (firstDivider < 0)
+        {
+            yield break;
+        }
+
+        var contentStart = envelope.IndexOf("\n", firstDivider + 4, StringComparison.Ordinal);
+        if (contentStart < 0)
+        {
+            yield break;
+        }
+
+        var secondDivider = envelope.IndexOf("\n---", contentStart, StringComparison.Ordinal);
+        if (secondDivider <= contentStart)
+        {
+            yield break;
+        }
+
+        var transcript = envelope.Substring(contentStart + 1, secondDivider - contentStart - 1);
+        foreach (var rawLine in transcript.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (line.Length > 0)
+            {
+                yield return line;
+            }
+        }
     }
 
     public static string StripExistingHandoffEnvelope(string? text)

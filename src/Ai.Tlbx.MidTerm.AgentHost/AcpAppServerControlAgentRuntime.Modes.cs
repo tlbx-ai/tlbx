@@ -101,8 +101,10 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                         setting is "manual" or "auto" or AppServerControlQuickSettings.PermissionModeFullAccess:
                         await ApplyAntigravityModeAsync(null, setting, ct).ConfigureAwait(false);
                         break;
-                    case "permissionMode" when setting is "manual" or "auto":
-                        _quickSettings.PermissionMode = setting;
+                    case "permissionMode" when setting is "manual" or "auto" or AppServerControlQuickSettings.PermissionModeFullAccess:
+                        _quickSettings.PermissionMode = string.Equals(setting, AppServerControlQuickSettings.PermissionModeFullAccess, StringComparison.Ordinal)
+                            ? AppServerControlQuickSettings.PermissionModeAuto
+                            : setting;
                         _emit(CreateQuickSettingsUpdatedEvent(_quickSettings, "midterm.appServerControl", "runtime.configure", null));
                         break;
                     case "planMode" when UsesAntigravityModes && setting is "on" or "off":
