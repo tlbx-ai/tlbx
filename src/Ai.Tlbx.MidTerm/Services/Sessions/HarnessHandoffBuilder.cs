@@ -79,24 +79,26 @@ internal sealed partial class HarnessHandoffJsonContext : JsonSerializerContext;
 /// </summary>
 public static class HarnessHandoffBuilder
 {
-    public const int DefaultMaxChars = 24_000;
+    public const int DefaultMaxChars = 64_000;
     public const string MarkerStartPrefix = "<!-- tlbx:handoff ";
     public const string MarkerStartSuffix = " -->";
     public const string MarkerEnd = "<!-- /tlbx:handoff -->";
-    private const int MaxSingleMessageChars = 2_600;
-    private const int MaxErrorChars = 420;
-    private const int MaxChangedFiles = 40;
+    private const int MaxSingleMessageChars = 12_000;
+    private const int MaxErrorChars = 1_200;
+    private const int MaxChangedFiles = 60;
+
+    private readonly record struct HandoffBlock(string Text, bool IsUser, bool IsAssistant);
 
     public static HarnessHandoffBuildResult Build(HarnessHandoffBuildInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
 
-        var maxChars = Math.Clamp(input.MaxChars, 2_000, 64_000);
+        var maxChars = Math.Clamp(input.MaxChars, 2_000, 128_000);
         long maxObservedOrder = 0;
         var skippedTools = 0;
         var changedFiles = new List<string>();
         var seenChangedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var blocks = new List<string>();
+        var blocks = new List<HandoffBlock>();
         var includedTurns = 0;
 
         foreach (var item in input.HistoryItems)
@@ -120,7 +122,14 @@ public static class HarnessHandoffBuilder
                     {
                         foreach (var priorLine in ExtractPriorHandoffTranscriptLines(item.Body))
                         {
-                            blocks.Add(priorLine);
+                            if (priorLine.StartsWith("(... ", StringComparison.Ordinal))
+                            {
+                                continue;
+                            }
+
+                            var priorIsUser = priorLine.StartsWith("User:", StringComparison.Ordinal);
+                            var priorIsAssistant = priorLine.StartsWith("Assistant:", StringComparison.Ordinal);
+                            blocks.Add(new HandoffBlock(priorLine, priorIsUser, priorIsAssistant));
                             includedTurns++;
                         }
                     }
@@ -131,7 +140,7 @@ public static class HarnessHandoffBuilder
                         break;
                     }
 
-                    blocks.Add($"User: {Truncate(cleaned, MaxSingleMessageChars)}");
+                    blocks.Add(new HandoffBlock($"User: {Truncate(cleaned, MaxSingleMessageChars)}", IsUser: true, IsAssistant: false));
                     includedTurns++;
                     break;
                 }
@@ -143,7 +152,7 @@ public static class HarnessHandoffBuilder
                         break;
                     }
 
-                    blocks.Add($"Assistant: {Truncate(body, MaxSingleMessageChars)}");
+                    blocks.Add(new HandoffBlock($"Assistant: {Truncate(body, MaxSingleMessageChars)}", IsUser: false, IsAssistant: true));
                     includedTurns++;
                     break;
                 }
@@ -152,7 +161,7 @@ public static class HarnessHandoffBuilder
                     var body = NormalizeWhitespace(item.Body);
                     if (!string.IsNullOrWhiteSpace(body))
                     {
-                        blocks.Add($"Plan: {Truncate(body, MaxSingleMessageChars / 2)}");
+                        blocks.Add(new HandoffBlock($"Plan: {Truncate(body, MaxSingleMessageChars / 2)}", IsUser: false, IsAssistant: false));
                     }
 
                     break;
@@ -162,7 +171,7 @@ public static class HarnessHandoffBuilder
                     var errText = NormalizeWhitespace(string.IsNullOrWhiteSpace(item.Body) ? item.Title : item.Body);
                     if (!string.IsNullOrWhiteSpace(errText))
                     {
-                        blocks.Add($"Error: {Truncate(errText, MaxErrorChars)}");
+                        blocks.Add(new HandoffBlock($"Error: {Truncate(errText, MaxErrorChars)}", IsUser: false, IsAssistant: false));
                     }
 
                     break;
@@ -180,7 +189,7 @@ public static class HarnessHandoffBuilder
                         var line = string.IsNullOrWhiteSpace(detail)
                             ? $"Failed tool: {label}{exitSuffix}"
                             : $"Failed tool: {label}{exitSuffix}: {Truncate(detail, MaxErrorChars)}";
-                        blocks.Add(line);
+                        blocks.Add(new HandoffBlock(line, IsUser: false, IsAssistant: false));
                     }
                     else
                     {
@@ -244,27 +253,51 @@ public static class HarnessHandoffBuilder
             ? $"Note: {skippedTools.ToString(CultureInfo.InvariantCulture)} routine tool calls/reasoning steps were omitted to save tokens. Use `agent_history` only if you need raw earlier output."
             : string.Empty;
 
-        // Prioritize the newest conversation turns within the character budget.
-        var markerPlaceholderOverhead = 420;
+        // Anchor-first + recency selection within the character budget (t3code-style):
+        // always prioritize the latest user message, latest assistant message, and the
+        // original user request so the core goal is never lost in long threads, then fill
+        // backwards from the newest messages until the budget is reached.
+        var markerPlaceholderOverhead = 460;
         var bodyBudget = Math.Max(400, maxChars - header.Length - footer.Length - markerPlaceholderOverhead);
-        var selectedBlocks = new List<string>();
+        var selectedIndices = new HashSet<int>();
         var usedChars = 0;
-        var omittedBlocks = 0;
-        for (var i = blocks.Count - 1; i >= 0; i--)
+
+        void TrySelectIndex(int index)
         {
-            var block = blocks[i];
-            var cost = block.Length + 2;
-            if (usedChars + cost > bodyBudget && selectedBlocks.Count > 0)
+            if (index < 0 || index >= blocks.Count || selectedIndices.Contains(index))
             {
-                omittedBlocks = i + 1;
-                break;
+                return;
             }
 
-            selectedBlocks.Add(block);
+            var cost = blocks[index].Text.Length + 2;
+            if (usedChars + cost > bodyBudget && selectedIndices.Count > 0)
+            {
+                return;
+            }
+
+            selectedIndices.Add(index);
             usedChars += cost;
         }
 
-        selectedBlocks.Reverse();
+        var lastUserIndex = blocks.FindLastIndex(static b => b.IsUser);
+        var lastAssistantIndex = blocks.FindLastIndex(static b => b.IsAssistant);
+        var firstUserIndex = blocks.FindIndex(static b => b.IsUser);
+        TrySelectIndex(lastUserIndex);
+        TrySelectIndex(lastAssistantIndex);
+        TrySelectIndex(firstUserIndex);
+
+        for (var i = blocks.Count - 1; i >= 0; i--)
+        {
+            TrySelectIndex(i);
+        }
+
+        var omittedBlocks = blocks.Count - selectedIndices.Count;
+        var orderedSelectedIndices = selectedIndices.OrderBy(static idx => idx).ToList();
+
+        if (omittedBlocks > 0 && string.IsNullOrEmpty(footer))
+        {
+            footer = "Note: Earlier messages were omitted due to the handoff context budget. Use `agent_history` if you need omitted earlier turns.";
+        }
 
         var markerPayload = new HarnessHandoffMarkerPayload
         {
@@ -285,17 +318,27 @@ public static class HarnessHandoffBuilder
         var result = new StringBuilder();
         result.Append(MarkerStartPrefix).Append(markerJson).AppendLine(MarkerStartSuffix);
         result.Append(header);
-        if (omittedBlocks > 0)
-        {
-            result.AppendLine(CultureInfo.InvariantCulture, $"({omittedBlocks} earlier messages omitted due to context budget.)");
-        }
 
-        if (selectedBlocks.Count > 0)
+        if (orderedSelectedIndices.Count > 0)
         {
             result.AppendLine("---");
-            foreach (var block in selectedBlocks)
+            var prevIndex = -1;
+            foreach (var idx in orderedSelectedIndices)
             {
-                result.AppendLine(block);
+                var gap = idx - prevIndex - 1;
+                if (gap > 0)
+                {
+                    result.AppendLine(CultureInfo.InvariantCulture, $"(... {gap} earlier messages omitted due to context budget ...)");
+                }
+
+                result.AppendLine(blocks[idx].Text);
+                prevIndex = idx;
+            }
+
+            var trailingGap = blocks.Count - 1 - prevIndex;
+            if (trailingGap > 0)
+            {
+                result.AppendLine(CultureInfo.InvariantCulture, $"(... {trailingGap} messages omitted due to context budget ...)");
             }
 
             result.AppendLine("---");

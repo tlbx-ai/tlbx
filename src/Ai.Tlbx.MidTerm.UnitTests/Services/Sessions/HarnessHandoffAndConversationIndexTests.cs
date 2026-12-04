@@ -383,4 +383,45 @@ public sealed class HarnessHandoffAndConversationIndexTests : IDisposable
         Assert.Equal(1, secondHandoff.Envelope.Split("<!-- tlbx:handoff ", StringSplitOptions.None).Length - 1);
         Assert.Equal(1, secondHandoff.Envelope.Split("<!-- /tlbx:handoff -->", StringSplitOptions.None).Length - 1);
     }
+
+    [Fact]
+    public void Build_PreservesOriginalUserRequestAndRecentTurnsUnderTightBudget()
+    {
+        var items = new List<AppServerControlHistoryItem>
+        {
+            new() { Order = 1, Kind = "user", Body = "ORIGINAL-GOAL: Build the payment ledger." },
+            new() { Order = 2, Kind = "assistant", Body = "Starting ledger design." }
+        };
+        for (var i = 3; i <= 20; i += 2)
+        {
+            var turnLabel = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var replyLabel = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            items.Add(new() { Order = i, Kind = "user", Body = $"Middle turn {turnLabel}: " + new string('x', 300) });
+            items.Add(new() { Order = i + 1, Kind = "assistant", Body = $"Middle reply {replyLabel}: " + new string('y', 300) });
+        }
+        items.Add(new() { Order = 21, Kind = "user", Body = "LATEST-USER: Now add CSV export." });
+        items.Add(new() { Order = 22, Kind = "assistant", Body = "LATEST-ASSISTANT: CSV export ready." });
+
+        var result = HarnessHandoffBuilder.Build(new HarnessHandoffBuildInput(
+            ConversationId: "conv_anchor",
+            FromProvider: "antigravity",
+            FromModel: "gemini-4-neon",
+            FromThreadId: "ag-1",
+            ToProvider: "codex",
+            ToModel: "gpt-6.2-sol",
+            WorkingDirectory: @"Q:\repos\Jpa",
+            TlbxTopic: "Anchor test",
+            AgentTopic: null,
+            HandoffNote: null,
+            IsDelta: false,
+            AfterOrder: null,
+            HistoryItems: items,
+            MaxChars: 2_000));
+
+        Assert.Contains("ORIGINAL-GOAL: Build the payment ledger.", result.Envelope, StringComparison.Ordinal);
+        Assert.Contains("LATEST-USER: Now add CSV export.", result.Envelope, StringComparison.Ordinal);
+        Assert.Contains("LATEST-ASSISTANT: CSV export ready.", result.Envelope, StringComparison.Ordinal);
+        Assert.Contains("earlier messages omitted due to context budget", result.Envelope, StringComparison.Ordinal);
+        Assert.Equal(64_000, HarnessHandoffBuilder.DefaultMaxChars);
+    }
 }
