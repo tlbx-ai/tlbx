@@ -885,6 +885,7 @@ async function createSession(): Promise<void> {
     rows,
     shell,
     ...(workingDirectory ? { workingDirectory } : {}),
+    ...(selection.tuiCommand?.trim() ? { launchCommand: selection.tuiCommand.trim() } : {}),
   };
   closeSidebar();
 
@@ -916,12 +917,11 @@ async function createSession(): Promise<void> {
     return;
   }
 
-  if (selection.provider === 'terminal') {
+  if (selection.provider === 'terminal' || selection.surfaceMode === 'tui') {
     apiCreateSession(createSessionRequest)
       .then(({ data }) => {
         clearPendingSession(tempId);
         if (!data) return;
-
         setSession(data);
         newlyCreatedSessions.add(data.id);
         selectSession(data.id);
