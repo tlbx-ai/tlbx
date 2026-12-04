@@ -330,9 +330,9 @@ function buildModalShellHtml(): string {
         <div class="sl-footer">
           <div class="sl-footer-path" data-role="footer-path"></div>
           <div class="sl-footer-actions">
-            <button type="button" class="btn-secondary" data-role="cancel">${escapeHtml(t('dialog.cancel'))}</button>
-            <button type="button" class="btn-secondary" data-role="resume-btn" hidden>${escapeHtml(t('providerResume.title'))}</button>
-            <button type="button" class="btn-primary" data-role="launch-btn">${escapeHtml(t('sessionLauncher.startTerminal'))}</button>
+            <button type="button" class="sl-btn sl-btn-ghost" data-role="cancel">${escapeHtml(t('dialog.cancel'))}</button>
+            <button type="button" class="sl-btn sl-btn-secondary" data-role="resume-btn" hidden>${escapeHtml(t('providerResume.title'))}</button>
+            <button type="button" class="sl-btn sl-btn-primary" data-role="launch-btn">${escapeHtml(t('sessionLauncher.startTerminal'))}</button>
           </div>
         </div>
       </div>
