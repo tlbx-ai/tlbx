@@ -217,7 +217,12 @@ export function buildAppServerControlHistoryEntries(
         entry.kind === 'system' ||
         entry.kind === 'notice',
     )
-    .flatMap(splitHarnessHandoffEntry);
+    .flatMap(splitHarnessHandoffEntry)
+    .filter((entry, index, list) => {
+      if (entry.sourceItemType !== 'harness_handoff') return true;
+      const previous = index > 0 ? list[index - 1] : null;
+      return previous?.sourceItemType !== 'harness_handoff' || previous.title !== entry.title;
+    });
 }
 
 function isRepeatedStructuredWarning(

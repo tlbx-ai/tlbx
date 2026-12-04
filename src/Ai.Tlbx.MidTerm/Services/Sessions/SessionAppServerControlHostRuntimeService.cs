@@ -45,6 +45,7 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
 
     private readonly ConcurrentDictionary<string, HostRuntimeState> _states = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _pendingHandoffEnvelopes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, List<AppServerControlHistoryItem>> _handoffHistoryPrefixes = new(StringComparer.Ordinal);
     private readonly SettingsService _settingsService;
     private readonly AcpAgentCatalogService _acpAgentCatalog;
     private readonly MidTermInstanceIdentity _instanceIdentity;
@@ -251,8 +252,11 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
     }
 
     public Task<bool> ResumeAsync(string sessionId, string profile, SessionInfoDto session,
-        string threadId, Action prepareReplacement, CancellationToken ct) =>
-        EnsureAttachedAsync(sessionId, profile, session, threadId, allowSpawn: true, ct, prepareReplacement);
+        string threadId, Action prepareReplacement, CancellationToken ct)
+    {
+        ClearHandoffHistoryPrefix(sessionId);
+        return EnsureAttachedAsync(sessionId, profile, session, threadId, allowSpawn: true, ct, prepareReplacement);
+    }
 
     public Task<bool> SwitchHarnessAsync(
         string sessionId,
@@ -292,6 +296,53 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
 
     public bool HasPendingHandoff(string sessionId) =>
         !string.IsNullOrWhiteSpace(sessionId) && _pendingHandoffEnvelopes.ContainsKey(sessionId);
+
+    public void SetHandoffHistoryPrefix(string sessionId, IReadOnlyList<AppServerControlHistoryItem> items)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return;
+        }
+
+        if (items.Count == 0)
+        {
+            _handoffHistoryPrefixes.TryRemove(sessionId, out _);
+            return;
+        }
+
+        var hopId = Guid.NewGuid().ToString("N")[..8];
+        var cloned = new List<AppServerControlHistoryItem>(items.Count);
+        for (var index = 0; index < items.Count; index++)
+        {
+            var copy = CloneHistoryEntry(items[index]);
+            copy.Order = index;
+            if (!copy.EntryId.StartsWith("handoff:", StringComparison.Ordinal))
+            {
+                copy.EntryId = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"handoff:{hopId}:{index}:{copy.EntryId}");
+            }
+            cloned.Add(copy);
+        }
+
+        _handoffHistoryPrefixes[sessionId] = cloned;
+        if (_states.TryGetValue(sessionId, out var state))
+        {
+            lock (state.HistoryCacheSync)
+            {
+                if (state.CachedHistoryWindow is { } cached)
+                {
+                    state.CachedHistoryWindow = MergeHandoffPrefixIntoWindow(cloned, cached, startIndex: null, count: Math.Max(80, cached.History.Count));
+                }
+            }
+        }
+    }
+
+    public void ClearHandoffHistoryPrefix(string sessionId)
+    {
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            _handoffHistoryPrefixes.TryRemove(sessionId, out _);
+        }
+    }
 
     public bool MayHaveRecoverableHost(string sessionId)
     {
@@ -1649,17 +1700,151 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         var state = GetRequiredState(sessionId);
         long generation;
         lock (state.HistoryCacheSync) generation = state.ConversationGeneration;
+
+        _handoffHistoryPrefixes.TryGetValue(sessionId, out var prefix);
+        var hasPrefix = prefix is { Count: > 0 };
+
+        int? hostStartIndex = startIndex;
+        int? hostCount = count;
+        if (hasPrefix && startIndex is { } requestedStart)
+        {
+            var effectiveCount = Math.Max(1, count ?? 80);
+            var requestedEnd = requestedStart + effectiveCount;
+            if (requestedEnd <= prefix!.Count)
+            {
+                hostStartIndex = 0;
+                hostCount = 1;
+            }
+            else if (requestedStart < prefix.Count)
+            {
+                hostStartIndex = 0;
+                hostCount = requestedEnd - prefix.Count;
+            }
+            else
+            {
+                hostStartIndex = requestedStart - prefix.Count;
+                hostCount = effectiveCount;
+            }
+        }
+
         var result = await ReadHostStateAsync(sessionId, "history.window.binary.get", new()
         {
-            StartIndex = startIndex, Count = count, ViewportWidth = viewportWidth
+            StartIndex = hostStartIndex, Count = hostCount, ViewportWidth = viewportWidth
         }, ct).ConfigureAwait(false);
-        if (updateCache && result.HistoryWindow is { } window)
+
+        var window = result.HistoryWindow;
+        if (hasPrefix && window is not null)
+        {
+            window = MergeHandoffPrefixIntoWindow(prefix!, window, startIndex, count);
+        }
+
+        if (updateCache && window is not null)
         {
             RegisterHistoryPaths(_pathAllowlist, sessionId, window.History);
             UpdateCachedHistoryWindow(state, window, generation);
         }
         // The response is owned by this read; only the runtime cache needs a copy.
-        return result.HistoryWindow;
+        return window;
+    }
+
+    internal static AppServerControlHistoryWindowResponse MergeHandoffPrefixIntoWindow(
+        IReadOnlyList<AppServerControlHistoryItem> prefix,
+        AppServerControlHistoryWindowResponse hostWindow,
+        int? startIndex,
+        int? count)
+    {
+        if (prefix.Count == 0)
+        {
+            return hostWindow;
+        }
+
+        var prefixCount = prefix.Count;
+        var hostTotal = Math.Max(0, hostWindow.HistoryCount);
+        var total = prefixCount + hostTotal;
+        var effectiveCount = Math.Max(1, count ?? Math.Max(80, hostWindow.History.Count));
+
+        int requestedStart;
+        int requestedEnd;
+        if (startIndex is null)
+        {
+            requestedEnd = total;
+            requestedStart = Math.Max(0, total - effectiveCount);
+        }
+        else
+        {
+            requestedStart = Math.Clamp(startIndex.Value, 0, total);
+            requestedEnd = Math.Min(total, requestedStart + effectiveCount);
+        }
+
+        var combined = new List<AppServerControlHistoryItem>(Math.Max(0, requestedEnd - requestedStart));
+
+        var prefixStart = Math.Min(requestedStart, prefixCount);
+        var prefixEnd = Math.Min(requestedEnd, prefixCount);
+        for (var i = prefixStart; i < prefixEnd; i++)
+        {
+            combined.Add(CloneHistoryEntry(prefix[i]));
+        }
+
+        if (requestedEnd > prefixCount && hostWindow.History.Count > 0)
+        {
+            var desiredHostStart = Math.Max(0, requestedStart - prefixCount);
+            var desiredHostEnd = Math.Max(0, requestedEnd - prefixCount);
+            for (var i = 0; i < hostWindow.History.Count; i++)
+            {
+                var hostIndex = hostWindow.HistoryWindowStart + i;
+                if (hostIndex < desiredHostStart || hostIndex >= desiredHostEnd)
+                {
+                    continue;
+                }
+
+                var clonedHostItem = CloneHistoryEntry(hostWindow.History[i]);
+                clonedHostItem.Order += prefixCount;
+                combined.Add(clonedHostItem);
+            }
+        }
+
+        var actualStart = combined.Count > 0 ? requestedStart : Math.Clamp(requestedStart, 0, total);
+        var actualEnd = actualStart + combined.Count;
+
+        return new AppServerControlHistoryWindowResponse
+        {
+            SessionId = hostWindow.SessionId,
+            Provider = hostWindow.Provider,
+            GeneratedAt = hostWindow.GeneratedAt,
+            LatestSequence = hostWindow.LatestSequence,
+            HistoryCount = total,
+            HistoryWindowStart = actualStart,
+            HistoryWindowEnd = actualEnd,
+            HasOlderHistory = actualStart > 0,
+            HasNewerHistory = actualEnd < total,
+            Session = hostWindow.Session,
+            Thread = hostWindow.Thread,
+            CurrentTurn = hostWindow.CurrentTurn,
+            QuickSettings = hostWindow.QuickSettings,
+            Streams = hostWindow.Streams,
+            History = combined,
+            Items = hostWindow.Items,
+            Requests = hostWindow.Requests,
+            Notices = hostWindow.Notices
+        };
+    }
+
+    internal static AppServerControlHistoryPatch OffsetPatchForHandoffPrefix(
+        AppServerControlHistoryPatch patch,
+        int prefixCount)
+    {
+        if (prefixCount <= 0)
+        {
+            return patch;
+        }
+
+        var cloned = CloneHistoryPatch(patch);
+        cloned.HistoryCount = Math.Max(0, cloned.HistoryCount) + prefixCount;
+        foreach (var entry in cloned.HistoryUpserts)
+        {
+            entry.Order += prefixCount;
+        }
+        return cloned;
     }
 
     public async Task<AppServerControlUsageSummary> ReadUsageAsync(string sessionId, CancellationToken ct = default)
@@ -2239,6 +2424,11 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
 
     private void ApplyHistoryPatchToState(HostRuntimeState state, AppServerControlHistoryPatch patch)
     {
+        if (_handoffHistoryPrefixes.TryGetValue(state.SessionId, out var prefix) && prefix.Count > 0)
+        {
+            patch = OffsetPatchForHandoffPrefix(patch, prefix.Count);
+        }
+
         var notifyActivity = false;
         var notifyStateChanged = false;
         TerminalNotificationMessage? notificationToSend = null;
