@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyLauncherBrowserDefaults,
+  buildLauncherPlaces,
   commitLauncherPathForAction,
+  filterLauncherDirectoryEntries,
+  parsePathBreadcrumbs,
   resolveLauncherProviderChoice,
+  resolveTuiCommandForProfile,
   type LauncherBrowserPathState,
   type LauncherPathCommitContext,
 } from './launcherInit';
@@ -138,5 +142,59 @@ describe('launcher path commit before create or resume', () => {
 
     expect(await commitLauncherPathForAction(harness.context, 'Path is required')).toBeNull();
     expect(harness.errors).toEqual(['Path is required']);
+  });
+});
+
+describe('launcher breadcrumbs, places, filter, and TUI command resolution', () => {
+  it('parses Windows, UNC, and POSIX paths into clickable breadcrumbs', () => {
+    expect(parsePathBreadcrumbs('Q:\\repos\\tlbx-1')).toEqual([
+      { label: 'Q:', fullPath: 'Q:\\' },
+      { label: 'repos', fullPath: 'Q:\\repos' },
+      { label: 'tlbx-1', fullPath: 'Q:\\repos\\tlbx-1' },
+    ]);
+    expect(parsePathBreadcrumbs('/home/johan/repos')).toEqual([
+      { label: '/', fullPath: '/' },
+      { label: 'home', fullPath: '/home' },
+      { label: 'johan', fullPath: '/home/johan' },
+      { label: 'repos', fullPath: '/home/johan/repos' },
+    ]);
+    expect(parsePathBreadcrumbs('\\\\fileserver\\share\\proj')).toEqual([
+      { label: '\\\\fileserver\\share', fullPath: '\\\\fileserver\\share' },
+      { label: 'proj', fullPath: '\\\\fileserver\\share\\proj' },
+    ]);
+  });
+
+  it('resolves interactive TUI commands for harness profiles', () => {
+    expect(resolveTuiCommandForProfile('codex', 'codex')).toBe('codex');
+    expect(resolveTuiCommandForProfile('claude', 'claude + node')).toBe('claude');
+    expect(resolveTuiCommandForProfile('antigravity', 'agy acp')).toBe('agy');
+    expect(resolveTuiCommandForProfile('grok', 'grok agent stdio')).toBe('grok');
+    expect(resolveTuiCommandForProfile('terminal', '')).toBeNull();
+  });
+
+  it('deduplicates bookmarks and recent folders case-insensitively on Windows', () => {
+    const places = buildLauncherPlaces({
+      bookmarks: [
+        { label: 'JPA', path: 'Q:\\repos\\Jpa\\' },
+        { label: 'Duplicate JPA', path: 'q:\\repos\\jpa' },
+      ],
+      recentPaths: [
+        { path: 'Q:\\repos\\Jpa' },
+        { path: 'Q:\\repos\\tlbx-1' },
+        { path: 'q:\\repos\\tlbx-1\\' },
+      ],
+    });
+    expect(places.bookmarks).toEqual([
+      { label: 'JPA', path: 'Q:\\repos\\Jpa\\', kind: 'bookmark', providerHint: null },
+    ]);
+    expect(places.recent).toEqual([
+      { label: 'tlbx-1', path: 'Q:\\repos\\tlbx-1', kind: 'recent', providerHint: null },
+    ]);
+  });
+
+  it('filters directory entries case-insensitively', () => {
+    const entries = [{ name: 'Jpa' }, { name: 'tlbx-1' }, { name: 'DAI' }];
+    expect(filterLauncherDirectoryEntries(entries, 'tlb')).toEqual([{ name: 'tlbx-1' }]);
+    expect(filterLauncherDirectoryEntries(entries, '')).toHaveLength(3);
   });
 });
