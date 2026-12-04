@@ -588,4 +588,125 @@ describe('appServerControlWebSocket', () => {
     await rejection;
     expect(socket.sent).toHaveLength(1);
   });
+
+  it('backs off and caps subscribe retries after repeated server subscribe errors', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const { openAppServerControlHistorySocket } = await import('./appServerControlWebSocket');
+    const onError = vi.fn();
+
+    const disconnect = openAppServerControlHistorySocket('session-1', 0, 0, 80, 'rev-1', {
+      onPatch: vi.fn(),
+      onError,
+    });
+
+    await vi.waitFor(() => expect(FakeWebSocket.instances[0]?.sent).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0]!;
+    const sendSubscribeError = (): void => {
+      socket.onmessage?.(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'error',
+            action: 'subscribe',
+            sessionId: 'session-1',
+            message: 'App Server Controller runtime is not attached.',
+          }),
+        }),
+      );
+    };
+
+    // First error must not immediately spin-send another subscribe frame.
+    sendSubscribeError();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(socket.sent).toHaveLength(1);
+
+    // Retry 1 fires after 1000ms.
+    await vi.advanceTimersByTimeAsync(999);
+    expect(socket.sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(socket.sent).toHaveLength(2);
+
+    // Retry 2 backs off to 2000ms.
+    sendSubscribeError();
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(socket.sent).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(socket.sent).toHaveLength(3);
+
+    // Exhaust the remaining 6 retry attempts (total 8 retries => 9 subscribes).
+    for (let attempt = 2; attempt < 8; attempt += 1) {
+      sendSubscribeError();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    expect(socket.sent).toHaveLength(9);
+
+    // Further subscribe errors stop retrying instead of looping forever.
+    sendSubscribeError();
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(socket.sent).toHaveLength(9);
+
+    disconnect();
+  });
+
+  it('cancels pending subscribe retry timers on unsubscribe and resets backoff after ack', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const { openAppServerControlHistorySocket } = await import('./appServerControlWebSocket');
+
+    const disconnect = openAppServerControlHistorySocket('session-1', 0, 0, 80, 'rev-1', {
+      onPatch: vi.fn(),
+    });
+    await vi.waitFor(() => expect(FakeWebSocket.instances[0]?.sent).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0]!;
+
+    socket.onmessage?.(
+      new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'error',
+          action: 'subscribe',
+          sessionId: 'session-1',
+          message: 'AppServerControl live stream ended; resubscribe required.',
+        }),
+      }),
+    );
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(socket.sent).toHaveLength(2);
+
+    // Ack resets backoff back to 1000ms.
+    socket.onmessage?.(
+      new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'ack',
+          id: 'subscribe:session-1',
+          action: 'subscribe',
+          sessionId: 'session-1',
+        }),
+      }),
+    );
+    await Promise.resolve();
+
+    socket.onmessage?.(
+      new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'error',
+          action: 'subscribe',
+          sessionId: 'session-1',
+          message: 'AppServerControl live stream ended; resubscribe required.',
+        }),
+      }),
+    );
+    await Promise.resolve();
+
+    // Unsubscribing cancels the scheduled retry.
+    disconnect();
+    const sentBeforeAdvance = socket.sent.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(socket.sent).toHaveLength(sentBeforeAdvance);
+  });
 });

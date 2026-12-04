@@ -198,13 +198,14 @@ public sealed class StateWebSocketHandler
                 await sendLock.WaitAsync(stateSendToken);
                 acquired = true;
                 if (ws.State != WebSocketState.Open) return;
-                var bytes = JsonSerializer.SerializeToUtf8Bytes(state, AppJsonContext.Default.StateUpdate);
-                if (lastSentStateBytes is not null && lastSentStateBytes.AsSpan().SequenceEqual(bytes))
+                var dedupeBytes = SerializeStateForDeduplication(state);
+                if (lastSentStateBytes is not null && lastSentStateBytes.AsSpan().SequenceEqual(dedupeBytes))
                 {
                     return;
                 }
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(state, AppJsonContext.Default.StateUpdate);
                 await ws.SendAsync(bytes, WebSocketMessageType.Text, true, stateSendToken);
-                lastSentStateBytes = bytes;
+                lastSentStateBytes = dedupeBytes;
             }
             catch (WebSocketException) { }
             catch (ObjectDisposedException) { }
@@ -1068,6 +1069,44 @@ public sealed class StateWebSocketHandler
         catch (ArgumentException ex)
         {
             await sendResponse(cmd.Id, false, null, ex.Message);
+        }
+    }
+
+    internal static byte[] SerializeStateForDeduplication(StateUpdate state)
+    {
+        var sessions = state.Sessions?.Sessions;
+        double?[]? savedAges = null;
+        if (sessions is { Count: > 0 })
+        {
+            savedAges = new double?[sessions.Count];
+            for (var i = 0; i < sessions.Count; i++)
+            {
+                var supervisor = sessions[i].Supervisor;
+                if (supervisor is not null)
+                {
+                    savedAges[i] = supervisor.TextActivityAgeMs;
+                    supervisor.TextActivityAgeMs = null;
+                }
+            }
+        }
+
+        try
+        {
+            return JsonSerializer.SerializeToUtf8Bytes(state, AppJsonContext.Default.StateUpdate);
+        }
+        finally
+        {
+            if (sessions is not null && savedAges is not null)
+            {
+                for (var i = 0; i < sessions.Count; i++)
+                {
+                    var supervisor = sessions[i].Supervisor;
+                    if (supervisor is not null)
+                    {
+                        supervisor.TextActivityAgeMs = savedAges[i];
+                    }
+                }
+            }
         }
     }
 

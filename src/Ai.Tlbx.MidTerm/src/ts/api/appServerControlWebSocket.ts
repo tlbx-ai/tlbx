@@ -104,6 +104,11 @@ const pendingTimeouts = new Map<string, ReturnType<typeof globalThis.setTimeout>
 const APP_SERVER_CONTROL_CONNECT_TIMEOUT_MS = 4000;
 const APP_SERVER_CONTROL_HISTORY_REQUEST_TIMEOUT_MS = 5000;
 const APP_SERVER_CONTROL_COMMAND_REQUEST_TIMEOUT_MS = 30000;
+const SUBSCRIBE_RETRY_BASE_DELAY_MS = 1000;
+const SUBSCRIBE_RETRY_MAX_DELAY_MS = 30_000;
+const SUBSCRIBE_RETRY_MAX_ATTEMPTS = 8;
+const subscribeRetryTimers = new Map<string, ReturnType<typeof globalThis.setTimeout>>();
+const subscribeRetryAttempts = new Map<string, number>();
 let ws: WebSocket | null = null;
 let connectPromise: Promise<void> | null = null;
 let connectReject: ((error: Error) => void) | null = null;
@@ -220,7 +225,67 @@ function dispatchSubscriptionError(error: Event): void {
   }
 }
 
+function clearSubscribeRetry(sessionId: string, resetAttempts = false): void {
+  const timer = subscribeRetryTimers.get(sessionId);
+  if (timer !== undefined) {
+    globalThis.clearTimeout(timer);
+    subscribeRetryTimers.delete(sessionId);
+  }
+  if (resetAttempts) {
+    subscribeRetryAttempts.delete(sessionId);
+  }
+}
+
+function clearAllSubscribeRetries(resetAttempts = false): void {
+  for (const timer of subscribeRetryTimers.values()) {
+    globalThis.clearTimeout(timer);
+  }
+  subscribeRetryTimers.clear();
+  if (resetAttempts) {
+    subscribeRetryAttempts.clear();
+  }
+}
+
+function scheduleSubscribeRetry(sessionId: string): void {
+  if (browserBackgroundSuspended || ws?.readyState !== WebSocket.OPEN) {
+    return;
+  }
+  if (!subscriptions.has(sessionId) || subscribeRetryTimers.has(sessionId)) {
+    return;
+  }
+
+  const attempts = subscribeRetryAttempts.get(sessionId) ?? 0;
+  if (attempts >= SUBSCRIBE_RETRY_MAX_ATTEMPTS) {
+    return;
+  }
+
+  subscribeRetryAttempts.set(sessionId, attempts + 1);
+  const delayMs = Math.min(
+    SUBSCRIBE_RETRY_MAX_DELAY_MS,
+    SUBSCRIBE_RETRY_BASE_DELAY_MS * 2 ** attempts,
+  );
+  const timer = globalThis.setTimeout(() => {
+    subscribeRetryTimers.delete(sessionId);
+    if (browserBackgroundSuspended || ws?.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    const current = subscriptions.get(sessionId);
+    if (!current) {
+      subscribeRetryAttempts.delete(sessionId);
+      return;
+    }
+    sendRaw({
+      type: 'subscribe',
+      sessionId,
+      afterSequence: current.afterSequence,
+      historyWindow: current.historyWindow,
+    });
+  }, delayMs);
+  subscribeRetryTimers.set(sessionId, timer);
+}
+
 function resubscribeAll(): void {
+  clearAllSubscribeRetries(true);
   for (const [sessionId, subscription] of subscriptions) {
     sendRaw({
       type: 'subscribe',
@@ -253,6 +318,8 @@ function handleHistoryWindowMessage(
     if (!subscription) {
       return;
     }
+
+    clearSubscribeRetry(message.sessionId, true);
 
     if (
       subscription.historyWindow?.windowRevision &&
@@ -304,14 +371,7 @@ function handleErrorMessage(
         for (const listener of subscription.listeners) {
           listener.onError?.(errEvent);
         }
-        if (ws?.readyState === WebSocket.OPEN && !browserBackgroundSuspended) {
-          sendRaw({
-            type: 'subscribe',
-            sessionId: message.sessionId,
-            afterSequence: subscription.afterSequence,
-            historyWindow: subscription.historyWindow,
-          });
-        }
+        scheduleSubscribeRetry(message.sessionId);
       }
     }
     return;
@@ -333,6 +393,9 @@ const pendingMessageHandlers: {
   ) => void;
 } = {
   ack: (message) => {
+    if (message.action === 'subscribe' && message.sessionId) {
+      clearSubscribeRetry(message.sessionId, true);
+    }
     resolvePendingRequest(message.id, 'ack')?.resolve();
   },
   error: handleErrorMessage,
@@ -359,6 +422,7 @@ function handlePendingServerMessage(message: PendingAppServerControlServerMessag
 }
 
 function emitSubscriptionPatch(sessionId: string, patch: AppServerControlHistoryDelta): void {
+  clearSubscribeRetry(sessionId, true);
   handleSubscriptionSequenceUpdate(sessionId, patch.latestSequence, (subscription) => {
     for (const listener of subscription.listeners) {
       listener.onPatch(patch);
@@ -498,6 +562,7 @@ async function ensureConnected(): Promise<void> {
 
       const shouldReconnect = subscriptions.size > 0 && !browserBackgroundSuspended;
       ws = null;
+      clearAllSubscribeRetries(true);
       const disconnectError = createAppServerControlWsError(
         'AppServerControl WebSocket disconnected.',
       );
@@ -634,6 +699,7 @@ export async function recoverAppServerControlWebSocket(): Promise<void> {
   }
 
   reconnect.cancel();
+  clearAllSubscribeRetries(true);
   connectionGeneration += 1;
   const supersededSocket = ws;
   ws = null;
@@ -652,6 +718,7 @@ export function suspendAppServerControlWebSocketForBrowserBackground(): void {
   if (browserBackgroundSuspended) return;
   browserBackgroundSuspended = true;
   reconnect.cancel();
+  clearAllSubscribeRetries(true);
   connectionGeneration += 1;
   const supersededSocket = ws;
   ws = null;
@@ -786,6 +853,7 @@ export function openAppServerControlHistorySocket(
   }
   subscription.listeners.add(callbacks);
   subscriptions.set(sessionId, subscription);
+  clearSubscribeRetry(sessionId, true);
 
   const connectedSocket = ws?.readyState === WebSocket.OPEN ? ws : null;
   void ensureConnected()
@@ -823,6 +891,7 @@ export function openAppServerControlHistorySocket(
     }
 
     subscriptions.delete(sessionId);
+    clearSubscribeRetry(sessionId, true);
     sendRaw({
       type: 'unsubscribe',
       sessionId,
