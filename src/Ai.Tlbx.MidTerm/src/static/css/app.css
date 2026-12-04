@@ -14534,7 +14534,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   position: relative;
   box-sizing: border-box;
   width: var(--agent-appServerControl-content-width);
@@ -14578,7 +14578,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 .agent-history-assistant {
   align-self: flex-start;
   width: var(--agent-appServerControl-content-width);
-  padding: 12px 18px 14px;
+  padding: 6px var(--agent-history-column-inset, 18px) 7px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -14654,21 +14654,21 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 .agent-history-artifact[data-artifact-position='start'] {
   margin-top: 0;
-  padding-top: 14px;
+  padding-top: 4px;
 }
 
 .agent-history-command-entry[data-artifact-position='start'] {
-  padding-top: 10px;
+  padding-top: 4px;
 }
 
 .agent-history-artifact[data-artifact-position='middle'] {
   margin-top: 0;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .agent-history-artifact[data-artifact-position='end'] {
   margin-top: 0;
-  padding-bottom: 12px;
+  padding-bottom: 4px;
 }
 
 .agent-history-artifact-cluster-label {
@@ -14681,7 +14681,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 }
 
 .agent-history-entry.agent-history-tool-activity {
-  padding: 0 var(--agent-history-column-inset, 18px);
+  padding: 1px var(--agent-history-column-inset, 18px);
   border: 0;
   color: var(--agent-ink-secondary);
   font-size: 12px;
@@ -14944,9 +14944,12 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   .agent-tool-activity > summary { min-height: 44px; align-items: center; }
 }
 
-.agent-history-entry.agent-history-file-changes {
+.agent-history-entry.agent-history-file-changes,
+.agent-history-entry.agent-history-file-changes[data-artifact-position='start'],
+.agent-history-entry.agent-history-file-changes[data-artifact-position='middle'],
+.agent-history-entry.agent-history-file-changes[data-artifact-position='end'] {
   gap: 0;
-  padding: 0 var(--agent-history-column-inset, 18px);
+  padding: 1px var(--agent-history-column-inset, 18px);
   margin-top: 0;
   border: 0;
   color: var(--agent-ink-secondary);
@@ -15079,6 +15082,24 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   gap: 6px;
   align-items: center;
   min-width: 0;
+}
+
+.agent-history-assistant
+  > .agent-history-header:not(
+    :has(.agent-history-badge-assistant[data-visible='true'], .agent-history-model-tag)
+  ) {
+  position: absolute;
+  top: 6px;
+  right: var(--agent-history-column-inset, 18px);
+  pointer-events: none;
+}
+
+.agent-history-assistant
+  > .agent-history-header:not(
+    :has(.agent-history-badge-assistant[data-visible='true'], .agent-history-model-tag)
+  )
+  + .agent-history-body {
+  padding-right: 76px;
 }
 
 .agent-history-user .agent-history-header,
@@ -24297,6 +24318,7 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
    ============================================================================= */
 
 .agent-tile-composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -24307,6 +24329,138 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 
 .agent-tile-composer[hidden] {
   display: none;
+}
+
+.agent-tile-composer-popover-host {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.agent-tile-composer-popover-host > * {
+  pointer-events: auto;
+}
+
+.agent-tile-composer-popover-host .agent-tile-settings-popover {
+  position: static;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 90%, transparent);
+  background: var(--bg-secondary, #161822);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.agent-tile-composer-popover-host .agent-tile-settings-popover[hidden] {
+  display: none;
+}
+
+.agent-tile-composer-popover-host .agent-tile-settings-popover .smart-input-appServerControl-field {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.agent-tile-composer-popover-host .agent-tile-settings-popover .smart-input-appServerControl-dropdown,
+.agent-tile-composer-popover-host .agent-tile-settings-popover .smart-input-appServerControl-model {
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.agent-tile-composer-popover-host .agent-tile-settings-popover .smart-input-appServerControl-dropdown-trigger,
+.agent-tile-composer-popover-host .agent-tile-settings-popover .smart-input-appServerControl-fast-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  background: color-mix(in srgb, var(--bg-primary-opaque, #0d0e14) 85%, transparent);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  line-height: 1.2;
+  cursor: pointer;
+  outline: none;
+  white-space: nowrap;
+}
+
+.agent-tile-composer-popover-host .agent-tile-settings-popover .smart-input-appServerControl-dropdown-trigger:hover,
+.agent-tile-composer-popover-host .agent-tile-settings-popover .smart-input-appServerControl-dropdown-trigger:focus-visible,
+.agent-tile-composer-popover-host .agent-tile-settings-popover .smart-input-appServerControl-fast-toggle:hover,
+.agent-tile-composer-popover-host .agent-tile-settings-popover .smart-input-appServerControl-fast-toggle:focus-visible {
+  background: color-mix(in srgb, var(--accent-blue, #58a6ff) 16%, var(--bg-primary-opaque, #0d0e14));
+  border-color: color-mix(in srgb, var(--accent-blue, #58a6ff) 60%, transparent);
+}
+
+.agent-tile-composer-popover-host .agent-tile-tools-popover {
+  position: static;
+  inset: auto;
+  margin-left: auto;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 90%, transparent);
+  background: var(--bg-secondary, #161822);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.agent-tile-composer-popover-host .agent-tile-tools-popover[hidden] {
+  display: none;
+}
+
+.agent-tile-composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.agent-tile-composer-attachments[hidden] {
+  display: none;
+}
+
+.agent-tile-composer-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 180px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 80%, transparent);
+  background: var(--bg-secondary, #161822);
+  color: var(--text-primary);
+  font-size: 0.72rem;
+}
+
+.agent-tile-composer-attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-tile-composer-attachment-remove {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0 2px;
+  line-height: 1;
+}
+
+.agent-tile-composer-attachment-remove:hover {
+  color: var(--text-primary);
 }
 
 .agent-tile-composer-row {
@@ -24356,7 +24510,8 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   font-size: 0.82rem;
 }
 
-.agent-tile-composer-btn:hover:not(:disabled) {
+.agent-tile-composer-btn:hover:not(:disabled),
+.agent-tile-composer-btn.open {
   background: color-mix(in srgb, var(--accent-blue, #58a6ff) 18%, var(--bg-secondary, #161822));
   border-color: var(--accent-blue, #58a6ff);
 }
@@ -24369,13 +24524,56 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   display: none;
 }
 
-.agent-tile-composer-meta {
-  font-size: 0.7rem;
+.agent-tile-composer-meta-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.agent-tile-composer-settings-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 6px;
+  margin: 0 -4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-muted);
-  padding: 0 2px;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.agent-tile-composer-settings-toggle:hover,
+.agent-tile-composer-settings-toggle:focus-visible,
+.agent-tile-composer-settings-toggle.open {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent-blue, #58a6ff) 14%, var(--bg-secondary, #161822));
+  border-color: color-mix(in srgb, var(--accent-blue, #58a6ff) 45%, transparent);
+  outline: none;
+}
+
+.agent-tile-composer-meta {
+  font-size: 0.72rem;
+  color: inherit;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.agent-tile-composer-settings-chevron {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  opacity: 0.75;
+  transition: transform 0.15s ease;
+}
+
+.agent-tile-composer-settings-toggle.open .agent-tile-composer-settings-chevron {
+  transform: rotate(180deg);
 }
 
 @media (max-width: 768px) {

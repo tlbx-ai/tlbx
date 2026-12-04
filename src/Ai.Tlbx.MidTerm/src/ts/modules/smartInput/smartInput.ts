@@ -39,6 +39,7 @@ import {
   $currentSettings,
   $activeSessionId,
   $boardsOpen,
+  $focusedSessionId,
   $globalHistoryOpen,
   $layout,
   $settingsOpen,
@@ -223,6 +224,16 @@ let footerResizeObserver: ResizeObserver | null = null;
 let lastReservedFooterHeightPx = Number.NaN;
 let releaseComposerExpandedBackButtonLayer: (() => void) | null = null;
 let lastAppliedComposerExpanded = false;
+let tiledSettingsSessionId: string | null = null;
+let tiledSettingsHost: HTMLElement | null = null;
+let tiledSettingsTriggerBtn: HTMLButtonElement | null = null;
+let tiledToolsSessionId: string | null = null;
+let tiledToolsHost: HTMLElement | null = null;
+let tiledToolsTriggerBtn: HTMLButtonElement | null = null;
+let tiledComposerHooks: {
+  insertText: (sessionId: string, text: string) => boolean;
+  onFilesSelected: (sessionId: string, files: readonly File[]) => Promise<boolean>;
+} | null = null;
 
 const AUTO_SEND_LONG_PRESS_MS = 520;
 const sessionDrafts = new Map<string, SmartInputComposerDraft>();
@@ -363,6 +374,7 @@ function getSmartInputVisibilityState(): SmartInputVisibilityState {
     inputMode: $currentSettings.get()?.inputMode,
     appServerControlActive: isAppServerControlActiveSession(activeSessionId),
     tilingActive: Boolean($layout.get().root),
+    tiledQuickSettingsOpen: Boolean(tiledSettingsHost),
   };
 }
 
@@ -1294,6 +1306,7 @@ export function initSmartInput(): void {
   });
 
   $layout.subscribe(() => {
+    closeTiledPopovers();
     syncSmartInputVisibility();
   });
 
@@ -1397,7 +1410,10 @@ export function initSmartInput(): void {
       return;
     }
 
+    handleTiledPopoverDocumentClick(target);
+
     if (
+      !tiledToolsHost &&
       toolsPanel &&
       toolsToggleBtn &&
       !(toolsPanel.contains(target) || toolsToggleBtn.contains(target))
@@ -1405,7 +1421,11 @@ export function initSmartInput(): void {
       setToolsPanelOpen(false);
     }
 
-    if (appServerControlQuickSettingsRow && appServerControlSettingsSummaryBtn) {
+    if (
+      !tiledSettingsHost &&
+      appServerControlQuickSettingsRow &&
+      appServerControlSettingsSummaryBtn
+    ) {
       const clickedInsideAppServerControlSettings =
         appServerControlQuickSettingsRow.contains(target) ||
         appServerControlSettingsSummaryBtn.contains(target);
@@ -1414,6 +1434,174 @@ export function initSmartInput(): void {
       }
     }
   });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && (tiledSettingsHost || tiledToolsHost)) {
+      closeTiledPopovers();
+    }
+  });
+}
+
+function handleTiledPopoverDocumentClick(target: Node): void {
+  const clickedFloatingPopover =
+    target instanceof HTMLElement &&
+    Boolean(
+      target.closest(
+        '.harness-model-picker-menu, .smart-input-quick-select-menu, .agent-session-info-popover, .manager-bar-action-popover',
+      ),
+    );
+
+  if (tiledSettingsHost && appServerControlQuickSettingsRow) {
+    const clickedInsideTiledSettings =
+      clickedFloatingPopover ||
+      appServerControlQuickSettingsRow.contains(target) ||
+      Boolean(tiledSettingsTriggerBtn?.contains(target));
+    if (!clickedInsideTiledSettings) {
+      closeTiledSettingsPopover();
+    }
+  }
+
+  if (tiledToolsHost && toolsPanel) {
+    const clickedInsideTiledTools =
+      clickedFloatingPopover ||
+      toolsPanel.contains(target) ||
+      Boolean(tiledToolsTriggerBtn?.contains(target));
+    if (!clickedInsideTiledTools) {
+      closeTiledToolsPopover();
+    }
+  }
+}
+
+function closeTiledSettingsPopover(): void {
+  if (tiledSettingsTriggerBtn) {
+    tiledSettingsTriggerBtn.setAttribute('aria-expanded', 'false');
+    tiledSettingsTriggerBtn.classList.remove('open');
+  }
+  tiledSettingsSessionId = null;
+  tiledSettingsHost = null;
+  tiledSettingsTriggerBtn = null;
+  if (appServerControlQuickSettingsRow) {
+    appServerControlQuickSettingsRow.classList.remove(
+      'agent-tile-settings-popover',
+      'smart-input-appServerControl-settings-sheet',
+    );
+    appServerControlQuickSettingsRow.hidden = true;
+    if (footerStatusHost && appServerControlQuickSettingsRow.parentElement !== footerStatusHost) {
+      footerStatusHost.appendChild(appServerControlQuickSettingsRow);
+    }
+  }
+}
+
+function closeTiledToolsPopover(): void {
+  if (tiledToolsTriggerBtn) {
+    tiledToolsTriggerBtn.setAttribute('aria-expanded', 'false');
+    tiledToolsTriggerBtn.classList.remove('open');
+  }
+  tiledToolsSessionId = null;
+  tiledToolsHost = null;
+  tiledToolsTriggerBtn = null;
+  if (toolsPanel) {
+    toolsPanel.classList.remove('agent-tile-tools-popover');
+    toolsPanel.hidden = true;
+    const inputRow = dockedBar?.querySelector('.smart-input-row');
+    if (inputRow && toolsPanel.parentElement !== inputRow) {
+      inputRow.appendChild(toolsPanel);
+    }
+  }
+}
+
+export function closeTiledPopovers(): void {
+  closeTiledSettingsPopover();
+  closeTiledToolsPopover();
+}
+
+export function registerTiledComposerHooks(hooks: {
+  insertText: (sessionId: string, text: string) => boolean;
+  onFilesSelected: (sessionId: string, files: readonly File[]) => Promise<boolean>;
+}): void {
+  tiledComposerHooks = hooks;
+}
+
+export function toggleTiledAppServerControlSettingsBar(
+  sessionId: string,
+  host: HTMLElement,
+  triggerBtn: HTMLButtonElement,
+): boolean {
+  const wasSameTrigger =
+    tiledSettingsTriggerBtn === triggerBtn && tiledSettingsSessionId === sessionId;
+  closeTiledPopovers();
+  if (wasSameTrigger) {
+    return false;
+  }
+
+  if (!dockedBar) {
+    createDockedDOM();
+  }
+  if (!appServerControlQuickSettingsRow) {
+    return false;
+  }
+
+  tiledSettingsSessionId = sessionId;
+  tiledSettingsHost = host;
+  tiledSettingsTriggerBtn = triggerBtn;
+
+  $focusedSessionId.set(sessionId);
+  if ($activeSessionId.get() !== sessionId) {
+    $activeSessionId.set(sessionId);
+  }
+
+  syncAppServerControlQuickSettingsControls();
+  attachAgentSessionInfoToQuickSettingsRow(appServerControlQuickSettingsRow, sessionId);
+  appServerControlQuickSettingsRow.classList.add(
+    'smart-input-appServerControl-settings-sheet',
+    'agent-tile-settings-popover',
+  );
+  appServerControlQuickSettingsRow.hidden = false;
+  host.appendChild(appServerControlQuickSettingsRow);
+
+  triggerBtn.setAttribute('aria-expanded', 'true');
+  triggerBtn.classList.add('open');
+  return true;
+}
+
+export function toggleTiledToolsPanel(
+  sessionId: string,
+  host: HTMLElement,
+  triggerBtn: HTMLButtonElement,
+): boolean {
+  const wasSameTrigger = tiledToolsTriggerBtn === triggerBtn && tiledToolsSessionId === sessionId;
+  closeTiledPopovers();
+  if (wasSameTrigger) {
+    return false;
+  }
+
+  if (!dockedBar) {
+    createDockedDOM();
+  }
+  if (!toolsPanel || !toolButtonsStrip) {
+    return false;
+  }
+
+  tiledToolsSessionId = sessionId;
+  tiledToolsHost = host;
+  tiledToolsTriggerBtn = triggerBtn;
+
+  $focusedSessionId.set(sessionId);
+  if ($activeSessionId.get() !== sessionId) {
+    $activeSessionId.set(sessionId);
+  }
+
+  if (toolButtonsStrip.parentElement !== toolsPanel) {
+    toolsPanel.appendChild(toolButtonsStrip);
+  }
+  syncVoiceInputAvailability();
+  toolsPanel.classList.add('agent-tile-tools-popover');
+  toolsPanel.hidden = false;
+  host.appendChild(toolsPanel);
+
+  triggerBtn.setAttribute('aria-expanded', 'true');
+  triggerBtn.classList.add('open');
+  return true;
 }
 
 export function showSmartInput(): void {
@@ -1505,8 +1693,12 @@ function hideAdaptiveFooter(): void {
   if (!footerDock) {
     return;
   }
-  setToolsPanelOpen(false);
-  setAppServerControlQuickSettingsSheetOpen(false);
+  if (!tiledToolsHost) {
+    setToolsPanelOpen(false);
+  }
+  if (!tiledSettingsHost) {
+    setAppServerControlQuickSettingsSheetOpen(false);
+  }
   footerDock.dataset.composerExpanded = 'false';
   if (dockedBar) {
     dockedBar.dataset.composerExpanded = 'false';
@@ -2916,6 +3108,14 @@ async function handleSmartInputSelectedFiles(files: FileList): Promise<void> {
     return;
   }
 
+  if (Boolean($layout.get().root) && !isMobileViewport() && tiledComposerHooks) {
+    const handled = await tiledComposerHooks.onFilesSelected(sessionId, Array.from(files));
+    if (handled) {
+      closeTiledToolsPopover();
+      return;
+    }
+  }
+
   await addAppServerControlComposerFiles(
     sessionId,
     Array.from(files),
@@ -3207,16 +3407,24 @@ function beginRecording(pinOnUse: boolean = false): void {
   startHistoryion(
     (delta) => {
       const sessionId = $activeSessionId.get();
+      if (sessionId && Boolean($layout.get().root) && !isMobileViewport() && tiledComposerHooks) {
+        if (tiledComposerHooks.insertText(sessionId, delta)) {
+          return;
+        }
+      }
       if (ta && sessionId && !autoSendEnabled) {
         insertComposerTextAtSelection(sessionId, ta, delta);
       }
     },
     (completed) => {
       if (!completed) return;
+      const sessionId = $activeSessionId.get();
+      if (sessionId && Boolean($layout.get().root) && !isMobileViewport() && tiledComposerHooks) {
+        return;
+      }
       if (autoSendEnabled) {
         sendDirectly(completed);
       } else if (ta) {
-        const sessionId = $activeSessionId.get();
         if (!sessionId) {
           return;
         }
