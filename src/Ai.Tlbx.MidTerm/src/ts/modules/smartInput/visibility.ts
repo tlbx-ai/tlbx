@@ -3,6 +3,7 @@ export interface SmartInputVisibilityState {
   inputMode: string | null | undefined;
   appServerControlActive: boolean;
   tilingActive?: boolean;
+  tiledQuickSettingsOpen?: boolean;
 }
 
 export function shouldShowDockedSmartInput(state: SmartInputVisibilityState): boolean {
@@ -24,7 +25,7 @@ export function shouldShowDockedSmartInput(state: SmartInputVisibilityState): bo
 }
 
 export function shouldShowAppServerControlQuickSettings(state: SmartInputVisibilityState): boolean {
-  if (state.tilingActive) {
+  if (state.tilingActive && !state.tiledQuickSettingsOpen) {
     return false;
   }
 
