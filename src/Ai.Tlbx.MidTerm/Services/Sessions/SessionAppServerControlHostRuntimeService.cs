@@ -363,8 +363,9 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
                         throw new InvalidOperationException("Interrupt the active turn before resuming another conversation.");
                     previousSettings = current.HistoryWindow?.QuickSettings ?? previousSettings;
                 }
+                var sameProvider = string.Equals(state.Profile, profile, StringComparison.Ordinal);
                 preResumePreferences = BuildResumeSettingsPreferences(
-                    previousSettings,
+                    sameProvider ? previousSettings : null,
                     _settingsService.ReadAppServerControlProviderPreferences(profile));
                 prepareReplacement();
                 await DisposeOwnedStateAsync(state, terminateHost: true).ConfigureAwait(false);
@@ -505,7 +506,9 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
                             ? new Dictionary<string, string?>(environment, StringComparer.Ordinal) : new(StringComparer.Ordinal),
                         AuthenticationMethodId = acpAgent?.AuthenticationMethodId,
                         UserProfileDirectory = preferredProfileDirectory,
-                        ResumeThreadId = resumeThreadIdOverride ?? session.AppServerControlResumeThreadId ?? attachPoint?.PreferredThreadId
+                        ResumeThreadId = prepareReplacement is not null
+                            ? resumeThreadIdOverride
+                            : resumeThreadIdOverride ?? session.AppServerControlResumeThreadId ?? attachPoint?.PreferredThreadId
                     };
             AppServerControlHostCommandEnvelope AttachCommand(string commandId, AppServerControlAttachRuntimeRequest request) => new()
             {
@@ -1523,6 +1526,9 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         return _ownershipRegistry.GetSessions().Any(record => string.Equals(record.SessionId, sessionId, StringComparison.Ordinal)) ||
                AppServerControlHostEndpointDiscovery.FindEndpointPid(_instanceIdentity.InstanceId, sessionId).HasValue;
     }
+
+    public string? GetLastAttachError(string sessionId) =>
+        _states.TryGetValue(sessionId, out var state) ? state.LastAttachError ?? state.LastError : null;
 
     public DateTimeOffset? GetLastActivityAt(string sessionId)
     {

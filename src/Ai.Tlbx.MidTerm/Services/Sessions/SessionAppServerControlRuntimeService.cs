@@ -316,7 +316,12 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
             AgentTopic: agentTopic,
             HandoffNote: request.HandoffNote,
             IsDelta: isDelta,
-            AfterOrder: isDelta ? previousTargetSegment?.LastHandedOffOrder : null,
+            // Order numbers are local to each AgentHost process/thread, so a previous target
+            // segment's LastHandedOffOrder cannot be compared against a different source provider's
+            // history items. Include all turns from the current segment when returning to a prior provider.
+            AfterOrder: isDelta && string.Equals(fromProfile, targetProfile, StringComparison.Ordinal)
+                ? previousTargetSegment?.LastHandedOffOrder
+                : null,
             HistoryItems: historyItems));
 
         var targetPreferences = BuildTargetPreferencesOverride(request);
@@ -327,6 +332,7 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
         var attached = false;
         if (!string.IsNullOrWhiteSpace(resumeSegmentThreadId))
         {
+            session.AppServerControlResumeThreadId = resumeSegmentThreadId;
             attached = await _hostRuntime.SwitchHarnessAsync(
                 session.Id,
                 targetProfile,
@@ -363,6 +369,7 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
                     HistoryItems: historyItems));
             }
 
+            session.AppServerControlResumeThreadId = null;
             attached = await _hostRuntime.SwitchHarnessAsync(
                 session.Id,
                 targetProfile,
@@ -379,7 +386,10 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
 
         if (!attached)
         {
-            throw new InvalidOperationException($"Failed to attach target harness '{targetProfile}'.");
+            var detail = _hostRuntime.GetLastAttachError(session.Id);
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(detail)
+                ? $"Failed to attach target harness '{targetProfile}'."
+                : $"Failed to attach target harness '{targetProfile}': {detail}");
         }
 
         var newWindow = _hostRuntime.TryGetCachedHistoryWindow(session.Id, out var cached) ? cached : null;

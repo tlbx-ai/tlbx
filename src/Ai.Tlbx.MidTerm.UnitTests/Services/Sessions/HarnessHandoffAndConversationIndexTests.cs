@@ -311,5 +311,76 @@ public sealed class HarnessHandoffAndConversationIndexTests : IDisposable
         Assert.Contains(claudeModels, m => m.Id == "sonnet");
         Assert.Contains(claudeModels, m => m.Id == "claude-opus-4-6");
         Assert.Contains(claudeModels, m => m.Id == "claude-sonnet-4-6");
+
+        Directory.CreateDirectory(Path.Combine(fakeHome, ".grok"));
+        File.WriteAllText(
+            Path.Combine(fakeHome, ".grok", "models_cache.json"),
+            """
+            {
+              "models": {
+                "grok-4.7": { "info": { "id": "grok-4.7", "name": "Grok 4.7", "description": "Frontier", "hidden": false, "supported_in_api": true } },
+                "grok-hidden": { "info": { "id": "grok-hidden", "name": "Hidden", "hidden": true, "supported_in_api": true } },
+                "grok-disabled": { "info": { "id": "grok-disabled", "name": "Disabled", "hidden": false, "supported_in_api": false } }
+              }
+            }
+            """);
+
+        var grokModels = ConversationIndexService.ReadLocalProviderModels("grok", fakeHome);
+        Assert.Single(grokModels);
+        Assert.Equal("grok-4.7", grokModels[0].Id);
+        Assert.Equal("Grok 4.7", grokModels[0].Label);
+    }
+
+    [Fact]
+    public void Build_FullHandoff_UnwrapsPriorHandoffTranscriptWithoutNestingMarkers()
+    {
+        var firstHandoff = HarnessHandoffBuilder.Build(new HarnessHandoffBuildInput(
+            ConversationId: "conv_multi",
+            FromProvider: "antigravity",
+            FromModel: "gemini-4-neon",
+            FromThreadId: "ag-1",
+            ToProvider: "grok",
+            ToModel: "grok-4.7",
+            WorkingDirectory: @"Q:\repos\Jpa",
+            TlbxTopic: "Multi-hop",
+            AgentTopic: null,
+            HandoffNote: null,
+            IsDelta: false,
+            AfterOrder: null,
+            HistoryItems:
+            [
+                new AppServerControlHistoryItem { Order = 1, Kind = "user", Body = "Remember ZETA-101." },
+                new AppServerControlHistoryItem { Order = 2, Kind = "assistant", Body = "Stored." }
+            ]));
+
+        var secondHandoff = HarnessHandoffBuilder.Build(new HarnessHandoffBuildInput(
+            ConversationId: "conv_multi",
+            FromProvider: "grok",
+            FromModel: "grok-4.7",
+            FromThreadId: "grok-1",
+            ToProvider: "codex",
+            ToModel: "gpt-6.2-astra",
+            WorkingDirectory: @"Q:\repos\Jpa",
+            TlbxTopic: "Multi-hop",
+            AgentTopic: null,
+            HandoffNote: null,
+            IsDelta: false,
+            AfterOrder: null,
+            HistoryItems:
+            [
+                new AppServerControlHistoryItem
+                {
+                    Order = 1,
+                    Kind = "user",
+                    Body = $"{firstHandoff.Envelope}\n\nAlso remember OMEGA-202."
+                },
+                new AppServerControlHistoryItem { Order = 2, Kind = "assistant", Body = "Acknowledged." }
+            ]));
+
+        Assert.Contains("ZETA-101", secondHandoff.Envelope, StringComparison.Ordinal);
+        Assert.Contains("OMEGA-202", secondHandoff.Envelope, StringComparison.Ordinal);
+        // Must contain exactly one outer handoff start/end marker pair (no nested markers).
+        Assert.Equal(1, secondHandoff.Envelope.Split("<!-- tlbx:handoff ", StringSplitOptions.None).Length - 1);
+        Assert.Equal(1, secondHandoff.Envelope.Split("<!-- /tlbx:handoff -->", StringSplitOptions.None).Length - 1);
     }
 }
