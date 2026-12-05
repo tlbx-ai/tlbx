@@ -162,7 +162,7 @@ public sealed class ConnectTunnelHttpBodyTests
             var pongDone = new TaskCompletionSource<ConnectEnvelope>(TaskCreationOptions.RunContinuationsAsynchronously);
             var httpDone = new TaskCompletionSource<(byte Version, ConnectEnvelope Meta, byte[] Body)>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            var peer = ConnectKeySecurityTests.CreateUnauthenticatedPeer(out var prove);
+            using var peer = ConnectKeySecurityTests.CreateUnauthenticatedPeer(out var prove);
             await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"),
                 new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), auth, http,
                 (signal, _) =>
@@ -242,6 +242,7 @@ public sealed class ConnectTunnelHttpBodyTests
             using var http = new HttpClient(handler, disposeHandler: false);
             var result = new TaskCompletionSource<ConnectEnvelope>(TaskCreationOptions.RunContinuationsAsynchronously);
             var received = new ConnectFrames();
+            using var peer = ConnectKeySecurityTests.CreateAuthenticatedPeer();
             await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"),
                 new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), auth, http,
                 (signal, _) =>
@@ -249,7 +250,7 @@ public sealed class ConnectTunnelHttpBodyTests
                     var bytes = received.Receive(signal.Span);
                     if (bytes is not null) result.TrySetResult(JsonSerializer.Deserialize(bytes, ConnectJsonContext.Default.ConnectEnvelope)!);
                     return Task.CompletedTask;
-                }, ConnectKeySecurityTests.CreateAuthenticatedPeer(), TestContext.Current.CancellationToken);
+                }, peer, TestContext.Current.CancellationToken);
             var frames = new ConnectFrames();
             foreach (var frame in frames.Encode(JsonSerializer.SerializeToUtf8Bytes(request, ConnectJsonContext.Default.ConnectEnvelope)))
                 await tunnel.ReceiveFrameAsync(frame);

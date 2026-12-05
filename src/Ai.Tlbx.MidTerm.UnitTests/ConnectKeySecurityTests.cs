@@ -297,7 +297,7 @@ public sealed class ConnectKeySecurityTests
                     }
                     return Task.CompletedTask;
                 }, peer, TestContext.Current.CancellationToken);
-            Task DeliverAsync(byte[] frame) => tunnel.ReceiveFrameAsync(peer.OpenIncoming(browserSend is null ? frame : browserSend.Seal(frame)));
+            async Task DeliverAsync(byte[] frame) => await tunnel.ReceiveFrameAsync(peer.OpenIncoming(browserSend is null ? frame : browserSend.Seal(frame)));
             var frames = new ConnectFrames();
             var early = frames.Encode(JsonSerializer.SerializeToUtf8Bytes(new ConnectEnvelope { Type = "http", Id = "early", Path = "/api/version" }, ConnectJsonContext.Default.ConnectEnvelope)).Single();
             await Assert.ThrowsAsync<InvalidDataException>(() => DeliverAsync(early));
@@ -311,11 +311,13 @@ public sealed class ConnectKeySecurityTests
             var (clientToHost, hostToClient, _) = ConnectLinkCrypto.ChannelKeys(psk, ConnectLinkCrypto.Decode(challenge.Data!), nonce);
             using var browserSendCipher = new ConnectFrameCipher(clientToHost);
             using var browserReceiveCipher = new ConnectFrameCipher(hostToClient);
+#pragma warning disable IDISP001 // Owned by using var browserReceiveCipher/browserSendCipher above.
             browserReceive = browserReceiveCipher;
             // The proof itself is plaintext; authOk is the first K_h2c message (counter 0).
             foreach (var frame in frames.Encode(JsonSerializer.SerializeToUtf8Bytes(proof, ConnectJsonContext.Default.ConnectEnvelope))) await DeliverAsync(frame);
             Assert.Equal("authOk", (await NextEnvelopeAsync()).Type);
             browserSend = browserSendCipher;
+#pragma warning restore IDISP001
             var denied = new ConnectEnvelope { Type = "http", Id = "denied", Method = "POST", Path = "/api/connect/activate", Body = "bm90LWpzb24=" };
             foreach (var frame in frames.Encode(JsonSerializer.SerializeToUtf8Bytes(denied, ConnectJsonContext.Default.ConnectEnvelope))) await DeliverAsync(frame);
             Assert.Equal(403, (await NextEnvelopeAsync()).Status); Assert.Equal(0, handler.RequestCount);

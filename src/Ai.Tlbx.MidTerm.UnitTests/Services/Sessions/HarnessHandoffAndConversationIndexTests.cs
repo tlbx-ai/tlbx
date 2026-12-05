@@ -453,7 +453,7 @@ public sealed class HarnessHandoffAndConversationIndexTests : IDisposable
         Assert.Equal(3, mergedInitial.HistoryWindowEnd);
         Assert.False(mergedInitial.HasOlderHistory);
         Assert.False(mergedInitial.HasNewerHistory);
-        Assert.Equal(["First prompt", "First reply", ""], mergedInitial.History.Select(item => item.Body));
+        Assert.Equal(["First prompt", "First reply", ""], mergedInitial.History.Select(item => item.Body), StringComparer.Ordinal);
         Assert.Equal("harness_handoff", mergedInitial.History[2].ItemType);
 
         var targetWithNewTurn = new AppServerControlHistoryWindowResponse
@@ -487,7 +487,7 @@ public sealed class HarnessHandoffAndConversationIndexTests : IDisposable
         Assert.Equal(4, slicedMiddle.HistoryWindowEnd);
         Assert.True(slicedMiddle.HasOlderHistory);
         Assert.True(slicedMiddle.HasNewerHistory);
-        Assert.Equal(["handoff:1:1:a1", "handoff:1:2:div", "codex-u1"], slicedMiddle.History.Select(item => item.EntryId));
+        Assert.Equal(["handoff:1:1:a1", "handoff:1:2:div", "codex-u1"], slicedMiddle.History.Select(item => item.EntryId), StringComparer.Ordinal);
     }
 
     [Fact]
