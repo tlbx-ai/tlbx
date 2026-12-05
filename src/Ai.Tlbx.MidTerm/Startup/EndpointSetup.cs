@@ -700,6 +700,10 @@ Start-Service -Name $serviceName -ErrorAction Stop
                         $"UpdateChannel changing via {method} /api/settings: {previousUpdateChannel} -> {currentSettings.UpdateChannel}");
                 }
                 settingsService.Save(currentSettings);
+                if (!currentSettings.AgentWarmPoolEnabled)
+                {
+                    _ = app.Services.GetService<SessionAppServerControlHostRuntimeService>()?.DrainWarmPoolAsync();
+                }
                 return Results.Ok();
             }
             catch (ArgumentException ex)

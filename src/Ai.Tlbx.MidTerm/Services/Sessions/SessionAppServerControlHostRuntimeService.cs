@@ -17,7 +17,7 @@ using Ai.Tlbx.MidTerm.Settings;
 
 namespace Ai.Tlbx.MidTerm.Services.Sessions;
 
-public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
+public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDisposable
 {
     internal const string AgentHostPathEnvironmentVariable = "MIDTERM_APP_SERVER_CONTROL_AGENTHOST_PATH";
     internal delegate bool RedirectedProcessLauncher(
@@ -478,59 +478,74 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
                     return false;
                 }
 
-                if (!TryResolveLaunch(profile, _mode, _settingsService.SettingsDirectory, out var launch))
+                RecordWarmPoolProfileUsed(profile);
+                if (!settings.AgentWarmPoolEnabled)
                 {
-                    state.Status = HostRuntimeStatus.Error;
-                    state.LastError = "mtagenthost executable could not be resolved.";
-                    return false;
+                    _ = DrainWarmPoolAsync();
                 }
 
-                TtyHostSpawner.RedirectedProcessHandle? launchedProcess = null;
-                try
+                var claimedWarm = settings.AgentWarmPoolEnabled && TryClaimWarmHost(profile, state);
+                if (!claimedWarm)
                 {
-                    if (!_launcher(
-                            launch.FileName,
-                            BuildIpcLaunchArguments(launch.Arguments, sessionId, _instanceIdentity.InstanceId, _instanceIdentity.OwnerToken),
-                            // Bootstrap the trusted host independently of the selected workspace.
-                            // The provider receives its workspace through runtime.attach below.
-                            AppContext.BaseDirectory,
-                            environmentOverrides,
-                            pathPrependEntries,
-                            settings.RunAsUser,
-                            settings.RunAsUserSid,
-                            out launchedProcess,
-                            out var launchFailure))
+                    if (!TryResolveLaunch(profile, _mode, _settingsService.SettingsDirectory, out var launch))
                     {
                         state.Status = HostRuntimeStatus.Error;
-                        state.LastError = string.IsNullOrWhiteSpace(launchFailure)
-                            ? "mtagenthost process failed to start."
-                            : launchFailure;
+                        state.LastError = "mtagenthost executable could not be resolved.";
                         return false;
                     }
 
-                    if (launchedProcess is null)
+                    TtyHostSpawner.RedirectedProcessHandle? launchedProcess = null;
+                    try
                     {
-                        state.Status = HostRuntimeStatus.Error;
-                        state.LastError = "mtagenthost process launcher returned no handle.";
-                        return false;
+                        if (!_launcher(
+                                launch.FileName,
+                                BuildIpcLaunchArguments(launch.Arguments, sessionId, _instanceIdentity.InstanceId, _instanceIdentity.OwnerToken),
+                                // Bootstrap the trusted host independently of the selected workspace.
+                                // The provider receives its workspace through runtime.attach below.
+                                AppContext.BaseDirectory,
+                                environmentOverrides,
+                                pathPrependEntries,
+                                settings.RunAsUser,
+                                settings.RunAsUserSid,
+                                out launchedProcess,
+                                out var launchFailure))
+                        {
+                            state.Status = HostRuntimeStatus.Error;
+                            state.LastError = string.IsNullOrWhiteSpace(launchFailure)
+                                ? "mtagenthost process failed to start."
+                                : launchFailure;
+                            return false;
+                        }
+
+                        if (launchedProcess is null)
+                        {
+                            state.Status = HostRuntimeStatus.Error;
+                            state.LastError = "mtagenthost process launcher returned no handle.";
+                            return false;
+                        }
+
+                        var launchedResources = launchedProcess.DetachForIpc();
+                        state.AttachOwnedLaunch(launchedResources.Process, launchedResources.Error);
+                        launchedProcess.Dispose();
+                        launchedProcess = null;
+
+                        if (!await ConnectToSpawnedHostAsync(state, ct).ConfigureAwait(false))
+                        {
+                            state.LastError = "mtagenthost IPC endpoint did not become available.";
+                            await DisposeStateAsync(state, terminateHost: true).ConfigureAwait(false);
+                            state.Status = HostRuntimeStatus.Error;
+                            return false;
+                        }
                     }
-
-                    var launchedResources = launchedProcess.DetachForIpc();
-                    state.AttachOwnedLaunch(launchedResources.Process, launchedResources.Error);
-                    launchedProcess.Dispose();
-                    launchedProcess = null;
-
-                    if (!await ConnectToSpawnedHostAsync(state, ct).ConfigureAwait(false))
+                    finally
                     {
-                        state.LastError = "mtagenthost IPC endpoint did not become available.";
-                        await DisposeStateAsync(state, terminateHost: true).ConfigureAwait(false);
-                        state.Status = HostRuntimeStatus.Error;
-                        return false;
+                        launchedProcess?.Dispose();
                     }
                 }
-                finally
+
+                if (settings.AgentWarmPoolEnabled)
                 {
-                    launchedProcess?.Dispose();
+                    ScheduleWarmPoolRefill(profile, settings, environmentOverrides, pathPrependEntries);
                 }
             }
 
@@ -2083,11 +2098,15 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
             terminated++;
         }
 
+        await DrainWarmPoolAsync().ConfigureAwait(false);
+
         return terminated;
     }
 
     public async ValueTask DisposeAsync()
     {
+        await DrainWarmPoolAsync().ConfigureAwait(false);
+
         foreach (var state in _states.Values)
         {
             await DisposeOwnedStateAsync(state, terminateHost: !_preserveHostsOnDispose).ConfigureAwait(false);

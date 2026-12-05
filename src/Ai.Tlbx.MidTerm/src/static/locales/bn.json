@@ -1994,5 +1994,7 @@
   "workspace.saved": "{count} sessions saved on {date}. Ready to restore, including after a reboot.",
   "workspace.saveProgress": "Capturing resume hints and closing sessions. Keep the computer running until this finishes.",
   "workspace.title": "Save sessions for a restart",
-  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first."
+  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first.",
+  "settings.agentUi.warmPoolEnabled": "ব্যবহৃত ACP এজেন্ট প্রি-ওয়ার্ম করুন",
+  "settings.agentUi.warmPoolHint": "দ্রুত স্টার্টআপের জন্য ব্যবহৃত প্রতিটি ACP এজেন্টের জন্য ১টি স্ট্যান্ডবাই রানটাইম রাখুন"
 }
