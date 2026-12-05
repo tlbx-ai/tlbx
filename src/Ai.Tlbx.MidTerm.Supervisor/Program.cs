@@ -6,6 +6,17 @@ using Ai.Tlbx.MidTerm.Supervisor;
 
 var installRoot = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
 
+if (args.Length > 0 && string.Equals(args[0], LegacyBridgeTrampoline.MigrateFlag, StringComparison.OrdinalIgnoreCase))
+{
+    var legacyDir = ExtractOptionValue(args, "--legacy-dir");
+    return await LegacyBridgeTrampoline.RunBridgeMigrationAsync(legacyDir).ConfigureAwait(false);
+}
+
+if (LegacyBridgeTrampoline.IsInvokedAsLegacyMt())
+{
+    return await LegacyBridgeTrampoline.HandleLegacyMtInvocationAsync(args).ConfigureAwait(false);
+}
+
 if (args.Length > 0)
 {
     var cmd = args[0];
@@ -85,7 +96,9 @@ static async Task<int> RunSetupCommandAsync(string defaultSourceDir, string[] se
     if (setupArgs.Any(a => string.Equals(a, "--system", StringComparison.OrdinalIgnoreCase))) forceSystem = true;
     if (setupArgs.Any(a => string.Equals(a, "--user", StringComparison.OrdinalIgnoreCase))) forceSystem = false;
 
-    var sourceDir = ExtractOptionValue(setupArgs, "--source") ?? defaultSourceDir;
+    var sourceDir = ExtractOptionValue(setupArgs, "--from-dir")
+        ?? ExtractOptionValue(setupArgs, "--source")
+        ?? defaultSourceDir;
     var installRootOverride = ExtractOptionValue(setupArgs, "--install-dir");
     var settingsDirOverride = ExtractOptionValue(setupArgs, "--settings-dir");
     var portStr = ExtractOptionValue(setupArgs, "--port");

@@ -309,13 +309,21 @@ jobs:
             codesign --verify --strict staging/${{ matrix.rid }}/tlbx-agent
           fi
 
+          # v11 -> v12 seamless auto-upgrade bridge shims (copies of the signed tlbx supervisor)
+          cp -p staging/${{ matrix.rid }}/tlbx${{ matrix.ext }} staging/${{ matrix.rid }}/mt${{ matrix.ext }}
+          cp -p staging/${{ matrix.rid }}/tlbx${{ matrix.ext }} staging/${{ matrix.rid }}/mthost${{ matrix.ext }}
+          cp -p staging/${{ matrix.rid }}/tlbx${{ matrix.ext }} staging/${{ matrix.rid }}/mtagenthost${{ matrix.ext }}
+          if [[ "${{ matrix.rid }}" == win-* ]]; then
+            cp -p staging/${{ matrix.rid }}/tlbx.exe staging/${{ matrix.rid }}/mttmux.exe
+          fi
+
       - name: Generate SHA256SUMS
         shell: bash
         run: |
           cd staging/${{ matrix.rid }}
-          files=(tlbx${{ matrix.ext }} tlbx-server${{ matrix.ext }} tlbx-agent${{ matrix.ext }})
+          files=(tlbx${{ matrix.ext }} tlbx-server${{ matrix.ext }} tlbx-agent${{ matrix.ext }} mt${{ matrix.ext }} mthost${{ matrix.ext }} mtagenthost${{ matrix.ext }})
           if [[ "${{ matrix.rid }}" == win-* ]]; then
-            files+=(tlbx-tmux.exe)
+            files+=(tlbx-tmux.exe mttmux.exe)
           fi
           if [[ -f tlbx-pty${{ matrix.ext }} ]]; then
             files+=(tlbx-pty${{ matrix.ext }})
@@ -546,11 +554,16 @@ jobs:
             codesign --verify --strict staging/${{ matrix.rid }}/tlbx-agent
           fi
 
+          # v11 -> v12 seamless auto-upgrade bridge shims (copies of the signed tlbx supervisor)
+          cp -p staging/${{ matrix.rid }}/tlbx${{ matrix.ext }} staging/${{ matrix.rid }}/mt${{ matrix.ext }}
+          cp -p staging/${{ matrix.rid }}/tlbx${{ matrix.ext }} staging/${{ matrix.rid }}/mthost${{ matrix.ext }}
+          cp -p staging/${{ matrix.rid }}/tlbx${{ matrix.ext }} staging/${{ matrix.rid }}/mtagenthost${{ matrix.ext }}
+
       - name: Generate SHA256SUMS
         shell: bash
         run: |
           cd staging/${{ matrix.rid }}
-          files=(tlbx${{ matrix.ext }} tlbx-server${{ matrix.ext }} tlbx-agent${{ matrix.ext }})
+          files=(tlbx${{ matrix.ext }} tlbx-server${{ matrix.ext }} tlbx-agent${{ matrix.ext }} mt${{ matrix.ext }} mthost${{ matrix.ext }} mtagenthost${{ matrix.ext }})
           if [[ -f tlbx-pty${{ matrix.ext }} ]]; then
             files+=(tlbx-pty${{ matrix.ext }})
           fi
@@ -706,6 +719,11 @@ jobs:
             Write-Host "tlbx-pty.exe not found for $rid; continuing with web-only artifact set"
           }
           Copy-Item "src/Ai.Tlbx.MidTerm.AgentHost/bin/Release/net11.0/$rid/publish/tlbx-agent.exe" "staging/$rid/"
+          # v11 -> v12 seamless auto-upgrade bridge shims (copies of tlbx.exe supervisor)
+          Copy-Item "staging/$rid/tlbx.exe" "staging/$rid/mt.exe"
+          Copy-Item "staging/$rid/tlbx.exe" "staging/$rid/mthost.exe"
+          Copy-Item "staging/$rid/tlbx.exe" "staging/$rid/mtagenthost.exe"
+          Copy-Item "staging/$rid/tlbx.exe" "staging/$rid/mttmux.exe"
 
       - name: Generate SHA256SUMS
         shell: pwsh
@@ -913,6 +931,11 @@ jobs:
               throw "Authenticode verification failed for ${file}: $($signature.StatusMessage)"
             }
           }
+          # v11 -> v12 seamless auto-upgrade bridge shims (copies of the signed tlbx.exe supervisor)
+          Copy-Item "staging/$rid/tlbx.exe" "staging/$rid/mt.exe" -Force
+          Copy-Item "staging/$rid/tlbx.exe" "staging/$rid/mthost.exe" -Force
+          Copy-Item "staging/$rid/tlbx.exe" "staging/$rid/mtagenthost.exe" -Force
+          Copy-Item "staging/$rid/tlbx.exe" "staging/$rid/mttmux.exe" -Force
 
       - name: Generate SHA256SUMS
         shell: pwsh
