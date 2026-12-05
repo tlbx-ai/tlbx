@@ -223,7 +223,12 @@ public static class SetupInstaller
         {
             var rel = Path.GetRelativePath(sourceDir, file);
             // Supervisor lives at installRoot, not inside versions/<ver>/.
-            if (string.Equals(rel, TlbxRuntimeLayout.SupervisorBinaryName, StringComparison.OrdinalIgnoreCase))
+            // Skip legacy v11 bridge shims (mt/mthost/mtagenthost/mttmux) so versions/<ver>/ stays clean.
+            if (string.Equals(rel, TlbxRuntimeLayout.SupervisorBinaryName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rel, TlbxRuntimeLayout.LegacyServerBinaryName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rel, TlbxRuntimeLayout.LegacyPtyHostBinaryName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rel, TlbxRuntimeLayout.LegacyAgentHostBinaryName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rel, TlbxRuntimeLayout.LegacyTmuxShimBinaryName, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

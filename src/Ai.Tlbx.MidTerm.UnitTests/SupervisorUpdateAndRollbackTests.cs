@@ -174,4 +174,20 @@ public sealed class SupervisorUpdateAndRollbackTests : IDisposable
         Assert.True(File.Exists(Path.Combine(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.2-dev"), TlbxRuntimeLayout.ServerBinaryName)));
         Assert.True(File.Exists(artifacts.ResultPath));
     }
+
+    [Fact]
+    public void LegacyBridgeTrampoline_DetectsMtAndBuildsExactDistributionUrl()
+    {
+        Assert.True(LegacyBridgeTrampoline.IsInvokedAsLegacyMt(@"C:\Program Files\MidTerm\mt.exe"));
+        Assert.True(LegacyBridgeTrampoline.IsInvokedAsLegacyMt("/usr/local/bin/mt"));
+        Assert.False(LegacyBridgeTrampoline.IsInvokedAsLegacyMt(@"C:\Program Files\tlbx\tlbx.exe"));
+        Assert.False(LegacyBridgeTrampoline.IsInvokedAsLegacyMt("/usr/local/lib/tlbx/tlbx"));
+
+        Assert.Equal(
+            "https://builds.tlbx.ai/dev/12.0.3-dev/win-x64/mt-win-x64.zip",
+            LegacyBridgeTrampoline.BuildArchiveDownloadUrl("v12.0.3-dev", "dev", "win-x64"));
+        Assert.Equal(
+            "https://builds.tlbx.ai/main/12.0.3/osx-arm64/mt-osx-arm64.tar.gz",
+            LegacyBridgeTrampoline.BuildArchiveDownloadUrl("12.0.3", "stable", "osx-arm64"));
+    }
 }

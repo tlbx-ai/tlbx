@@ -77,8 +77,18 @@ try {
         if ($platform.StartsWith("win-")) {
             $binaries += "tlbx-tmux"
         }
+        $bridgeBinaries = @("mt", "mthost", "mtagenthost")
+        if ($platform.StartsWith("win-")) {
+            $bridgeBinaries += "mttmux"
+        }
         $ext = if ($platform.StartsWith("win-")) { ".exe" } else { "" }
         $expectedFiles = $binaries | ForEach-Object { "$_$ext" }
+        foreach ($bridge in $bridgeBinaries) {
+            $bridgeFile = "$bridge$ext"
+            if (Test-Path -LiteralPath (Join-Path $platformDir $bridgeFile) -PathType Leaf) {
+                $expectedFiles += $bridgeFile
+            }
+        }
 
         if ($isWebOnly) {
             Write-Host "    Web-only release: authenticating the full archive; running installs still preserve mthost + mtagenthost" -ForegroundColor Cyan
