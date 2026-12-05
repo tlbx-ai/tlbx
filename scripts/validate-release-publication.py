@@ -13,7 +13,13 @@ def validate_release(release, expected_tag):
             ("win-x64", "zip"), ("win-x86", "zip"),
         ]
     }
-    expected_assets = set().union(*platforms.values())
+    optional_installers = {
+        "tlbx-setup-win-x64.exe",
+        "tlbx-setup-win-x86.exe",
+        "tlbx-mac-arm64.pkg",
+        "tlbx-mac-x64.pkg",
+    }
+    expected_assets = set().union(*platforms.values()) | optional_installers
 
     if release.get("tagName") != expected_tag:
         raise ValueError(f"Release tag mismatch: expected {expected_tag!r}, got {release.get('tagName')!r}")
