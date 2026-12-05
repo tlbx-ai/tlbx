@@ -287,7 +287,20 @@
       "ai.tlbx.midterm.common": {
         "type": "Project"
       },
-      "mt": {
+      "tlbx": {
+        "type": "Project",
+        "dependencies": {
+          "Ai.Tlbx.MidTerm.Common": "[4.0.1, )"
+        }
+      },
+      "tlbx-pty": {
+        "type": "Project",
+        "dependencies": {
+          "Ai.Tlbx.MidTerm.Common": "[4.0.1, )",
+          "Microsoft.Windows.Console.ConPTY": "[1.25.260930003, )"
+        }
+      },
+      "tlbx-server": {
         "type": "Project",
         "dependencies": {
           "Acornima": "[1.8.0, )",
@@ -302,13 +315,6 @@
           "StbImageSharp": "[2.30.16, )",
           "StbImageWriteSharp": "[1.16.7, )",
           "System.Security.Cryptography.ProtectedData": "[11.0.0, )"
-        }
-      },
-      "mthost": {
-        "type": "Project",
-        "dependencies": {
-          "Ai.Tlbx.MidTerm.Common": "[4.0.1, )",
-          "Microsoft.Windows.Console.ConPTY": "[1.25.260930003, )"
         }
       }
     }

@@ -161,7 +161,7 @@ public sealed class WindowsFirewallService
 
     private static string EscapeForPowerShell(string value) => value.Replace("'", "''", StringComparison.Ordinal);
 
-    private static string GetCurrentProgramPath() => Environment.ProcessPath ?? "mt.exe";
+    private static string GetCurrentProgramPath() => Environment.ProcessPath ?? Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.ServerBinaryName;
 
     private string BuildStatusScript()
     {

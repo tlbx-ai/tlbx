@@ -73,9 +73,9 @@ try {
         # Authenticate every executable shipped in the archive. Web-only controls which
         # installed binaries are replaced; it must not leave fresh-install payloads unsigned.
         $checksums = @{}
-        $binaries = @("mt", "mthost", "mtagenthost")
+        $binaries = @("tlbx", "tlbx-server", "tlbx-pty", "tlbx-agent")
         if ($platform.StartsWith("win-")) {
-            $binaries += "mttmux"
+            $binaries += "tlbx-tmux"
         }
         $ext = if ($platform.StartsWith("win-")) { ".exe" } else { "" }
         $expectedFiles = $binaries | ForEach-Object { "$_$ext" }

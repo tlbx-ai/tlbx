@@ -155,16 +155,18 @@ public static class TtyHostSpawner
                     return true;
                 }
 
-                var mthostName = OperatingSystem.IsWindows() ? "mthost.exe" : "mthost";
-                if (!TryGetInstalledMthostChecksum(manifest, mthostName, out var expectedHash))
+                var ptyHostName = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.PtyHostBinaryName;
+                var legacyPtyHostName = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyPtyHostBinaryName;
+                if (!TryGetInstalledMthostChecksum(manifest, ptyHostName, out var expectedHash)
+                    && !TryGetInstalledMthostChecksum(manifest, legacyPtyHostName, out expectedHash))
                 {
                     if (manifest.WebOnly)
                     {
-                        Log.Info(() => "TtyHostSpawner: web-only manifest authenticates the release archive; installed mthost was intentionally preserved");
+                        Log.Info(() => "TtyHostSpawner: web-only manifest authenticates the release archive; installed tlbx-pty was intentionally preserved");
                     }
                     else
                     {
-                        Log.Warn(() => "TtyHostSpawner: mthost not in version.json checksums");
+                        Log.Warn(() => "TtyHostSpawner: tlbx-pty/mthost not in version.json checksums");
                     }
                     _integrityVerified = true;
                     return true;
@@ -2088,26 +2090,39 @@ public static class TtyHostSpawner
             return string.Empty;
         }
 
-        var exeName = OperatingSystem.IsWindows() ? "mthost.exe" : "mthost";
+        var primaryExeName = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.PtyHostBinaryName;
+        var legacyExeName = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyPtyHostBinaryName;
 
         // Check same directory first (production/published builds)
-        var sameDirPath = Path.Combine(dir, exeName);
+        var sameDirPath = Path.Combine(dir, primaryExeName);
         if (File.Exists(sameDirPath))
         {
             return sameDirPath;
         }
 
+        var legacySameDirPath = Path.Combine(dir, legacyExeName);
+        if (File.Exists(legacySameDirPath))
+        {
+            return legacySameDirPath;
+        }
+
         // Development fallback: check sibling TtyHost project's output
         var repoRoot = Path.GetFullPath(Path.Combine(dir, "..", "..", "..", ".."));
 #if WINDOWS
-        var devPath = Path.Combine(repoRoot, "Ai.Tlbx.MidTerm.TtyHost", "bin", "Debug", "net11.0", "win-x64", exeName);
+        var devRid = "win-x64";
 #else
-        var rid = OperatingSystem.IsMacOS() ? "osx-arm64" : "linux-x64";
-        var devPath = Path.Combine(repoRoot, "Ai.Tlbx.MidTerm.TtyHost", "bin", "Debug", "net11.0", rid, exeName);
+        var devRid = OperatingSystem.IsMacOS() ? "osx-arm64" : "linux-x64";
 #endif
+        var devPath = Path.Combine(repoRoot, "Ai.Tlbx.MidTerm.TtyHost", "bin", "Debug", "net11.0", devRid, primaryExeName);
         if (File.Exists(devPath))
         {
             return devPath;
+        }
+
+        var legacyDevPath = Path.Combine(repoRoot, "Ai.Tlbx.MidTerm.TtyHost", "bin", "Debug", "net11.0", devRid, legacyExeName);
+        if (File.Exists(legacyDevPath))
+        {
+            return legacyDevPath;
         }
 
         return sameDirPath;
@@ -2121,14 +2136,21 @@ public static class TtyHostSpawner
             return envPath;
         }
 
-        var exeName = OperatingSystem.IsWindows() ? "mt.exe" : "mt";
+        var primaryExeName = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.ServerBinaryName;
+        var legacyExeName = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyServerBinaryName;
         var baseDir = AppContext.BaseDirectory;
         if (!string.IsNullOrWhiteSpace(baseDir))
         {
-            var sameDirPath = Path.Combine(baseDir, exeName);
+            var sameDirPath = Path.Combine(baseDir, primaryExeName);
             if (File.Exists(sameDirPath))
             {
                 return sameDirPath;
+            }
+
+            var legacySameDirPath = Path.Combine(baseDir, legacyExeName);
+            if (File.Exists(legacySameDirPath))
+            {
+                return legacySameDirPath;
             }
         }
 
@@ -2138,7 +2160,9 @@ public static class TtyHostSpawner
             return null;
         }
 
-        if (string.Equals(Path.GetFileName(currentExe), exeName, StringComparison.OrdinalIgnoreCase))
+        var currentFileName = Path.GetFileName(currentExe);
+        if (string.Equals(currentFileName, primaryExeName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(currentFileName, legacyExeName, StringComparison.OrdinalIgnoreCase))
         {
             return currentExe;
         }

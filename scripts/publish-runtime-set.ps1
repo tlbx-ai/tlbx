@@ -27,12 +27,17 @@ New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
 
 $projects = @(
     @{
-        Name = "mt"
+        Name = "tlbx"
+        Path = "src/Ai.Tlbx.MidTerm.Supervisor/Ai.Tlbx.MidTerm.Supervisor.csproj"
+        ExtraArgs = @("-p:IsPublishing=true", "-p:ContinuousIntegrationBuild=true")
+    },
+    @{
+        Name = "tlbx-server"
         Path = "src/Ai.Tlbx.MidTerm/Ai.Tlbx.MidTerm.csproj"
         ExtraArgs = @("-p:IsPublishing=true", "-p:SkipFrontendBuild=true", "-p:ContinuousIntegrationBuild=true")
     },
     @{
-        Name = "mthost"
+        Name = "tlbx-pty"
         Path = "src/Ai.Tlbx.MidTerm.TtyHost/Ai.Tlbx.MidTerm.TtyHost.csproj"
         ExtraArgs = @(
             "-f", $(if ($Rid.StartsWith("win-", [System.StringComparison]::OrdinalIgnoreCase)) { "net11.0-windows10.0.19041.0" } else { "net11.0" }),
@@ -41,23 +46,23 @@ $projects = @(
         )
     },
     @{
-        Name = "mtagenthost"
+        Name = "tlbx-agent"
         Path = "src/Ai.Tlbx.MidTerm.AgentHost/Ai.Tlbx.MidTerm.AgentHost.csproj"
         ExtraArgs = @("-p:IsPublishing=true", "-p:ContinuousIntegrationBuild=true")
     },
     @{
-        Name = "mttmux"
+        Name = "tlbx-tmux"
         Path = "src/Ai.Tlbx.MidTerm.TmuxShim/Ai.Tlbx.MidTerm.TmuxShim.csproj"
         ExtraArgs = @("-p:IsPublishing=true", "-p:ContinuousIntegrationBuild=true")
     }
 )
 
 if (-not $Rid.StartsWith("win-", [System.StringComparison]::OrdinalIgnoreCase)) {
-    $projects = @($projects | Where-Object { $_.Name -ne "mttmux" })
+    $projects = @($projects | Where-Object { $_.Name -ne "tlbx-tmux" })
 }
 
 $processes = @()
-if ($hostsReused) { $projects = @($projects | Where-Object Name -eq 'mt') }
+if ($hostsReused) { $projects = @($projects | Where-Object { $_.Name -in @('tlbx', 'tlbx-server') }) }
 Push-Location $RepoRoot
 try {
     # One solution restore deduplicates Common and evaluates the complete locked
@@ -102,7 +107,7 @@ try {
         ) + $project.ExtraArgs
         # Limit competing code-generation threads in the smaller Windows hosts.
         # Runtime code optimization and the large mt compiler stay unchanged.
-        if ($Rid.StartsWith('win-') -and $project.Name -in @('mthost', 'mtagenthost')) {
+        if ($Rid.StartsWith('win-') -and $project.Name -in @('tlbx', 'tlbx-pty', 'tlbx-agent')) {
             $argumentList += '-p:IlcSingleThreaded=true'
         }
 

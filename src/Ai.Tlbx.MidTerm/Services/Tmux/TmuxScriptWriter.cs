@@ -137,15 +137,16 @@ public static class TmuxScriptWriter
         var shimPath = ResolveWindowsExecutableShimPath();
         if (shimPath is null)
         {
-            Log.Warn(() => "TmuxScriptWriter: mttmux.exe not found; non-shell process launches may not resolve tmux");
+            Log.Warn(() => "TmuxScriptWriter: tlbx-tmux.exe (or mttmux.exe) not found; non-shell process launches may not resolve tmux");
             return;
         }
 
         File.Copy(shimPath, Path.Combine(dir, "tmux.exe"), overwrite: true);
         var shimDirectory = Path.GetDirectoryName(shimPath);
-        if (shimDirectory is not null)
+        var shimStem = Path.GetFileNameWithoutExtension(shimPath);
+        if (shimDirectory is not null && !string.IsNullOrWhiteSpace(shimStem))
         {
-            foreach (var supportFile in Directory.EnumerateFiles(shimDirectory, "mttmux.*"))
+            foreach (var supportFile in Directory.EnumerateFiles(shimDirectory, $"{shimStem}.*"))
             {
                 File.Copy(supportFile, Path.Combine(dir, Path.GetFileName(supportFile)), overwrite: true);
             }
@@ -155,15 +156,22 @@ public static class TmuxScriptWriter
 
     private static string? ResolveWindowsExecutableShimPath()
     {
-        var fileName = OperatingSystem.IsWindows() ? "mttmux.exe" : "mttmux";
+        var primaryName = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.TmuxShimBinaryName;
+        var legacyName = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyTmuxShimBinaryName;
         var candidates = new[]
         {
-            Path.Combine(AppContext.BaseDirectory, fileName),
+            Path.Combine(AppContext.BaseDirectory, primaryName),
+            Path.Combine(AppContext.BaseDirectory, legacyName),
             Path.GetFullPath(Path.Combine(
                 AppContext.BaseDirectory,
                 "..", "..", "..", "..",
                 "Ai.Tlbx.MidTerm.TmuxShim", "bin", "Debug", "net11.0",
-                fileName))
+                primaryName)),
+            Path.GetFullPath(Path.Combine(
+                AppContext.BaseDirectory,
+                "..", "..", "..", "..",
+                "Ai.Tlbx.MidTerm.TmuxShim", "bin", "Debug", "net11.0",
+                legacyName))
         };
 
         return candidates.FirstOrDefault(File.Exists);

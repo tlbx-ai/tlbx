@@ -3198,17 +3198,24 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
 
     internal static string? ResolveInstalledHostExecutablePath(string settingsDirectory, string? baseDirectory = null)
     {
-        var executableName = OperatingSystem.IsWindows() ? "mtagenthost.exe" : "mtagenthost";
-        var baseDir = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
-        foreach (var candidate in EnumerateInstalledHostExecutableCandidates(baseDir, settingsDirectory, executableName))
+        var executableNames = new[]
         {
-            var installedDll = Path.ChangeExtension(candidate, ".dll");
-            var installedRuntimeConfig = Path.ChangeExtension(candidate, ".runtimeconfig.json");
-            var hasFrameworkPayload = File.Exists(installedDll);
-            var looksLikeBrokenAppHost = OperatingSystem.IsWindows() && File.Exists(installedRuntimeConfig) && !hasFrameworkPayload;
-            if (File.Exists(candidate) && !looksLikeBrokenAppHost)
+            Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.AgentHostBinaryName,
+            Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyAgentHostBinaryName
+        };
+        var baseDir = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
+        foreach (var executableName in executableNames)
+        {
+            foreach (var candidate in EnumerateInstalledHostExecutableCandidates(baseDir, settingsDirectory, executableName))
             {
-                return candidate;
+                var installedDll = Path.ChangeExtension(candidate, ".dll");
+                var installedRuntimeConfig = Path.ChangeExtension(candidate, ".runtimeconfig.json");
+                var hasFrameworkPayload = File.Exists(installedDll);
+                var looksLikeBrokenAppHost = OperatingSystem.IsWindows() && File.Exists(installedRuntimeConfig) && !hasFrameworkPayload;
+                if (File.Exists(candidate) && !looksLikeBrokenAppHost)
+                {
+                    return candidate;
+                }
             }
         }
 
@@ -3309,8 +3316,10 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         {
             var devDllCandidates = new[]
             {
+                Path.Combine(repoRoot, "Ai.Tlbx.MidTerm.AgentHost", "bin", configuration, "net11.0", "win-x64", "tlbx-agent.dll"),
                 Path.Combine(repoRoot, "Ai.Tlbx.MidTerm.AgentHost", "bin", configuration, "net11.0", "win-x64", "mtagenthost.dll"),
                 Path.Combine(repoRoot, "Ai.Tlbx.MidTerm.AgentHost", "bin", configuration, "net11.0", "win-x64", "Ai.Tlbx.MidTerm.AgentHost.dll"),
+                Path.Combine(repoRoot, "Ai.Tlbx.MidTerm.AgentHost", "bin", configuration, "net11.0", "tlbx-agent.dll"),
                 Path.Combine(repoRoot, "Ai.Tlbx.MidTerm.AgentHost", "bin", configuration, "net11.0", "mtagenthost.dll"),
                 Path.Combine(repoRoot, "Ai.Tlbx.MidTerm.AgentHost", "bin", configuration, "net11.0", "Ai.Tlbx.MidTerm.AgentHost.dll")
             };

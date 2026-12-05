@@ -261,20 +261,21 @@ jobs:
         shell: bash
         run: |
           mkdir -p staging/${{ matrix.rid }}
-          cp src/Ai.Tlbx.MidTerm/bin/Release/net11.0/${{ matrix.rid }}/publish/mt${{ matrix.ext }} staging/${{ matrix.rid }}/
+          cp src/Ai.Tlbx.MidTerm.Supervisor/bin/Release/net11.0/${{ matrix.rid }}/publish/tlbx${{ matrix.ext }} staging/${{ matrix.rid }}/
+          cp src/Ai.Tlbx.MidTerm/bin/Release/net11.0/${{ matrix.rid }}/publish/tlbx-server${{ matrix.ext }} staging/${{ matrix.rid }}/
           cp src/version.json staging/${{ matrix.rid }}/
           cp .artifacts/runtime-inputs/${{ matrix.rid }}/runtime-inputs.json staging/${{ matrix.rid }}/
           if [[ "${{ matrix.rid }}" == win-* ]]; then
-            cp src/Ai.Tlbx.MidTerm.TmuxShim/bin/Release/net11.0/${{ matrix.rid }}/publish/mttmux.exe staging/${{ matrix.rid }}/
+            cp src/Ai.Tlbx.MidTerm.TmuxShim/bin/Release/net11.0/${{ matrix.rid }}/publish/tlbx-tmux.exe staging/${{ matrix.rid }}/
           fi
           mthost_tfm="net11.0"
           [[ "${{ matrix.rid }}" == win-* ]] && mthost_tfm="net11.0-windows10.0.19041.0"
-          if [[ -f src/Ai.Tlbx.MidTerm.TtyHost/bin/Release/${mthost_tfm}/${{ matrix.rid }}/publish/mthost${{ matrix.ext }} ]]; then
-            cp src/Ai.Tlbx.MidTerm.TtyHost/bin/Release/${mthost_tfm}/${{ matrix.rid }}/publish/mthost${{ matrix.ext }} staging/${{ matrix.rid }}/
+          if [[ -f src/Ai.Tlbx.MidTerm.TtyHost/bin/Release/${mthost_tfm}/${{ matrix.rid }}/publish/tlbx-pty${{ matrix.ext }} ]]; then
+            cp src/Ai.Tlbx.MidTerm.TtyHost/bin/Release/${mthost_tfm}/${{ matrix.rid }}/publish/tlbx-pty${{ matrix.ext }} staging/${{ matrix.rid }}/
           else
-            echo "mthost${{ matrix.ext }} not found for ${{ matrix.rid }}; continuing with web-only artifact set"
+            echo "tlbx-pty${{ matrix.ext }} not found for ${{ matrix.rid }}; continuing with web-only artifact set"
           fi
-          cp src/Ai.Tlbx.MidTerm.AgentHost/bin/Release/net11.0/${{ matrix.rid }}/publish/mtagenthost${{ matrix.ext }} staging/${{ matrix.rid }}/
+          cp src/Ai.Tlbx.MidTerm.AgentHost/bin/Release/net11.0/${{ matrix.rid }}/publish/tlbx-agent${{ matrix.ext }} staging/${{ matrix.rid }}/
 
           if [[ "${{ matrix.rid }}" == osx-* ]]; then
             security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
@@ -282,36 +283,42 @@ jobs:
               --sign "$TLBX_MACOS_SIGNING_IDENTITY" \
               --options runtime \
               --timestamp \
-              staging/${{ matrix.rid }}/mt
-            codesign --verify --strict staging/${{ matrix.rid }}/mt
-            if [[ "${TLBX_HOSTS_REUSED:-false}" != "true" && -f staging/${{ matrix.rid }}/mthost ]]; then
+              staging/${{ matrix.rid }}/tlbx
+            codesign --verify --strict staging/${{ matrix.rid }}/tlbx
+            codesign --force \
+              --sign "$TLBX_MACOS_SIGNING_IDENTITY" \
+              --options runtime \
+              --timestamp \
+              staging/${{ matrix.rid }}/tlbx-server
+            codesign --verify --strict staging/${{ matrix.rid }}/tlbx-server
+            if [[ "${TLBX_HOSTS_REUSED:-false}" != "true" && -f staging/${{ matrix.rid }}/tlbx-pty ]]; then
               codesign --force \
                 --sign "$TLBX_MACOS_SIGNING_IDENTITY" \
                 --options runtime \
                 --timestamp \
-                staging/${{ matrix.rid }}/mthost
-              codesign --verify --strict staging/${{ matrix.rid }}/mthost
+                staging/${{ matrix.rid }}/tlbx-pty
+              codesign --verify --strict staging/${{ matrix.rid }}/tlbx-pty
             fi
             if [[ "${TLBX_HOSTS_REUSED:-false}" != "true" ]]; then
               codesign --force \
                 --sign "$TLBX_MACOS_SIGNING_IDENTITY" \
                 --options runtime \
                 --timestamp \
-                staging/${{ matrix.rid }}/mtagenthost
+                staging/${{ matrix.rid }}/tlbx-agent
             fi
-            codesign --verify --strict staging/${{ matrix.rid }}/mtagenthost
+            codesign --verify --strict staging/${{ matrix.rid }}/tlbx-agent
           fi
 
       - name: Generate SHA256SUMS
         shell: bash
         run: |
           cd staging/${{ matrix.rid }}
-          files=(mt${{ matrix.ext }} mtagenthost${{ matrix.ext }})
+          files=(tlbx${{ matrix.ext }} tlbx-server${{ matrix.ext }} tlbx-agent${{ matrix.ext }})
           if [[ "${{ matrix.rid }}" == win-* ]]; then
-            files+=(mttmux.exe)
+            files+=(tlbx-tmux.exe)
           fi
-          if [[ -f mthost${{ matrix.ext }} ]]; then
-            files+=(mthost${{ matrix.ext }})
+          if [[ -f tlbx-pty${{ matrix.ext }} ]]; then
+            files+=(tlbx-pty${{ matrix.ext }})
           fi
           if command -v sha256sum &> /dev/null; then
             sha256sum "${files[@]}" > SHA256SUMS.txt
@@ -329,9 +336,9 @@ jobs:
           APPLE_ID_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          files=(staging/${{ matrix.rid }}/mt staging/${{ matrix.rid }}/mtagenthost)
-          if [[ -f staging/${{ matrix.rid }}/mthost ]]; then
-            files+=(staging/${{ matrix.rid }}/mthost)
+          files=(staging/${{ matrix.rid }}/tlbx staging/${{ matrix.rid }}/tlbx-server staging/${{ matrix.rid }}/tlbx-agent)
+          if [[ -f staging/${{ matrix.rid }}/tlbx-pty ]]; then
+            files+=(staging/${{ matrix.rid }}/tlbx-pty)
           fi
           files+=("$TLBX_MACOS_SIGNED_NATIVE_DIR"/*.dylib)
           zip -j "$RUNNER_TEMP/notarize.zip" "${files[@]}"
@@ -355,6 +362,15 @@ jobs:
           $archive = "staging/mt-$rid.tar.gz"
           tar -cf - -C "staging/$rid" . | gzip -9 > $archive
 
+      - name: Build macOS native installer (.pkg)
+        if: startsWith(matrix.rid, 'osx-')
+        shell: bash
+        run: |
+          arch="${{ matrix.rid }}"
+          arch="${arch#osx-}"
+          chmod +x ./scripts/installers/build-macos-pkg.sh
+          ./scripts/installers/build-macos-pkg.sh "${{ github.ref_name }}" "$arch" "staging/${{ matrix.rid }}" "staging/tlbx-mac-${arch}.pkg"
+
       - name: Reuse latest SBOM and attest release
         uses: ./.github/actions/attest-release
         with:
@@ -368,11 +384,14 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          ./scripts/upload-release-assets.ps1
-          -Tag "${{ github.ref_name }}"
-          -ArchivePath "staging/mt-${{ matrix.rid }}.tar.gz"
-          -SbomPath "staging/mt-${{ matrix.rid }}.spdx.json"
+        run: |
+          $rid = '${{ matrix.rid }}'
+          $installer = if ($rid.StartsWith('osx-')) { "staging/tlbx-mac-$($rid.Substring(4)).pkg" } else { '' }
+          ./scripts/upload-release-assets.ps1 `
+            -Tag "${{ github.ref_name }}" `
+            -ArchivePath "staging/mt-$rid.tar.gz" `
+            -SbomPath "staging/mt-$rid.spdx.json" `
+            -InstallerPath $installer
 
       - name: Preserve signed package after upload failure
         if: failure() && steps.release_upload.outcome == 'failure'
@@ -482,17 +501,18 @@ jobs:
         shell: bash
         run: |
           mkdir -p staging/${{ matrix.rid }}
-          cp src/Ai.Tlbx.MidTerm/bin/Release/net11.0/${{ matrix.rid }}/publish/mt${{ matrix.ext }} staging/${{ matrix.rid }}/
+          cp src/Ai.Tlbx.MidTerm.Supervisor/bin/Release/net11.0/${{ matrix.rid }}/publish/tlbx${{ matrix.ext }} staging/${{ matrix.rid }}/
+          cp src/Ai.Tlbx.MidTerm/bin/Release/net11.0/${{ matrix.rid }}/publish/tlbx-server${{ matrix.ext }} staging/${{ matrix.rid }}/
           cp src/version.json staging/${{ matrix.rid }}/
           cp .artifacts/runtime-inputs/${{ matrix.rid }}/runtime-inputs.json staging/${{ matrix.rid }}/
           mthost_tfm="net11.0"
           [[ "${{ matrix.rid }}" == win-* ]] && mthost_tfm="net11.0-windows10.0.19041.0"
-          if [[ -f src/Ai.Tlbx.MidTerm.TtyHost/bin/Release/${mthost_tfm}/${{ matrix.rid }}/publish/mthost${{ matrix.ext }} ]]; then
-            cp src/Ai.Tlbx.MidTerm.TtyHost/bin/Release/${mthost_tfm}/${{ matrix.rid }}/publish/mthost${{ matrix.ext }} staging/${{ matrix.rid }}/
+          if [[ -f src/Ai.Tlbx.MidTerm.TtyHost/bin/Release/${mthost_tfm}/${{ matrix.rid }}/publish/tlbx-pty${{ matrix.ext }} ]]; then
+            cp src/Ai.Tlbx.MidTerm.TtyHost/bin/Release/${mthost_tfm}/${{ matrix.rid }}/publish/tlbx-pty${{ matrix.ext }} staging/${{ matrix.rid }}/
           else
-            echo "mthost${{ matrix.ext }} not found for ${{ matrix.rid }}; continuing with web-only artifact set"
+            echo "tlbx-pty${{ matrix.ext }} not found for ${{ matrix.rid }}; continuing with web-only artifact set"
           fi
-          cp src/Ai.Tlbx.MidTerm.AgentHost/bin/Release/net11.0/${{ matrix.rid }}/publish/mtagenthost${{ matrix.ext }} staging/${{ matrix.rid }}/
+          cp src/Ai.Tlbx.MidTerm.AgentHost/bin/Release/net11.0/${{ matrix.rid }}/publish/tlbx-agent${{ matrix.ext }} staging/${{ matrix.rid }}/
 
           if [[ "${{ matrix.rid }}" == osx-* ]]; then
             security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
@@ -500,33 +520,39 @@ jobs:
               --sign "$TLBX_MACOS_SIGNING_IDENTITY" \
               --options runtime \
               --timestamp \
-              staging/${{ matrix.rid }}/mt
-            codesign --verify --strict staging/${{ matrix.rid }}/mt
-            if [[ "${TLBX_HOSTS_REUSED:-false}" != "true" && -f staging/${{ matrix.rid }}/mthost ]]; then
+              staging/${{ matrix.rid }}/tlbx
+            codesign --verify --strict staging/${{ matrix.rid }}/tlbx
+            codesign --force \
+              --sign "$TLBX_MACOS_SIGNING_IDENTITY" \
+              --options runtime \
+              --timestamp \
+              staging/${{ matrix.rid }}/tlbx-server
+            codesign --verify --strict staging/${{ matrix.rid }}/tlbx-server
+            if [[ "${TLBX_HOSTS_REUSED:-false}" != "true" && -f staging/${{ matrix.rid }}/tlbx-pty ]]; then
               codesign --force \
                 --sign "$TLBX_MACOS_SIGNING_IDENTITY" \
                 --options runtime \
                 --timestamp \
-                staging/${{ matrix.rid }}/mthost
-              codesign --verify --strict staging/${{ matrix.rid }}/mthost
+                staging/${{ matrix.rid }}/tlbx-pty
+              codesign --verify --strict staging/${{ matrix.rid }}/tlbx-pty
             fi
             if [[ "${TLBX_HOSTS_REUSED:-false}" != "true" ]]; then
               codesign --force \
                 --sign "$TLBX_MACOS_SIGNING_IDENTITY" \
                 --options runtime \
                 --timestamp \
-                staging/${{ matrix.rid }}/mtagenthost
+                staging/${{ matrix.rid }}/tlbx-agent
             fi
-            codesign --verify --strict staging/${{ matrix.rid }}/mtagenthost
+            codesign --verify --strict staging/${{ matrix.rid }}/tlbx-agent
           fi
 
       - name: Generate SHA256SUMS
         shell: bash
         run: |
           cd staging/${{ matrix.rid }}
-          files=(mt${{ matrix.ext }} mtagenthost${{ matrix.ext }})
-          if [[ -f mthost${{ matrix.ext }} ]]; then
-            files+=(mthost${{ matrix.ext }})
+          files=(tlbx${{ matrix.ext }} tlbx-server${{ matrix.ext }} tlbx-agent${{ matrix.ext }})
+          if [[ -f tlbx-pty${{ matrix.ext }} ]]; then
+            files+=(tlbx-pty${{ matrix.ext }})
           fi
           if command -v sha256sum &> /dev/null; then
             sha256sum "${files[@]}" > SHA256SUMS.txt
@@ -544,9 +570,9 @@ jobs:
           APPLE_ID_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          files=(staging/${{ matrix.rid }}/mt staging/${{ matrix.rid }}/mtagenthost)
-          if [[ -f staging/${{ matrix.rid }}/mthost ]]; then
-            files+=(staging/${{ matrix.rid }}/mthost)
+          files=(staging/${{ matrix.rid }}/tlbx staging/${{ matrix.rid }}/tlbx-server staging/${{ matrix.rid }}/tlbx-agent)
+          if [[ -f staging/${{ matrix.rid }}/tlbx-pty ]]; then
+            files+=(staging/${{ matrix.rid }}/tlbx-pty)
           fi
           files+=("$TLBX_MACOS_SIGNED_NATIVE_DIR"/*.dylib)
           zip -j "$RUNNER_TEMP/notarize.zip" "${files[@]}"
@@ -570,6 +596,15 @@ jobs:
           $archive = "staging/mt-$rid.tar.gz"
           tar -cf - -C "staging/$rid" . | gzip -9 > $archive
 
+      - name: Build macOS native installer (.pkg)
+        if: startsWith(matrix.rid, 'osx-')
+        shell: bash
+        run: |
+          arch="${{ matrix.rid }}"
+          arch="${arch#osx-}"
+          chmod +x ./scripts/installers/build-macos-pkg.sh
+          ./scripts/installers/build-macos-pkg.sh "${{ github.ref_name }}" "$arch" "staging/${{ matrix.rid }}" "staging/tlbx-mac-${arch}.pkg"
+
       - name: Reuse latest SBOM and attest release
         uses: ./.github/actions/attest-release
         with:
@@ -582,11 +617,14 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          ./scripts/upload-release-assets.ps1
-          -Tag "${{ github.ref_name }}"
-          -ArchivePath "staging/mt-${{ matrix.rid }}.tar.gz"
-          -SbomPath "staging/mt-${{ matrix.rid }}.spdx.json"
+        run: |
+          $rid = '${{ matrix.rid }}'
+          $installer = if ($rid.StartsWith('osx-')) { "staging/tlbx-mac-$($rid.Substring(4)).pkg" } else { '' }
+          ./scripts/upload-release-assets.ps1 `
+            -Tag "${{ github.ref_name }}" `
+            -ArchivePath "staging/mt-$rid.tar.gz" `
+            -SbomPath "staging/mt-$rid.spdx.json" `
+            -InstallerPath $installer
 
       - name: Preserve signed package after upload failure
         if: failure() && steps.release_upload.outcome == 'failure'
@@ -651,12 +689,13 @@ jobs:
         run: |
           $rid = '${{ matrix.rid }}'
           New-Item -ItemType Directory -Force "staging/$rid" | Out-Null
-          Copy-Item "src/Ai.Tlbx.MidTerm/bin/Release/net11.0/$rid/publish/mt.exe" "staging/$rid/"
-          Copy-Item "src/Ai.Tlbx.MidTerm.TmuxShim/bin/Release/net11.0/$rid/publish/mttmux.exe" "staging/$rid/"
+          Copy-Item "src/Ai.Tlbx.MidTerm.Supervisor/bin/Release/net11.0/$rid/publish/tlbx.exe" "staging/$rid/"
+          Copy-Item "src/Ai.Tlbx.MidTerm/bin/Release/net11.0/$rid/publish/tlbx-server.exe" "staging/$rid/"
+          Copy-Item "src/Ai.Tlbx.MidTerm.TmuxShim/bin/Release/net11.0/$rid/publish/tlbx-tmux.exe" "staging/$rid/"
           Copy-Item src/version.json "staging/$rid/"
           Copy-Item ".artifacts/runtime-inputs/$rid/runtime-inputs.json" "staging/$rid/"
           Copy-Item "src/Ai.Tlbx.MidTerm/src/static/THIRD-PARTY-LICENSES.txt" "staging/$rid/"
-          $mthostPath = "src/Ai.Tlbx.MidTerm.TtyHost/bin/Release/net11.0-windows10.0.19041.0/$rid/publish/mthost.exe"
+          $mthostPath = "src/Ai.Tlbx.MidTerm.TtyHost/bin/Release/net11.0-windows10.0.19041.0/$rid/publish/tlbx-pty.exe"
           if (Test-Path $mthostPath) {
             Copy-Item $mthostPath "staging/$rid/"
             ./scripts/copy-windows-conpty-runtime.ps1 `
@@ -664,9 +703,9 @@ jobs:
               -DestinationDir "staging/$rid" `
               -Rid $rid
           } else {
-            Write-Host "mthost.exe not found for $rid; continuing with web-only artifact set"
+            Write-Host "tlbx-pty.exe not found for $rid; continuing with web-only artifact set"
           }
-          Copy-Item "src/Ai.Tlbx.MidTerm.AgentHost/bin/Release/net11.0/$rid/publish/mtagenthost.exe" "staging/$rid/"
+          Copy-Item "src/Ai.Tlbx.MidTerm.AgentHost/bin/Release/net11.0/$rid/publish/tlbx-agent.exe" "staging/$rid/"
 
       - name: Generate SHA256SUMS
         shell: pwsh
@@ -700,6 +739,25 @@ jobs:
             Compress-Archive -Path "./staging/$rid/*" -DestinationPath $archive -CompressionLevel Fastest -Force
           }
 
+      - name: Build Windows native installer (.exe)
+        shell: pwsh
+        run: |
+          $rid = '${{ matrix.rid }}'
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $candidate = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+            if (Test-Path -LiteralPath $candidate) { $iscc = Get-Item $candidate }
+          }
+          if ($iscc) {
+            $ver = ('${{ github.ref_name }}' -replace '^v', '')
+            $payload = (Resolve-Path "staging/$rid").Path
+            $outDir = (Resolve-Path "staging").Path
+            & $iscc.FullName "/DAppVersion=$ver" "/DPayloadDir=$payload" "/DArchTag=$rid" "/DOutputDir=$outDir" "scripts/installers/tlbx.iss"
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed for $rid" }
+          } else {
+            Write-Host "Inno Setup (iscc) not found on runner; skipping native .exe installer for $rid" -ForegroundColor Yellow
+          }
+
       - name: Reuse latest SBOM and attest release
         uses: ./.github/actions/attest-release
         with:
@@ -713,11 +771,13 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          ./scripts/upload-release-assets.ps1
-          -Tag "${{ github.ref_name }}"
-          -ArchivePath "staging/mt-${{ matrix.rid }}.zip"
-          -SbomPath "staging/mt-${{ matrix.rid }}.spdx.json"
+        run: |
+          $rid = '${{ matrix.rid }}'
+          ./scripts/upload-release-assets.ps1 `
+            -Tag "${{ github.ref_name }}" `
+            -ArchivePath "staging/mt-$rid.zip" `
+            -SbomPath "staging/mt-$rid.spdx.json" `
+            -InstallerPath "staging/tlbx-setup-$rid.exe"
 
       - name: Preserve signed package after upload failure
         if: failure() && steps.release_upload.outcome == 'failure'
@@ -798,12 +858,13 @@ jobs:
         run: |
           $rid = '${{ matrix.rid }}'
           New-Item -ItemType Directory -Force "staging/$rid" | Out-Null
-          Copy-Item "src/Ai.Tlbx.MidTerm/bin/Release/net11.0/$rid/publish/mt.exe" "staging/$rid/"
-          Copy-Item "src/Ai.Tlbx.MidTerm.TmuxShim/bin/Release/net11.0/$rid/publish/mttmux.exe" "staging/$rid/"
+          Copy-Item "src/Ai.Tlbx.MidTerm.Supervisor/bin/Release/net11.0/$rid/publish/tlbx.exe" "staging/$rid/"
+          Copy-Item "src/Ai.Tlbx.MidTerm/bin/Release/net11.0/$rid/publish/tlbx-server.exe" "staging/$rid/"
+          Copy-Item "src/Ai.Tlbx.MidTerm.TmuxShim/bin/Release/net11.0/$rid/publish/tlbx-tmux.exe" "staging/$rid/"
           Copy-Item src/version.json "staging/$rid/"
           Copy-Item ".artifacts/runtime-inputs/$rid/runtime-inputs.json" "staging/$rid/"
           Copy-Item "src/Ai.Tlbx.MidTerm/src/static/THIRD-PARTY-LICENSES.txt" "staging/$rid/"
-          $mthostPath = "src/Ai.Tlbx.MidTerm.TtyHost/bin/Release/net11.0-windows10.0.19041.0/$rid/publish/mthost.exe"
+          $mthostPath = "src/Ai.Tlbx.MidTerm.TtyHost/bin/Release/net11.0-windows10.0.19041.0/$rid/publish/tlbx-pty.exe"
           if (Test-Path $mthostPath) {
             Copy-Item $mthostPath "staging/$rid/"
             ./scripts/copy-windows-conpty-runtime.ps1 `
@@ -811,25 +872,28 @@ jobs:
               -DestinationDir "staging/$rid" `
               -Rid $rid
           } else {
-            Write-Host "mthost.exe not found for $rid; continuing with web-only artifact set"
+            Write-Host "tlbx-pty.exe not found for $rid; continuing with web-only artifact set"
           }
-          Copy-Item "src/Ai.Tlbx.MidTerm.AgentHost/bin/Release/net11.0/$rid/publish/mtagenthost.exe" "staging/$rid/"
+          Copy-Item "src/Ai.Tlbx.MidTerm.AgentHost/bin/Release/net11.0/$rid/publish/tlbx-agent.exe" "staging/$rid/"
 
       - name: Require stable Windows signing inputs
         shell: pwsh
         run: |
           $rid = '${{ matrix.rid }}'
-          if (-not (Test-Path "staging/$rid/mt.exe")) {
-            throw 'mt.exe must be present before stable Windows signing.'
+          if (-not (Test-Path "staging/$rid/tlbx.exe")) {
+            throw 'tlbx.exe must be present before stable Windows signing.'
           }
-          if (-not (Test-Path "staging/$rid/mtagenthost.exe")) {
-            throw 'mtagenthost.exe must be present before stable Windows signing.'
+          if (-not (Test-Path "staging/$rid/tlbx-server.exe")) {
+            throw 'tlbx-server.exe must be present before stable Windows signing.'
           }
-          if (-not (Test-Path "staging/$rid/mttmux.exe")) {
-            throw 'mttmux.exe must be present before stable Windows signing.'
+          if (-not (Test-Path "staging/$rid/tlbx-agent.exe")) {
+            throw 'tlbx-agent.exe must be present before stable Windows signing.'
+          }
+          if (-not (Test-Path "staging/$rid/tlbx-tmux.exe")) {
+            throw 'tlbx-tmux.exe must be present before stable Windows signing.'
           }
 
-      - name: Sign Windows binaries (mt.exe, mthost.exe, mtagenthost.exe, mttmux.exe)
+      - name: Sign Windows binaries (tlbx.exe, tlbx-server.exe, tlbx-pty.exe, tlbx-agent.exe, tlbx-tmux.exe)
         shell: pwsh
         run: ./scripts/sign-windows-binaries.ps1 -StagingPath 'staging/${{ matrix.rid }}'
 
@@ -837,9 +901,9 @@ jobs:
         shell: pwsh
         run: |
           $rid = '${{ matrix.rid }}'
-          $files = @("staging/$rid/mt.exe", "staging/$rid/mtagenthost.exe", "staging/$rid/mttmux.exe")
-          if (Test-Path "staging/$rid/mthost.exe") {
-            $files += "staging/$rid/mthost.exe"
+          $files = @("staging/$rid/tlbx.exe", "staging/$rid/tlbx-server.exe", "staging/$rid/tlbx-agent.exe", "staging/$rid/tlbx-tmux.exe")
+          if (Test-Path "staging/$rid/tlbx-pty.exe") {
+            $files += "staging/$rid/tlbx-pty.exe"
           }
 
           foreach ($file in $files) {
@@ -881,6 +945,25 @@ jobs:
             Compress-Archive -Path "./staging/$rid/*" -DestinationPath $archive -CompressionLevel Fastest -Force
           }
 
+      - name: Build Windows native installer (.exe)
+        shell: pwsh
+        run: |
+          $rid = '${{ matrix.rid }}'
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $candidate = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+            if (Test-Path -LiteralPath $candidate) { $iscc = Get-Item $candidate }
+          }
+          if ($iscc) {
+            $ver = ('${{ github.ref_name }}' -replace '^v', '')
+            $payload = (Resolve-Path "staging/$rid").Path
+            $outDir = (Resolve-Path "staging").Path
+            & $iscc.FullName "/DAppVersion=$ver" "/DPayloadDir=$payload" "/DArchTag=$rid" "/DOutputDir=$outDir" "scripts/installers/tlbx.iss"
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed for $rid" }
+          } else {
+            Write-Host "Inno Setup (iscc) not found on runner; skipping native .exe installer for $rid" -ForegroundColor Yellow
+          }
+
       - name: Reuse latest SBOM and attest release
         uses: ./.github/actions/attest-release
         with:
@@ -893,11 +976,13 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          ./scripts/upload-release-assets.ps1
-          -Tag "${{ github.ref_name }}"
-          -ArchivePath "staging/mt-${{ matrix.rid }}.zip"
-          -SbomPath "staging/mt-${{ matrix.rid }}.spdx.json"
+        run: |
+          $rid = '${{ matrix.rid }}'
+          ./scripts/upload-release-assets.ps1 `
+            -Tag "${{ github.ref_name }}" `
+            -ArchivePath "staging/mt-$rid.zip" `
+            -SbomPath "staging/mt-$rid.spdx.json" `
+            -InstallerPath "staging/tlbx-setup-$rid.exe"
 
       - name: Preserve signed package after upload failure
         if: failure() && steps.release_upload.outcome == 'failure'

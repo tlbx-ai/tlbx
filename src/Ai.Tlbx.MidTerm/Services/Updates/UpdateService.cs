@@ -18,7 +18,7 @@ namespace Ai.Tlbx.MidTerm.Services.Updates;
 
 public sealed partial class UpdateService : IDisposable
 {
-    private const string AgentHostBinaryName = "mtagenthost";
+    private const string AgentHostBinaryName = "tlbx-agent";
     private const string DistributionOrigin = "https://builds.tlbx.ai";
     private const string DevEnvironmentName = "THELAIR";
     private const string FallbackMinCompatiblePty = "2.0.0";
@@ -595,11 +595,16 @@ public sealed partial class UpdateService : IDisposable
             return null;
         }
 
-        // Verify required binaries exist
-        var mtPath = Path.Combine(LocalReleasePath, "mt.exe");
-        var mthostPath = Path.Combine(LocalReleasePath, "mthost.exe");
-        var agentHostPath = Path.Combine(LocalReleasePath, $"{AgentHostBinaryName}.exe");
-        if (!File.Exists(mtPath) || !File.Exists(mthostPath) || !File.Exists(agentHostPath))
+        // Verify required binaries exist (prefer tlbx-* naming, fall back to legacy mt*)
+        var hasNewBinaries =
+            File.Exists(Path.Combine(LocalReleasePath, "tlbx-server.exe")) &&
+            File.Exists(Path.Combine(LocalReleasePath, "tlbx-pty.exe")) &&
+            File.Exists(Path.Combine(LocalReleasePath, "tlbx-agent.exe"));
+        var hasLegacyBinaries =
+            File.Exists(Path.Combine(LocalReleasePath, "mt.exe")) &&
+            File.Exists(Path.Combine(LocalReleasePath, "mthost.exe")) &&
+            File.Exists(Path.Combine(LocalReleasePath, "mtagenthost.exe"));
+        if (!hasNewBinaries && !hasLegacyBinaries)
         {
             return null;
         }
@@ -1053,123 +1058,188 @@ public sealed partial class UpdateService : IDisposable
             }
         }
 
-        var runOutsideServiceCgroup =
-            OperatingSystem.IsLinux() &&
-            settingsService.IsRunningAsService;
-
-        if (runOutsideServiceCgroup)
+        if (Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.TryResolveManagedRoot(
+                GetCurrentBinaryPath(),
+                out var managedRoot,
+                out _))
         {
-            try
-            {
-                extractedDir = StageLinuxServiceUpdatePayload(
-                    extractedDir,
-                    settingsService.SettingsDirectory,
-                    updateType,
-                    deleteSourceAfter,
-                    artifacts);
-                deleteSourceAfter = true;
-                AppendUpdateLog(artifacts.LogPath, $"Prepared durable Linux service update payload at {extractedDir}");
-            }
-            catch (Exception ex)
-            {
-                return FailUpdate(artifacts, "Failed to stage Linux service update payload", ex.Message);
-            }
-        }
+            var resolvedTargetVersion = string.IsNullOrWhiteSpace(targetVersion)
+                ? "update-" + DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)
+                : targetVersion.Trim().TrimStart('v');
 
-        if (OperatingSystem.IsMacOS())
-        {
-            if (settingsService.IsRunningAsService)
+            var staged = StageManagedVersionUpdate(
+                managedRoot,
+                extractedDir,
+                resolvedTargetVersion,
+                deleteSourceAfter,
+                artifacts);
+            if (!staged.Success)
             {
-                var staged = TryStageMacOsServiceUpdate(
-                    extractedDir,
-                    settingsService.SettingsDirectory,
-                    updateType,
-                    deleteSourceAfter,
-                    artifacts);
-                if (!staged.Success)
-                {
-                    return staged;
-                }
+                return staged;
             }
-            else
-            {
-                var applied = TryApplyUnixUserUpdateInProcess(
-                    extractedDir,
-                    updateType,
-                    deleteSourceAfter,
-                    artifacts);
-                if (!applied.Success)
-                {
-                    return applied;
-                }
-            }
+
+            SetProgress("restarting", 100, $"Switching to v{resolvedTargetVersion}...", targetVersion: resolvedTargetVersion);
+            AppendUpdateLog(
+                artifacts.LogPath,
+                $"Staged version {resolvedTargetVersion} under {managedRoot} and wrote pending.txt; exiting with supervisor update code {Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.RestartForUpdateExitCode}");
 
             _ = Task.Run(async () =>
             {
-                await Task.Delay(1000);
-                if (!settingsService.IsRunningAsService)
-                {
-                    TrySpawnReplacementProcess();
-                }
+                await Task.Delay(750).ConfigureAwait(false);
+                Environment.Exit(Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.RestartForUpdateExitCode);
+            });
+
+            return (true, $"Update to v{resolvedTargetVersion} staged. Supervisor restarting server...");
+        }
+
+        if (!OperatingSystem.IsWindows() && !settingsService.IsRunningAsService)
+        {
+            var applied = TryApplyUnixUserUpdateInProcess(
+                extractedDir,
+                updateType,
+                deleteSourceAfter,
+                artifacts);
+            if (!applied.Success)
+            {
+                return applied;
+            }
+
+            SetProgress("restarting", 100, "Restarting server to apply update...", targetVersion: targetVersion);
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(750).ConfigureAwait(false);
+                TrySpawnReplacementProcess();
                 Environment.Exit(0);
             });
 
-            return (true, settingsService.IsRunningAsService
-                ? "Update staged. Service will restart shortly."
-                : "Update installed. Server will restart shortly.");
+            return (true, "Update installed. Server will restart shortly.");
         }
 
-        string scriptPath;
+        return FailUpdate(
+            artifacts,
+            "Self-update requires the tlbx supervisor layout.",
+            "Re-run the tlbx installer or 'tlbx setup' to migrate this installation to the supervised versions layout.");
+    }
+
+    internal static (bool Success, string Message) StageManagedVersionUpdate(
+        string managedRoot,
+        string extractedDir,
+        string targetVersion,
+        bool deleteSourceAfter,
+        UpdateArtifacts artifacts)
+    {
+        var versionsDir = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.GetVersionsDirectory(managedRoot);
+        var stagingDir = Path.Combine(versionsDir, $".staging-{targetVersion}-{Guid.NewGuid():N}");
+        var targetDir = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.GetVersionDirectory(managedRoot, targetVersion);
+
         try
         {
-            scriptPath = UpdateScriptGenerator.GenerateUpdateScript(
-                extractedDir,
-                GetCurrentBinaryPath(),
-                settingsService.SettingsDirectory,
-                MidTermServiceIdentity.FromEnvironment(),
-                updateType,
-                deleteSourceAfter);
+            Directory.CreateDirectory(versionsDir);
+            Directory.CreateDirectory(stagingDir);
 
-            if (runOutsideServiceCgroup)
+            // Copy all extracted payload files into the isolated staging directory
+            foreach (var sourceFile in Directory.EnumerateFiles(extractedDir, "*", SearchOption.AllDirectories))
             {
-                scriptPath = StageLinuxServiceUpdateScript(scriptPath, settingsService.SettingsDirectory, artifacts);
+                var relative = Path.GetRelativePath(extractedDir, sourceFile);
+                var destFile = Path.Combine(stagingDir, relative);
+                var destParent = Path.GetDirectoryName(destFile);
+                if (!string.IsNullOrEmpty(destParent))
+                {
+                    Directory.CreateDirectory(destParent);
+                }
+
+                File.Copy(sourceFile, destFile, overwrite: true);
             }
+
+            // Ensure the new version directory is self-contained even for web-only payloads
+            var currentDir = Path.GetDirectoryName(GetCurrentBinaryPath());
+            if (!string.IsNullOrEmpty(currentDir) && Directory.Exists(currentDir))
+            {
+                var companionBinaries = new[]
+                {
+                    Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.PtyHostBinaryName,
+                    Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.AgentHostBinaryName,
+                    Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.TmuxShimBinaryName
+                };
+
+                foreach (var binary in companionBinaries)
+                {
+                    var destBinary = Path.Combine(stagingDir, binary);
+                    if (!File.Exists(destBinary))
+                    {
+                        var currentBinary = Path.Combine(currentDir, binary);
+                        if (File.Exists(currentBinary))
+                        {
+                            File.Copy(currentBinary, destBinary, overwrite: true);
+                        }
+                    }
+                }
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                var execNames = new[]
+                {
+                    Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.ServerBinaryName,
+                    Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.PtyHostBinaryName,
+                    Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.AgentHostBinaryName,
+                    Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.TmuxShimBinaryName,
+                    Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.SupervisorBinaryName,
+                    Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyServerBinaryName,
+                    Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyPtyHostBinaryName,
+                    Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyAgentHostBinaryName
+                };
+
+                foreach (var name in execNames)
+                {
+                    var path = Path.Combine(stagingDir, name);
+                    if (File.Exists(path))
+                    {
+                        ApplyUnixPermissions(path, makeExecutable: true);
+                    }
+                }
+            }
+
+            // Replace target version directory if re-installing same version
+            if (Directory.Exists(targetDir))
+            {
+                var obsoleteDir = Path.Combine(versionsDir, $".replaced-{targetVersion}-{Guid.NewGuid():N}");
+                Directory.Move(targetDir, obsoleteDir);
+                try { Directory.Delete(obsoleteDir, recursive: true); } catch { }
+            }
+
+            Directory.Move(stagingDir, targetDir);
+
+            // Atomically point supervisor pending.txt to the newly staged version
+            Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.AtomicWriteVersionPointer(
+                Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.GetPendingPointerPath(managedRoot),
+                targetVersion);
+
+            if (deleteSourceAfter)
+            {
+                TryDeleteExtractedPayload(extractedDir);
+            }
+
+            WriteUpdateResult(artifacts, success: true, $"Update to v{targetVersion} staged successfully");
+            return (true, $"Update to v{targetVersion} staged");
         }
         catch (Exception ex)
         {
-            return FailUpdate(artifacts, "Failed to prepare update script", ex.Message);
-        }
-
-        SetProgress("restarting", 100, "Restarting server to apply update...", targetVersion: targetVersion);
-        AppendUpdateLog(artifacts.LogPath, $"Generated external update script at {scriptPath}");
-        AppendUpdateLog(
-            artifacts.LogPath,
-            runOutsideServiceCgroup
-                ? "Launching update script via transient systemd unit to survive service shutdown"
-                : "Launching update script directly from the current process context");
-
-        // Delay then execute update script
-        _ = Task.Run(async () =>
-        {
             try
             {
-                await Task.Delay(3000);
-                UpdateScriptGenerator.ExecuteUpdateScript(scriptPath, runOutsideServiceCgroup);
-                if (!runOutsideServiceCgroup)
+                if (Directory.Exists(stagingDir))
                 {
-                    Environment.Exit(0);
+                    Directory.Delete(stagingDir, recursive: true);
                 }
             }
-            catch (Exception ex)
+            catch
             {
-                AppendUpdateLog(artifacts.LogPath, $"Update execution failed: {ex.Message}", "ERROR");
-                WriteUpdateResult(artifacts, success: false, "Failed to execute update script", ex.Message);
-                Log.Error(() => $"Update execution failed: {ex.Message}");
-                Interlocked.Exchange(ref _updateInProgress, 0);
             }
-        });
 
-        return (true, "Update started. Server will restart shortly.");
+            AppendUpdateLog(artifacts.LogPath, $"Failed to stage managed version {targetVersion}: {ex.Message}", "ERROR");
+            WriteUpdateResult(artifacts, success: false, "Failed to stage update", ex.Message);
+            return (false, $"Failed to stage update: {ex.Message}");
+        }
     }
 
     internal static async Task<(bool Attempted, bool Captured, string? Warning)> CaptureSessionUpdateStateBestEffortAsync(
@@ -1192,154 +1262,6 @@ public sealed partial class UpdateService : IDisposable
                 ? $"Failed to capture session update state: {ex.Message}. Continuing requested Full update; active terminals may close without automatic recovery."
                 : $"Failed to capture session update state: {ex.Message}. Continuing Web-only update.";
             return (true, false, warning);
-        }
-    }
-
-    private (bool Success, string Message) TryApplyLinuxServiceWebOnlyUpdate(
-        string extractedDir,
-        string settingsDirectory,
-        bool deleteSourceAfter,
-        UpdateArtifacts artifacts)
-    {
-        string? backupDir = null;
-        string? currentMtPath = null;
-        string? currentVersionJsonPath = null;
-        string? backupMtPath = null;
-        string? backupVersionJsonPath = null;
-        Action<string, string> writeLog = (message, level) => AppendUpdateLog(artifacts.LogPath, message, level);
-
-        try
-        {
-            var installDir = Path.GetDirectoryName(GetCurrentBinaryPath());
-            if (string.IsNullOrEmpty(installDir))
-            {
-                return FailUpdate(artifacts, "Could not determine install directory");
-            }
-
-            var newMtPath = Path.Combine(extractedDir, "mt");
-            var newVersionJsonPath = Path.Combine(extractedDir, "version.json");
-            currentMtPath = Path.Combine(installDir, "mt");
-            currentVersionJsonPath = Path.Combine(installDir, "version.json");
-            writeLog($"Applying Linux service web-only update in-process from {extractedDir}", "INFO");
-
-            if (!File.Exists(newMtPath) || !File.Exists(newVersionJsonPath))
-            {
-                return FailUpdate(artifacts, "Downloaded update is incomplete");
-            }
-
-            backupDir = Path.Combine(settingsDirectory, "update-backup");
-            Directory.CreateDirectory(backupDir);
-            writeLog($"Using backup directory {backupDir}", "INFO");
-
-            backupMtPath = Path.Combine(backupDir, "mt.bak");
-            backupVersionJsonPath = Path.Combine(backupDir, "version.json.bak");
-
-            if (File.Exists(currentMtPath))
-            {
-                File.Copy(currentMtPath, backupMtPath, overwrite: true);
-                writeLog("Backed up mt", "INFO");
-            }
-
-            if (File.Exists(currentVersionJsonPath))
-            {
-                File.Copy(currentVersionJsonPath, backupVersionJsonPath, overwrite: true);
-                writeLog("Backed up version.json", "INFO");
-            }
-
-            InstallUnixFileAtomically(newMtPath, currentMtPath, makeExecutable: true, writeLog);
-            InstallUnixFileAtomically(newVersionJsonPath, currentVersionJsonPath, makeExecutable: false, writeLog);
-
-            try
-            {
-                Directory.Delete(backupDir, recursive: true);
-            }
-            catch
-            {
-            }
-
-            if (deleteSourceAfter)
-            {
-                try
-                {
-                    var tempDir = Path.GetDirectoryName(extractedDir);
-                    if (!string.IsNullOrEmpty(tempDir))
-                    {
-                        Directory.Delete(tempDir, recursive: true);
-                    }
-                    else
-                    {
-                        Directory.Delete(extractedDir, recursive: true);
-                    }
-                }
-                catch
-                {
-                }
-            }
-
-            WriteUpdateResult(artifacts, success: true, "Update installed successfully");
-            Log.Info(() => "Applied Linux web-only service update in-process; waiting for systemd restart");
-            writeLog("Applied Linux web-only service update in-process; waiting for service manager restart", "INFO");
-            return (true, "Update installed");
-        }
-        catch (Exception ex)
-        {
-            TryRestoreLinuxServiceWebOnlyUpdate(
-                currentMtPath,
-                backupMtPath,
-                currentVersionJsonPath,
-                backupVersionJsonPath,
-                writeLog);
-            WriteUpdateResult(
-                artifacts,
-                success: false,
-                "Failed to install update",
-                ex.Message,
-                rollbackAttempted: true);
-            Log.Error(() => $"Failed to apply Linux web-only service update in-process: {ex.Message}");
-            return (false, $"Failed to install update: {ex.Message}");
-        }
-    }
-
-    private (bool Success, string Message) TryStageMacOsServiceUpdate(
-        string extractedDir,
-        string settingsDirectory,
-        UpdateType updateType,
-        bool deleteSourceAfter,
-        UpdateArtifacts artifacts)
-    {
-        try
-        {
-            AppendUpdateLog(artifacts.LogPath, "Preparing macOS staged update");
-            EnsureMacOsLauncherScript(settingsDirectory, artifacts);
-
-            var stagingDir = Path.Combine(settingsDirectory, "update-staging");
-            RecreateDirectory(stagingDir);
-            AppendUpdateLog(artifacts.LogPath, $"Staging update in {stagingDir}");
-
-            StageUpdateFile(extractedDir, stagingDir, "mt", artifacts, required: true, makeExecutable: true);
-            if (updateType != UpdateType.WebOnly)
-            {
-                StageUpdateFile(extractedDir, stagingDir, "mthost", artifacts, required: true, makeExecutable: true);
-                StageUpdateFile(extractedDir, stagingDir, AgentHostBinaryName, artifacts, required: true, makeExecutable: true);
-            }
-
-            StageUpdateFile(extractedDir, stagingDir, "version.json", artifacts, required: true, makeExecutable: false);
-            // The effective type can be Full even when the signed release is web-only.
-            File.WriteAllText(Path.Combine(stagingDir, "update-type"), updateType == UpdateType.WebOnly ? "webOnly" : "full");
-
-            if (deleteSourceAfter)
-            {
-                TryDeleteExtractedPayload(extractedDir);
-            }
-
-            AppendUpdateLog(artifacts.LogPath, "macOS update staged; launchd wrapper will apply it on restart");
-            return (true, "Update staged");
-        }
-        catch (Exception ex)
-        {
-            AppendUpdateLog(artifacts.LogPath, $"Failed to stage macOS update: {ex.Message}", "ERROR");
-            WriteUpdateResult(artifacts, success: false, "Failed to stage update", ex.Message);
-            return (false, $"Failed to stage update: {ex.Message}");
         }
     }
 
@@ -1366,11 +1288,21 @@ public sealed partial class UpdateService : IDisposable
             Directory.CreateDirectory(backupDir);
             writeLog($"Applying Unix user update in-process from {extractedDir}", "INFO");
 
-            ReplaceUnixManagedFile(extractedDir, installDir, "mt", makeExecutable: true, backupDir, replacedFiles, artifacts, required: true);
+            var serverBinary = File.Exists(Path.Combine(extractedDir, Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.ServerBinaryName))
+                ? Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.ServerBinaryName
+                : Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyServerBinaryName;
+            var ptyBinary = File.Exists(Path.Combine(extractedDir, Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.PtyHostBinaryName))
+                ? Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.PtyHostBinaryName
+                : Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyPtyHostBinaryName;
+            var agentBinary = File.Exists(Path.Combine(extractedDir, Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.AgentHostBinaryName))
+                ? Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.AgentHostBinaryName
+                : Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyAgentHostBinaryName;
+
+            ReplaceUnixManagedFile(extractedDir, installDir, serverBinary, makeExecutable: true, backupDir, replacedFiles, artifacts, required: true);
             if (updateType != UpdateType.WebOnly)
             {
-                ReplaceUnixManagedFile(extractedDir, installDir, "mthost", makeExecutable: true, backupDir, replacedFiles, artifacts, required: true);
-                ReplaceUnixManagedFile(extractedDir, installDir, AgentHostBinaryName, makeExecutable: true, backupDir, replacedFiles, artifacts, required: true);
+                ReplaceUnixManagedFile(extractedDir, installDir, ptyBinary, makeExecutable: true, backupDir, replacedFiles, artifacts, required: true);
+                ReplaceUnixManagedFile(extractedDir, installDir, agentBinary, makeExecutable: true, backupDir, replacedFiles, artifacts, required: true);
             }
 
             ReplaceUnixManagedFile(extractedDir, installDir, "version.json", makeExecutable: false, backupDir, replacedFiles, artifacts, required: true);
@@ -1408,44 +1340,6 @@ public sealed partial class UpdateService : IDisposable
                 {
                 }
             }
-        }
-    }
-
-    private static void TryRestoreLinuxServiceWebOnlyUpdate(
-        string? currentMtPath,
-        string? backupMtPath,
-        string? currentVersionJsonPath,
-        string? backupVersionJsonPath,
-        Action<string, string>? writeLog = null)
-    {
-        try
-        {
-            if (!string.IsNullOrEmpty(currentMtPath) &&
-                !string.IsNullOrEmpty(backupMtPath) &&
-                File.Exists(backupMtPath))
-            {
-                InstallUnixFileAtomically(backupMtPath, currentMtPath, makeExecutable: true, writeLog);
-            }
-        }
-        catch (Exception restoreEx)
-        {
-            writeLog?.Invoke($"Failed to restore mt after update error: {restoreEx.Message}", "ERROR");
-            Log.Error(() => $"Failed to restore mt after update error: {restoreEx.Message}");
-        }
-
-        try
-        {
-            if (!string.IsNullOrEmpty(currentVersionJsonPath) &&
-                !string.IsNullOrEmpty(backupVersionJsonPath) &&
-                File.Exists(backupVersionJsonPath))
-            {
-                InstallUnixFileAtomically(backupVersionJsonPath, currentVersionJsonPath, makeExecutable: false, writeLog);
-            }
-        }
-        catch (Exception restoreEx)
-        {
-            writeLog?.Invoke($"Failed to restore version.json after update error: {restoreEx.Message}", "ERROR");
-            Log.Error(() => $"Failed to restore version.json after update error: {restoreEx.Message}");
         }
     }
 
@@ -1628,11 +1522,16 @@ public sealed partial class UpdateService : IDisposable
         string? targetVersion,
         UpdateArtifacts artifacts)
     {
-        var binaryName = OperatingSystem.IsWindows() ? "mt.exe" : "mt";
-        var stagedBinary = Path.Combine(extractedDir, binaryName);
+        var primaryBinaryName = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.ServerBinaryName;
+        var legacyBinaryName = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyServerBinaryName;
+        var stagedBinary = Path.Combine(extractedDir, primaryBinaryName);
         if (!File.Exists(stagedBinary))
         {
-            return (false, $"Staged binary missing: {binaryName}", stagedBinary);
+            stagedBinary = Path.Combine(extractedDir, legacyBinaryName);
+        }
+        if (!File.Exists(stagedBinary))
+        {
+            return (false, $"Staged binary missing: {primaryBinaryName}", stagedBinary);
         }
 
         if (!OperatingSystem.IsWindows())
@@ -1739,97 +1638,6 @@ public sealed partial class UpdateService : IDisposable
         return (false, message);
     }
 
-    private static void RecreateDirectory(string path)
-    {
-        if (Directory.Exists(path))
-        {
-            Directory.Delete(path, recursive: true);
-        }
-
-        Directory.CreateDirectory(path);
-    }
-
-    internal static string StageLinuxServiceUpdatePayload(
-        string extractedDir,
-        string settingsDirectory,
-        UpdateType updateType,
-        bool deleteSourceAfter,
-        UpdateArtifacts artifacts)
-    {
-        AppendUpdateLog(artifacts.LogPath, "Preparing durable Linux service update staging");
-
-        var stagingRoot = Path.Combine(settingsDirectory, "update-staging");
-        var payloadDir = Path.Combine(stagingRoot, "payload");
-        RecreateDirectory(stagingRoot);
-        Directory.CreateDirectory(payloadDir);
-        AppendUpdateLog(artifacts.LogPath, $"Staging Linux service update payload in {payloadDir}");
-
-        StageUpdateFile(extractedDir, payloadDir, "mt", artifacts, required: true, makeExecutable: true);
-        if (updateType != UpdateType.WebOnly)
-        {
-            StageUpdateFile(extractedDir, payloadDir, "mthost", artifacts, required: true, makeExecutable: true);
-            StageUpdateFile(extractedDir, payloadDir, AgentHostBinaryName, artifacts, required: true, makeExecutable: true);
-        }
-
-        StageUpdateFile(extractedDir, payloadDir, "version.json", artifacts, required: true, makeExecutable: false);
-
-        if (deleteSourceAfter)
-        {
-            TryDeleteExtractedPayload(extractedDir);
-            AppendUpdateLog(artifacts.LogPath, $"Deleted downloaded payload after staging: {extractedDir}");
-        }
-
-        return payloadDir;
-    }
-
-    internal static string StageLinuxServiceUpdateScript(string scriptPath, string settingsDirectory, UpdateArtifacts artifacts)
-    {
-        var stagingRoot = Path.Combine(settingsDirectory, "update-staging");
-        Directory.CreateDirectory(stagingRoot);
-
-        var stagedScriptPath = Path.Combine(stagingRoot, Path.GetFileName(scriptPath));
-        File.Copy(scriptPath, stagedScriptPath, overwrite: true);
-        ApplyUnixPermissions(stagedScriptPath, makeExecutable: true);
-        AppendUpdateLog(artifacts.LogPath, $"Staged Linux service update script at {stagedScriptPath}");
-
-        try
-        {
-            File.Delete(scriptPath);
-        }
-        catch
-        {
-        }
-
-        return stagedScriptPath;
-    }
-
-    private static void StageUpdateFile(
-        string extractedDir,
-        string stagingDir,
-        string fileName,
-        UpdateArtifacts artifacts,
-        bool required,
-        bool makeExecutable)
-    {
-        var sourcePath = Path.Combine(extractedDir, fileName);
-        if (!File.Exists(sourcePath))
-        {
-            if (required)
-            {
-                throw new IOException($"Downloaded update is missing required file: {fileName}");
-            }
-
-            return;
-        }
-
-        var tempPath = Path.Combine(stagingDir, fileName + ".tmp");
-        var destinationPath = Path.Combine(stagingDir, fileName);
-        File.Copy(sourcePath, tempPath, overwrite: true);
-        ApplyUnixPermissions(tempPath, makeExecutable);
-        File.Move(tempPath, destinationPath, overwrite: true);
-        AppendUpdateLog(artifacts.LogPath, $"Staged {fileName}");
-    }
-
     private static void ReplaceUnixManagedFile(
         string extractedDir,
         string installDir,
@@ -1909,169 +1717,10 @@ public sealed partial class UpdateService : IDisposable
         }
     }
 
-    private static void EnsureMacOsLauncherScript(string settingsDirectory, UpdateArtifacts artifacts)
-    {
-        var launcherPath = Path.Combine(settingsDirectory, "launcher.sh");
-        File.WriteAllText(launcherPath, GetMacOsLauncherScriptContents(settingsDirectory, artifacts.LogPath));
-        ApplyUnixPermissions(launcherPath, makeExecutable: true);
-        AppendUpdateLog(artifacts.LogPath, $"Refreshed macOS launcher shim at {launcherPath}");
-    }
-
     internal static string GetAgentHostFallbackPath(string settingsDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsDirectory);
         return Path.Combine(settingsDirectory, AgentHostBinaryName);
-    }
-
-    internal static string GetMacOsLauncherScriptContents(string settingsDirectory, string updateLogPath)
-    {
-        var installDir = Path.GetDirectoryName(GetCurrentBinaryPath()) ?? "/usr/local/bin";
-        var stagingDir = Path.Combine(settingsDirectory, "update-staging");
-        var resultPath = Path.Combine(settingsDirectory, "update-result.json");
-        var backupDir = Path.Combine(settingsDirectory, "update-backup");
-        var agentHostFallbackPath = GetAgentHostFallbackPath(settingsDirectory);
-        return $@"#!/bin/bash
-set -euo pipefail
-
-CONFIG_DIR='{EscapeForBash(settingsDirectory)}'
-INSTALL_DIR='{EscapeForBash(installDir)}'
-CONFIG_AGENTHOST='{EscapeForBash(agentHostFallbackPath)}'
-STAGING='{EscapeForBash(stagingDir)}'
-LOG_FILE='{EscapeForBash(updateLogPath)}'
-RESULT_FILE='{EscapeForBash(resultPath)}'
-BACKUP_DIR='{EscapeForBash(backupDir)}'
-
-mkdir -p ""$(dirname ""$LOG_FILE"")"" 2>/dev/null || true
-exec >> ""$LOG_FILE"" 2>&1 < /dev/null
-
-log() {{
-    local level=""${{2:-INFO}}""
-    local timestamp
-    timestamp=$(date '+%Y-%m-%d %H:%M:%S.%3N')
-    echo ""[$timestamp] [$level] $1""
-}}
-
-write_result() {{
-    local success=""$1""
-    local message=""$2""
-    local details=""${{3:-}}""
-    cat > ""$RESULT_FILE"" << RESULT_EOF
-{{
-  ""success"": $success,
-  ""message"": ""$message"",
-  ""details"": ""$details"",
-  ""timestamp"": ""$(date -u '+%Y-%m-%dT%H:%M:%SZ')"",
-  ""logFile"": ""$LOG_FILE""
-}}
-RESULT_EOF
-}}
-
-staged_update_is_web_only() {{
-    [[ -f ""$STAGING/update-type"" ]] && [[ ""$(cat ""$STAGING/update-type"")"" == ""webOnly"" ]]
-}}
-
-resolve_agenthost_target() {{
-    local primary=""$INSTALL_DIR/{AgentHostBinaryName}""
-    if [[ -f ""$primary"" ]]; then
-        echo ""$primary""
-        return 0
-    fi
-
-    mkdir -p ""$(dirname ""$CONFIG_AGENTHOST"")"" 2>/dev/null || true
-    log ""System install is missing {AgentHostBinaryName}; using writable fallback at $CONFIG_AGENTHOST"" >&2
-    echo ""$CONFIG_AGENTHOST""
-}}
-
-apply_file() {{
-    local src=""$1""
-    local dst=""$2""
-    local desc=""$3""
-    local make_exec=""${{4:-false}}""
-
-    if [[ ! -f ""$src"" ]] || [[ ! -s ""$src"" ]]; then
-        log ""Missing or empty staged $desc: $src"" ""ERROR""
-        return 1
-    fi
-
-    if [[ -f ""$dst"" ]]; then
-        cat ""$src"" > ""$dst""
-    else
-        cp ""$src"" ""$dst""
-    fi
-
-    if [[ ""$make_exec"" == ""true"" ]]; then
-        chmod +x ""$dst""
-    fi
-
-    if [[ ! -s ""$dst"" ]]; then
-        log ""Installed $desc is empty after copy: $dst"" ""ERROR""
-        return 1
-    fi
-
-    log ""Installed $desc""
-}}
-
-rollback() {{
-    if [[ ! -d ""$BACKUP_DIR"" ]]; then
-        return
-    fi
-
-    log ""Rolling back staged macOS update"" ""WARN""
-    [[ -f ""$BACKUP_DIR/mt.bak"" ]] && cat ""$BACKUP_DIR/mt.bak"" > ""$INSTALL_DIR/mt"" && chmod +x ""$INSTALL_DIR/mt"" || true
-    [[ -f ""$BACKUP_DIR/mthost.bak"" ]] && cat ""$BACKUP_DIR/mthost.bak"" > ""$INSTALL_DIR/mthost"" && chmod +x ""$INSTALL_DIR/mthost"" || true
-    if [[ -f ""$BACKUP_DIR/{AgentHostBinaryName}.bak"" ]]; then
-        cat ""$BACKUP_DIR/{AgentHostBinaryName}.bak"" > ""${{AGENTHOST_DST:-$INSTALL_DIR/{AgentHostBinaryName}}}"" && chmod +x ""${{AGENTHOST_DST:-$INSTALL_DIR/{AgentHostBinaryName}}}"" || true
-    elif [[ -n ""${{AGENTHOST_DST:-}}"" ]] && [[ ""$AGENTHOST_DST"" != ""$INSTALL_DIR/{AgentHostBinaryName}"" ]]; then
-        rm -f ""$AGENTHOST_DST"" 2>/dev/null || true
-    fi
-    [[ -f ""$BACKUP_DIR/version.json.bak"" ]] && cat ""$BACKUP_DIR/version.json.bak"" > ""$INSTALL_DIR/version.json"" || true
-}}
-
-if [[ -d ""$STAGING"" ]] && [[ -f ""$STAGING/mt"" ]]; then
-    STAGED_IS_WEB_ONLY=false
-    if staged_update_is_web_only; then
-        STAGED_IS_WEB_ONLY=true
-    fi
-
-    rm -rf ""$BACKUP_DIR"" 2>/dev/null || true
-    mkdir -p ""$BACKUP_DIR""
-    rm -f ""$RESULT_FILE"" 2>/dev/null || true
-
-    log ""Applying staged macOS update from $STAGING""
-    log ""Staged update type: $(if [[ ""$STAGED_IS_WEB_ONLY"" == ""true"" ]]; then echo 'WebOnly'; else echo 'Full'; fi)""
-
-    AGENTHOST_DST=""$INSTALL_DIR/{AgentHostBinaryName}""
-    if [[ ""$STAGED_IS_WEB_ONLY"" == ""false"" ]]; then
-        AGENTHOST_DST=""$(resolve_agenthost_target)""
-    fi
-
-    [[ -f ""$INSTALL_DIR/mt"" ]] && cp -f ""$INSTALL_DIR/mt"" ""$BACKUP_DIR/mt.bak""
-    [[ ""$STAGED_IS_WEB_ONLY"" == ""false"" ]] && [[ -f ""$INSTALL_DIR/mthost"" ]] && cp -f ""$INSTALL_DIR/mthost"" ""$BACKUP_DIR/mthost.bak""
-    [[ ""$STAGED_IS_WEB_ONLY"" == ""false"" ]] && [[ -f ""$AGENTHOST_DST"" ]] && cp -f ""$AGENTHOST_DST"" ""$BACKUP_DIR/{AgentHostBinaryName}.bak""
-    [[ -f ""$INSTALL_DIR/version.json"" ]] && cp -f ""$INSTALL_DIR/version.json"" ""$BACKUP_DIR/version.json.bak""
-
-    if ""$STAGING/mt"" --version >/dev/null 2>&1 \
-        && apply_file ""$STAGING/mt"" ""$INSTALL_DIR/mt"" ""mt"" true \
-        && {{ [[ ""$STAGED_IS_WEB_ONLY"" == ""true"" ]] || apply_file ""$STAGING/mthost"" ""$INSTALL_DIR/mthost"" ""mthost"" true; }} \
-        && {{ [[ ""$STAGED_IS_WEB_ONLY"" == ""true"" ]] || apply_file ""$STAGING/{AgentHostBinaryName}"" ""$AGENTHOST_DST"" ""{AgentHostBinaryName}"" true; }} \
-        && apply_file ""$STAGING/version.json"" ""$INSTALL_DIR/version.json"" ""version.json"" false; then
-        write_result true ""Update applied""
-        rm -rf ""$STAGING"" ""$BACKUP_DIR"" 2>/dev/null || true
-        log ""macOS staged update applied successfully""
-    else
-        rollback
-        write_result false ""Failed to apply staged update"" ""Staged binary check or copy failed; previous binaries restored""
-        log ""macOS staged update failed; previous binaries restored"" ""ERROR""
-    fi
-fi
-
-exec ""$INSTALL_DIR/mt"" ""$@""
-";
-    }
-
-    private static string EscapeForBash(string value)
-    {
-        return value.Replace("'", "'\\''", StringComparison.Ordinal);
     }
 
     private static void TrySpawnReplacementProcess()

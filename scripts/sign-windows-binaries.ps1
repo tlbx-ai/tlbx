@@ -70,17 +70,22 @@ if (-not $Thumbprint)
 
 # ── Validate staging path and binaries ───────────────────────────────────────
 
-$mtPath = Join-Path $StagingPath "mt.exe"
-$mthostPath = Join-Path $StagingPath "mthost.exe"
-$mtagenthostPath = Join-Path $StagingPath "mtagenthost.exe"
-$mttmuxPath = Join-Path $StagingPath "mttmux.exe"
+$supervisorPath = Join-Path $StagingPath "tlbx.exe"
+$mtPath = Join-Path $StagingPath "tlbx-server.exe"
+$mthostPath = Join-Path $StagingPath "tlbx-pty.exe"
+$mtagenthostPath = Join-Path $StagingPath "tlbx-agent.exe"
+$mttmuxPath = Join-Path $StagingPath "tlbx-tmux.exe"
 
 if (-not (Test-Path $mtPath))
 {
-    throw "mt.exe not found at: $mtPath"
+    throw "tlbx-server.exe not found at: $mtPath"
 }
 
 $binaries = @($mtPath)
+if (Test-Path $supervisorPath)
+{
+    $binaries += $supervisorPath
+}
 $hasMthost = Test-Path $mthostPath
 if ($hasMthost)
 {
@@ -88,7 +93,7 @@ if ($hasMthost)
 }
 else
 {
-    Write-Host "mthost.exe not found (web-only release), continuing with the other Windows binaries" -ForegroundColor Yellow
+    Write-Host "tlbx-pty.exe not found (web-only release), continuing with the other Windows binaries" -ForegroundColor Yellow
 }
 
 if (Test-Path $mtagenthostPath)
@@ -97,7 +102,7 @@ if (Test-Path $mtagenthostPath)
 }
 else
 {
-    Write-Host "mtagenthost.exe not found in staging" -ForegroundColor Yellow
+    Write-Host "tlbx-agent.exe not found in staging" -ForegroundColor Yellow
 }
 
 if (Test-Path $mttmuxPath)
