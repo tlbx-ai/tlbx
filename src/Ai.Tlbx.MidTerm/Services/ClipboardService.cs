@@ -308,14 +308,21 @@ public sealed class ClipboardService
             return envPath;
         }
 
-        var exeName = OperatingSystem.IsWindows() ? "mt.exe" : "mt";
+        var primaryExeName = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.ServerBinaryName;
+        var legacyExeName = Ai.Tlbx.MidTerm.Common.Identity.TlbxRuntimeLayout.LegacyServerBinaryName;
         var baseDir = AppContext.BaseDirectory;
         if (!string.IsNullOrWhiteSpace(baseDir))
         {
-            var sameDirPath = Path.Combine(baseDir, exeName);
+            var sameDirPath = Path.Combine(baseDir, primaryExeName);
             if (File.Exists(sameDirPath))
             {
                 return sameDirPath;
+            }
+
+            var legacySameDirPath = Path.Combine(baseDir, legacyExeName);
+            if (File.Exists(legacySameDirPath))
+            {
+                return legacySameDirPath;
             }
         }
 
@@ -325,7 +332,9 @@ public sealed class ClipboardService
             return null;
         }
 
-        if (string.Equals(Path.GetFileName(currentExe), exeName, StringComparison.OrdinalIgnoreCase))
+        var currentFileName = Path.GetFileName(currentExe);
+        if (string.Equals(currentFileName, primaryExeName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(currentFileName, legacyExeName, StringComparison.OrdinalIgnoreCase))
         {
             return currentExe;
         }

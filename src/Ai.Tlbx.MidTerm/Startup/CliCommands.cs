@@ -107,13 +107,14 @@ public static class CliCommands
 
             Console.WriteLine("Applying update...");
             var settingsService = new SettingsService();
-            var scriptPath = UpdateScriptGenerator.GenerateUpdateScript(
-                extractedDir,
-                UpdateService.GetCurrentBinaryPath(),
-                settingsService.SettingsDirectory,
-                update.Type);
-            UpdateScriptGenerator.ExecuteUpdateScript(scriptPath);
-            Console.WriteLine("Update script started. Exiting...");
+            var applyResult = updateService.ApplyUpdateAsync(settingsService, source: null).GetAwaiter().GetResult();
+            if (!applyResult.Success)
+            {
+                Console.Error.WriteLine($"Failed to apply update: {applyResult.Message}");
+                Environment.ExitCode = 1;
+                return true;
+            }
+            Console.WriteLine(applyResult.Message);
             return true;
         }
 

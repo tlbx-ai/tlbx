@@ -1,7 +1,7 @@
 # Host reuse is scoped to an attested release archive, never an untrusted build cache.
 function Get-RuntimeInputFingerprint {
     param([string]$RepoRoot, [string]$Rid, [string]$Configuration, [string]$PtyVersion, [string]$SdkVersion)
-    $paths = @(& git -C $RepoRoot ls-files -- 'src/Ai.Tlbx.MidTerm.TtyHost' 'src/Ai.Tlbx.MidTerm.AgentHost' 'src/Ai.Tlbx.MidTerm.Common' 'src/Ai.Tlbx.MidTerm.TmuxShim' 'src/Directory.*' 'Directory.*' 'global.json' '*NuGet.Config' '*nuget.config' '.github/workflows/release.yml' 'scripts/publish-runtime-set.ps1' 'scripts/runtime-reuse.ps1' 'scripts/copy-windows-conpty-runtime.ps1' 'src/Ai.Tlbx.MidTerm/src/static/favicon/favicon.ico')
+    $paths = @(& git -C $RepoRoot ls-files -- 'src/Ai.Tlbx.MidTerm.Supervisor' 'src/Ai.Tlbx.MidTerm.TtyHost' 'src/Ai.Tlbx.MidTerm.AgentHost' 'src/Ai.Tlbx.MidTerm.Common' 'src/Ai.Tlbx.MidTerm.TmuxShim' 'src/Directory.*' 'Directory.*' 'global.json' '*NuGet.Config' '*nuget.config' '.github/workflows/release.yml' 'scripts/publish-runtime-set.ps1' 'scripts/runtime-reuse.ps1' 'scripts/copy-windows-conpty-runtime.ps1' 'src/Ai.Tlbx.MidTerm/src/static/favicon/favicon.ico')
     if ($LASTEXITCODE -ne 0 -or $paths.Count -eq 0) { throw 'Cannot enumerate runtime build inputs.' }
     $rows = @("runtime-inputs-v1", $Rid, $Configuration, $PtyVersion, $SdkVersion)
     $paths = @($paths | Sort-Object -CaseSensitive)
@@ -19,9 +19,9 @@ function Get-RuntimePublishDirectories {
     param([string]$RepoRoot, [string]$Rid, [string]$Configuration)
     $tfm = if ($Rid.StartsWith('win-')) { 'net11.0-windows10.0.19041.0' } else { 'net11.0' }
     return @{
-        mthost = Join-Path $RepoRoot "src/Ai.Tlbx.MidTerm.TtyHost/bin/$Configuration/$tfm/$Rid/publish"
-        mtagenthost = Join-Path $RepoRoot "src/Ai.Tlbx.MidTerm.AgentHost/bin/$Configuration/net11.0/$Rid/publish"
-        mttmux = Join-Path $RepoRoot "src/Ai.Tlbx.MidTerm.TmuxShim/bin/$Configuration/net11.0/$Rid/publish"
+        'tlbx-pty' = Join-Path $RepoRoot "src/Ai.Tlbx.MidTerm.TtyHost/bin/$Configuration/$tfm/$Rid/publish"
+        'tlbx-agent' = Join-Path $RepoRoot "src/Ai.Tlbx.MidTerm.AgentHost/bin/$Configuration/net11.0/$Rid/publish"
+        'tlbx-tmux' = Join-Path $RepoRoot "src/Ai.Tlbx.MidTerm.TmuxShim/bin/$Configuration/net11.0/$Rid/publish"
     }
 }
 
@@ -87,11 +87,15 @@ function Restore-ReleasedHostRuntimes {
     if ($manifest.pty -ne $Version.pty -or $manifest.platform -ne $Rid) { throw 'Runtime baseline manifest mismatch.' }
     $dirs = Get-RuntimePublishDirectories $RepoRoot $Rid $Configuration
     $ext = if ($Rid.StartsWith('win-')) { '.exe' } else { '' }
-    $names = @('mthost','mtagenthost')
-    if ($Rid.StartsWith('win-')) { $names += 'mttmux' }
+    $names = @('tlbx-pty','tlbx-agent')
+    if ($Rid.StartsWith('win-')) { $names += 'tlbx-tmux' }
     foreach ($name in $names) {
         $file = "$name$ext"
         $source = Join-Path $unpack $file
+        if (-not (Test-Path -LiteralPath $source)) {
+            Write-Host "Runtime baseline does not contain $file (pre-v12 naming); building hosts."
+            return $false
+        }
         if ((Get-FileHash $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.checksums.$file) {
             throw "Runtime baseline checksum mismatch: $file"
         }
@@ -99,7 +103,7 @@ function Restore-ReleasedHostRuntimes {
         Copy-Item -LiteralPath $source -Destination $dirs[$name] -Force
     }
     if ($Rid.StartsWith('win-')) {
-        & (Join-Path $RepoRoot 'scripts/copy-windows-conpty-runtime.ps1') -SourceDir $unpack -DestinationDir $dirs.mthost -Rid $Rid
+        & (Join-Path $RepoRoot 'scripts/copy-windows-conpty-runtime.ps1') -SourceDir $unpack -DestinationDir $dirs['tlbx-pty'] -Rid $Rid
     }
     Write-Host "Reused verified host runtimes from $tag ($Rid)." -ForegroundColor Green
     return $true

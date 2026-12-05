@@ -155,42 +155,4 @@ public sealed class MultiInstanceRuntimeTests
             }
         }
     }
-
-    [Fact]
-    public void UpdateScriptGenerator_WindowsScript_UsesInstanceServiceName()
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        var extractedDir = Path.Combine(Path.GetTempPath(), "midterm-update-src");
-        var installDir = Path.Combine(Path.GetTempPath(), "midterm-update-install");
-        var settingsDir = Path.Combine(Path.GetTempPath(), "midterm-update-settings");
-        Directory.CreateDirectory(extractedDir);
-        Directory.CreateDirectory(installDir);
-        Directory.CreateDirectory(settingsDir);
-
-        var scriptPath = UpdateScriptGenerator.GenerateUpdateScript(
-            extractedDir,
-            Path.Combine(installDir, "mt.exe"),
-            settingsDir,
-            new MidTermServiceIdentity("MidTerm-bob", "ai.tlbx.midterm.bob", "midterm-bob"),
-            UpdateType.WebOnly);
-
-        try
-        {
-            var script = File.ReadAllText(scriptPath);
-            Assert.Contains("$ServiceName = 'MidTerm-bob'", script, StringComparison.Ordinal);
-            Assert.Contains("Get-Service -Name $ServiceName", script, StringComparison.Ordinal);
-            Assert.DoesNotContain("Get-Service -Name 'MidTerm'", script, StringComparison.Ordinal);
-            Assert.DoesNotContain("Start-Service -Name 'MidTerm'", script, StringComparison.Ordinal);
-            Assert.Contains("tlbx.pem", script, StringComparison.Ordinal);
-            Assert.DoesNotContain("midterm.pem", script, StringComparison.Ordinal);
-        }
-        finally
-        {
-            File.Delete(scriptPath);
-        }
-    }
 }

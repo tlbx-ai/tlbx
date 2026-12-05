@@ -241,16 +241,16 @@ async function getPlatformTarget(runtime) {
     if (runtime.arch === 'x64') {
       return {
         assetName: 'mt-linux-x64.tar.gz',
-        binaryName: 'mt',
-        hostBinaryName: 'mthost'
+        binaryName: 'tlbx-server',
+        hostBinaryName: 'tlbx-pty'
       };
     }
 
     if (runtime.arch === 'arm64') {
       return {
         assetName: 'mt-linux-arm64.tar.gz',
-        binaryName: 'mt',
-        hostBinaryName: 'mthost'
+        binaryName: 'tlbx-server',
+        hostBinaryName: 'tlbx-pty'
       };
     }
 
@@ -260,48 +260,48 @@ async function getPlatformTarget(runtime) {
   if (process.platform === 'win32' && process.arch === 'x64') {
     return {
       assetName: 'mt-win-x64.zip',
-      binaryName: 'mt.exe',
-      hostBinaryName: 'mthost.exe'
+      binaryName: 'tlbx-server.exe',
+      hostBinaryName: 'tlbx-pty.exe'
     };
   }
 
   if (process.platform === 'win32' && process.arch === 'ia32') {
     return {
       assetName: 'mt-win-x86.zip',
-      binaryName: 'mt.exe',
-      hostBinaryName: 'mthost.exe'
+      binaryName: 'tlbx-server.exe',
+      hostBinaryName: 'tlbx-pty.exe'
     };
   }
 
   if (process.platform === 'darwin' && process.arch === 'arm64') {
     return {
       assetName: 'mt-osx-arm64.tar.gz',
-      binaryName: 'mt',
-      hostBinaryName: 'mthost'
+      binaryName: 'tlbx-server',
+      hostBinaryName: 'tlbx-pty'
     };
   }
 
   if (process.platform === 'darwin' && process.arch === 'x64') {
     return {
       assetName: 'mt-osx-x64.tar.gz',
-      binaryName: 'mt',
-      hostBinaryName: 'mthost'
+      binaryName: 'tlbx-server',
+      hostBinaryName: 'tlbx-pty'
     };
   }
 
   if (process.platform === 'linux' && process.arch === 'x64') {
     return {
       assetName: 'mt-linux-x64.tar.gz',
-      binaryName: 'mt',
-      hostBinaryName: 'mthost'
+      binaryName: 'tlbx-server',
+      hostBinaryName: 'tlbx-pty'
     };
   }
 
   if (process.platform === 'linux' && process.arch === 'arm64') {
     return {
       assetName: 'mt-linux-arm64.tar.gz',
-      binaryName: 'mt',
-      hostBinaryName: 'mthost'
+      binaryName: 'tlbx-server',
+      hostBinaryName: 'tlbx-pty'
     };
   }
 

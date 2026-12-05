@@ -3,7 +3,7 @@
     <OutputType>Exe</OutputType>
     <TargetFrameworks>net11.0;net11.0-windows10.0.19041.0</TargetFrameworks>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <AssemblyName>mthost</AssemblyName>
+    <AssemblyName>tlbx-pty</AssemblyName>
     <RootNamespace>Ai.Tlbx.MidTerm.TtyHost</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

@@ -116,11 +116,10 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     [Fact]
-    public void GenerateUpdateScript_RejectsSharedRuntimeBeforeCreatingArtifacts()
+    public void IsSharedRuntimeHost_IdentifiesDotnetHost()
     {
-        Assert.Throws<InvalidOperationException>(() => UpdateScriptGenerator.GenerateUpdateScript(
-            _tempDir, Path.Combine(_tempDir, "dotnet.exe"), _tempDir));
-        Assert.Empty(Directory.GetFiles(_tempDir));
+        Assert.True(UpdateService.IsSharedRuntimeHost(Path.Combine(_tempDir, "dotnet.exe")));
+        Assert.False(UpdateService.IsSharedRuntimeHost(Path.Combine(_tempDir, "tlbx-server.exe")));
     }
 
     [Theory]
