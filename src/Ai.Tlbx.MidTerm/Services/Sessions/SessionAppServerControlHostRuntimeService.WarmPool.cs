@@ -209,6 +209,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService
 
         state.AttachOwnedLaunch(warm.Process, warm.Error);
         state.AttachOwnedConnection(warm.Connection);
+        state.EndpointSessionId = warm.StandbySessionId;
         state.HostPid = warm.HostPid;
         state.McpScopeIdentity = warm.McpScopeIdentity;
         state.TransportKey = "mtagenthost-ipc";

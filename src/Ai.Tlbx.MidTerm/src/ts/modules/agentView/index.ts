@@ -507,6 +507,10 @@ export function initAgentView(): void {
         '.agent-tab-panel.active, [data-panel="agent"].active',
       );
       if (sessionId && panel) {
+        const existing = viewStates.get(sessionId);
+        if (existing?.activationState === 'failed') {
+          return;
+        }
         activateAgentPanel(sessionId, panel);
       }
     });
@@ -3265,6 +3269,9 @@ function bindActiveAppServerControlSessionRendering(): void {
       }
 
       const existing = viewStates.get(tiledSessionId);
+      if (existing?.activationState === 'failed') {
+        continue;
+      }
       if (!existing || !existing.streamConnected || !existing.snapshot) {
         ensureAgentViewSkeleton(tiledSessionId, panel, (targetSessionId) => {
           void handleAppServerControlEscape(targetSessionId);

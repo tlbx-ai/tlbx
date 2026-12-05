@@ -154,7 +154,7 @@
       "ai.tlbx.midterm.common": {
         "type": "Project"
       },
-      "mtagenthost": {
+      "tlbx-agent": {
         "type": "Project",
         "dependencies": {
           "Ai.Tlbx.MidTerm.Common": "[4.0.1, )"

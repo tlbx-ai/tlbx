@@ -637,7 +637,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             {
                 state.TransportKey = attachPoint?.TransportKind ?? "mtagenthost-ipc";
                 state.TransportLabel = DescribeTransportLabel(_mode, profile, attachPoint);
-                _ownershipRegistry.Upsert(sessionId, state.HostPid, profile, workingDirectory);
+                _ownershipRegistry.Upsert(sessionId, state.HostPid, profile, workingDirectory, state.EndpointSessionId);
             }
             return state.ProviderReady;
         }
@@ -1939,7 +1939,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         var hostPid = state.HostPid;
         if (hostPid <= 0)
             throw new InvalidOperationException("Agent Controller host is not connected.");
-        var endpoint = AppServerControlHostEndpoint.GetSessionEndpoint(_instanceIdentity.InstanceId, sessionId, hostPid);
+        var endpoint = AppServerControlHostEndpoint.GetSessionEndpoint(_instanceIdentity.InstanceId, state.EffectiveEndpointSessionId, hostPid);
         using var connection = await HostTransportConnection.ConnectAsync(endpoint, 1000, ct).ConfigureAwait(false);
         var hello = JsonSerializer.Deserialize(await ReadLineWithTimeoutAsync(connection.Reader, ct).ConfigureAwait(false),
             AppServerControlHostJsonContext.Default.AppServerControlHostHello)
@@ -2292,6 +2292,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             .FirstOrDefault(record => string.Equals(record.SessionId, state.SessionId, StringComparison.Ordinal));
         if (recorded is not null)
         {
+            state.EndpointSessionId = recorded.EndpointSessionId;
             if (await TryConnectToHostAsync(state, recorded.HostPid, ct).ConfigureAwait(false))
             {
                 state.Profile = string.IsNullOrWhiteSpace(recorded.Profile) ? profile : recorded.Profile;
@@ -2300,7 +2301,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             }
 
             _ownershipRegistry.Remove(state.SessionId);
-            AppServerControlHostEndpointDiscovery.CleanupEndpoint(_instanceIdentity.InstanceId, state.SessionId, recorded.HostPid);
+            AppServerControlHostEndpointDiscovery.CleanupEndpoint(_instanceIdentity.InstanceId, state.EffectiveEndpointSessionId, recorded.HostPid);
+            state.EndpointSessionId = null;
         }
 
         var discoveredPid = AppServerControlHostEndpointDiscovery.FindEndpointPid(_instanceIdentity.InstanceId, state.SessionId);
@@ -2360,7 +2362,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
     {
         await DisposeStreamsAsync(state).ConfigureAwait(false);
 
-        var endpoint = AppServerControlHostEndpoint.GetSessionEndpoint(_instanceIdentity.InstanceId, state.SessionId, hostPid);
+        var endpoint = AppServerControlHostEndpoint.GetSessionEndpoint(_instanceIdentity.InstanceId, state.EffectiveEndpointSessionId, hostPid);
         HostTransportConnection? connection = null;
         var attached = false;
         try
@@ -3458,22 +3460,26 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
     private async Task DisposeOwnedStateAsync(HostRuntimeState state, bool terminateHost)
     {
         var hostPid = state.HostPid;
+        var endpointSessionId = state.EffectiveEndpointSessionId;
         try
         {
             await DisposeStateAsync(state, terminateHost).ConfigureAwait(false);
         }
         finally
         {
-            CleanupOwnedHostRegistration(state.SessionId, hostPid);
+            CleanupOwnedHostRegistration(state.SessionId, hostPid, endpointSessionId);
         }
     }
 
-    private void CleanupOwnedHostRegistration(string sessionId, int hostPid)
+    private void CleanupOwnedHostRegistration(string sessionId, int hostPid, string? endpointSessionId = null)
     {
         _ownershipRegistry.Remove(sessionId);
         if (hostPid > 0)
         {
-            AppServerControlHostEndpointDiscovery.CleanupEndpoint(_instanceIdentity.InstanceId, sessionId, hostPid);
+            AppServerControlHostEndpointDiscovery.CleanupEndpoint(
+                _instanceIdentity.InstanceId,
+                string.IsNullOrWhiteSpace(endpointSessionId) ? sessionId : endpointSessionId,
+                hostPid);
         }
     }
 
@@ -3531,6 +3537,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
 
         state.Status = HostRuntimeStatus.Stopped;
         state.HostPid = 0;
+        state.EndpointSessionId = null;
         state.McpScopeIdentity = null;
         state.McpProviderThreadId = null;
     }
@@ -3591,6 +3598,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         private volatile bool _providerReady;
         public bool ProviderReady { get => _providerReady; set => _providerReady = value; }
         public string SessionId { get; }
+        public string? EndpointSessionId { get; set; }
+        public string EffectiveEndpointSessionId => string.IsNullOrWhiteSpace(EndpointSessionId) ? SessionId : EndpointSessionId;
         public SemaphoreSlim Gate { get; } = new(1, 1);
         public ConcurrentDictionary<string, TaskCompletionSource<AppServerControlHostCommandResultEnvelope>> PendingCommands { get; } = new(StringComparer.Ordinal);
         public string? Profile { get; set; }

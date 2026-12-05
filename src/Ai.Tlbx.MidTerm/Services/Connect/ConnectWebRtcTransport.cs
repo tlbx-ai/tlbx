@@ -98,7 +98,7 @@ internal sealed class ConnectWebRtcTransport : IAsyncDisposable
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
-        if (!isOwnEntry) info.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "mt.dll"));
+        if (!isOwnEntry) info.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "tlbx-server.dll"));
         else if (string.Equals(Path.GetFileNameWithoutExtension(host), "dotnet", StringComparison.OrdinalIgnoreCase))
             info.ArgumentList.Add(Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
         using var parent = Process.GetCurrentProcess();

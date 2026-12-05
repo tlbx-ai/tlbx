@@ -175,7 +175,7 @@ public sealed class TlbxMcpNativeProcessLifetimeTests
             var transportOptions = new StdioClientTransportOptions
             {
                 Command = nativeBinary ?? "dotnet",
-                Arguments = nativeBinary is null ? [Path.Combine(AppContext.BaseDirectory, "mt.dll"), .. adapterArguments] : adapterArguments,
+                Arguments = nativeBinary is null ? [Path.Combine(AppContext.BaseDirectory, "tlbx-server.dll"), .. adapterArguments] : adapterArguments,
                 WorkingDirectory = cwd,
                 InheritEnvironmentVariables = false,
                 EnvironmentVariables = environment,
