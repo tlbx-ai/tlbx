@@ -47,7 +47,7 @@ public sealed class ConnectLinkProtocolTests
         Assert.Equal(RecordPlaintext, Encoding.UTF8.GetString(plaintext));
 
         var random = ConnectLinkCrypto.EncryptRecord(recordKey, Origin, DeviceId, "Test PC");
-        Assert.NotEqual(Record, random);
+        Assert.NotEqual(Record, random, StringComparer.Ordinal);
         Assert.Equal(sealedRecord.Length, ConnectLinkCrypto.Decode(random).Length);
     }
 

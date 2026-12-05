@@ -26,9 +26,10 @@ public sealed class ConnectPreviewLifecycleTests
             var auth = new AuthService(settings, new ApiKeyService(settings));
             var registry = new BrowserPreviewRegistry();
             using var http = new HttpClient();
+            using var peer = ConnectKeySecurityTests.CreateAuthenticatedPeer();
             await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"),
                 new BrowserPreviewOriginService(2100), registry, auth, http,
-                (_, _) => Task.CompletedTask, ConnectKeySecurityTests.CreateAuthenticatedPeer(), TestContext.Current.CancellationToken);
+                (_, _) => Task.CompletedTask, peer, TestContext.Current.CancellationToken);
 
             ConnectPreviewClient? previous = null;
             for (var i = 0; i < 40; i++)

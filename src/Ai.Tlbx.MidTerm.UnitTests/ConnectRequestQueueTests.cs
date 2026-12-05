@@ -31,6 +31,7 @@ public sealed class ConnectRequestQueueTests
             var replies = new ConcurrentQueue<ConnectEnvelope>();
             var receive = new ConnectFrames();
             var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var peer = ConnectKeySecurityTests.CreateAuthenticatedPeer();
             await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"),
                 new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), auth, http,
                 (signal, _) =>
@@ -42,7 +43,7 @@ public sealed class ConnectRequestQueueTests
                         if (replies.Count == 129) complete.TrySetResult();
                     }
                     return Task.CompletedTask;
-                }, ConnectKeySecurityTests.CreateAuthenticatedPeer(), TestContext.Current.CancellationToken);
+                }, peer, TestContext.Current.CancellationToken);
             var send = new ConnectFrames();
             for (var i = 0; i < 129; i++)
             {
