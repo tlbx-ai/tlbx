@@ -89,8 +89,15 @@ public sealed class ArchiveVerifier(IReleaseSignatureVerifier signatures)
                 if (!propertyNames.Add(properties.Current.Name)) throw new BuildProtocolException(400, "Ambiguous version manifest");
         var manifest = JsonSerializer.Deserialize<VersionManifest>(bytes, ManifestJson)
             ?? throw new BuildProtocolException(400, "Invalid version manifest");
-        var required = rid.StartsWith("win-", StringComparison.Ordinal) ? new[] { "mt.exe", "mthost.exe", "mtagenthost.exe", "mttmux.exe" } : ["mt", "mthost", "mtagenthost"];
-        if (manifest.Checksums is null || required.Any(n => !manifest.Checksums.ContainsKey(n)) ||
+        var requiredV12 = rid.StartsWith("win-", StringComparison.Ordinal)
+            ? new[] { "tlbx.exe", "tlbx-server.exe", "tlbx-pty.exe", "tlbx-agent.exe", "tlbx-tmux.exe" }
+            : new[] { "tlbx", "tlbx-server", "tlbx-pty", "tlbx-agent" };
+        var requiredLegacy = rid.StartsWith("win-", StringComparison.Ordinal)
+            ? new[] { "mt.exe", "mthost.exe", "mtagenthost.exe", "mttmux.exe" }
+            : new[] { "mt", "mthost", "mtagenthost" };
+        var hasRequired = manifest.Checksums is not null &&
+            (requiredV12.All(n => manifest.Checksums.ContainsKey(n)) || requiredLegacy.All(n => manifest.Checksums.ContainsKey(n)));
+        if (manifest.Checksums is null || !hasRequired ||
             !signatures.Verify(scratch, manifest, rid, release.Number, release.IsDev ? "dev" : "stable"))
             throw new BuildProtocolException(400, "Vendor signature or runtime checksum verification failed");
         foreach (var file in Directory.EnumerateFiles(scratch, "*", SearchOption.AllDirectories))
