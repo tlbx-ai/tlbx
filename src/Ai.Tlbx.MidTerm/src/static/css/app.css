@@ -7773,7 +7773,6 @@ body::before {
   border-color: color-mix(in srgb, var(--accent-blue) 68%, var(--border-color));
   background: color-mix(in srgb, var(--accent-blue) 20%, var(--bg-dialog));
   color: var(--text-primary);
-  font-weight: 600;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%);
 }
 
