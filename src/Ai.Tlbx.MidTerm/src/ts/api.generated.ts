@@ -5061,6 +5061,7 @@ export interface components {
       agentCodeFontFamily: string;
       showAgentMessageTimestamps: boolean;
       showAgentTechnicalDetails: boolean;
+      agentWarmPoolEnabled: boolean;
       /** Format: int32 */
       toolCallOutputLines: number;
       /** Format: int32 */

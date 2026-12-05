@@ -71,6 +71,7 @@ public sealed partial class MidTermSettingsPublic
             AgentCodeFontFamily = NormalizeAgentCodeFontFamily(settings.AgentCodeFontFamily),
             ShowAgentMessageTimestamps = settings.ShowAgentMessageTimestamps,
             ShowAgentTechnicalDetails = settings.ShowAgentTechnicalDetails,
+            AgentWarmPoolEnabled = settings.AgentWarmPoolEnabled,
             ToolCallOutputLines = NormalizeToolCallOutputLines(settings.ToolCallOutputLines),
             AgentImagePreviewWidth = Math.Clamp(settings.AgentImagePreviewWidth, 120, 1000),
             AgentChatFontScale = Math.Clamp(settings.AgentChatFontScale, 80, 160),
@@ -188,6 +189,7 @@ public sealed partial class MidTermSettingsPublic
             DefaultAgentCodeFontFamily);
         settings.ShowAgentMessageTimestamps = ShowAgentMessageTimestamps;
         settings.ShowAgentTechnicalDetails = ShowAgentTechnicalDetails;
+        settings.AgentWarmPoolEnabled = AgentWarmPoolEnabled;
         settings.ToolCallOutputLines = NormalizeToolCallOutputLines(ToolCallOutputLines);
         settings.AgentImagePreviewWidth = Math.Clamp(AgentImagePreviewWidth, 120, 1000);
         settings.AgentChatFontScale = Math.Clamp(AgentChatFontScale, 80, 160);

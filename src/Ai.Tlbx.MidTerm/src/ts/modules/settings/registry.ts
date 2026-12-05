@@ -171,6 +171,12 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
       applyMode: 'immediate',
     },
   ),
+  controlEntry('agentWarmPoolEnabled', 'setting-agent-warm-pool-enabled', 'checkbox', true, {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'boolean',
+    applyMode: 'immediate',
+  }),
   controlEntry('agentImagePreviewWidth', 'setting-agent-image-preview-width', 'int', 520, {
     editable: true,
     storage: 'settings.json',

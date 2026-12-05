@@ -6800,6 +6800,7 @@
           "agentCodeFontFamily",
           "showAgentMessageTimestamps",
           "showAgentTechnicalDetails",
+          "agentWarmPoolEnabled",
           "toolCallOutputLines",
           "agentImagePreviewWidth",
           "agentChatFontScale",
@@ -6928,6 +6929,9 @@
             "type": "boolean"
           },
           "showAgentTechnicalDetails": {
+            "type": "boolean"
+          },
+          "agentWarmPoolEnabled": {
             "type": "boolean"
           },
           "toolCallOutputLines": {
