@@ -2295,6 +2295,8 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
         return false;
     }
 
+    private static readonly int[] SpawnHostConnectRetryDelaysMs = [10, 15, 20, 25, 40, 60, 100, 150, 250, 400];
+
     [SuppressMessage("IDisposableAnalyzers.Correctness", "IDISP001:Dispose created", Justification = "The connected host transport is transferred into HostRuntimeState on success and disposed explicitly on failure paths.")]
     private async Task<bool> ConnectToSpawnedHostAsync(HostRuntimeState state, CancellationToken ct)
     {
@@ -2303,16 +2305,16 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
             return false;
         }
 
-        await Task.Delay(50, ct).ConfigureAwait(false);
         var launchedPid = state.Process.Id;
-        for (var wait = 50; wait <= 800; wait *= 2)
+        for (var attempt = 0; attempt < SpawnHostConnectRetryDelaysMs.Length; attempt++)
         {
             if (state.Process.HasExited)
             {
                 return false;
             }
 
-            if (await TryConnectToHostAsync(state, launchedPid, ct, connectTimeoutMs: 125).ConfigureAwait(false))
+            var connectTimeoutMs = attempt < 4 ? 40 : 125;
+            if (await TryConnectToHostAsync(state, launchedPid, ct, connectTimeoutMs: connectTimeoutMs).ConfigureAwait(false))
             {
                 return true;
             }
@@ -2320,12 +2322,12 @@ public sealed class SessionAppServerControlHostRuntimeService : IAsyncDisposable
             var discoveredPid = AppServerControlHostEndpointDiscovery.FindEndpointPid(_instanceIdentity.InstanceId, state.SessionId);
             if (discoveredPid is int hostPid &&
                 hostPid != launchedPid &&
-                await TryConnectToHostAsync(state, hostPid, ct, connectTimeoutMs: 125).ConfigureAwait(false))
+                await TryConnectToHostAsync(state, hostPid, ct, connectTimeoutMs: connectTimeoutMs).ConfigureAwait(false))
             {
                 return true;
             }
 
-            await Task.Delay(wait, ct).ConfigureAwait(false);
+            await Task.Delay(SpawnHostConnectRetryDelaysMs[attempt], ct).ConfigureAwait(false);
         }
 
         return false;

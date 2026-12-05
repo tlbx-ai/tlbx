@@ -118,6 +118,11 @@ import {
 } from '../appServerControl/quickSettings';
 import { showDevErrorDialog } from '../../utils/devErrorDialog';
 import { captureViewportAnchor } from '../../utils/virtualizer';
+import {
+  cancelSessionLaunch,
+  completeSessionLaunch,
+  syncAgentLaunchOverlay,
+} from '../sessionLaunchOverlay';
 import { clearHistoryJumpTarget, setHistoryJumpTarget } from './historyJump';
 import {
   attachSessionAppServerControl,
@@ -1028,6 +1033,7 @@ async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean
       'Starting or reconnecting the backend-owned AppServerControl runtime for this session.',
     ),
   );
+  syncAgentLaunchOverlay(sessionId, state.panel, getSession(sessionId)?.profileHint, 'runtime');
   renderCurrentAgentView(sessionId);
 
   if (!alreadyAttached) {
@@ -1074,6 +1080,9 @@ async function connectAppServerControlHistory(
         'Waiting for the first canonical AppServerControl history window from tlbx.',
       ),
     );
+    if (!state.snapshot) {
+      syncAgentLaunchOverlay(sessionId, state.panel, getSession(sessionId)?.profileHint, 'harness');
+    }
     renderCurrentAgentView(sessionId);
 
     const snapshot = await waitForInitialAppServerControlSnapshot(
@@ -1101,6 +1110,10 @@ async function connectAppServerControlHistory(
     );
     renderCurrentAgentView(sessionId);
     state.snapshot = snapshot;
+    completeSessionLaunch(
+      sessionId,
+      state.panel.querySelector<HTMLElement>('.agent-history-shell') ?? state.panel,
+    );
     syncAppServerControlTurnExecutionState(sessionId, snapshot.currentTurn);
     state.streamConnected = false;
     disconnectAppServerControlQuickSettingsRuntime(sessionId);
@@ -1112,6 +1125,7 @@ async function connectAppServerControlHistory(
       return;
     }
 
+    cancelSessionLaunch(sessionId);
     log.warn(() => `Failed to activate AppServerControl for ${sessionId}: ${String(error)}`);
     const restoredFallbackHistory = await tryLoadReadonlyAppServerControlHistory(
       sessionId,
@@ -3633,7 +3647,8 @@ async function waitForInitialAppServerControlSnapshot(
       );
       renderCurrentAgentView(sessionId);
       if (attempt < 12) {
-        await new Promise((resolve) => window.setTimeout(resolve, 200));
+        const retryDelayMs = [50, 80, 120, 160, 200][Math.min(attempt - 1, 4)] ?? 200;
+        await new Promise((resolve) => window.setTimeout(resolve, retryDelayMs));
       }
     }
   }

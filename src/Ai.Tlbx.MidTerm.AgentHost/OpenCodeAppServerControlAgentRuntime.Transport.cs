@@ -66,7 +66,7 @@ internal sealed partial class OpenCodeAppServerControlAgentRuntime
             }
             catch (HttpRequestException) { }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
-            await Task.Delay(150, ct).ConfigureAwait(false);
+            await Task.Delay(40, ct).ConfigureAwait(false);
         }
         throw new InvalidOperationException("OpenCode server did not become healthy. Logs: " + logs);
     }

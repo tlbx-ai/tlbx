@@ -513,6 +513,21 @@ public static partial class SessionApiEndpoints
 
             var workerSession = GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, sessionId);
             var resolvedProfile = aiCliProfileService.NormalizeProfile(request.Profile, workerSession);
+
+            // Pre-warm the Agent Controller host in the background immediately so tlbx-agent and the
+            // native harness start booting while the bootstrap HTTP response is still in flight.
+            if (request.AppServerControlOnly && appServerControlRuntime.IsEnabledFor(resolvedProfile))
+            {
+                var prewarmSession = workerSession;
+                var prewarmResumeThreadId = request.ResumeThreadId;
+                _ = Task.Run(
+                    () => appServerControlRuntime.EnsureAttachedAsync(
+                        sessionId,
+                        prewarmSession,
+                        prewarmResumeThreadId,
+                        CancellationToken.None),
+                    CancellationToken.None);
+            }
             var launchCommand = request.AppServerControlOnly
                 ? null
                 : string.IsNullOrWhiteSpace(request.LaunchCommand)

@@ -75,6 +75,13 @@ import {
 import { initI18n, t } from './modules/i18n';
 import { initPwaInstall, syncAppModeClasses } from './modules/pwaInstall';
 import { initTabTitle } from './modules/tabTitle';
+import {
+  beginLauncherSessionTelemetry,
+  bindLaunchToSession,
+  buildLauncherSessionRequest,
+  buildWorkerLaunchPayload,
+  cancelSessionLaunch,
+} from './modules/sessionLaunchOverlay';
 import { bindVoiceEvents, initVoiceControls } from './modules/voice';
 import { initChatPanel } from './modules/chat';
 import { toggleSettings } from './modules/settings';
@@ -213,6 +220,7 @@ import {
   $sessionList,
   $currentSettings,
   $layout,
+  $stateWsConnected,
   setSession,
   getSession,
   setProcessState,
@@ -815,9 +823,7 @@ function activateNewAppServerControlSession(session: Session): void {
   newlyCreatedSessions.add(session.id);
   setSessionAppServerControlAvailability(session.id, true);
   selectSession(session.id);
-  requestAnimationFrame(() => {
-    switchTab(session.id, 'agent');
-  });
+  switchTab(session.id, 'agent');
 }
 
 const {
@@ -860,17 +866,15 @@ async function createSession(): Promise<void> {
   try {
     selection = await openSessionLauncher();
   } catch (error) {
-    void showAlert(getSessionLaunchErrorMessage(error), {
-      title: t('sessionLauncher.loadFailed'),
-    });
+    void showAlert(getSessionLaunchErrorMessage(error), { title: t('sessionLauncher.loadFailed') });
     return;
   }
-
   if (!selection) return;
 
   let dimensions: { cols: number; rows: number };
   try {
-    [dimensions] = await Promise.all([resolveNewSessionDimensions(), waitForApiReachability()]);
+    const reachability = $stateWsConnected.get() ? Promise.resolve() : waitForApiReachability();
+    [dimensions] = await Promise.all([resolveNewSessionDimensions(), reachability]);
   } catch (error: unknown) {
     showSessionLaunchFailure(error);
     return;
@@ -878,86 +882,77 @@ async function createSession(): Promise<void> {
 
   const { cols, rows } = dimensions;
   const tempId = createPendingSession(cols, rows);
-  const shell = resolveLauncherShell();
-  const workingDirectory = selection.workingDirectory?.trim() || undefined;
-  const createSessionRequest = {
+  beginLauncherSessionTelemetry(tempId, selection.provider, selection.surfaceMode);
+  const req = buildLauncherSessionRequest(
     cols,
     rows,
-    shell,
-    ...(workingDirectory ? { workingDirectory } : {}),
-    ...(selection.tuiCommand?.trim() ? { launchCommand: selection.tuiCommand.trim() } : {}),
-  };
+    resolveLauncherShell(),
+    selection.workingDirectory,
+    selection.tuiCommand,
+  );
   closeSidebar();
 
-  const target = selection.target;
-  if (target.kind === 'hub') {
+  if (selection.target.kind === 'hub') {
+    const { machineId } = selection.target;
+    const title = t('sessionLauncher.createFailed');
     if (selection.provider !== 'terminal') {
       clearPendingSession(tempId);
-      void showAlert(t('sessionLauncher.remoteTerminalOnly'), {
-        title: t('sessionLauncher.createFailed'),
-      });
+      void showAlert(t('sessionLauncher.remoteTerminalOnly'), { title });
       return;
     }
-
-    createRemoteSession(target.machineId, createSessionRequest)
+    createRemoteSession(machineId, req)
       .then(async (session) => {
         await refreshHubState();
         clearPendingSession(tempId);
-        const compositeId = toHubCompositeId(target.machineId, session.id);
+        const compositeId = toHubCompositeId(machineId, session.id);
         newlyCreatedSessions.add(compositeId);
         selectSession(compositeId);
       })
       .catch((e: unknown) => {
         clearPendingSession(tempId);
         log.error(() => `Failed to create remote session: ${String(e)}`);
-        void showAlert(getSessionLaunchErrorMessage(e), {
-          title: t('sessionLauncher.createFailed'),
-        });
+        void showAlert(getSessionLaunchErrorMessage(e), { title });
       });
     return;
   }
 
+  const fail = (label: string, e: unknown): void => {
+    cancelSessionLaunch(tempId);
+    clearPendingSession(tempId);
+    log.error(() => `${label}: ${String(e)}`);
+    showSessionLaunchFailure(e);
+  };
   if (selection.provider === 'terminal' || selection.surfaceMode === 'tui') {
-    apiCreateSession(createSessionRequest)
+    apiCreateSession(req)
       .then(({ data }) => {
         clearPendingSession(tempId);
-        if (!data) return;
+        if (!data) {
+          cancelSessionLaunch(tempId);
+          return;
+        }
+        bindLaunchToSession(tempId, data.id, 'runtime');
         setSession(data);
         newlyCreatedSessions.add(data.id);
         selectSession(data.id);
       })
       .catch((e: unknown) => {
-        clearPendingSession(tempId);
-        log.error(() => `Failed to create session: ${String(e)}`);
-        showSessionLaunchFailure(e);
+        fail('Failed to create session', e);
       });
     return;
   }
-
-  bootstrapWorker({
-    ...createSessionRequest,
-    agentControlled: false,
-    injectGuidance: true,
-    profile: selection.provider,
-    resumeThreadId: selection.resumeThreadId ?? null,
-    appServerControlOnly: true,
-    launchDelayMs: 0,
-    slashCommands: [],
-    slashCommandDelayMs: 350,
-  })
+  bootstrapWorker(buildWorkerLaunchPayload(req, selection.provider, selection.resumeThreadId))
     .then(({ data }) => {
       clearPendingSession(tempId);
       const session = data?.session;
       if (!session) {
+        cancelSessionLaunch(tempId);
         return;
       }
-
+      bindLaunchToSession(tempId, session.id, 'runtime');
       activateNewAppServerControlSession(session);
     })
     .catch((e: unknown) => {
-      clearPendingSession(tempId);
-      log.error(() => `Failed to create worker session: ${String(e)}`);
-      showSessionLaunchFailure(e);
+      fail('Failed to create worker session', e);
     });
 }
 
