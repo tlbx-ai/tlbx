@@ -184,7 +184,7 @@ try {
     $baseline = "$fixture/baseline"
     New-Item -ItemType Directory -Force "$baseline/x64", "$baseline/arm64" | Out-Null
     $checksums = @{}
-    foreach ($file in @('mthost.exe','mtagenthost.exe','mttmux.exe','conpty.dll','x64/OpenConsole.exe','arm64/OpenConsole.exe')) {
+    foreach ($file in @('tlbx-pty.exe','tlbx-agent.exe','tlbx-tmux.exe','conpty.dll','x64/OpenConsole.exe','arm64/OpenConsole.exe')) {
         Set-Content "$baseline/$file" "fixture bytes for $file"
         $checksums[$file] = (Get-FileHash "$baseline/$file").Hash.ToLowerInvariant()
     }
@@ -207,14 +207,14 @@ try {
     $candidateVersion = @{web='1.2.4-dev'; pty='1.2.3-dev'; webOnly=$true}
     Assert-Check (Restore-ReleasedHostRuntimes $fixture win-x64 Release $candidateVersion $fingerprint) 'Matching attested fixture was not reused.'
     $dirs = Get-RuntimePublishDirectories $fixture win-x64 Release
-    Assert-Check ((Get-FileHash "$($dirs.mthost)/mthost.exe").Hash.ToLowerInvariant() -eq $checksums['mthost.exe']) 'Reused mthost bytes changed.'
-    Assert-Check (Test-Path "$($dirs.mthost)/arm64/OpenConsole.exe") 'ConPTY support files were not transferred.'
+    Assert-Check ((Get-FileHash "$($dirs['tlbx-pty'])/tlbx-pty.exe").Hash.ToLowerInvariant() -eq $checksums['tlbx-pty.exe']) 'Reused tlbx-pty bytes changed.'
+    Assert-Check (Test-Path "$($dirs['tlbx-pty'])/arm64/OpenConsole.exe") 'ConPTY support files were not transferred.'
     Assert-Check (-not (Restore-ReleasedHostRuntimes $fixture win-x64 Release $candidateVersion 'changed-inputs')) 'Changed runtime inputs reused a baseline.'
     Assert-Check (-not (Restore-ReleasedHostRuntimes $fixture win-x64 Release @{web='1.2.4'; pty='1.2.3'; webOnly=$true} $fingerprint)) 'Stable release reused dev hosts.'
     $global:TlbxBuildTestRejectAttestation = $true
     Assert-Throws { Restore-ReleasedHostRuntimes $fixture win-x64 Release $candidateVersion $fingerprint } 'Failed provenance verification did not stop reuse.'
     $global:TlbxBuildTestRejectAttestation = $false
-    Set-Content "$baseline/mthost.exe" 'tampered bytes'
+    Set-Content "$baseline/tlbx-pty.exe" 'tampered bytes'
     Compress-Archive "$baseline/*" $global:TlbxBuildTestArchive -Force
     Assert-Throws { Restore-ReleasedHostRuntimes $fixture win-x64 Release $candidateVersion $fingerprint } 'Corrupt host bytes were reused.'
 
