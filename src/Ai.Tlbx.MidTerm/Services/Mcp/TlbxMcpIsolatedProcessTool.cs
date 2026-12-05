@@ -104,7 +104,7 @@ internal static class TlbxMcpIsolatedProcessTool
         var isOwnEntry = Assembly.GetEntryAssembly() == assembly;
         var host = isOwnEntry ? Environment.ProcessPath! : "dotnet";
         var argv = new List<string>();
-        if (!isOwnEntry) argv.Add(Path.Combine(AppContext.BaseDirectory, "mt.dll")); // Managed test harness references the executable assembly.
+        if (!isOwnEntry) argv.Add(Path.Combine(AppContext.BaseDirectory, "tlbx-server.dll")); // Managed test harness references the executable assembly.
         else if (string.Equals(Path.GetFileNameWithoutExtension(host), "dotnet", StringComparison.OrdinalIgnoreCase))
             argv.Add(Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
         argv.Add("mcp-process-worker"); argv.Add(specPath);

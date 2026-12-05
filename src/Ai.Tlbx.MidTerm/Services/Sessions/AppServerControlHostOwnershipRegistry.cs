@@ -24,6 +24,7 @@ internal sealed class AppServerControlHostOwnershipRegistry
                 .Select(static session => new OwnedAppServerControlHostRecord
                 {
                     SessionId = session.SessionId,
+                    EndpointSessionId = session.EndpointSessionId,
                     HostPid = session.HostPid,
                     Profile = session.Profile,
                     WorkingDirectory = session.WorkingDirectory,
@@ -33,7 +34,7 @@ internal sealed class AppServerControlHostOwnershipRegistry
         }
     }
 
-    public void Upsert(string sessionId, int hostPid, string profile, string? workingDirectory)
+    public void Upsert(string sessionId, int hostPid, string profile, string? workingDirectory, string? endpointSessionId = null)
     {
         lock (_lock)
         {
@@ -43,6 +44,7 @@ internal sealed class AppServerControlHostOwnershipRegistry
                 _state.Sessions.Add(new OwnedAppServerControlHostRecord
                 {
                     SessionId = sessionId,
+                    EndpointSessionId = endpointSessionId,
                     HostPid = hostPid,
                     Profile = profile,
                     WorkingDirectory = workingDirectory,
@@ -51,6 +53,7 @@ internal sealed class AppServerControlHostOwnershipRegistry
             }
             else
             {
+                existing.EndpointSessionId = endpointSessionId;
                 existing.HostPid = hostPid;
                 existing.Profile = profile;
                 existing.WorkingDirectory = workingDirectory;
@@ -120,6 +123,7 @@ internal sealed class AppServerControlHostOwnershipRegistry
 internal sealed class OwnedAppServerControlHostRecord
 {
     public string SessionId { get; set; } = string.Empty;
+    public string? EndpointSessionId { get; set; }
     public int HostPid { get; set; }
     public string Profile { get; set; } = string.Empty;
     public string? WorkingDirectory { get; set; }
