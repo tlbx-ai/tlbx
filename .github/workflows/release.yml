@@ -743,16 +743,17 @@ jobs:
         shell: pwsh
         run: |
           $rid = '${{ matrix.rid }}'
-          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
-          if (-not $iscc) {
+          $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+          $isccExe = if ($isccCmd) { $isccCmd.Source } else { $null }
+          if (-not $isccExe) {
             $candidate = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-            if (Test-Path -LiteralPath $candidate) { $iscc = Get-Item $candidate }
+            if (Test-Path -LiteralPath $candidate) { $isccExe = $candidate }
           }
-          if ($iscc) {
+          if ($isccExe) {
             $ver = ('${{ github.ref_name }}' -replace '^v', '')
             $payload = (Resolve-Path "staging/$rid").Path
             $outDir = (Resolve-Path "staging").Path
-            & $iscc.FullName "/DAppVersion=$ver" "/DPayloadDir=$payload" "/DArchTag=$rid" "/DOutputDir=$outDir" "scripts/installers/tlbx.iss"
+            & $isccExe "/DAppVersion=$ver" "/DPayloadDir=$payload" "/DArchTag=$rid" "/DOutputDir=$outDir" "scripts/installers/tlbx.iss"
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed for $rid" }
           } else {
             Write-Host "Inno Setup (iscc) not found on runner; skipping native .exe installer for $rid" -ForegroundColor Yellow
@@ -949,16 +950,17 @@ jobs:
         shell: pwsh
         run: |
           $rid = '${{ matrix.rid }}'
-          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
-          if (-not $iscc) {
+          $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+          $isccExe = if ($isccCmd) { $isccCmd.Source } else { $null }
+          if (-not $isccExe) {
             $candidate = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-            if (Test-Path -LiteralPath $candidate) { $iscc = Get-Item $candidate }
+            if (Test-Path -LiteralPath $candidate) { $isccExe = $candidate }
           }
-          if ($iscc) {
+          if ($isccExe) {
             $ver = ('${{ github.ref_name }}' -replace '^v', '')
             $payload = (Resolve-Path "staging/$rid").Path
             $outDir = (Resolve-Path "staging").Path
-            & $iscc.FullName "/DAppVersion=$ver" "/DPayloadDir=$payload" "/DArchTag=$rid" "/DOutputDir=$outDir" "scripts/installers/tlbx.iss"
+            & $isccExe "/DAppVersion=$ver" "/DPayloadDir=$payload" "/DArchTag=$rid" "/DOutputDir=$outDir" "scripts/installers/tlbx.iss"
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed for $rid" }
           } else {
             Write-Host "Inno Setup (iscc) not found on runner; skipping native .exe installer for $rid" -ForegroundColor Yellow
