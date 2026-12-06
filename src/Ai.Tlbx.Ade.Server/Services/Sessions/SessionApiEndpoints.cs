@@ -1742,6 +1742,7 @@ public static partial class SessionApiEndpoints
                 return Results.NotFound();
             }
             app.Services.GetRequiredService<ConversationIndexService>().UpdateSessionTopic(id, request.Topic);
+            app.Services.GetRequiredService<Mcp.McpSessionEnvironmentTracker>().RecordTopicUpdated(id);
             app.Services.GetRequiredService<SessionContextSnapshotService>()
                 .SaveForSession(id, sessionManager, app.Services.GetRequiredService<Git.GitWatcherService>());
             return Results.Json(GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, id), AppJsonContext.Default.SessionInfoDto);

@@ -69,25 +69,25 @@ internal static class TlbxMcpStdioCommand
         };
         using var http = new HttpClient(contextHandler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
         credentials.Configure(http);
-        await using var upstreamTransport = new HttpClientTransport(new HttpClientTransportOptions
-        {
-            Endpoint = options.Endpoint(TlbxMcpEndpoints.Path),
-            TransportMode = HttpTransportMode.StreamableHttp,
-            MaxReconnectionAttempts = 0
-        }, http, ownsHttpClient: false);
-        await using var upstream = await McpClient.CreateAsync(upstreamTransport, cancellationToken: lifetime.Token).ConfigureAwait(false);
+        await using var upstreamSession = new McpStdioUpstreamSession(http, options, context, freshness);
+        var initialUpstream = await upstreamSession.ConnectAsync(lifetime.Token).ConfigureAwait(false);
         var services = new ServiceCollection();
         services.AddLogging();
         var proxy = services.AddMcpServer(server =>
         {
             server.ServerInfo = new() { Name = "TLBX native MCP adapter", Version = Startup.CliCommands.GetVersion() };
-            server.ServerInstructions = upstream.ServerInstructions;
+            server.ServerInstructions = initialUpstream.ServerInstructions;
         }).WithStreamServerTransport(input, output);
-        ConfigureForwarding(proxy, upstream, context, freshness);
+        ConfigureForwarding(
+            proxy,
+            initialUpstream,
+            upstreamSession.GetClientAsync,
+            upstreamSession.ReconnectAsync,
+            context,
+            freshness);
         await using var provider = services.BuildServiceProvider();
         var server = provider.GetRequiredService<McpServer>();
         freshness.Attach(server);
-        await using var catalogNotifications = freshness.RelayNotifications(upstream);
         var renewal = context is null ? Task.CompletedTask : RenewWhileAliveAsync(context, lifetime.Token);
         try { await server.RunAsync(lifetime.Token).ConfigureAwait(false); }
         finally
@@ -99,24 +99,36 @@ internal static class TlbxMcpStdioCommand
     }
 
     internal static void ConfigureForwarding(IMcpServerBuilder builder, McpClient upstream, McpStdioRuntimeContext? context = null,
+        McpStdioFreshness? freshness = null) =>
+        ConfigureForwarding(builder, upstream, _ => ValueTask.FromResult(upstream), null, context, freshness);
+
+    internal static void ConfigureForwarding(
+        IMcpServerBuilder builder,
+        McpClient initialUpstream,
+        Func<CancellationToken, ValueTask<McpClient>> getUpstream,
+        Func<McpClient, CancellationToken, ValueTask<McpClient>>? reconnectUpstream,
+        McpStdioRuntimeContext? context = null,
         McpStdioFreshness? freshness = null)
     {
         freshness ??= new McpStdioFreshness(Startup.CliCommands.GetVersion());
-        freshness.Initialize(upstream.ServerInfo?.Version ?? "unknown");
+        freshness.Initialize(initialUpstream.ServerInfo?.Version ?? "unknown");
         // Forward one protocol request with its original parameters and metadata.
         // Preserve cursors and opaque URIs instead of flattening/prefetching lists.
         builder.Services.Configure<McpServerOptions>(options => options.Capabilities = new ServerCapabilities
         {
-            Tools = upstream.ServerCapabilities.Tools is null ? null : new ToolsCapability { ListChanged = true },
-            Resources = upstream.ServerCapabilities.Resources is null ? null : new ResourcesCapability(),
-            Prompts = upstream.ServerCapabilities.Prompts is null ? null : new PromptsCapability(),
-            Completions = upstream.ServerCapabilities.Completions
+            Tools = initialUpstream.ServerCapabilities.Tools is null ? null : new ToolsCapability { ListChanged = true },
+            Resources = initialUpstream.ServerCapabilities.Resources is null ? null : new ResourcesCapability(),
+            Prompts = initialUpstream.ServerCapabilities.Prompts is null ? null : new PromptsCapability(),
+            Completions = initialUpstream.ServerCapabilities.Completions
         });
-        if (upstream.ServerCapabilities.Tools is not null)
+        if (initialUpstream.ServerCapabilities.Tools is not null)
             builder.WithListToolsHandler(async (request, ct) =>
                 {
                     freshness.Attach(request.Server);
-                    var result = await ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.ListToolsResult, ct).ConfigureAwait(false);
+                    var result = await ExecuteWithReconnectAsync(
+                        getUpstream, reconnectUpstream, retryAfterReconnect: true,
+                        (upstream, token) => ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.ListToolsResult, token),
+                        ct).ConfigureAwait(false);
                     var isTwoTier = result.Tools.Any(tool => tool.Name == TlbxMcpDiscoverTool.ToolName);
                     if (isTwoTier)
                     {
@@ -157,30 +169,50 @@ internal static class TlbxMcpStdioCommand
                         if (effectiveParams?.Name == TlbxMcpProcessWaitTool.ToolName)
                             return await TlbxMcpProcessWaitTool.InvokeLocalAsync(effectiveParams, ct).ConfigureAwait(false);
                         if (effectiveParams?.Name is TlbxMcpFileCallTool.ToolName or TlbxMcpArtifactSaveTool.ToolName or TlbxMcpOutputFileTool.ToolName)
-                            return await TlbxMcpNativeWorkflow.InvokeNativeStepAsync(upstream, effectiveParams, ct).ConfigureAwait(false);
+                            return await ExecuteWithReconnectAsync(
+                                getUpstream, reconnectUpstream, retryAfterReconnect: false,
+                                (upstream, token) => TlbxMcpNativeWorkflow.InvokeNativeStepAsync(upstream, effectiveParams, token),
+                                ct).ConfigureAwait(false);
                         if (effectiveParams?.Name == "context_repair" && context is not null)
                             await context.EnsureAsync(force: true, ct).ConfigureAwait(false);
                         if (effectiveParams?.Name == "workflow_run")
                         {
                             if (TlbxMcpNativeWorkflow.RequiresCallerLocalExecution(effectiveParams))
-                                return await TlbxMcpNativeWorkflow.InvokeAsync(effectiveParams, upstream, ct).ConfigureAwait(false);
-                            return unwrappedLocal
-                                ? await TlbxMcpNativeWorkflow.CallUpstreamAsync(upstream, "workflow_run", effectiveParams.Arguments ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal), ct).ConfigureAwait(false)
-                                : await ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.CallToolResult, ct).ConfigureAwait(false);
+                                return await ExecuteWithReconnectAsync(
+                                    getUpstream, reconnectUpstream, retryAfterReconnect: false,
+                                    (upstream, token) => TlbxMcpNativeWorkflow.InvokeAsync(effectiveParams, upstream, token),
+                                    ct).ConfigureAwait(false);
+                            return await ExecuteWithReconnectAsync(
+                                getUpstream, reconnectUpstream, retryAfterReconnect: false,
+                                (upstream, token) => unwrappedLocal
+                                    ? TlbxMcpNativeWorkflow.CallUpstreamAsync(upstream, "workflow_run", effectiveParams.Arguments ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal), token)
+                                    : ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.CallToolResult, token),
+                                ct).ConfigureAwait(false);
                         }
                         if (effectiveParams?.Name == "update_apply")
                             return await TlbxMcpUpdateWorkflow.InvokeAsync(effectiveParams,
-                                (name, arguments, token) => TlbxMcpNativeWorkflow.CallUpstreamAsync(upstream, name, arguments, token), ct).ConfigureAwait(false);
+                                (name, arguments, token) => ExecuteWithReconnectAsync(
+                                    getUpstream, reconnectUpstream, retryAfterReconnect: IsReadOnlyToolForReconnect(name),
+                                    (upstream, innerToken) => TlbxMcpNativeWorkflow.CallUpstreamAsync(upstream, name, arguments, innerToken),
+                                    token),
+                                ct).ConfigureAwait(false);
                         if (effectiveParams?.Name == TlbxMcpDiscoverTool.ToolName)
                         {
-                            var discovered = unwrappedLocal
-                                ? await TlbxMcpNativeWorkflow.CallUpstreamAsync(upstream, TlbxMcpDiscoverTool.ToolName, effectiveParams.Arguments ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal), ct).ConfigureAwait(false)
-                                : await ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.CallToolResult, ct).ConfigureAwait(false);
+                            var discovered = await ExecuteWithReconnectAsync(
+                                getUpstream, reconnectUpstream, retryAfterReconnect: true,
+                                (upstream, token) => unwrappedLocal
+                                    ? TlbxMcpNativeWorkflow.CallUpstreamAsync(upstream, TlbxMcpDiscoverTool.ToolName, effectiveParams.Arguments ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal), token)
+                                    : ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.CallToolResult, token),
+                                ct).ConfigureAwait(false);
                             return PatchDiscoveredNativeSchemas(discovered);
                         }
-                        var result = unwrappedLocal
-                            ? await TlbxMcpNativeWorkflow.CallUpstreamAsync(upstream, effectiveParams!.Name, effectiveParams.Arguments ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal), ct).ConfigureAwait(false)
-                            : await ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.CallToolResult, ct).ConfigureAwait(false);
+                        var retrySafe = IsReadOnlyToolForReconnect(effectiveParams?.Name);
+                        var result = await ExecuteWithReconnectAsync(
+                            getUpstream, reconnectUpstream, retryAfterReconnect: retrySafe,
+                            (upstream, token) => unwrappedLocal
+                                ? TlbxMcpNativeWorkflow.CallUpstreamAsync(upstream, effectiveParams!.Name, effectiveParams.Arguments ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal), token)
+                                : ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.CallToolResult, token),
+                            ct).ConfigureAwait(false);
                         return effectiveParams?.Name is "context_get" or "context_repair"
                             ? freshness.DescribeContext(result) : result;
                     }
@@ -194,17 +226,69 @@ internal static class TlbxMcpStdioCommand
                         return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = error.Message }] };
                     }
                 });
-        if (upstream.ServerCapabilities.Resources is not null)
+        if (initialUpstream.ServerCapabilities.Resources is not null)
         {
-            builder.WithListResourcesHandler(async (request, ct) => await WithNativeScopeAsync(context, request.JsonRpcRequest, () => ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.ListResourcesResult, ct), ct).ConfigureAwait(false))
-                .WithListResourceTemplatesHandler(async (request, ct) => await ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.ListResourceTemplatesResult, ct).ConfigureAwait(false))
-                .WithReadResourceHandler(async (request, ct) => await WithNativeScopeAsync(context, request.JsonRpcRequest, () => ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.ReadResourceResult, ct), ct).ConfigureAwait(false));
+            builder.WithListResourcesHandler(async (request, ct) => await WithNativeScopeAsync(context, request.JsonRpcRequest,
+                    () => ExecuteWithReconnectAsync(getUpstream, reconnectUpstream, true, (upstream, token) => ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.ListResourcesResult, token), ct), ct).ConfigureAwait(false))
+                .WithListResourceTemplatesHandler(async (request, ct) => await ExecuteWithReconnectAsync(
+                    getUpstream, reconnectUpstream, true, (upstream, token) => ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.ListResourceTemplatesResult, token), ct).ConfigureAwait(false))
+                .WithReadResourceHandler(async (request, ct) => await WithNativeScopeAsync(context, request.JsonRpcRequest,
+                    () => ExecuteWithReconnectAsync(getUpstream, reconnectUpstream, true, (upstream, token) => ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.ReadResourceResult, token), ct), ct).ConfigureAwait(false));
         }
-        if (upstream.ServerCapabilities.Prompts is not null)
-            builder.WithListPromptsHandler(async (request, ct) => await ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.ListPromptsResult, ct).ConfigureAwait(false))
-                .WithGetPromptHandler(async (request, ct) => await WithNativeScopeAsync(context, request.JsonRpcRequest, () => ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.GetPromptResult, ct), ct).ConfigureAwait(false));
-        if (upstream.ServerCapabilities.Completions is not null)
-            builder.WithCompleteHandler(async (request, ct) => await WithNativeScopeAsync(context, request.JsonRpcRequest, () => ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.CompleteResult, ct), ct).ConfigureAwait(false));
+        if (initialUpstream.ServerCapabilities.Prompts is not null)
+            builder.WithListPromptsHandler(async (request, ct) => await ExecuteWithReconnectAsync(
+                    getUpstream, reconnectUpstream, true, (upstream, token) => ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.ListPromptsResult, token), ct).ConfigureAwait(false))
+                .WithGetPromptHandler(async (request, ct) => await WithNativeScopeAsync(context, request.JsonRpcRequest,
+                    () => ExecuteWithReconnectAsync(getUpstream, reconnectUpstream, true, (upstream, token) => ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.GetPromptResult, token), ct), ct).ConfigureAwait(false));
+        if (initialUpstream.ServerCapabilities.Completions is not null)
+            builder.WithCompleteHandler(async (request, ct) => await WithNativeScopeAsync(context, request.JsonRpcRequest,
+                () => ExecuteWithReconnectAsync(getUpstream, reconnectUpstream, true, (upstream, token) => ForwardAsync(upstream, request.JsonRpcRequest, McpClientJsonContext.Default.CompleteResult, token), ct), ct).ConfigureAwait(false));
+    }
+
+    internal static bool IsReadOnlyToolForReconnect(string? name) => name is
+        "context_get" or "context_repair" or TlbxMcpDiscoverTool.ToolName or
+        "sessions_list" or "session_state" or "session_activity" or "sessions_attention" or
+        "repos_list" or "background_list" or
+        "agent_history" or "agent_session_status" or "agent_sessions_list" or "agent_capabilities" or "agent_usage" or
+        "status_list" or "work_list" or "checkpoints_list" or "control_plane_get" or "control_events" or
+        "boards_list" or "board_get" or "artifacts_list" or "artifact_read" or
+        "browser_status" or "browser_url" or "browser_previews" or
+        "terminal_tail" or "terminal_buffer" or "update_status";
+
+    internal static bool IsReconnectableUpstreamFailure(Exception error, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return false;
+        if (error is ObjectDisposedException or HttpRequestException or IOException or McpException) return true;
+        if (error is InvalidOperationException invalid &&
+            !invalid.Message.StartsWith("TLBX_MCP_", StringComparison.Ordinal) &&
+            !invalid.Message.StartsWith("TLBX_CONTEXT_", StringComparison.Ordinal))
+            return true;
+        return false;
+    }
+
+    private static async ValueTask<T> ExecuteWithReconnectAsync<T>(
+        Func<CancellationToken, ValueTask<McpClient>> getUpstream,
+        Func<McpClient, CancellationToken, ValueTask<McpClient>>? reconnectUpstream,
+        bool retryAfterReconnect,
+        Func<McpClient, CancellationToken, ValueTask<T>> operation,
+        CancellationToken ct)
+    {
+        var client = await getUpstream(ct).ConfigureAwait(false);
+        try
+        {
+            return await operation(client, ct).ConfigureAwait(false);
+        }
+        catch (Exception error) when (reconnectUpstream is not null && IsReconnectableUpstreamFailure(error, ct))
+        {
+            Console.Error.WriteLine("TLBX_MCP_RECONNECT: Upstream failure (" + error.GetType().Name + "): " + error.Message);
+            var reconnected = await reconnectUpstream(client, ct).ConfigureAwait(false);
+            if (retryAfterReconnect || error is ObjectDisposedException)
+            {
+                return await operation(reconnected, ct).ConfigureAwait(false);
+            }
+            throw new InvalidOperationException(
+                "TLBX_MCP_RECONNECTED: Upstream tlbx MCP connection was re-established after a server restart. Inspect outcome before retrying this mutation.");
+        }
     }
 
     internal static async ValueTask<TResult> ForwardAsync<TResult>(McpClient upstream, JsonRpcRequest incoming, JsonTypeInfo<TResult> resultType, CancellationToken ct)
@@ -553,12 +637,143 @@ internal sealed class McpStdioRuntimeContext : IDisposable
                 body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                 var response = await _http.PostAsync(_options.Endpoint(TlbxMcpClientContextService.ContextPath), body, ct).ConfigureAwait(false);
                 _credentials.Observe(response);
-                if (_binding is null || attempt >= 4 || response.StatusCode is not (HttpStatusCode.Conflict or HttpStatusCode.ServiceUnavailable)) return response;
+                if (_binding is null || attempt >= 4 || response.StatusCode is not (HttpStatusCode.Conflict or HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)) return response;
                 response.Dispose();
             }
-            catch (HttpRequestException) when (_binding is not null && attempt < 4) { }
+            catch (Exception error) when (error is HttpRequestException or IOException && _binding is not null && attempt < 4) { }
             await Task.Delay(TimeSpan.FromSeconds(1 << attempt), ct).ConfigureAwait(false);
             _credentials.ThrowIfRejected();
+        }
+    }
+}
+
+/// <summary>
+/// Manages the upstream StreamableHttp MCP client and transparently reconnects with short backoff
+/// when the tlbx server restarts during updates.
+/// </summary>
+internal sealed class McpStdioUpstreamSession(
+    HttpClient http,
+    McpStdioOptions options,
+    McpStdioRuntimeContext? context,
+    McpStdioFreshness freshness) : IAsyncDisposable
+{
+    private static readonly int[] ReconnectDelaysMs = [250, 500, 1000, 2000, 3000];
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private HttpClientTransport? _transport;
+    private McpClient? _client;
+    private IAsyncDisposable? _notifications;
+
+    internal async ValueTask<McpClient> ConnectAsync(CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_client is not null) return _client;
+            return await CreateClientLockedAsync(ct).ConfigureAwait(false);
+        }
+        finally { _gate.Release(); }
+    }
+
+    internal ValueTask<McpClient> GetClientAsync(CancellationToken ct)
+    {
+        var current = Volatile.Read(ref _client);
+        return current is not null ? ValueTask.FromResult(current) : ConnectAsync(ct);
+    }
+
+    internal async ValueTask<McpClient> ReconnectAsync(McpClient failedClient, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_client is not null && !ReferenceEquals(_client, failedClient))
+            {
+                return _client;
+            }
+            await DisposeCurrentLockedAsync().ConfigureAwait(false);
+            Exception? lastError = null;
+            for (var attempt = 0; attempt <= ReconnectDelaysMs.Length; attempt++)
+            {
+                if (attempt > 0)
+                {
+                    await Task.Delay(ReconnectDelaysMs[attempt - 1], ct).ConfigureAwait(false);
+                }
+                try
+                {
+                    if (context is not null)
+                    {
+                        await context.EnsureAsync(force: true, ct).ConfigureAwait(false);
+                    }
+                    return await CreateClientLockedAsync(ct).ConfigureAwait(false);
+                }
+                catch (Exception error) when (!ct.IsCancellationRequested && attempt < ReconnectDelaysMs.Length &&
+                    error is HttpRequestException or IOException or McpException or InvalidOperationException)
+                {
+                    lastError = error;
+                }
+            }
+            throw new InvalidOperationException(
+                "TLBX_MCP_RECONNECT_FAILED: Could not reconnect to tlbx MCP server after restart: " + (lastError?.Message ?? "unknown error"));
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<McpClient> CreateClientLockedAsync(CancellationToken ct)
+    {
+        var transport = new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = options.Endpoint(TlbxMcpEndpoints.Path),
+            TransportMode = HttpTransportMode.StreamableHttp,
+            MaxReconnectionAttempts = 0
+        }, http, ownsHttpClient: false);
+        try
+        {
+            var client = await McpClient.CreateAsync(transport, cancellationToken: ct).ConfigureAwait(false);
+            var notifications = freshness.RelayNotifications(client);
+            _transport = transport;
+            _notifications = notifications;
+            Volatile.Write(ref _client, client);
+            return client;
+        }
+        catch
+        {
+            await transport.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task DisposeCurrentLockedAsync()
+    {
+        var notifications = _notifications;
+        var client = _client;
+        var transport = _transport;
+        _notifications = null;
+        Volatile.Write(ref _client, null);
+        _transport = null;
+        if (notifications is not null)
+        {
+            try { await notifications.DisposeAsync().ConfigureAwait(false); } catch { /* best effort */ }
+        }
+        if (client is not null)
+        {
+            try { await client.DisposeAsync().ConfigureAwait(false); } catch { /* best effort */ }
+        }
+        if (transport is not null)
+        {
+            try { await transport.DisposeAsync().ConfigureAwait(false); } catch { /* best effort */ }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await DisposeCurrentLockedAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+            _gate.Dispose();
         }
     }
 }

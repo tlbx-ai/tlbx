@@ -1729,6 +1729,7 @@
   "smartInput.appServerControlModelCommand": "Agent Controller Session model picker খুলুন",
   "smartInput.appServerControlPlanCommand": "Agent Controller Session plan mode toggle করুন",
   "smartInput.attach": "File attach করুন",
+  "smartInput.improveTlbxIntegration": "TLBX ইন্টিগ্রেশন উন্নত করুন",
   "smartInput.attachmentSendFailed": "Agent Controller Session send failed",
   "smartInput.attachmentUploadFailed": "Attachment upload failed",
   "smartInput.autoSend": "Auto-send",

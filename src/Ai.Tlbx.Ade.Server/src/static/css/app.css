@@ -24181,30 +24181,31 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 
 @media (max-width: 768px) {
   .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-row {
-    grid-template-columns: auto auto minmax(0, 1fr) auto auto;
-    grid-template-rows: minmax(36px, auto) 36px;
-    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto 40px;
+    grid-template-rows: minmax(0, 1fr) 36px 36px;
+    align-items: end;
     gap: 0 2px;
-    padding: 4px 6px 2px;
+    padding: 3px 4px;
   }
   .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-editor {
-    grid-column: 1 / -1;
-    grid-row: 1;
+    grid-column: 1;
+    grid-row: 1 / -1;
+    align-self: stretch;
     min-width: 0;
   }
   .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-rich-composer .ProseMirror {
-    min-height: 36px;
+    min-height: 68px;
     max-height: min(30dvh, 200px);
-    padding: 6px 4px 4px;
+    padding: 6px 4px;
     padding-inline-end: 4px;
   }
   .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-tools-toggle {
-    grid-column: 1;
+    grid-column: 3;
     grid-row: 2;
     align-self: center;
-    width: 36px;
+    width: 38px;
     height: 36px;
-    min-width: 36px;
+    min-width: 38px;
     min-height: 36px;
   }
   .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-inline-tools {
@@ -24222,24 +24223,24 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
     display: none;
   }
   .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-escape-btn {
-    grid-column: 4;
-    grid-row: 2;
+    grid-column: 2;
+    grid-row: 3;
     align-self: center;
-    width: 36px;
+    width: 38px;
     height: 36px;
-    min-width: 36px;
+    min-width: 38px;
     min-height: 36px;
   }
   .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-escape-btn[data-idle='true'] {
     display: none;
   }
   .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-send-btn {
-    grid-column: 5;
-    grid-row: 2;
+    grid-column: 3;
+    grid-row: 3;
     align-self: center;
-    width: 36px;
+    width: 38px;
     height: 36px;
-    min-width: 36px;
+    min-width: 38px;
     min-height: 36px;
   }
 }

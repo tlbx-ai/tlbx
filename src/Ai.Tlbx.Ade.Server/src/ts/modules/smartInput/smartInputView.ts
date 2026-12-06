@@ -6,6 +6,18 @@ export type ToolKind = 'mic' | 'attach' | 'photo';
 
 export const TOOL_ORDER: ToolKind[] = ['mic', 'attach', 'photo'];
 
+export const TLBX_INTEGRATION_PROMPT = [
+  'This session runs inside TLBX (tlbx.ai), an ADE connected to you via the `tlbx` MCP server.',
+  '',
+  'Recommended TLBX workflow chores:',
+  '1. Verify self with `context_get` at session start and after reconnects/resumes.',
+  '2. Keep the sidebar task topic updated with `session_set_topic` when starting or switching tasks.',
+  '3. Bind active repositories with `repo_bind` (`repos_list`) so Git status stays visible live.',
+  '4. Use `tools_discover` for browser previews, sessions, and background workers (`background_list` / `background_report`).',
+  '',
+  'Before making any changes, ask me (in my usual language) whether to apply this only for this session or persist it in my project instructions (`AGENTS.md` / `CLAUDE.md`).',
+].join('\n');
+
 export interface AppServerControlQuickSettingsOption {
   value: string;
   label: string;
@@ -65,6 +77,7 @@ interface CreateSmartInputDomArgs {
 interface CreateToolButtonsStripArgs {
   canUseVoice: boolean;
   onAttachClick: (pinOnUse: boolean, event: MouseEvent) => void;
+  onImproveIntegrationClick: (event: MouseEvent) => void;
   onMicPointerCancel: () => void;
   onMicPointerDown: (pinOnUse: boolean, event: PointerEvent) => void;
   onMicPointerLeave: () => void;
@@ -361,6 +374,17 @@ export function createToolButtonsStrip(args: CreateToolButtonsStripArgs): HTMLDi
   for (const tool of TOOL_ORDER) {
     strip.appendChild(createToolButton(tool, true, args));
   }
+
+  const integrationButton = document.createElement('button');
+  integrationButton.type = 'button';
+  integrationButton.dataset.tool = 'tlbx-integration';
+  integrationButton.classList.add('smart-input-tool-button', 'smart-input-integration-btn');
+  integrationButton.innerHTML = `<span class="smart-input-tool-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></svg></span><span class="smart-input-tool-label">${t('smartInput.improveTlbxIntegration')}</span>`;
+  integrationButton.title = t('smartInput.improveTlbxIntegration');
+  integrationButton.addEventListener('click', (event) => {
+    args.onImproveIntegrationClick(event);
+  });
+  strip.appendChild(integrationButton);
 
   return strip;
 }

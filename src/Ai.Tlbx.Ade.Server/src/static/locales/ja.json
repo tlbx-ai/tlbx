@@ -1729,6 +1729,7 @@
   "smartInput.appServerControlModelCommand": "Agent Controller Session のモデル選択を開く",
   "smartInput.appServerControlPlanCommand": "Agent Controller Session のプランモードを切り替え",
   "smartInput.attach": "ファイルを添付",
+  "smartInput.improveTlbxIntegration": "TLBX連携を改善",
   "smartInput.attachmentSendFailed": "Agent Controller Session への送信に失敗しました",
   "smartInput.attachmentUploadFailed": "添付のアップロードに失敗しました",
   "smartInput.autoSend": "自動送信",
