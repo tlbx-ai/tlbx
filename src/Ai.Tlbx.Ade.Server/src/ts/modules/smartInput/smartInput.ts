@@ -681,12 +681,13 @@ function handleRichComposerKeydown(event: KeyboardEvent): boolean {
     else if (sessionId) void handleAppServerControlEscape(sessionId);
     return true;
   }
-  if (shouldInsertLineBreakOnEnter(event)) {
+  const enterOptions = { preferLineBreakOnEnter: isTouchPrimaryDevice() };
+  if (shouldInsertLineBreakOnEnter(event, enterOptions)) {
     event.preventDefault();
     richComposer?.insertText('\n');
     return true;
   }
-  if (shouldSubmitSmartInputOnEnter(event) && activeTextarea) {
+  if (shouldSubmitSmartInputOnEnter(event, enterOptions) && activeTextarea) {
     event.preventDefault();
     void sendText(activeTextarea);
     return true;
@@ -2052,7 +2053,8 @@ function createDockedDOM(): void {
         }
       }
 
-      if (shouldInsertLineBreakOnEnter(event)) {
+      const enterOptions = { preferLineBreakOnEnter: isTouchPrimaryDevice() };
+      if (shouldInsertLineBreakOnEnter(event, enterOptions)) {
         event.preventDefault();
         const sessionId = $activeSessionId.get();
         if (sessionId && draftHasInlineReferences(sessionId)) {
@@ -2063,7 +2065,7 @@ function createDockedDOM(): void {
         return;
       }
 
-      if (shouldSubmitSmartInputOnEnter(event)) {
+      if (shouldSubmitSmartInputOnEnter(event, enterOptions)) {
         event.preventDefault();
         void sendText(textarea);
       }

@@ -6,16 +6,35 @@ export interface SmartInputEnterEvent {
   shiftKey: boolean;
 }
 
+export interface SmartInputEnterOptions {
+  preferLineBreakOnEnter?: boolean;
+}
+
 function isEnterKey(event: SmartInputEnterEvent): boolean {
   return event.key === 'Enter';
 }
 
-export function shouldSubmitSmartInputOnEnter(event: SmartInputEnterEvent): boolean {
+export function shouldSubmitSmartInputOnEnter(
+  event: SmartInputEnterEvent,
+  options?: SmartInputEnterOptions,
+): boolean {
+  if (options?.preferLineBreakOnEnter) {
+    return false;
+  }
   return isEnterKey(event) && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
 }
 
-export function shouldInsertLineBreakOnEnter(event: SmartInputEnterEvent): boolean {
-  return isEnterKey(event) && !event.metaKey && (event.shiftKey || event.ctrlKey || event.altKey);
+export function shouldInsertLineBreakOnEnter(
+  event: SmartInputEnterEvent,
+  options?: SmartInputEnterOptions,
+): boolean {
+  if (!isEnterKey(event) || event.metaKey) {
+    return false;
+  }
+  if (options?.preferLineBreakOnEnter) {
+    return !event.ctrlKey && !event.altKey;
+  }
+  return event.shiftKey || event.ctrlKey || event.altKey;
 }
 
 export function insertSmartInputLineBreak(textarea: HTMLTextAreaElement): void {
