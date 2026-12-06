@@ -754,16 +754,37 @@ function setComposerMediaInputsDisabled(disabled: boolean): void {
     button.disabled = disabled;
 }
 
+function hasCachedAppServerControlQuickSettings(sessionId: string): boolean {
+  const draft = getAppServerControlQuickSettingsDraft(sessionId);
+  return Boolean(
+    draft.model ||
+    (draft.modelOptions && draft.modelOptions.length > 0) ||
+    (draft.configOptions && draft.configOptions.length > 0),
+  );
+}
+
+function canUseOptimisticAppServerControlSurface(
+  sessionId: string | null | undefined,
+  startupState: ReturnType<typeof getAppServerControlStartupState>,
+): boolean {
+  if (!sessionId || startupState !== 'loading') return false;
+  return (
+    isPendingOrAttachingAcpSession(sessionId) || hasCachedAppServerControlQuickSettings(sessionId)
+  );
+}
+
 function syncRichComposerInputLock(): void {
   const sessionId = $activeSessionId.get();
   const appServerActive = Boolean(sessionId && isAppServerControlActiveSession(sessionId));
   const startupState = sessionId ? getAppServerControlStartupState(sessionId) : 'loading';
+  const optimistic = canUseOptimisticAppServerControlSurface(sessionId, startupState);
   const resuming = appServerActive && startupState === 'resuming';
   const submitting = Boolean(
     sessionId && richComposer?.isActive(sessionId) && richComposer.isSubmitting(sessionId),
   );
   const locked = resuming || submitting;
-  if (sendBtn) sendBtn.disabled = appServerActive && (locked || startupState !== 'ready');
+  if (sendBtn)
+    sendBtn.disabled = appServerActive && (locked || (startupState !== 'ready' && !optimistic));
   if (footerDock) footerDock.dataset.appServerControlResuming = resuming ? 'true' : 'false';
   setComposerMediaInputsDisabled(locked);
 }
@@ -2453,7 +2474,12 @@ function syncStatusRow(layoutState: AdaptiveFooterLayoutState): void {
 
   if (layoutState.appServerControlActive) {
     const startupState = getAppServerControlStartupState(layoutState.activeSessionId);
-    if (startupState === 'ready') renderAppServerControlStatusRow(layoutState);
+    const optimistic = canUseOptimisticAppServerControlSurface(
+      layoutState.activeSessionId,
+      startupState,
+    );
+    if (startupState === 'ready' || optimistic)
+      renderAppServerControlStatusRow(layoutState, startupState === 'ready');
     else footerStatusHost.appendChild(createAgentStartupStatus(startupState));
     return;
   }
@@ -2490,13 +2516,28 @@ function createAgentStartupStatus(state: 'loading' | 'resuming' | 'failed'): HTM
   return status;
 }
 
-function attachAgentSessionInfoToQuickSettingsRow(row: HTMLDivElement, sessionId: string): void {
+function attachAgentSessionInfoToQuickSettingsRow(
+  row: HTMLDivElement,
+  sessionId: string,
+  showSessionInfo = true,
+): void {
   const existing = row.querySelector('.agent-session-info-trigger');
   if (existing) existing.remove();
-  row.appendChild(createAgentSessionInfoButton(sessionId));
+  if (showSessionInfo) row.appendChild(createAgentSessionInfoButton(sessionId));
 }
 
-function renderAppServerControlStatusRow(layoutState: AdaptiveFooterLayoutState): void {
+function appendAgentSessionInfoIfReady(
+  host: HTMLElement,
+  sessionId: string,
+  showSessionInfo: boolean,
+): void {
+  if (showSessionInfo) host.appendChild(createAgentSessionInfoButton(sessionId));
+}
+
+function renderAppServerControlStatusRow(
+  layoutState: AdaptiveFooterLayoutState,
+  showSessionInfo: boolean,
+): void {
   if (
     !footerStatusHost ||
     !appServerControlQuickSettingsRow ||
@@ -2521,7 +2562,11 @@ function renderAppServerControlStatusRow(layoutState: AdaptiveFooterLayoutState)
       'smart-input-appServerControl-settings-sheet',
     );
     appServerControlQuickSettingsRow.hidden = false;
-    attachAgentSessionInfoToQuickSettingsRow(appServerControlQuickSettingsRow, sessionId);
+    attachAgentSessionInfoToQuickSettingsRow(
+      appServerControlQuickSettingsRow,
+      sessionId,
+      showSessionInfo,
+    );
     footerStatusHost.appendChild(appServerControlQuickSettingsRow);
     return;
   }
@@ -2543,7 +2588,7 @@ function renderAppServerControlStatusRow(layoutState: AdaptiveFooterLayoutState)
   });
   appServerControlSettingsSummaryBtn = summaryBtn;
   footerStatusHost.appendChild(summaryBtn);
-  footerStatusHost.appendChild(createAgentSessionInfoButton(sessionId));
+  appendAgentSessionInfoIfReady(footerStatusHost, sessionId, showSessionInfo);
 
   setAutomationOverflowProxyAnchor(null);
   if (layoutState.isMobile && layoutState.showAutomation) {
@@ -3238,10 +3283,11 @@ async function sendQuestionComposerAnswer(args: {
 
 async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement): Promise<void> {
   const editor = richComposer;
+  const startupState = getAppServerControlStartupState(sessionId);
   if (
     !editor ||
     editor.isSubmitting(sessionId) ||
-    getAppServerControlStartupState(sessionId) !== 'ready'
+    (startupState !== 'ready' && !canUseOptimisticAppServerControlSurface(sessionId, startupState))
   )
     return;
   let handledCommand = false;
@@ -3503,10 +3549,12 @@ function pinToolForSession(sessionId: string, tool: ToolKind): void {
 
 function syncAppServerControlQuickSettingsControls(): void {
   const sessionId = $activeSessionId.get();
+  const startupState = sessionId ? getAppServerControlStartupState(sessionId) : 'loading';
   if (
     sessionId &&
     isAppServerControlActiveSession(sessionId) &&
-    getAppServerControlStartupState(sessionId) !== 'ready'
+    startupState !== 'ready' &&
+    !canUseOptimisticAppServerControlSurface(sessionId, startupState)
   ) {
     setAppServerControlQuickSettingsSheetOpen(false);
     return;
