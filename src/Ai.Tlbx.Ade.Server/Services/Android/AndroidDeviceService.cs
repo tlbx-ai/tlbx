@@ -17,7 +17,7 @@ public sealed partial class AndroidDeviceService
 {
     private const int MaxBatchSteps = 40;
     private const int MaxStepDelayMs = 15_000;
-    private const int MaxArtifactsRetained = 40;
+    private const int MaxArtifactsRetained = 1000;
     private static readonly TimeSpan MaxArtifactAge = TimeSpan.FromHours(24);
 
     private readonly AdbWireClient _adb;
