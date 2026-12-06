@@ -1048,6 +1048,7 @@ async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean
     );
     ensureAppServerControlActivationIsCurrent(state, activationRunId);
     if (restoredReadonlyHistory) {
+      cancelSessionLaunch(sessionId);
       renderCurrentAgentView(sessionId);
       await resumeAppServerControlFromHistory(sessionId, state, activationRunId);
       return;
@@ -1125,11 +1126,10 @@ async function connectAppServerControlHistory(
     renderCurrentAgentView(sessionId, { immediate: true });
     openLiveAppServerControlStream(sessionId, snapshot.latestSequence);
   } catch (error) {
+    cancelSessionLaunch(sessionId);
     if (document.hidden || isStaleAppServerControlActivationError(error)) {
       return;
     }
-
-    cancelSessionLaunch(sessionId);
     log.warn(() => `Failed to activate AppServerControl for ${sessionId}: ${String(error)}`);
     const restoredFallbackHistory = await tryLoadReadonlyAppServerControlHistory(
       sessionId,

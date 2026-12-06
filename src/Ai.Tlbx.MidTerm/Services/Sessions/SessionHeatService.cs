@@ -46,7 +46,8 @@ public sealed class SessionHeatService
             CurrentBytesPerSecond = telemetry.CurrentBytesPerSecond,
             CurrentHeat = appServerControlHeat.IsBusy
                 ? 1.0
-                : TerminalHeat.FromTextOutput(lastTextOutputAt, now)
+                : TerminalHeat.FromTextOutput(lastTextOutputAt, now),
+            ProgramStatus = appServerControlHeat.IsDedicatedSession ? null : telemetry.ProgramStatus
         };
     }
 }

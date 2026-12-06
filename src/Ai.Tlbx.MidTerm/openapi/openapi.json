@@ -8065,7 +8065,12 @@
           "lastBellAt",
           "currentHeat",
           "lastTextOutputAt",
-          "textActivityAgeMs"
+          "textActivityAgeMs",
+          "programState",
+          "programKind",
+          "programApp",
+          "programMessage",
+          "programProgress"
         ],
         "type": "object",
         "properties": {
@@ -8126,6 +8131,37 @@
               "number"
             ],
             "format": "double"
+          },
+          "programState": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "programKind": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "programApp": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "programMessage": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "programProgress": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

@@ -4,14 +4,16 @@ param(
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Tag,
     [Parameter(Mandatory)][string]$ArchivePath,
     [Parameter(Mandatory)][string]$SbomPath,
-    [string]$InstallerPath = ''
+    [string[]]$InstallerPath = @()
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
 $filesToUpload = @($ArchivePath, $SbomPath)
-if (-not [string]::IsNullOrWhiteSpace($InstallerPath) -and (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) {
-    $filesToUpload += $InstallerPath
+foreach ($inst in $InstallerPath) {
+    if (-not [string]::IsNullOrWhiteSpace($inst) -and (Test-Path -LiteralPath $inst -PathType Leaf)) {
+        $filesToUpload += $inst
+    }
 }
 
 foreach ($path in $filesToUpload) {

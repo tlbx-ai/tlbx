@@ -4,8 +4,9 @@
 # Plays a notification sound and waits for the user to authenticate in SimplySign Desktop.
 
 param(
-    [Parameter(Mandatory = $true)]
     [string]$StagingPath,
+
+    [string[]]$Files = @(),
 
     [string]$Thumbprint,
 
@@ -70,48 +71,68 @@ if (-not $Thumbprint)
 
 # ── Validate staging path and binaries ───────────────────────────────────────
 
-$supervisorPath = Join-Path $StagingPath "tlbx.exe"
-$mtPath = Join-Path $StagingPath "tlbx-server.exe"
-$mthostPath = Join-Path $StagingPath "tlbx-pty.exe"
-$mtagenthostPath = Join-Path $StagingPath "tlbx-agent.exe"
-$mttmuxPath = Join-Path $StagingPath "tlbx-tmux.exe"
-
-if (-not (Test-Path $mtPath))
+if ($Files.Count -gt 0)
 {
-    throw "tlbx-server.exe not found at: $mtPath"
-}
-
-$binaries = @($mtPath)
-if (Test-Path $supervisorPath)
-{
-    $binaries += $supervisorPath
-}
-$hasMthost = Test-Path $mthostPath
-if ($hasMthost)
-{
-    $binaries += $mthostPath
+    $binaries = @()
+    foreach ($f in $Files)
+    {
+        if (-not (Test-Path -LiteralPath $f))
+        {
+            throw "Target file to sign not found: $f"
+        }
+        $binaries += (Resolve-Path -LiteralPath $f).Path
+    }
 }
 else
 {
-    Write-Host "tlbx-pty.exe not found (web-only release), continuing with the other Windows binaries" -ForegroundColor Yellow
-}
+    if ([string]::IsNullOrWhiteSpace($StagingPath))
+    {
+        throw "Provide either -StagingPath or -Files."
+    }
 
-if (Test-Path $mtagenthostPath)
-{
-    $binaries += $mtagenthostPath
-}
-else
-{
-    Write-Host "tlbx-agent.exe not found in staging" -ForegroundColor Yellow
-}
+    $supervisorPath = Join-Path $StagingPath "tlbx.exe"
+    $mtPath = Join-Path $StagingPath "tlbx-server.exe"
+    $mthostPath = Join-Path $StagingPath "tlbx-pty.exe"
+    $mtagenthostPath = Join-Path $StagingPath "tlbx-agent.exe"
+    $mttmuxPath = Join-Path $StagingPath "tlbx-tmux.exe"
 
-if (Test-Path $mttmuxPath)
-{
-    $binaries += $mttmuxPath
-}
-else
-{
-    Write-Host "mttmux.exe not found in staging" -ForegroundColor Yellow
+    if (-not (Test-Path $mtPath))
+    {
+        throw "tlbx-server.exe not found at: $mtPath"
+    }
+
+    $binaries = @($mtPath)
+    if (Test-Path $supervisorPath)
+    {
+        $binaries += $supervisorPath
+    }
+    $hasMthost = Test-Path $mthostPath
+    if ($hasMthost)
+    {
+        $binaries += $mthostPath
+    }
+    else
+    {
+        Write-Host "tlbx-pty.exe not found (web-only release), continuing with the other Windows binaries" -ForegroundColor Yellow
+    }
+
+    if (Test-Path $mtagenthostPath)
+    {
+        $binaries += $mtagenthostPath
+    }
+    else
+    {
+        Write-Host "tlbx-agent.exe not found in staging" -ForegroundColor Yellow
+    }
+
+    if (Test-Path $mttmuxPath)
+    {
+        $binaries += $mttmuxPath
+    }
+    else
+    {
+        Write-Host "tlbx-tmux.exe not found in staging" -ForegroundColor Yellow
+    }
 }
 
 # ── Build signtool arguments ─────────────────────────────────────────────────

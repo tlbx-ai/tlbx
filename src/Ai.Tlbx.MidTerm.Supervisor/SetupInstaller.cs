@@ -160,8 +160,9 @@ public static class SetupInstaller
         }
         TlbxRuntimeLayout.AtomicWriteVersionPointer(currentPath, version);
 
-        // 5. Register PATH / CLI shim and OS service or user autostart.
+        // 5. Register PATH / CLI shim, desktop launcher / tray, and OS service or user autostart.
         RegisterCliLink(installRoot, targetSupervisor, isSystemMode, log);
+        DesktopIntegration.InstallDesktopIntegration(targetSupervisor, isSystemMode, log);
         RegisterAndStartRuntime(installRoot, targetSupervisor, settingsDir, isSystemMode, request.Port, log);
 
         // 6. Wait briefly for HTTP readiness and open browser.
@@ -186,6 +187,7 @@ public static class SetupInstaller
         var settingsDir = GetDefaultSettingsDirectory(isSystemMode);
 
         StopAndRemoveService(isSystemMode, log);
+        DesktopIntegration.RemoveDesktopIntegration(isSystemMode);
 
         if (Directory.Exists(installRoot))
         {
