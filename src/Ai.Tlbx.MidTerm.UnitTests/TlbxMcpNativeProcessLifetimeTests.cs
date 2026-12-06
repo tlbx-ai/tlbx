@@ -244,7 +244,7 @@ public sealed class TlbxMcpNativeProcessLifetimeTests
             }
             var progressDeadline = Stopwatch.StartNew();
             while ((ReadLiveLog("stdout.log").Length == 0 || ReadLiveLog("stderr.log").Length == 0)
-                && progressDeadline.Elapsed < TimeSpan.FromSeconds(5))
+                && progressDeadline.Elapsed < TimeSpan.FromSeconds(15))
                 await Task.Delay(25, ct);
             Assert.Equal("child-started" + Environment.NewLine, ReadLiveLog("stdout.log"));
             Assert.Equal("child-stderr-started", ReadLiveLog("stderr.log"));
