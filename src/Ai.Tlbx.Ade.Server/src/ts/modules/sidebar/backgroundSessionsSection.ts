@@ -4,20 +4,10 @@ import { t } from '../i18n';
 
 const STORAGE_KEY = 'tlbx:sidebar-background-sessions-collapsed';
 
-interface BackgroundSessionView extends Session {
-  isBackground?: boolean;
-  backgroundTask?: string | null;
-  backgroundState?: string | null;
-  backgroundSummary?: string | null;
-  backgroundQuestion?: string | null;
-}
-
 let selectSessionCallback: ((sessionId: string) => void) | null = null;
 
-function getBackgroundSessions(): BackgroundSessionView[] {
-  return ($sessionList.get() as BackgroundSessionView[]).filter(
-    (session) => session.isBackground === true,
-  );
+function getBackgroundSessions(): Session[] {
+  return $sessionList.get().filter((session) => session.isBackground);
 }
 
 function createJumpToParentButton(parentSessionId: string): HTMLButtonElement {
@@ -37,7 +27,7 @@ function createJumpToParentButton(parentSessionId: string): HTMLButtonElement {
 }
 
 function resolveBackgroundSessionLabels(
-  session: BackgroundSessionView,
+  session: Session,
   state: string,
 ): { titleText: string; detailText: string | undefined } {
   const titleText =
@@ -53,7 +43,7 @@ function resolveBackgroundSessionLabels(
 }
 
 function createBackgroundSessionRow(
-  session: BackgroundSessionView,
+  session: Session,
   activeSessionId: string | null,
 ): HTMLDivElement {
   const row = document.createElement('div');

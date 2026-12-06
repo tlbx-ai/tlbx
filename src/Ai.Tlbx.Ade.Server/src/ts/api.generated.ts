@@ -4698,6 +4698,9 @@ export interface components {
       topic?: null | string;
       launchCommand?: null | string;
       launchRequestId?: null | string;
+      background: boolean;
+      parentSessionId?: null | string;
+      backgroundTask?: null | string;
     };
     CreateShareLinkRequest: {
       sessionId: string;
@@ -5311,6 +5314,11 @@ export interface components {
       profileHint: null | string;
       appServerControlResumeThreadId: null | string;
       hasAppServerControlHistory: boolean;
+      isBackground: boolean;
+      backgroundTask: null | string;
+      backgroundState: null | string;
+      backgroundSummary: null | string;
+      backgroundQuestion: null | string;
       supervisor: null | components['schemas']['SessionSupervisorInfoDto'];
     };
     SessionInputRequest: {
@@ -5742,6 +5750,9 @@ export interface components {
       slashCommands: string[];
       /** Format: int32 */
       slashCommandDelayMs: number;
+      background: boolean;
+      parentSessionId?: null | string;
+      backgroundTask?: null | string;
     };
     WorkerBootstrapResponse: {
       session: components['schemas']['SessionInfoDto'];

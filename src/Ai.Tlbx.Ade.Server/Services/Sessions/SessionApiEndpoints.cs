@@ -516,7 +516,7 @@ public static partial class SessionApiEndpoints
                         ct).ConfigureAwait(false);
             }
 
-            if (request.Background)
+            if (request.Background == true)
             {
                 sessionManager.SetBackgroundSession(sessionId, request.ParentSessionId, request.BackgroundTask);
             }
