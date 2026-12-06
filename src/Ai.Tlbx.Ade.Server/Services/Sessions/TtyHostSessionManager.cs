@@ -1288,6 +1288,30 @@ public sealed class TtyHostSessionManager : IAsyncDisposable
         return _registry.SetAppServerControlResumeThreadId(sessionId, resumeThreadId);
     }
 
+    public bool SetBackgroundSession(string sessionId, string? parentSessionId, string? task)
+    {
+        return _registry.SetBackgroundSession(sessionId, parentSessionId, task);
+    }
+
+    internal SessionRegistry.BackgroundSessionRecord? UpdateBackgroundSessionReport(
+        string sessionId,
+        string status,
+        string summary,
+        string? question)
+    {
+        return _registry.UpdateBackgroundSessionReport(sessionId, status, summary, question);
+    }
+
+    public List<SessionInfoDto> GetBackgroundChildren(string parentSessionId)
+    {
+        return _registry.GetBackgroundChildren(parentSessionId);
+    }
+
+    public List<SessionInfoDto> GetBackgroundSessions(string? parentSessionId = null)
+    {
+        return _registry.GetBackgroundSessions(parentSessionId);
+    }
+
     public bool SetSpaceId(string sessionId, string? spaceId)
     {
         return _registry.SetSpaceId(sessionId, spaceId);

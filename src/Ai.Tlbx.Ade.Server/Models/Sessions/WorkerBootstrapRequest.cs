@@ -20,4 +20,13 @@ public sealed class WorkerBootstrapRequest
     public int LaunchDelayMs { get; set; } = 1200;
     public List<string> SlashCommands { get; set; } = [];
     public int SlashCommandDelayMs { get; set; } = 350;
+
+    /// <summary>Marks this session as a delegated background worker session.</summary>
+    public bool? Background { get; set; }
+
+    /// <summary>Optional parent session ID that spawned this background session.</summary>
+    public string? ParentSessionId { get; set; }
+
+    /// <summary>Concise task description for a background session.</summary>
+    public string? BackgroundTask { get; set; }
 }

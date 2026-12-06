@@ -39,5 +39,10 @@ public sealed class SessionInfoDto
     public string? ProfileHint { get; set; }
     public string? AppServerControlResumeThreadId { get; set; }
     public bool HasAppServerControlHistory { get; set; }
+    public bool IsBackground { get; set; }
+    public string? BackgroundTask { get; set; }
+    public string? BackgroundState { get; set; }
+    public string? BackgroundSummary { get; set; }
+    public string? BackgroundQuestion { get; set; }
     public SessionSupervisorInfoDto? Supervisor { get; set; }
 }

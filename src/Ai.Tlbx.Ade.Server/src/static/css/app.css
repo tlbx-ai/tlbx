@@ -10046,6 +10046,185 @@ body.shared-session-mode .session-tab-bar {
   font-size: var(--fs-sm);
 }
 
+/* Background Sessions Section */
+.background-sessions-section {
+  margin-bottom: 8px;
+}
+
+.background-sessions-section.hidden {
+  display: none;
+}
+
+.background-sessions-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 4px;
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.background-sessions-header:hover {
+  color: var(--text-primary);
+}
+
+.background-sessions-title {
+  margin-right: auto;
+}
+
+.background-sessions-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-blue) 22%, transparent);
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.background-sessions-badge.needs-input {
+  background: color-mix(in srgb, var(--warning-badge, #f59e0b) 28%, transparent);
+  color: var(--warning-badge, #fbbf24);
+}
+
+.background-sessions-chevron {
+  font-size: var(--fs-xs);
+  transition: transform 0.2s ease;
+}
+
+.background-sessions-section.collapsed .background-sessions-chevron {
+  transform: rotate(180deg);
+}
+
+.background-sessions-content {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: hidden auto;
+  max-height: 200px;
+  opacity: 1;
+  padding: 4px 0;
+  transition:
+    max-height 0.2s ease,
+    opacity 0.2s ease;
+}
+
+.background-sessions-section.collapsed .background-sessions-content {
+  max-height: 0;
+  opacity: 0;
+  padding: 0;
+}
+
+.background-session-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-surface) 60%, transparent);
+  border: 1px solid transparent;
+}
+
+.background-session-row.active {
+  border-color: color-mix(in srgb, var(--accent-blue) 55%, transparent);
+  background: color-mix(in srgb, var(--accent-blue) 14%, var(--bg-surface));
+}
+
+.background-session-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 6px;
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.background-session-dot {
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-blue);
+}
+
+.background-session-dot[data-state='needs_input'] {
+  background: var(--warning-badge, #f59e0b);
+}
+
+.background-session-dot[data-state='completed'] {
+  background: var(--success-green, #22c55e);
+}
+
+.background-session-dot[data-state='failed'] {
+  background: var(--danger-red, #ef4444);
+}
+
+.background-session-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.background-session-title {
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.background-session-detail {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.background-session-parent-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    background-color 0.15s,
+    border-color 0.15s;
+}
+
+.background-session-parent-btn:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent-blue) 45%, transparent);
+}
+
 /* Voice Assistant Section (dev mode only) */
 .voice-section {
   margin-bottom: 8px;

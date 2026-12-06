@@ -1707,6 +1707,8 @@
   "sidebar.updateDismiss": "Dispensar",
   "sidebar.updateRestart": "Atualizar e Reiniciar",
   "sidebar.voiceAssistant": "Assistente de Voz",
+  "sidebar.backgroundSessions": "Segundo plano",
+  "sidebar.jumpToParent": "Ir para a sessão pai",
   "sidebar.voiceDefault": "Padrão",
   "sidebar.voiceLabel": "Voz",
   "sidebar.voiceLoading": "Carregando...",

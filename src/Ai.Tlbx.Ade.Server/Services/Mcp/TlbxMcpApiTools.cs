@@ -15,7 +15,10 @@ internal static partial class TlbxMcpApiTools
 
     internal static IEnumerable<McpApiOperation> Operations()
     {
-        yield return Body("session_create", "POST", "/api/sessions", "Create a real terminal session. Exact launchCommand/arguments are preserved; no provider flags are injected. Optionally set name and topic immediately on creation.", AppJsonContext.Default.CreateSessionRequest);
+        yield return Body("session_create", "POST", "/api/sessions", "Create a real terminal session. Exact launchCommand/arguments are preserved; no provider flags are injected. Optionally set name, topic, or background:true with parentSessionId/backgroundTask.", AppJsonContext.Default.CreateSessionRequest);
+        yield return D("background_list", "GET", "/api/sessions/background", "List delegated background sessions with their parentSessionId, task, state, summary and question. Optionally filter by parentSessionId.")
+            .With(Q("parentSessionId", "string"));
+        yield return Target("background_report", "POST", "/api/sessions/{id}/background/report", "Report completion, a question (needs_input), or failure from a background session back to its parent agent. Pass autoClose:true with status:'done' to close this background session automatically once reported.", AppJsonContext.Default.BackgroundSessionReportRequest);
         yield return Target("session_close", "DELETE", "/api/sessions/{id}", "Close an explicit session or verified self. This stops its running terminal/runtime.");
         yield return Target("session_set_topic", "PUT", "/api/sessions/{id}/topic", "Set the sidebar task topic. Pass topic:null to clear.", AppJsonContext.Default.SetSessionTopicRequest);
         yield return Target("session_rename", "PUT", "/api/sessions/{id}/name", "Rename the session.", AppJsonContext.Default.RenameSessionRequest);
@@ -120,7 +123,7 @@ internal static partial class TlbxMcpApiTools
         bootstrap.Defaults["launchDelayMs"] = 1200;
         bootstrap.Defaults["slashCommandDelayMs"] = 350;
         yield return bootstrap;
-        var agentNew = Body("agent_session_create", "POST", "/api/workers/bootstrap", "Create a dedicated structured Agent Controller runtime, separate from ordinary terminal sessions. Existing user-controlled launch arguments remain intact.", AppJsonContext.Default.WorkerBootstrapRequest);
+        var agentNew = Body("agent_session_create", "POST", "/api/workers/bootstrap", "Create a dedicated structured Agent Controller runtime, separate from ordinary terminal sessions. Existing user-controlled launch arguments remain intact. Pass background:true (with optional parentSessionId and backgroundTask) to launch a delegated background worker that reports via background_report and self-closes when finished.", AppJsonContext.Default.WorkerBootstrapRequest);
         agentNew.Forced["appServerControlOnly"] = true;
         agentNew.Defaults["agentControlled"] = true;
         agentNew.Defaults["injectGuidance"] = true;

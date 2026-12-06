@@ -155,6 +155,8 @@ public static class ServerSetup
         builder.Services.AddSingleton<SessionLaunchCoordinator>();
         builder.Services.AddSingleton<TerminalSizeControlService>();
         builder.Services.AddSingleton<SessionUpdateStateService>();
+        builder.Services.AddSingleton<SessionContextSnapshotService>();
+        builder.Services.AddSingleton<Ai.Tlbx.Ade.Server.Services.Mcp.McpSessionEnvironmentTracker>();
         builder.Services.AddSingleton<SessionLayoutStateService>();
         builder.Services.AddSingleton<SessionTelemetryService>();
         builder.Services.AddSingleton<SessionHeatService>();

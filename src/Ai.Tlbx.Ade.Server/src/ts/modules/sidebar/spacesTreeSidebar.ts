@@ -464,6 +464,7 @@ function getAllSidebarSessions(): SidebarSessionRef[] {
 
 function getAdHocSessions(): SidebarSessionRef[] {
   return getAllSidebarSessions()
+    .filter((entry) => !entry.session.isBackground)
     .filter((entry) => isAdHocSession(entry.session))
     .filter(matchesSidebarSessionSearch);
 }

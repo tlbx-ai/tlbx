@@ -5322,6 +5322,24 @@
               "null",
               "string"
             ]
+          },
+          "background": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "parentSessionId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "backgroundTask": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -7636,6 +7654,11 @@
           "profileHint",
           "appServerControlResumeThreadId",
           "hasAppServerControlHistory",
+          "isBackground",
+          "backgroundTask",
+          "backgroundState",
+          "backgroundSummary",
+          "backgroundQuestion",
           "supervisor"
         ],
         "type": "object",
@@ -7803,6 +7826,33 @@
           },
           "hasAppServerControlHistory": {
             "type": "boolean"
+          },
+          "isBackground": {
+            "type": "boolean"
+          },
+          "backgroundTask": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "backgroundState": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "backgroundSummary": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "backgroundQuestion": {
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "supervisor": {
             "oneOf": [
@@ -9608,6 +9658,24 @@
           "slashCommandDelayMs": {
             "type": "integer",
             "format": "int32"
+          },
+          "background": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "parentSessionId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "backgroundTask": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

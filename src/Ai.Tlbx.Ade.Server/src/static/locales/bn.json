@@ -1707,6 +1707,8 @@
   "sidebar.updateDismiss": "বন্ধ করুন",
   "sidebar.updateRestart": "আপডেট ও রিস্টার্ট",
   "sidebar.voiceAssistant": "ভয়েস অ্যাসিস্ট্যান্ট",
+  "sidebar.backgroundSessions": "ব্যাকগ্রাউন্ড",
+  "sidebar.jumpToParent": "প্যারেন্ট সেশনে যান",
   "sidebar.voiceDefault": "ডিফল্ট",
   "sidebar.voiceLabel": "ভয়েস",
   "sidebar.voiceLoading": "লোড হচ্ছে...",
