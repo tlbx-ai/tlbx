@@ -56,20 +56,19 @@ internal static class TlbxMcpStdioCommand
         var options = McpStdioOptions.Parse(args);
         var cookies = new CookieContainer();
         var credentials = new McpStdioCredentials(options, cookies);
-        using var bootstrapHandler = CreateHttpHandler(options, cookies);
-        using var bootstrapHttp = new HttpClient(bootstrapHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(15) };
-        credentials.Configure(bootstrapHttp);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var freshness = new McpStdioFreshness(Startup.CliCommands.GetVersion());
-        using var context = options.OperatorMode ? null : new McpStdioRuntimeContext(bootstrapHttp, credentials, options);
+        using var context = options.OperatorMode ? null : new McpStdioRuntimeContext(
+            () =>
+            {
+                var client = new HttpClient(CreateHttpHandler(options, cookies), disposeHandler: true) { Timeout = TimeSpan.FromSeconds(15) };
+                credentials.Configure(client);
+                return client;
+            },
+            credentials,
+            options);
         if (context is not null) await context.EnsureAsync(force: true, lifetime.Token).ConfigureAwait(false);
-        using var contextHandler = new McpStdioContextHandler(context, credentials, options.OperatorMode, freshness)
-        {
-            InnerHandler = CreateHttpHandler(options, cookies)
-        };
-        using var http = new HttpClient(contextHandler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
-        credentials.Configure(http);
-        await using var upstreamSession = new McpStdioUpstreamSession(http, options, context, freshness);
+        await using var upstreamSession = new McpStdioUpstreamSession(cookies, credentials, options, context, freshness);
         var initialUpstream = await upstreamSession.ConnectAsync(lifetime.Token).ConfigureAwait(false);
         var services = new ServiceCollection();
         services.AddLogging();
@@ -88,7 +87,7 @@ internal static class TlbxMcpStdioCommand
         await using var provider = services.BuildServiceProvider();
         var server = provider.GetRequiredService<McpServer>();
         freshness.Attach(server);
-        var renewal = context is null ? Task.CompletedTask : RenewWhileAliveAsync(context, lifetime.Token);
+        var renewal = RenewWhileAliveAsync(context, upstreamSession, lifetime.Token);
         try { await server.RunAsync(lifetime.Token).ConfigureAwait(false); }
         finally
         {
@@ -221,9 +220,16 @@ internal static class TlbxMcpStdioCommand
                         error.Message.StartsWith("TLBX_CONTEXT_", StringComparison.Ordinal))
                     {
                         // Preserve our actionable, controlled identity errors.
-                        // Other exceptions remain SDK-masked and cannot expose
-                        // arbitrary provider/configuration text to the model.
                         return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = error.Message }] };
+                    }
+                    catch (Exception error) when (!ct.IsCancellationRequested &&
+                        error is HttpRequestException or IOException or McpException or TimeoutException or TaskCanceledException)
+                    {
+                        return new CallToolResult
+                        {
+                            IsError = true,
+                            Content = [new TextContentBlock { Text = "TLBX_MCP_TRANSPORT_ERROR: " + error.Message }]
+                        };
                     }
                 });
         if (initialUpstream.ServerCapabilities.Resources is not null)
@@ -259,11 +265,17 @@ internal static class TlbxMcpStdioCommand
     internal static bool IsReconnectableUpstreamFailure(Exception error, CancellationToken ct)
     {
         if (ct.IsCancellationRequested) return false;
-        if (error is ObjectDisposedException or HttpRequestException or IOException or McpException) return true;
-        if (error is InvalidOperationException invalid &&
-            !invalid.Message.StartsWith("TLBX_MCP_", StringComparison.Ordinal) &&
-            !invalid.Message.StartsWith("TLBX_CONTEXT_", StringComparison.Ordinal))
+        if (error is ObjectDisposedException or HttpRequestException or IOException or McpException or TimeoutException or TaskCanceledException)
             return true;
+        if (error is InvalidOperationException invalid)
+        {
+            if (invalid.Message.StartsWith("TLBX_MCP_CONTEXT_UNAVAILABLE", StringComparison.Ordinal) ||
+                invalid.Message.StartsWith("TLBX_MCP_CONTEXT_REVOKED", StringComparison.Ordinal))
+                return true;
+            if (!invalid.Message.StartsWith("TLBX_MCP_", StringComparison.Ordinal) &&
+                !invalid.Message.StartsWith("TLBX_CONTEXT_", StringComparison.Ordinal))
+                return true;
+        }
         return false;
     }
 
@@ -395,18 +407,45 @@ internal static class TlbxMcpStdioCommand
         return await operation().ConfigureAwait(false);
     }
 
-    private static async Task RenewWhileAliveAsync(McpStdioRuntimeContext context, CancellationToken ct)
+    private static async Task RenewWhileAliveAsync(McpStdioRuntimeContext? context, McpStdioUpstreamSession upstreamSession, CancellationToken ct)
     {
         try
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5));
+            using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+            var lastTick = DateTimeOffset.UtcNow;
+            var ticksSinceRenew = 0;
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
-                try { await context.EnsureAsync(force: true, ct).ConfigureAwait(false); }
-                catch (Exception error) when (error is HttpRequestException or InvalidOperationException or IOException)
+                var now = DateTimeOffset.UtcNow;
+                var wallGap = now - lastTick;
+                lastTick = now;
+                ticksSinceRenew++;
+
+                // Detect machine sleep/standby/hibernate resume (> 90s gap on a 60s timer).
+                var wokeFromSleep = wallGap > TimeSpan.FromSeconds(90);
+                if (!wokeFromSleep && ticksSinceRenew < 4)
                 {
-                    // Retry only identity preflight on a later tick/request. Application
-                    // requests are never replayed, including after a web update.
+                    continue;
+                }
+                ticksSinceRenew = 0;
+
+                try
+                {
+                    if (wokeFromSleep)
+                    {
+                        context?.ResetHttpClient();
+                        await upstreamSession.ReconnectCurrentAsync(ct).ConfigureAwait(false);
+                    }
+                    else if (context is not null)
+                    {
+                        await context.EnsureAsync(force: true, ct).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception error) when (!ct.IsCancellationRequested &&
+                    error is HttpRequestException or InvalidOperationException or IOException or McpException or TaskCanceledException or TimeoutException)
+                {
+                    // Retry only identity/connection maintenance on a later tick/request.
+                    // Application requests are never replayed automatically.
                     Console.Error.WriteLine("TLBX_MCP_CONTEXT_RENEWAL: " + error.Message);
                 }
             }
@@ -536,7 +575,9 @@ internal sealed class McpStdioOptions
 internal sealed class McpStdioRuntimeContext : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly HttpClient _http;
+    private readonly Func<HttpClient>? _httpFactory;
+    private readonly HttpClient? _injectedHttp;
+    private HttpClient? _ownedHttp;
     private readonly McpStdioCredentials _credentials;
     private readonly McpStdioOptions _options;
     private McpContextResponse? _binding;
@@ -544,10 +585,29 @@ internal sealed class McpStdioRuntimeContext : IDisposable
     private readonly AsyncLocal<McpNativeCallBinding?> _nativeScope = new();
     internal McpNativeCallBinding? CurrentNativeScope => _nativeScope.Value;
 
-    internal McpStdioRuntimeContext(HttpClient http, McpStdioCredentials credentials, McpStdioOptions options)
-    { _http = http; _credentials = credentials; _options = options; }
+    private HttpClient ActiveHttp => _ownedHttp ?? _injectedHttp!;
 
-    public void Dispose() => _gate.Dispose();
+    private bool HasReusableLaunchCapability =>
+        _options.BootstrapToken?.StartsWith("TLBXMCP-LAUNCH1.", StringComparison.Ordinal) == true;
+
+    internal McpStdioRuntimeContext(HttpClient http, McpStdioCredentials credentials, McpStdioOptions options)
+    { _injectedHttp = http; _credentials = credentials; _options = options; }
+
+    internal McpStdioRuntimeContext(Func<HttpClient> httpFactory, McpStdioCredentials credentials, McpStdioOptions options)
+    { _httpFactory = httpFactory; _ownedHttp = httpFactory(); _credentials = credentials; _options = options; }
+
+    public void Dispose()
+    {
+        _gate.Dispose();
+        Interlocked.Exchange(ref _ownedHttp, null)?.Dispose();
+    }
+
+    internal void ResetHttpClient()
+    {
+        if (_httpFactory is null) return;
+        var next = _httpFactory();
+        Interlocked.Exchange(ref _ownedHttp, next)?.Dispose();
+    }
 
     internal async Task<string> EnsureAsync(bool force, CancellationToken ct)
     {
@@ -556,22 +616,53 @@ internal sealed class McpStdioRuntimeContext : IDisposable
         {
             _credentials.ThrowIfRejected();
             if (!force && _binding is { } binding && binding.ExpiresAt > DateTimeOffset.UtcNow.AddMinutes(1)) return binding.ContextToken;
-            var request = new McpContextRequest { ProcessId = Environment.ProcessId, ContextToken = _binding?.ContextToken,
-                BootstrapToken = !_bootstrapUsed ? _options.BootstrapToken : null };
+
+            var reusableBootstrap = HasReusableLaunchCapability || !_bootstrapUsed ? _options.BootstrapToken : null;
+            var request = new McpContextRequest
+            {
+                ProcessId = Environment.ProcessId,
+                ContextToken = _binding?.ContextToken,
+                BootstrapToken = _binding is null ? reusableBootstrap : null
+            };
+
             using var response = await SendPreflightAsync(request, ct).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-                throw new InvalidOperationException("TLBX_MCP_CONTEXT_UNAVAILABLE: Identity preflight returned HTTP " + ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture) + ". No application request was executed.");
-            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            var next = await JsonSerializer.DeserializeAsync(stream, McpClientJsonContext.Default.McpContextResponse, ct).ConfigureAwait(false)
-                ?? throw new InvalidOperationException("TLBX_MCP_CONTEXT_UNAVAILABLE: Empty identity response.");
-            if (string.IsNullOrWhiteSpace(next.ContextToken) || next.Mode is not ("runtime" or "discovery") ||
-                (_binding is not null && (next.SessionId != _binding.SessionId || next.Mode != _binding.Mode)))
-                throw new InvalidOperationException("TLBX_MCP_CONTEXT_CHANGED: The server changed this connection's calling scope; restart the MCP connection.");
-            _bootstrapUsed = true;
-            _binding = next;
-            return next.ContextToken;
+            if (!response.IsSuccessStatusCode && _binding is not null && response.StatusCode == HttpStatusCode.Conflict)
+            {
+                // After a server restart, crash, or host re-attach, the previous signed ContextToken
+                // may be rejected by Renew(). Fall back to a fresh Bind() using the reusable launch
+                // capability (TLBXMCP-LAUNCH1) or direct process ancestry verification.
+                var rebindRequest = new McpContextRequest
+                {
+                    ProcessId = Environment.ProcessId,
+                    ContextToken = null,
+                    BootstrapToken = HasReusableLaunchCapability ? _options.BootstrapToken : null
+                };
+                using var fallbackResponse = await SendPreflightAsync(rebindRequest, ct).ConfigureAwait(false);
+                if (fallbackResponse.IsSuccessStatusCode)
+                {
+                    return await CommitBindingAsync(fallbackResponse, isFallbackRebind: true, ct).ConfigureAwait(false);
+                }
+            }
+
+            return await CommitBindingAsync(response, isFallbackRebind: false, ct).ConfigureAwait(false);
         }
         finally { _gate.Release(); }
+    }
+
+    private async Task<string> CommitBindingAsync(HttpResponseMessage response, bool isFallbackRebind, CancellationToken ct)
+    {
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException("TLBX_MCP_CONTEXT_UNAVAILABLE: Identity preflight returned HTTP " + ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture) + ". No application request was executed.");
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var next = await JsonSerializer.DeserializeAsync(stream, McpClientJsonContext.Default.McpContextResponse, ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("TLBX_MCP_CONTEXT_UNAVAILABLE: Empty identity response.");
+        if (string.IsNullOrWhiteSpace(next.ContextToken) || next.Mode is not ("runtime" or "discovery") ||
+            (_binding is not null && next.Mode != _binding.Mode) ||
+            (_binding is not null && !isFallbackRebind && next.SessionId != _binding.SessionId))
+            throw new InvalidOperationException("TLBX_MCP_CONTEXT_CHANGED: The server changed this connection's calling scope; restart the MCP connection.");
+        if (!HasReusableLaunchCapability) _bootstrapUsed = true;
+        _binding = next;
+        return next.ContextToken;
     }
 
     internal static string CallerCodexHome(string? configuredHome) => string.IsNullOrWhiteSpace(configuredHome)
@@ -605,7 +696,7 @@ internal sealed class McpStdioRuntimeContext : IDisposable
             CodexHome = CallerCodexHome(Environment.GetEnvironmentVariable("CODEX_HOME")), Fresh = fresh };
         using var body = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(proof, McpClientJsonContext.Default.McpContextRequest));
         body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-        using var response = await _http.PostAsync(_options.Endpoint(TlbxMcpClientContextService.ContextPath), body, ct).ConfigureAwait(false);
+        using var response = await ActiveHttp.PostAsync(_options.Endpoint(TlbxMcpClientContextService.ContextPath), body, ct).ConfigureAwait(false);
         _credentials.Observe(response);
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException("TLBX_MCP_THREAD_UNVERIFIED: " + await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
@@ -628,38 +719,50 @@ internal sealed class McpStdioRuntimeContext : IDisposable
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Correctness", "IDISP017:Prefer using", Justification = "Successful/final response ownership transfers to the caller; only discarded retry responses are disposed here.")]
     private async Task<HttpResponseMessage> SendPreflightAsync(McpContextRequest request, CancellationToken ct)
     {
-        // Only renew an already established identity. No application request has
-        // been dispatched, and renewal cannot change the canonical runtime scope.
+        // Only renew/rebind an already established identity. No application request has
+        // been dispatched, and renewal cannot change the canonical runtime mode.
+        int[] delaysMs = [300, 700, 1200, 2000, 3000, 4000, 5000];
         for (var attempt = 0; ; attempt++)
         {
             try
             {
                 using var body = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(request, McpClientJsonContext.Default.McpContextRequest));
                 body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                var response = await _http.PostAsync(_options.Endpoint(TlbxMcpClientContextService.ContextPath), body, ct).ConfigureAwait(false);
+                var response = await ActiveHttp.PostAsync(_options.Endpoint(TlbxMcpClientContextService.ContextPath), body, ct).ConfigureAwait(false);
                 _credentials.Observe(response);
-                if (_binding is null || attempt >= 4 || response.StatusCode is not (HttpStatusCode.Conflict or HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)) return response;
+                var transient = response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.Conflict
+                    or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
+                    or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+                var maxAttempts = response.StatusCode == HttpStatusCode.Conflict && request.ContextToken is not null ? 1 : delaysMs.Length;
+                if (_binding is null || attempt >= maxAttempts || !transient) return response;
                 response.Dispose();
             }
-            catch (Exception error) when (error is HttpRequestException or IOException && _binding is not null && attempt < 4) { }
-            await Task.Delay(TimeSpan.FromSeconds(1 << attempt), ct).ConfigureAwait(false);
+            catch (Exception error) when (!ct.IsCancellationRequested && _binding is not null && attempt < delaysMs.Length &&
+                error is HttpRequestException or IOException or TaskCanceledException or TimeoutException)
+            {
+                // Flush potentially half-open pooled sockets after standby/restart.
+                ResetHttpClient();
+            }
+            await Task.Delay(delaysMs[attempt], ct).ConfigureAwait(false);
             _credentials.ThrowIfRejected();
         }
     }
 }
 
 /// <summary>
-/// Manages the upstream StreamableHttp MCP client and transparently reconnects with short backoff
-/// when the tlbx server restarts during updates.
+/// Manages the upstream StreamableHttp MCP client and transparently reconnects with a fresh
+/// HttpClient/HttpClientHandler and backoff when tlbx-server restarts, crashes, or the machine wakes from standby.
 /// </summary>
 internal sealed class McpStdioUpstreamSession(
-    HttpClient http,
+    CookieContainer cookies,
+    McpStdioCredentials credentials,
     McpStdioOptions options,
     McpStdioRuntimeContext? context,
     McpStdioFreshness freshness) : IAsyncDisposable
 {
-    private static readonly int[] ReconnectDelaysMs = [250, 500, 1000, 2000, 3000];
+    private static readonly int[] ReconnectDelaysMs = [250, 500, 1000, 1500, 2000, 3000, 4000, 5000, 5000];
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private HttpClient? _http;
     private HttpClientTransport? _transport;
     private McpClient? _client;
     private IAsyncDisposable? _notifications;
@@ -681,6 +784,15 @@ internal sealed class McpStdioUpstreamSession(
         return current is not null ? ValueTask.FromResult(current) : ConnectAsync(ct);
     }
 
+    internal async ValueTask ReconnectCurrentAsync(CancellationToken ct)
+    {
+        var current = Volatile.Read(ref _client);
+        if (current is not null)
+        {
+            await ReconnectAsync(current, ct).ConfigureAwait(false);
+        }
+    }
+
     internal async ValueTask<McpClient> ReconnectAsync(McpClient failedClient, CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
@@ -691,6 +803,7 @@ internal sealed class McpStdioUpstreamSession(
                 return _client;
             }
             await DisposeCurrentLockedAsync().ConfigureAwait(false);
+            context?.ResetHttpClient();
             Exception? lastError = null;
             for (var attempt = 0; attempt <= ReconnectDelaysMs.Length; attempt++)
             {
@@ -698,6 +811,7 @@ internal sealed class McpStdioUpstreamSession(
                 {
                     await Task.Delay(ReconnectDelaysMs[attempt - 1], ct).ConfigureAwait(false);
                 }
+                credentials.ThrowIfRejected();
                 try
                 {
                     if (context is not null)
@@ -707,19 +821,30 @@ internal sealed class McpStdioUpstreamSession(
                     return await CreateClientLockedAsync(ct).ConfigureAwait(false);
                 }
                 catch (Exception error) when (!ct.IsCancellationRequested && attempt < ReconnectDelaysMs.Length &&
-                    error is HttpRequestException or IOException or McpException or InvalidOperationException)
+                    TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(error, ct))
                 {
                     lastError = error;
+                    context?.ResetHttpClient();
                 }
             }
             throw new InvalidOperationException(
-                "TLBX_MCP_RECONNECT_FAILED: Could not reconnect to tlbx MCP server after restart: " + (lastError?.Message ?? "unknown error"));
+                "TLBX_MCP_RECONNECT_FAILED: Could not reconnect to tlbx MCP server after restart/standby: " + (lastError?.Message ?? "unknown error"));
         }
         finally { _gate.Release(); }
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "IDISP014:Use a single instance of HttpClient", Justification = "Fresh HttpClient per reconnect discards half-open sockets after standby/server restarts.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Handler ownership transfers to HttpClient(disposeHandler: true), disposed in DisposeCurrentLockedAsync or catch.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("IDisposableAnalyzers.Correctness", "IDISP003:Dispose previous before re-assigning", Justification = "DisposeCurrentLockedAsync clears previous instance before CreateClientLockedAsync is called.")]
     private async Task<McpClient> CreateClientLockedAsync(CancellationToken ct)
     {
+        var innerHandler = TlbxMcpStdioCommand.CreateHttpHandler(options, cookies);
+        var contextHandler = new McpStdioContextHandler(context, credentials, options.OperatorMode, freshness)
+        {
+            InnerHandler = innerHandler
+        };
+        var http = new HttpClient(contextHandler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+        credentials.Configure(http);
         var transport = new HttpClientTransport(new HttpClientTransportOptions
         {
             Endpoint = options.Endpoint(TlbxMcpEndpoints.Path),
@@ -730,6 +855,7 @@ internal sealed class McpStdioUpstreamSession(
         {
             var client = await McpClient.CreateAsync(transport, cancellationToken: ct).ConfigureAwait(false);
             var notifications = freshness.RelayNotifications(client);
+            _http = http;
             _transport = transport;
             _notifications = notifications;
             Volatile.Write(ref _client, client);
@@ -738,6 +864,7 @@ internal sealed class McpStdioUpstreamSession(
         catch
         {
             await transport.DisposeAsync().ConfigureAwait(false);
+            http.Dispose();
             throw;
         }
     }
@@ -747,9 +874,11 @@ internal sealed class McpStdioUpstreamSession(
         var notifications = _notifications;
         var client = _client;
         var transport = _transport;
+        var http = _http;
         _notifications = null;
         Volatile.Write(ref _client, null);
         _transport = null;
+        _http = null;
         if (notifications is not null)
         {
             try { await notifications.DisposeAsync().ConfigureAwait(false); } catch { /* best effort */ }
@@ -762,6 +891,7 @@ internal sealed class McpStdioUpstreamSession(
         {
             try { await transport.DisposeAsync().ConfigureAwait(false); } catch { /* best effort */ }
         }
+        http?.Dispose();
     }
 
     public async ValueTask DisposeAsync()
