@@ -93,4 +93,28 @@ public sealed class AndroidAdbWireProtocolTests
         svc.ClearSessionApprovals("sess-a");
         Assert.False(svc.IsApprovedForSession("sess-a", "emulator-5554"));
     }
+
+    [Fact]
+    public void PruneDiskArtifacts_RemovesStaleFilesAcrossRestarts()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"tlbx-adb-prune-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var staleFile = Path.Combine(tempDir, "stale.png");
+            var freshFile = Path.Combine(tempDir, "fresh.png");
+            File.WriteAllBytes(staleFile, [1, 2, 3]);
+            File.WriteAllBytes(freshFile, [4, 5, 6]);
+            File.SetLastWriteTimeUtc(staleFile, DateTime.UtcNow.AddHours(-30));
+
+            _ = new AndroidDeviceService(sessionManager: null, allowlistService: null, adb: null, artifactDir: tempDir);
+
+            Assert.False(File.Exists(staleFile));
+            Assert.True(File.Exists(freshFile));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }
