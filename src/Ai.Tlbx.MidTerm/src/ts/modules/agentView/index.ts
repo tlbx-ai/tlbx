@@ -20,6 +20,7 @@ import type {
   HistoryMarkdownCacheEntry,
   HistoryRenderedNode,
   AppServerControlHistoryEntry,
+  PendingAppServerControlTurn,
   SessionAppServerControlViewState,
 } from './types';
 import {
@@ -118,11 +119,7 @@ import {
 } from '../appServerControl/quickSettings';
 import { showDevErrorDialog } from '../../utils/devErrorDialog';
 import { captureViewportAnchor } from '../../utils/virtualizer';
-import {
-  cancelSessionLaunch,
-  completeSessionLaunch,
-  syncAgentLaunchOverlay,
-} from '../sessionLaunchOverlay';
+import { failPendingAcpLaunch, markAcpSessionReady } from '../appServerControl/optimisticLaunch';
 import { clearHistoryJumpTarget, setHistoryJumpTarget } from './historyJump';
 import {
   attachSessionAppServerControl,
@@ -483,6 +480,10 @@ export function initAgentView(): void {
         $focusedSessionId.set(id);
       },
     );
+    if (sessionId.startsWith('pending-')) {
+      renderCurrentAgentView(sessionId, { immediate: true });
+      return;
+    }
     void activateAgentView(sessionId).catch((error: unknown) => {
       if (!isStaleAppServerControlActivationError(error)) {
         throw error;
@@ -1037,7 +1038,6 @@ async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean
       'Starting or reconnecting the backend-owned AppServerControl runtime for this session.',
     ),
   );
-  syncAgentLaunchOverlay(sessionId, state.panel, getSession(sessionId)?.profileHint, 'runtime');
   renderCurrentAgentView(sessionId);
 
   if (!alreadyAttached) {
@@ -1048,7 +1048,6 @@ async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean
     );
     ensureAppServerControlActivationIsCurrent(state, activationRunId);
     if (restoredReadonlyHistory) {
-      cancelSessionLaunch(sessionId);
       renderCurrentAgentView(sessionId);
       await resumeAppServerControlFromHistory(sessionId, state, activationRunId);
       return;
@@ -1069,6 +1068,7 @@ async function connectAppServerControlHistory(
       await attachSessionAppServerControl(sessionId);
       ensureAppServerControlActivationIsCurrent(state, activationRunId);
     }
+    markAcpSessionReady(sessionId);
     setActivationState(
       state,
       'waiting-history-window',
@@ -1085,9 +1085,6 @@ async function connectAppServerControlHistory(
         'Waiting for the first canonical AppServerControl history window from tlbx.',
       ),
     );
-    if (!state.snapshot) {
-      syncAgentLaunchOverlay(sessionId, state.panel, getSession(sessionId)?.profileHint, 'harness');
-    }
     renderCurrentAgentView(sessionId);
 
     const snapshot = await waitForInitialAppServerControlSnapshot(
@@ -1115,10 +1112,6 @@ async function connectAppServerControlHistory(
     );
     renderCurrentAgentView(sessionId);
     state.snapshot = snapshot;
-    completeSessionLaunch(
-      sessionId,
-      state.panel.querySelector<HTMLElement>('.agent-history-shell') ?? state.panel,
-    );
     syncAppServerControlTurnExecutionState(sessionId, snapshot.currentTurn);
     state.streamConnected = false;
     disconnectAppServerControlQuickSettingsRuntime(sessionId);
@@ -1126,7 +1119,7 @@ async function connectAppServerControlHistory(
     renderCurrentAgentView(sessionId, { immediate: true });
     openLiveAppServerControlStream(sessionId, snapshot.latestSequence);
   } catch (error) {
-    cancelSessionLaunch(sessionId);
+    failPendingAcpLaunch(sessionId, error);
     if (document.hidden || isStaleAppServerControlActivationError(error)) {
       return;
     }
@@ -1325,7 +1318,7 @@ function getOrCreateViewState(
     activationError: null,
     activationIssue: null,
     activationActionBusy: false,
-    optimisticTurns: [],
+    optimisticTurns: consumeTransferredOptimisticTurns(sessionId),
     renderDirty: false,
     historyMarkdownCache: new Map<string, HistoryMarkdownCacheEntry>(),
     historyRenderedNodes: new Map<string, HistoryRenderedNode>(),
@@ -3122,17 +3115,15 @@ function commitAgentViewRender(sessionId: string, force = false): void {
   state.renderDirty = false;
 
   if (!state.snapshot) {
+    const baseEntries =
+      state.activationState === 'failed' ? buildActivationHistoryEntries(state) : [];
     historyRender.renderActivationView(
       sessionId,
       state.panel,
       state,
       withActivationIssueNotice(
-        applyOptimisticAppServerControlTurns(
-          null,
-          buildActivationHistoryEntries(state),
-          state.optimisticTurns,
-        ).entries,
-        state.activationIssue,
+        applyOptimisticAppServerControlTurns(null, baseEntries, state.optimisticTurns).entries,
+        state.activationState === 'failed' ? state.activationIssue : null,
       ),
     );
     return;
@@ -3552,6 +3543,36 @@ function handleAppServerControlTurnFailed(event: Event): void {
     (turn) => turn.optimisticId !== detail.optimisticId,
   );
   renderCurrentAgentView(detail.sessionId);
+}
+
+const transferredOptimisticTurns = new Map<string, PendingAppServerControlTurn[]>();
+
+function consumeTransferredOptimisticTurns(sessionId: string): PendingAppServerControlTurn[] {
+  const turns = transferredOptimisticTurns.get(sessionId);
+  if (!turns) return [];
+  transferredOptimisticTurns.delete(sessionId);
+  return turns;
+}
+
+export function transferOptimisticAgentViewState(fromSessionId: string, toSessionId: string): void {
+  if (!fromSessionId || !toSessionId || fromSessionId === toSessionId) {
+    return;
+  }
+
+  const source = viewStates.get(fromSessionId);
+  if (!source || source.optimisticTurns.length === 0) {
+    return;
+  }
+
+  const turns = [...source.optimisticTurns];
+  source.optimisticTurns = [];
+  const target = viewStates.get(toSessionId);
+  if (target) {
+    target.optimisticTurns = [...target.optimisticTurns, ...turns];
+    renderCurrentAgentView(toSessionId, { immediate: true });
+  } else {
+    transferredOptimisticTurns.set(toSessionId, turns);
+  }
 }
 
 export {

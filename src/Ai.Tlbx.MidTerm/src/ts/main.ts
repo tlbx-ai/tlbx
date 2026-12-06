@@ -75,13 +75,7 @@ import {
 import { initI18n, t } from './modules/i18n';
 import { initPwaInstall, syncAppModeClasses } from './modules/pwaInstall';
 import { initTabTitle } from './modules/tabTitle';
-import {
-  beginLauncherSessionTelemetry,
-  bindLaunchToSession,
-  buildLauncherSessionRequest,
-  buildWorkerLaunchPayload,
-  cancelSessionLaunch,
-} from './modules/sessionLaunchOverlay';
+import { runCreateSessionFlow } from './modules/appServerControl/createSessionFlow';
 import { bindVoiceEvents, initVoiceControls } from './modules/voice';
 import { initChatPanel } from './modules/chat';
 import { toggleSettings } from './modules/settings';
@@ -158,7 +152,6 @@ import {
   closeMobileActionsMenu,
   syncMobileTabActionState,
 } from './modules/sessionTabs/mobileActions';
-import { openSessionLauncher, type SessionLauncherSelection } from './modules/sessionLauncher';
 import { initFileBrowser } from './modules/fileBrowser';
 import * as gitModule from './modules/git';
 import { initCommandsPanel } from './modules/commands';
@@ -220,7 +213,6 @@ import {
   $sessionList,
   $currentSettings,
   $layout,
-  $stateWsConnected,
   setSession,
   getSession,
   setProcessState,
@@ -234,7 +226,7 @@ import {
 } from './utils';
 import { showAlert } from './utils/dialog';
 import { createSessionActionHandlers } from './sessionActions';
-import { getSessionLaunchErrorMessage, showSessionLaunchFailure } from './sessionLaunchErrors';
+import { showSessionLaunchFailure } from './sessionLaunchErrors';
 import { clearPendingSession, createPendingSession } from './pendingSession';
 import {
   createSession as apiCreateSession,
@@ -862,98 +854,18 @@ function handoffSessionContext(sessionId: string): void {
 }
 
 async function createSession(): Promise<void> {
-  let selection: SessionLauncherSelection | null;
-  try {
-    selection = await openSessionLauncher();
-  } catch (error) {
-    void showAlert(getSessionLaunchErrorMessage(error), { title: t('sessionLauncher.loadFailed') });
-    return;
-  }
-  if (!selection) return;
-
-  let dimensions: { cols: number; rows: number };
-  try {
-    const reachability = $stateWsConnected.get() ? Promise.resolve() : waitForApiReachability();
-    [dimensions] = await Promise.all([resolveNewSessionDimensions(), reachability]);
-  } catch (error: unknown) {
-    showSessionLaunchFailure(error);
-    return;
-  }
-
-  const { cols, rows } = dimensions;
-  const tempId = createPendingSession(cols, rows);
-  beginLauncherSessionTelemetry(tempId, selection.provider, selection.surfaceMode);
-  const req = buildLauncherSessionRequest(
-    cols,
-    rows,
-    resolveLauncherShell(),
-    selection.workingDirectory,
-    selection.tuiCommand,
-  );
-  closeSidebar();
-
-  if (selection.target.kind === 'hub') {
-    const { machineId } = selection.target;
-    const title = t('sessionLauncher.createFailed');
-    if (selection.provider !== 'terminal') {
-      clearPendingSession(tempId);
-      void showAlert(t('sessionLauncher.remoteTerminalOnly'), { title });
-      return;
-    }
-    createRemoteSession(machineId, req)
-      .then(async (session) => {
-        await refreshHubState();
-        clearPendingSession(tempId);
-        const compositeId = toHubCompositeId(machineId, session.id);
-        newlyCreatedSessions.add(compositeId);
-        selectSession(compositeId);
-      })
-      .catch((e: unknown) => {
-        clearPendingSession(tempId);
-        log.error(() => `Failed to create remote session: ${String(e)}`);
-        void showAlert(getSessionLaunchErrorMessage(e), { title });
-      });
-    return;
-  }
-
-  const fail = (label: string, e: unknown): void => {
-    cancelSessionLaunch(tempId);
-    clearPendingSession(tempId);
-    log.error(() => `${label}: ${String(e)}`);
-    showSessionLaunchFailure(e);
-  };
-  if (selection.provider === 'terminal' || selection.surfaceMode === 'tui') {
-    apiCreateSession(req)
-      .then(({ data }) => {
-        clearPendingSession(tempId);
-        if (!data) {
-          cancelSessionLaunch(tempId);
-          return;
-        }
-        bindLaunchToSession(tempId, data.id, 'runtime');
-        setSession(data);
-        newlyCreatedSessions.add(data.id);
-        selectSession(data.id);
-      })
-      .catch((e: unknown) => {
-        fail('Failed to create session', e);
-      });
-    return;
-  }
-  bootstrapWorker(buildWorkerLaunchPayload(req, selection.provider, selection.resumeThreadId))
-    .then(({ data }) => {
-      clearPendingSession(tempId);
-      const session = data?.session;
-      if (!session) {
-        cancelSessionLaunch(tempId);
-        return;
-      }
-      bindLaunchToSession(tempId, session.id, 'runtime');
-      activateNewAppServerControlSession(session);
-    })
-    .catch((e: unknown) => {
-      fail('Failed to create worker session', e);
-    });
+  await runCreateSessionFlow({
+    resolveNewSessionDimensions,
+    waitForApiReachability,
+    resolveLauncherShell,
+    toHubCompositeId,
+    newlyCreatedSessions,
+    selectSession,
+    activateNewAppServerControlSession,
+    logError: (msg) => {
+      log.error(msg);
+    },
+  });
 }
 
 // eslint-disable-next-line complexity -- bookmark launch owns local, remote, and Agent Controller reconciliation in one guarded lifecycle.

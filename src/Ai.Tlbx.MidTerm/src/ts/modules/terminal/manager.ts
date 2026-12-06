@@ -34,11 +34,6 @@ import { disposeTerminalPresentation } from './terminalPresentation';
 import { setupFileDrop, sanitizeCopyContent } from './fileDrop';
 import { createTerminalReplayPrefix } from './replayState';
 import {
-  completeSessionLaunch,
-  hasActiveSessionLaunch,
-  mountOrUpdateLaunchOverlay,
-} from '../sessionLaunchOverlay';
-import {
   isBracketedPasteEnabled,
   forgetMuxSession,
   reconcileSynchronizedOutputCursor,
@@ -1468,19 +1463,6 @@ export function createTerminalForSession(
           enterModifierLatches.delete(sessionId);
         });
         syncTerminalCursorActivity(state);
-
-        if (hasActiveSessionLaunch(sessionId)) {
-          mountOrUpdateLaunchOverlay(sessionId, container, {
-            provider: 'terminal',
-            label: 'Terminal',
-            surface: 'terminal',
-            phase: 'runtime',
-          });
-          const firstPaintDisposable = terminal.onWriteParsed(() => {
-            firstPaintDisposable.dispose();
-            completeSessionLaunch(sessionId, container);
-          });
-        }
 
         // Register onData immediately to avoid losing keystrokes during font/rAF delay
         // Other event handlers are set up later in setupTerminalEvents
