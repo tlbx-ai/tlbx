@@ -3241,8 +3241,64 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             .ToArray();
     }
 
+    private static string ResolveNativeCodexBinary(string binaryPath)
+    {
+        if (string.IsNullOrWhiteSpace(binaryPath))
+        {
+            return binaryPath;
+        }
+
+        // Unwrap npm shim wrappers (codex.cmd / codex.ps1 / codex JS wrapper) directly to the
+        // bundled native Rust codex binary to avoid ~650 ms of cmd.exe + node.exe cold-boot overhead.
+        var ext = Path.GetExtension(binaryPath);
+        if (OperatingSystem.IsWindows() && ext.Equals(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return binaryPath;
+        }
+
+        var shimDir = Path.GetDirectoryName(binaryPath);
+        if (string.IsNullOrWhiteSpace(shimDir))
+        {
+            return binaryPath;
+        }
+
+        var (pkgName, triple, exeName) = OperatingSystem.IsWindows()
+            ? (System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64
+                ? ("codex-win32-arm64", "aarch64-pc-windows-msvc", "codex.exe")
+                : ("codex-win32-x64", "x86_64-pc-windows-msvc", "codex.exe"))
+            : OperatingSystem.IsMacOS()
+                ? (System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64
+                    ? ("codex-darwin-arm64", "aarch64-apple-darwin", "codex")
+                    : ("codex-darwin-x64", "x86_64-apple-darwin", "codex"))
+                : (System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64
+                    ? ("codex-linux-arm64", "aarch64-unknown-linux-musl", "codex")
+                    : ("codex-linux-x64", "x86_64-unknown-linux-musl", "codex"));
+
+        var candidates = new[]
+        {
+            // Global npm on Windows: <APPDATA>\npm\node_modules\@openai\codex\node_modules\@openai\codex-*\vendor\...
+            Path.Combine(shimDir, "node_modules", "@openai", "codex", "node_modules", "@openai", pkgName, "vendor", triple, "codex", exeName),
+            // Hoisted npm layout
+            Path.Combine(shimDir, "node_modules", "@openai", pkgName, "vendor", triple, "codex", exeName),
+            // Unix global npm: <prefix>/bin/codex -> <prefix>/lib/node_modules/@openai/codex/...
+            Path.Combine(shimDir, "..", "lib", "node_modules", "@openai", "codex", "node_modules", "@openai", pkgName, "vendor", triple, "codex", exeName),
+            Path.Combine(shimDir, "..", "lib", "node_modules", "@openai", pkgName, "vendor", triple, "codex", exeName),
+        };
+
+        foreach (var candidate in candidates)
+        {
+            if (File.Exists(candidate))
+            {
+                return Path.GetFullPath(candidate);
+            }
+        }
+
+        return binaryPath;
+    }
+
     private static ProcessStartInfo CreateProcessStartInfo(string binaryPath, string arguments, string workingDirectory)
     {
+        binaryPath = ResolveNativeCodexBinary(binaryPath);
         if (OperatingSystem.IsWindows())
         {
             var extension = Path.GetExtension(binaryPath);

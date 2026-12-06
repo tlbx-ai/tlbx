@@ -243,6 +243,9 @@ function writeProviderStickyQuickSettings(
         planMode: normalizePlanMode(settings.planMode),
         permissionMode: normalizePermissionMode(settings.permissionMode),
         fastMode: normalizeFastMode(settings.fastMode),
+        modelOptions: cloneQuickSettingsOptions(settings.modelOptions),
+        effortOptions: cloneQuickSettingsOptions(settings.effortOptions),
+        configOptions: structuredClone(settings.configOptions ?? []),
       }),
     );
   } catch {
@@ -521,6 +524,29 @@ export function acceptAppServerControlQuickSettings(
   }
   writeProviderStickyQuickSettings(state.provider, getConfirmedQuickSettings(state));
   dispatchQuickSettingsChange(sessionId, state, 'sync');
+}
+
+export function transferAppServerControlQuickSettingsSession(
+  fromSessionId: string,
+  toSessionId: string,
+): void {
+  if (!fromSessionId || !toSessionId || fromSessionId === toSessionId) {
+    return;
+  }
+
+  const source = sessionStates.get(fromSessionId);
+  if (!source) {
+    return;
+  }
+
+  const transferred: AppServerControlQuickSettingsSessionState = {
+    ...source,
+    effective: cloneQuickSettings(source.effective),
+    draft: cloneQuickSettings(source.draft),
+  };
+  sessionStates.delete(fromSessionId);
+  sessionStates.set(toSessionId, transferred);
+  dispatchQuickSettingsChange(toSessionId, transferred, 'seed');
 }
 
 export function removeAppServerControlQuickSettingsSessionState(sessionId: string): void {

@@ -100,6 +100,11 @@ import {
   releaseAppServerControlComposerDraftAttachmentPreviews,
 } from './appServerControlAttachments';
 import { submitAppServerControlComposerDraft } from './appServerControlAttachmentSubmission';
+import {
+  isPendingOrAttachingAcpSession,
+  resolveLiveAcpSessionId,
+  waitForAcpSessionReady,
+} from '../appServerControl/optimisticLaunch';
 import { prepareSmartInputTerminalTurn } from './smartInputOutboundReferences';
 import { startHistoryion, stopHistoryion } from './transcription';
 import { shouldShowDockedSmartInput, type SmartInputVisibilityState } from './visibility';
@@ -3287,27 +3292,38 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
     clearSubmittedSmartInputState(sessionId, ta);
     collapseComposerAfterSuccessfulSend(sessionId);
 
-    void submitAppServerControlComposerDraft({
-      sessionId,
-      draft,
-      attachments,
-      uploadFailureMessage: t('smartInput.attachmentUploadFailed'),
-      attachmentReadFailureMessage: t('smartInput.attachmentSendFailed'),
-      uploadFile,
-      createTurnRequest: createAppServerControlTurnRequest,
-      submitTurn: (targetSessionId, request) =>
-        submitAppServerControlComposerPrompt(
-          targetSessionId,
-          request,
-          sendCommandBayPrompt,
-          optimisticId,
-        ),
-    })
+    void (async () => {
+      const liveSessionId = isPendingOrAttachingAcpSession(sessionId)
+        ? await waitForAcpSessionReady(sessionId)
+        : sessionId;
+      return submitAppServerControlComposerDraft({
+        sessionId: liveSessionId,
+        draft,
+        attachments,
+        uploadFailureMessage: t('smartInput.attachmentUploadFailed'),
+        attachmentReadFailureMessage: t('smartInput.attachmentSendFailed'),
+        uploadFile,
+        createTurnRequest: createAppServerControlTurnRequest,
+        submitTurn: (targetSessionId, request) =>
+          submitAppServerControlComposerPrompt(
+            targetSessionId,
+            request,
+            sendCommandBayPrompt,
+            optimisticId,
+          ),
+      });
+    })()
       .then(({ submittedTurn }) => submittedTurn)
       .catch((error: unknown) => {
         const message =
           error instanceof Error ? error.message : t('smartInput.attachmentSendFailed');
-        failOptimisticAppServerControlTurn(sessionId, optimisticId, optimisticRequest, message);
+        const liveId = resolveLiveAcpSessionId(sessionId);
+        failOptimisticAppServerControlTurn(liveId, optimisticId, optimisticRequest, message);
+        // Restore the user's typed text if the composer is still empty so no thought is lost.
+        if (text && !ta.value.trim()) {
+          ta.value = text;
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+        }
         showDropToast(message);
       });
   } catch (error) {

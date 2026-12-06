@@ -14,6 +14,11 @@ import {
   createAppServerControlTurnRequestWithQuickSettings,
   waitForAntigravityQuickSettings,
 } from './quickSettings';
+import {
+  isPendingOrAttachingAcpSession,
+  resolveLiveAcpSessionId,
+  waitForAcpSessionReady,
+} from './optimisticLaunch';
 
 export const APP_SERVER_CONTROL_TURN_SUBMITTED_EVENT = 'midterm:appServerControl-turn-submitted';
 export const APP_SERVER_CONTROL_TURN_ACCEPTED_EVENT = 'midterm:appServerControl-turn-accepted';
@@ -122,27 +127,51 @@ export async function submitAppServerControlComposerPrompt(
   const normalizedRequest = normalizeAppServerControlTurnRequest(request);
   const optimisticId =
     existingOptimisticId ?? dispatchSubmittedAppServerControlTurn(sessionId, normalizedRequest);
-  const state = getOrCreateAppServerControlTurnState(sessionId);
+  let targetSessionId = sessionId;
+  let state = getOrCreateAppServerControlTurnState(targetSessionId);
   state.submittingTurn = true;
   try {
-    const response = await send(sessionId, normalizedRequest);
+    if (isPendingOrAttachingAcpSession(sessionId)) {
+      targetSessionId = await waitForAcpSessionReady(sessionId);
+      if (targetSessionId !== sessionId) {
+        state.submittingTurn = false;
+        state = getOrCreateAppServerControlTurnState(targetSessionId);
+        state.submittingTurn = true;
+      }
+    }
+    const effectiveRequest =
+      targetSessionId !== sessionId
+        ? normalizeAppServerControlTurnRequest(
+            createAppServerControlTurnRequestWithQuickSettings(
+              targetSessionId,
+              normalizedRequest.text ?? '',
+              normalizedRequest.attachments,
+            ),
+          )
+        : normalizedRequest;
+    const response = await send(targetSessionId, effectiveRequest);
     if (response) {
-      acceptAppServerControlQuickSettings(sessionId, response.provider, response.quickSettings);
+      acceptAppServerControlQuickSettings(
+        targetSessionId,
+        response.provider,
+        response.quickSettings,
+      );
       state.currentTurnId = response.turnId ?? state.currentTurnId;
       state.currentTurnRunning = true;
     }
     dispatchAppServerControlTurnEvent(APP_SERVER_CONTROL_TURN_ACCEPTED_EVENT, {
       optimisticId,
-      sessionId,
-      request: normalizedRequest,
+      sessionId: targetSessionId,
+      request: effectiveRequest,
       response,
     });
-    await maybeInterruptAppServerControlTurnAfterSubmit(sessionId, state);
+    await maybeInterruptAppServerControlTurnAfterSubmit(targetSessionId, state);
   } catch (error) {
-    clearQueuedInterrupt(sessionId, state);
+    const liveId = resolveLiveAcpSessionId(targetSessionId);
+    clearQueuedInterrupt(liveId, state);
     dispatchAppServerControlTurnEvent(APP_SERVER_CONTROL_TURN_FAILED_EVENT, {
       optimisticId,
-      sessionId,
+      sessionId: liveId,
       request: normalizedRequest,
       errorMessage: String(error),
     });
@@ -262,13 +291,17 @@ async function sendAppServerControlTurnWithLifecycle(
   optimisticId: string,
   request: AppServerControlTurnRequest,
 ): Promise<AppServerControlTurnStartResponse> {
+  let targetSessionId = sessionId;
   try {
-    await waitForAntigravityQuickSettings(sessionId);
-    const response = await sendAppServerControlTurn(sessionId, request);
-    acceptAppServerControlQuickSettings(sessionId, response.provider, response.quickSettings);
+    if (isPendingOrAttachingAcpSession(sessionId)) {
+      targetSessionId = await waitForAcpSessionReady(sessionId);
+    }
+    await waitForAntigravityQuickSettings(targetSessionId);
+    const response = await sendAppServerControlTurn(targetSessionId, request);
+    acceptAppServerControlQuickSettings(targetSessionId, response.provider, response.quickSettings);
     dispatchAppServerControlTurnEvent(APP_SERVER_CONTROL_TURN_ACCEPTED_EVENT, {
       optimisticId,
-      sessionId,
+      sessionId: targetSessionId,
       request,
       response,
     });
@@ -276,7 +309,7 @@ async function sendAppServerControlTurnWithLifecycle(
   } catch (error) {
     dispatchAppServerControlTurnEvent(APP_SERVER_CONTROL_TURN_FAILED_EVENT, {
       optimisticId,
-      sessionId,
+      sessionId: resolveLiveAcpSessionId(targetSessionId),
       request,
       errorMessage: String(error),
     });
