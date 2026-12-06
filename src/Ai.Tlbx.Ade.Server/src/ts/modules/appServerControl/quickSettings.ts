@@ -404,6 +404,41 @@ export function getAppServerControlStartupState(sessionId: string): AppServerCon
   return state?.runtime?.initialTarget ? 'ready' : 'loading';
 }
 
+export function waitForAppServerControlSessionReady(sessionId: string): Promise<void> {
+  const current = getAppServerControlStartupState(sessionId);
+  if (current === 'ready') return Promise.resolve();
+  if (current === 'failed') {
+    return Promise.reject(new Error('Agent Controller runtime failed to start.'));
+  }
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return Promise.resolve();
+  }
+
+  return new Promise<void>((resolve, reject) => {
+    const onChanged = (event: Event): void => {
+      const detail = (event as CustomEvent<AppServerControlQuickSettingsChangedEventDetail>).detail;
+      if (detail.sessionId !== sessionId) return;
+      if (detail.source === 'remove') {
+        cleanup();
+        reject(new Error('Session closed before Agent Controller runtime became ready.'));
+        return;
+      }
+      const next = getAppServerControlStartupState(sessionId);
+      if (next === 'ready') {
+        cleanup();
+        resolve();
+      } else if (next === 'failed') {
+        cleanup();
+        reject(new Error('Agent Controller runtime failed to start.'));
+      }
+    };
+    const cleanup = (): void => {
+      window.removeEventListener(APP_SERVER_CONTROL_QUICK_SETTINGS_CHANGED_EVENT, onChanged);
+    };
+    window.addEventListener(APP_SERVER_CONTROL_QUICK_SETTINGS_CHANGED_EVENT, onChanged);
+  });
+}
+
 export function setAppServerControlResuming(sessionId: string, resuming: boolean): void {
   const state = getOrCreateSessionState(sessionId);
   if (Boolean(state.resuming) === resuming) return;

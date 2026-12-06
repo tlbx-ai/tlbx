@@ -12,7 +12,9 @@ import { getActiveTab } from '../sessionTabs';
 import {
   acceptAppServerControlQuickSettings,
   createAppServerControlTurnRequestWithQuickSettings,
+  getAppServerControlStartupState,
   waitForAntigravityQuickSettings,
+  waitForAppServerControlSessionReady,
 } from './quickSettings';
 import {
   isPendingOrAttachingAcpSession,
@@ -138,6 +140,9 @@ export async function submitAppServerControlComposerPrompt(
         state = getOrCreateAppServerControlTurnState(targetSessionId);
         state.submittingTurn = true;
       }
+    }
+    if (getAppServerControlStartupState(targetSessionId) === 'loading') {
+      await waitForAppServerControlSessionReady(targetSessionId);
     }
     const effectiveRequest =
       targetSessionId !== sessionId
@@ -295,6 +300,9 @@ async function sendAppServerControlTurnWithLifecycle(
   try {
     if (isPendingOrAttachingAcpSession(sessionId)) {
       targetSessionId = await waitForAcpSessionReady(sessionId);
+    }
+    if (getAppServerControlStartupState(targetSessionId) === 'loading') {
+      await waitForAppServerControlSessionReady(targetSessionId);
     }
     await waitForAntigravityQuickSettings(targetSessionId);
     const response = await sendAppServerControlTurn(targetSessionId, request);
