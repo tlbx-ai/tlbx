@@ -3117,15 +3117,19 @@ function commitAgentViewRender(sessionId: string, force = false): void {
   if (!state.snapshot) {
     const baseEntries =
       state.activationState === 'failed' ? buildActivationHistoryEntries(state) : [];
-    historyRender.renderActivationView(
-      sessionId,
-      state.panel,
-      state,
-      withActivationIssueNotice(
-        applyOptimisticAppServerControlTurns(null, baseEntries, state.optimisticTurns).entries,
-        state.activationState === 'failed' ? state.activationIssue : null,
-      ),
+    const preSnapshotEntries = withActivationIssueNotice(
+      applyOptimisticAppServerControlTurns(null, baseEntries, state.optimisticTurns).entries,
+      state.activationState === 'failed' ? state.activationIssue : null,
     );
+    historyRender.renderActivationView(sessionId, state.panel, state, preSnapshotEntries);
+    syncBusyIndicatorTicker({
+      sessionId,
+      snapshot: null,
+      state,
+      entries: preSnapshotEntries,
+      renderCurrentAgentView,
+      updateBusyIndicatorElapsed: historyRender.updateBusyIndicatorElapsed,
+    });
     return;
   }
 
