@@ -93,9 +93,12 @@ fi
 ln -s /Applications "$DMG_STAGE/Applications"
 mkdir -p "$(dirname "$OUTPUT_DMG")"
 rm -f "$OUTPUT_DMG"
+STAGE_MB=$(du -sm "$DMG_STAGE" | awk '{print $1}')
+DMG_SIZE_MB=$((STAGE_MB + 64))
 hdiutil create \
     -volname "tlbx ${CLEAN_VER}" \
     -srcfolder "$DMG_STAGE" \
+    -size "${DMG_SIZE_MB}m" \
     -ov \
     -format UDZO \
     "$OUTPUT_DMG" >/dev/null
