@@ -19,7 +19,7 @@ Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
     Write-Host "Release checks (no test suites): $($categories -join ', ')" -ForegroundColor Cyan
     if ($categories -contains 'frontend' -or $categories -contains 'assets') {
-        Push-Location src/Ai.Tlbx.MidTerm
+        Push-Location src/Ai.Tlbx.Ade.Server
         try {
             if (-not $FrontendInstalled) {
                 & npm ci --include=dev --prefer-offline --no-audit --no-fund
@@ -35,7 +35,7 @@ try {
     if ($categories -contains 'runtime' -or $categories -contains 'build') {
         & "$PSScriptRoot/run-runtime-build-verification.ps1" -Configuration $Configuration -WarnAsError
     } elseif ($categories -contains 'server') {
-        & dotnet build src/Ai.Tlbx.MidTerm/Ai.Tlbx.MidTerm.csproj -c $Configuration --nologo -warnaserror -p:SkipFrontendBuild=true -p:ContinuousIntegrationBuild=true
+        & dotnet build src/Ai.Tlbx.Ade.Server/Ai.Tlbx.Ade.Server.csproj -c $Configuration --nologo -warnaserror -p:SkipFrontendBuild=true -p:ContinuousIntegrationBuild=true
         if ($LASTEXITCODE) { throw 'Server build failed.' }
     }
     if ($categories -contains 'dependencies') {

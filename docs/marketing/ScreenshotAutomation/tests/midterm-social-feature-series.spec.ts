@@ -365,7 +365,7 @@ async function ensureDemoSessions(page: Page): Promise<DemoSessions> {
     files: {
       name: 'tlbx demo - File Radar',
       command:
-        "Clear-Host; Write-Host 'File Radar demo' -ForegroundColor Cyan; Write-Host 'docs\\FEATURES.md:1'; Write-Host 'src\\Ai.Tlbx.MidTerm\\Program.cs:1'",
+        "Clear-Host; Write-Host 'File Radar demo' -ForegroundColor Cyan; Write-Host 'docs\\FEATURES.md:1'; Write-Host 'src\\Ai.Tlbx.Ade.Server\\Program.cs:1'",
     },
     agents: {
       name: 'tlbx demo - Agents',

@@ -10,7 +10,7 @@ ARCH="${4:-arm64}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-ICON_PNG="$REPO_ROOT/src/Ai.Tlbx.MidTerm/src/static/favicon/android-chrome-512x512.png"
+ICON_PNG="$REPO_ROOT/src/Ai.Tlbx.Ade.Server/src/static/favicon/android-chrome-512x512.png"
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT

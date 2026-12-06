@@ -12,13 +12,13 @@ This document describes how tlbx's File Radar detects, validates, and opens file
 ## Source Files
 
 - Frontend link detection/runtime:
-  - `src/Ai.Tlbx.MidTerm/src/ts/modules/terminal/fileLinks.ts`
+  - `src/Ai.Tlbx.Ade.Server/src/ts/modules/terminal/fileLinks.ts`
 - Frontend regex and filtering logic:
-  - `src/Ai.Tlbx.MidTerm/src/ts/modules/terminal/fileRadar.patterns.ts`
+  - `src/Ai.Tlbx.Ade.Server/src/ts/modules/terminal/fileRadar.patterns.ts`
 - Backend endpoints:
-  - `src/Ai.Tlbx.MidTerm/Services/FileEndpoints.cs`
-  - `src/Ai.Tlbx.MidTerm/Services/FileService.cs`
-  - `src/Ai.Tlbx.MidTerm/Services/SessionPathAllowlistService.cs`
+  - `src/Ai.Tlbx.Ade.Server/Services/FileEndpoints.cs`
+  - `src/Ai.Tlbx.Ade.Server/Services/FileService.cs`
+  - `src/Ai.Tlbx.Ade.Server/Services/SessionPathAllowlistService.cs`
 
 ## End-to-End Flow
 
@@ -113,7 +113,7 @@ This keeps absolute matches from being fragmented by relative patterns.
 
 Primary regex/filter coverage:
 
-- `src/Ai.Tlbx.MidTerm/src/ts/modules/terminal/fileRadar.patterns.test.ts`
+- `src/Ai.Tlbx.Ade.Server/src/ts/modules/terminal/fileRadar.patterns.test.ts`
 
 Key coverage areas:
 

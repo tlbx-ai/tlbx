@@ -30,7 +30,7 @@ try {
     }
     catch {
         Write-Host "ERROR: tlbx is not running!" -ForegroundColor Red
-        Write-Host "Please start tlbx first: mt.exe (or run from Ai.Tlbx.MidTerm)" -ForegroundColor Yellow
+        Write-Host "Please start tlbx first: mt.exe (or run from Ai.Tlbx.Ade.Server)" -ForegroundColor Yellow
         exit 1
     }
     Write-Host ""

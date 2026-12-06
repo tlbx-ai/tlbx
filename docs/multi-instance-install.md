@@ -551,11 +551,11 @@ Agents modifying this area should inspect these files before changing behavior:
 
 - `install-multi.ps1`
 - `install-multi.sh`
-- `src/Ai.Tlbx.MidTerm/Startup/ArgumentParser.cs`
-- `src/Ai.Tlbx.MidTerm/Startup/MidTermRuntimeOptions.cs`
-- `src/Ai.Tlbx.MidTerm/Startup/MidTermServiceIdentity.cs`
-- `src/Ai.Tlbx.MidTerm/Settings/SettingsService.cs`
-- `src/Ai.Tlbx.MidTerm/Services/Updates/UpdateScriptGenerator.cs`
+- `src/Ai.Tlbx.Ade.Server/Startup/ArgumentParser.cs`
+- `src/Ai.Tlbx.Ade.Server/Startup/MidTermRuntimeOptions.cs`
+- `src/Ai.Tlbx.Ade.Server/Startup/MidTermServiceIdentity.cs`
+- `src/Ai.Tlbx.Ade.Server/Settings/SettingsService.cs`
+- `src/Ai.Tlbx.Ade.Server/Services/Updates/UpdateScriptGenerator.cs`
 
 Minimum safe validation for documentation-only changes:
 

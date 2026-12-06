@@ -1,6 +1,6 @@
 # Localization
 
-`src/Ai.Tlbx.MidTerm/src/static/locales/en.json` is the canonical locale file.
+`src/Ai.Tlbx.Ade.Server/src/static/locales/en.json` is the canonical locale file.
 
 ## Goals
 
@@ -32,7 +32,7 @@
 
 ## Checks
 
-From `src/Ai.Tlbx.MidTerm`:
+From `src/Ai.Tlbx.Ade.Server`:
 
 ```powershell
 npm run locales:report

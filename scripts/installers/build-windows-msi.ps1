@@ -26,7 +26,7 @@ if ($numericVersion -notmatch '^\d+\.\d+\.\d+$') {
 }
 
 $resolvedPayload = (Resolve-Path -LiteralPath $PayloadDir).Path
-$iconPath = (Resolve-Path -LiteralPath (Join-Path $repoRoot 'src/Ai.Tlbx.MidTerm/src/static/favicon/favicon.ico')).Path
+$iconPath = (Resolve-Path -LiteralPath (Join-Path $repoRoot 'src/Ai.Tlbx.Ade.Server/src/static/favicon/favicon.ico')).Path
 $wxsPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'tlbx.wxs')).Path
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 $outMsi = Join-Path (Resolve-Path -LiteralPath $OutputDir).Path "tlbx-setup-$Rid.msi"

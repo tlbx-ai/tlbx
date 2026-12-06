@@ -15,7 +15,7 @@ const fixtures = fs.mkdtempSync(path.join(os.tmpdir(), 'tlbx-mobile-files-'));
 const initial = Array.from({ length: 300 }, (_, i) => `Line ${i} ${'wide content '.repeat(15)}`).join('\n');
 fs.writeFileSync(path.join(fixtures, 'A.md'), initial);
 fs.writeFileSync(path.join(fixtures, 'B.txt'), 'Plain text preview\n');
-fs.copyFileSync(new URL('../../src/Ai.Tlbx.MidTerm/src/static/img/logo.png', import.meta.url), path.join(fixtures, 'C.png'));
+fs.copyFileSync(new URL('../../src/Ai.Tlbx.Ade.Server/src/static/img/logo.png', import.meta.url), path.join(fixtures, 'C.png'));
 fs.writeFileSync(path.join(fixtures, 'D.bin'), Buffer.from([0, 255, 0, 1, 0, 2, 0, 3]));
 const wave = Buffer.alloc(44 + 16000);
 wave.write('RIFF', 0); wave.writeUInt32LE(wave.length - 8, 4); wave.write('WAVEfmt ', 8);

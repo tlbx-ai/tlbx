@@ -1,0 +1,193 @@
+using Ai.Tlbx.Ade.Common.Identity;
+using Ai.Tlbx.Ade.Server.Services.Updates;
+using Ai.Tlbx.Ade.Supervisor;
+using Microsoft.Extensions.Time.Testing;
+using Xunit;
+
+namespace Ai.Tlbx.Ade.Server.UnitTests;
+
+public sealed class SupervisorUpdateAndRollbackTests : IDisposable
+{
+    private readonly string _tempRoot;
+    private readonly string _installRoot;
+    private readonly string _settingsDir;
+
+    public SupervisorUpdateAndRollbackTests()
+    {
+        _tempRoot = Path.Combine(Path.GetTempPath(), $"tlbx-supervisor-test-{Guid.NewGuid():N}");
+        _installRoot = Path.Combine(_tempRoot, "install");
+        _settingsDir = Path.Combine(_tempRoot, "settings");
+        Directory.CreateDirectory(_installRoot);
+        Directory.CreateDirectory(_settingsDir);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_tempRoot, recursive: true);
+        }
+        catch
+        {
+        }
+    }
+
+    private string CreateFakeVersion(string version)
+    {
+        var versionDir = TlbxRuntimeLayout.GetVersionDirectory(_installRoot, version);
+        Directory.CreateDirectory(versionDir);
+        var serverPath = Path.Combine(versionDir, TlbxRuntimeLayout.ServerBinaryName);
+        File.WriteAllText(serverPath, $"fake-server-{version}");
+        return serverPath;
+    }
+
+    [Fact]
+    public void TryResolveManagedRoot_IdentifiesVersionedServerLayout()
+    {
+        var serverPath = CreateFakeVersion("12.0.0-dev");
+
+        Assert.True(TlbxRuntimeLayout.TryResolveManagedRoot(serverPath, out var root, out var version));
+        Assert.Equal(Path.GetFullPath(_installRoot), Path.GetFullPath(root));
+        Assert.Equal("12.0.0-dev", version);
+
+        var flatPath = Path.Combine(_installRoot, TlbxRuntimeLayout.ServerBinaryName);
+        Assert.False(TlbxRuntimeLayout.TryResolveManagedRoot(flatPath, out _, out _));
+    }
+
+    [Fact]
+    public void PromotePendingVersionIfValid_UpdatesCurrentAndPreviousPointers()
+    {
+        CreateFakeVersion("12.0.0-dev");
+        CreateFakeVersion("12.0.1-dev");
+        TlbxRuntimeLayout.AtomicWriteVersionPointer(TlbxRuntimeLayout.GetCurrentPointerPath(_installRoot), "12.0.0-dev");
+        TlbxRuntimeLayout.AtomicWriteVersionPointer(TlbxRuntimeLayout.GetPendingPointerPath(_installRoot), "12.0.1-dev");
+
+        var logs = new List<string>();
+        var previous = SupervisorEngine.PromotePendingVersionIfValid(_installRoot, logs.Add);
+
+        Assert.Equal("12.0.0-dev", previous);
+        Assert.Equal("12.0.1-dev", TlbxRuntimeLayout.ReadVersionPointer(TlbxRuntimeLayout.GetCurrentPointerPath(_installRoot)));
+        Assert.Equal("12.0.0-dev", TlbxRuntimeLayout.ReadVersionPointer(TlbxRuntimeLayout.GetPreviousPointerPath(_installRoot)));
+        Assert.Null(TlbxRuntimeLayout.ReadVersionPointer(TlbxRuntimeLayout.GetPendingPointerPath(_installRoot)));
+    }
+
+    [Fact]
+    public async Task RunAsync_PromotesPendingOnExitCode42_AndAutoRollsBackOnFastCrash()
+    {
+        CreateFakeVersion("12.0.0-dev");
+        CreateFakeVersion("12.0.1-dev");
+        TlbxRuntimeLayout.AtomicWriteVersionPointer(TlbxRuntimeLayout.GetCurrentPointerPath(_installRoot), "12.0.0-dev");
+
+        var fakeTime = new FakeTimeProvider(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));
+        var launches = new List<string>();
+        var logs = new List<string>();
+        using var cts = new CancellationTokenSource();
+
+        var options = new SupervisorOptions(
+            InstallRoot: _installRoot,
+            SettingsDirectory: _settingsDir,
+            ForwardedArgs: ["--port", "4000"],
+            RollbackWindow: TimeSpan.FromSeconds(15),
+            CrashBackoffInitial: TimeSpan.FromMilliseconds(1),
+            CrashBackoffMax: TimeSpan.FromMilliseconds(5));
+
+        var engine = new SupervisorEngine(
+            options,
+            logs.Add,
+            runChildAsync: (binaryPath, version, _, _) =>
+            {
+                launches.Add(version ?? Path.GetFileName(binaryPath));
+
+                if (launches.Count == 1)
+                {
+                    // First run (12.0.0-dev) runs fine, stages pending 12.0.1-dev, and exits with 42.
+                    fakeTime.Advance(TimeSpan.FromSeconds(60));
+                    TlbxRuntimeLayout.AtomicWriteVersionPointer(
+                        TlbxRuntimeLayout.GetPendingPointerPath(_installRoot),
+                        "12.0.1-dev");
+                    return Task.FromResult(TlbxRuntimeLayout.RestartForUpdateExitCode);
+                }
+
+                if (launches.Count == 2)
+                {
+                    // New version (12.0.1-dev) crashes immediately (within 15s rollback window).
+                    fakeTime.Advance(TimeSpan.FromSeconds(2));
+                    return Task.FromResult(1);
+                }
+
+                // Third launch should be automatically rolled back to 12.0.0-dev!
+                cts.Cancel();
+                return Task.FromResult(0);
+            },
+            timeProvider: fakeTime);
+
+        await engine.RunAsync(cts.Token);
+
+        Assert.Equal(["12.0.0-dev", "12.0.1-dev", "12.0.0-dev"], launches);
+        Assert.Equal("12.0.0-dev", TlbxRuntimeLayout.ReadVersionPointer(TlbxRuntimeLayout.GetCurrentPointerPath(_installRoot)));
+
+        var updateResultPath = Path.Combine(_settingsDir, "update-result.json");
+        Assert.True(File.Exists(updateResultPath));
+        var resultJson = await File.ReadAllTextAsync(updateResultPath, TestContext.Current.CancellationToken);
+        Assert.Contains("\"rollbackAttempted\":true", resultJson, StringComparison.Ordinal);
+        Assert.Contains("12.0.0-dev", resultJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PruneOldVersions_PreservesCurrentAndPreviousAndDeletesOlder()
+    {
+        CreateFakeVersion("12.0.0-dev");
+        CreateFakeVersion("12.0.1-dev");
+        CreateFakeVersion("12.0.2-dev");
+
+        var logs = new List<string>();
+        SupervisorEngine.PruneOldVersions(_installRoot, "12.0.2-dev", "12.0.1-dev", logs.Add);
+
+        Assert.False(Directory.Exists(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.0-dev")));
+        Assert.True(Directory.Exists(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.1-dev")));
+        Assert.True(Directory.Exists(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.2-dev")));
+    }
+
+    [Fact]
+    public void StageManagedVersionUpdate_StagesFilesAndWritesPendingPointer()
+    {
+        var extractedDir = Path.Combine(_tempRoot, "extracted");
+        Directory.CreateDirectory(extractedDir);
+        File.WriteAllText(Path.Combine(extractedDir, TlbxRuntimeLayout.ServerBinaryName), "new-server");
+        File.WriteAllText(Path.Combine(extractedDir, TlbxRuntimeLayout.PtyHostBinaryName), "new-pty");
+        File.WriteAllText(Path.Combine(extractedDir, TlbxRuntimeLayout.AgentHostBinaryName), "new-agent");
+        File.WriteAllText(Path.Combine(extractedDir, "version.json"), """{"web":"12.0.2-dev","pty":"12.0.2-dev"}""");
+
+        var artifacts = new UpdateArtifacts(
+            Path.Combine(_settingsDir, "update.log"),
+            Path.Combine(_settingsDir, "update-result.json"));
+
+        var result = UpdateService.StageManagedVersionUpdate(
+            _installRoot,
+            extractedDir,
+            "12.0.2-dev",
+            deleteSourceAfter: false,
+            artifacts);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("12.0.2-dev", TlbxRuntimeLayout.ReadVersionPointer(TlbxRuntimeLayout.GetPendingPointerPath(_installRoot)));
+        Assert.True(File.Exists(Path.Combine(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.2-dev"), TlbxRuntimeLayout.ServerBinaryName)));
+        Assert.True(File.Exists(artifacts.ResultPath));
+    }
+
+    [Fact]
+    public void LegacyBridgeTrampoline_DetectsMtAndBuildsExactDistributionUrl()
+    {
+        Assert.True(LegacyBridgeTrampoline.IsInvokedAsLegacyMt(@"C:\Program Files\MidTerm\mt.exe"));
+        Assert.True(LegacyBridgeTrampoline.IsInvokedAsLegacyMt("/usr/local/bin/mt"));
+        Assert.False(LegacyBridgeTrampoline.IsInvokedAsLegacyMt(@"C:\Program Files\tlbx\tlbx.exe"));
+        Assert.False(LegacyBridgeTrampoline.IsInvokedAsLegacyMt("/usr/local/lib/tlbx/tlbx"));
+
+        Assert.Equal(
+            "https://builds.tlbx.ai/dev/12.0.3-dev/win-x64/mt-win-x64.zip",
+            LegacyBridgeTrampoline.BuildArchiveDownloadUrl("v12.0.3-dev", "dev", "win-x64"));
+        Assert.Equal(
+            "https://builds.tlbx.ai/main/12.0.3/osx-arm64/mt-osx-arm64.tar.gz",
+            LegacyBridgeTrampoline.BuildArchiveDownloadUrl("12.0.3", "stable", "osx-arm64"));
+    }
+}

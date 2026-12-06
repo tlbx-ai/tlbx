@@ -92,8 +92,8 @@ coverage*.info
 nul
 
 # Generated wwwroot (entire folder is build output from src/static + TypeScript)
-src/Ai.Tlbx.MidTerm/wwwroot/
-src/Ai.Tlbx.MidTerm/dist/
+src/Ai.Tlbx.Ade.Server/wwwroot/
+src/Ai.Tlbx.Ade.Server/dist/
 
 # Node.js
 node_modules/

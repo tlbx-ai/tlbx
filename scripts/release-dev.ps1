@@ -30,9 +30,9 @@
     mtagenthost release switch.
 
     Answer 'yes' if ANY of these are true:
-      - Changed Ai.Tlbx.MidTerm.TtyHost/ code
-      - Changed Ai.Tlbx.MidTerm.AgentHost/ in a way that must ship to running installs
-      - Changed Ai.Tlbx.MidTerm.Common/ (shared protocol/runtime code)
+      - Changed Ai.Tlbx.Ade.TtyHost/ code
+      - Changed Ai.Tlbx.Ade.AgentHost/ in a way that must ship to running installs
+      - Changed Ai.Tlbx.Ade.Common/ (shared protocol/runtime code)
       - Changed mux WebSocket binary protocol format
       - Changed named pipe protocol between mt and mthost
       - Changed AppServerControl runtime IPC/attach contracts

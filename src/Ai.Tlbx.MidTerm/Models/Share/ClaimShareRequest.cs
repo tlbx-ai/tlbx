@@ -1,7 +1,0 @@
-namespace Ai.Tlbx.MidTerm.Models.Share;
-
-public sealed class ClaimShareRequest
-{
-    public string GrantId { get; init; } = "";
-    public string Secret { get; init; } = "";
-}

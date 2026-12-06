@@ -2,8 +2,8 @@ using System.Buffers.Binary;
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text.Json;
-using Ai.Tlbx.MidTerm.Models.Update;
-using Ai.Tlbx.MidTerm.Services.Updates;
+using Ai.Tlbx.Ade.Server.Models.Update;
+using Ai.Tlbx.Ade.Server.Services.Updates;
 namespace Ai.Tlbx.Builds.Server;
 
 public interface IReleaseSignatureVerifier

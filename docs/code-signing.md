@@ -156,8 +156,8 @@ The result is cached and served via the `/api/bootstrap` response (`codeSigned` 
 | `.github/workflows/release.yml` | CI workflow — `build-windows` job with conditional Authenticode signing, `build` job with macOS codesign + notarize |
 | `scripts/sign-windows-binaries.ps1` | Windows Authenticode signing with notification, retry loop, verification |
 | `scripts/sign-release.ps1` | ECDSA P-384 manifest signing for all platforms |
-| `src/Ai.Tlbx.MidTerm/Services/Updates/UpdateVerification.cs` | ECDSA signature + checksum verification during updates |
-| `src/Ai.Tlbx.MidTerm/Startup/EndpointSetup.cs` | Runtime self-check (`DetectCodeSigning()`) |
+| `src/Ai.Tlbx.Ade.Server/Services/Updates/UpdateVerification.cs` | ECDSA signature + checksum verification during updates |
+| `src/Ai.Tlbx.Ade.Server/Startup/EndpointSetup.cs` | Runtime self-check (`DetectCodeSigning()`) |
 
 ## Alternatives Considered
 

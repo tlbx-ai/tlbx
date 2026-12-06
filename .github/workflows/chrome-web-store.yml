@@ -23,7 +23,7 @@ jobs:
         shell: pwsh
         run: |
           $archive = & ./scripts/chrome-web-store/build-mobile-device-bridge.ps1 -OutputDirectory ./artifacts/chrome-web-store
-          $manifest = Get-Content ./src/Ai.Tlbx.MidTerm/src/mobile-device-bridge/manifest.json -Raw | ConvertFrom-Json
+          $manifest = Get-Content ./src/Ai.Tlbx.Ade.Server/src/mobile-device-bridge/manifest.json -Raw | ConvertFrom-Json
           if ('${{ github.ref_type }}' -eq 'tag') {
             $expectedTag = "mobile-device-bridge-v$($manifest.version)"
             if ('${{ github.ref_name }}' -ne $expectedTag) {

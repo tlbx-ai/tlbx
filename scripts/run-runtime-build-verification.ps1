@@ -10,18 +10,18 @@ $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 
 $projects = @(
     @{
-        Name = "Ai.Tlbx.MidTerm"
-        Path = "src/Ai.Tlbx.MidTerm/Ai.Tlbx.MidTerm.csproj"
+        Name = "Ai.Tlbx.Ade.Server"
+        Path = "src/Ai.Tlbx.Ade.Server/Ai.Tlbx.Ade.Server.csproj"
         ExtraArgs = @("-p:SkipFrontendBuild=true", "-p:ContinuousIntegrationBuild=true")
     },
     @{
-        Name = "Ai.Tlbx.MidTerm.TtyHost"
-        Path = "src/Ai.Tlbx.MidTerm.TtyHost/Ai.Tlbx.MidTerm.TtyHost.csproj"
+        Name = "Ai.Tlbx.Ade.TtyHost"
+        Path = "src/Ai.Tlbx.Ade.TtyHost/Ai.Tlbx.Ade.TtyHost.csproj"
         ExtraArgs = @("-p:ContinuousIntegrationBuild=true")
     },
     @{
-        Name = "Ai.Tlbx.MidTerm.AgentHost"
-        Path = "src/Ai.Tlbx.MidTerm.AgentHost/Ai.Tlbx.MidTerm.AgentHost.csproj"
+        Name = "Ai.Tlbx.Ade.AgentHost"
+        Path = "src/Ai.Tlbx.Ade.AgentHost/Ai.Tlbx.Ade.AgentHost.csproj"
         ExtraArgs = @("-p:ContinuousIntegrationBuild=true")
     }
 )

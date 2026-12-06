@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <!-- Tests call APIs in the self-contained server and build host executables. -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.2" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.1" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.11.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ai.Tlbx.Ade.Server\Ai.Tlbx.Ade.Server.csproj" />
+    <ProjectReference Include="..\Ai.Tlbx.Ade.Supervisor\Ai.Tlbx.Ade.Supervisor.csproj" />
+    <ProjectReference Include="..\Ai.Tlbx.Ade.TtyHost\Ai.Tlbx.Ade.TtyHost.csproj" />
+    <ProjectReference Include="..\Ai.Tlbx.Ade.FakeCodex\Ai.Tlbx.Ade.FakeCodex.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="AppServerControlHostProtocolTests.cs" />
+    <Compile Remove="AppServerControlHostTestClient.cs" />
+    <Compile Remove="MtAgentHostCodexIntegrationTests.cs" />
+    <Compile Remove="MtAgentHostClaudeIntegrationTests.cs" />
+    <Compile Remove="MtAgentHostIntegrationTests.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+</Project>
