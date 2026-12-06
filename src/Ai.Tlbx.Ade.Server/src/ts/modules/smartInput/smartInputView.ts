@@ -467,17 +467,35 @@ export function localizeEffortLabel(value: string | null | undefined): string {
   return key ? t(key) : (value ?? '').trim();
 }
 
-export function formatAppServerControlQuickSettingsSummary(draft: {
-  effort?: string | null;
-  fastMode?: string;
-  model?: string | null;
-  planMode: string;
-}): string {
-  const parts = [
-    draft.model?.trim() || t('smartInput.effortDefault'),
-    localizeEffortLabel(draft.effort),
-    draft.planMode === 'on' ? t('smartInput.summaryPlanOn') : t('smartInput.summaryPlanOff'),
-  ];
+export function formatAppServerControlQuickSettingsSummary(
+  draft: {
+    effort?: string | null;
+    fastMode?: string;
+    model?: string | null;
+    modelOptions?: readonly AppServerControlQuickSettingsOption[];
+    permissionMode?: string;
+    planMode: string;
+  },
+  provider?: string | null,
+): string {
+  const modelValue = draft.model?.trim() || '';
+  const modelLabel =
+    (modelValue &&
+      draft.modelOptions?.find((option) => option.value === modelValue)?.label.trim()) ||
+    modelValue ||
+    t('smartInput.effortDefault');
+  const parts = [modelLabel, localizeEffortLabel(draft.effort)];
+  if (provider === 'antigravity') {
+    if (draft.permissionMode === 'full-access') {
+      parts.push(t('smartInput.permissionFullAccess'));
+    } else if (draft.permissionMode === 'auto') {
+      parts.push(t('smartInput.permissionAuto'));
+    }
+  } else {
+    parts.push(
+      draft.planMode === 'on' ? t('smartInput.summaryPlanOn') : t('smartInput.summaryPlanOff'),
+    );
+  }
   if (draft.fastMode === 'on') {
     parts.push(t('smartInput.summaryFast'));
   }

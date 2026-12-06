@@ -2,9 +2,9 @@ import type { MidTermSettingsPublic } from '../../types';
 import { MOBILE_BREAKPOINT } from '../../constants';
 
 export function isMobileBackgroundSuppressed(
-  _settings: Pick<MidTermSettingsPublic, 'hideBackgroundImageOnMobile'> | null | undefined,
+  settings: Pick<MidTermSettingsPublic, 'hideBackgroundImageOnMobile'> | null | undefined,
 ): boolean {
-  return isMobilePresentationContext();
+  return isMobilePresentationContext() && settings?.hideBackgroundImageOnMobile === true;
 }
 
 export function shouldRenderBackgroundImage(

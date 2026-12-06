@@ -107,15 +107,36 @@ export function getBackgroundImageUrl(revision: number): string {
   return `/api/settings/background-image?v=${encodeURIComponent(`${revision}`)}&encoding=2`;
 }
 
+function resolveEffectiveTransparency(
+  rawValue: number,
+  mobilePresentation: boolean,
+  mobileSuppressed: boolean,
+  hasImage: boolean,
+): number {
+  if (mobileSuppressed) return 0;
+  if (mobilePresentation) return hasImage ? clamp(rawValue, 0, 82) : 0;
+  return clamp(rawValue, 0, 100);
+}
+
 export function applyBackgroundAppearance(settings: MidTermSettingsPublic): void {
   const root = document.documentElement;
   const palette = getCssThemePalette(settings.theme);
   const terminalBackgroundColor = getTerminalBackgroundColor(settings, palette);
+  const hasImage = shouldRenderBackgroundImage(settings);
+  const mobileSuppressed = isMobileBackgroundSuppressed(settings);
   const mobilePresentation = isMobilePresentationContext();
-  const uiTransparency = mobilePresentation ? 0 : clamp(settings.uiTransparency, 0, 100);
-  const terminalTransparency = mobilePresentation
-    ? 0
-    : clamp(settings.terminalTransparency ?? settings.uiTransparency, 0, 100);
+  const uiTransparency = resolveEffectiveTransparency(
+    settings.uiTransparency,
+    mobilePresentation,
+    mobileSuppressed,
+    hasImage,
+  );
+  const terminalTransparency = resolveEffectiveTransparency(
+    settings.terminalTransparency ?? settings.uiTransparency,
+    mobilePresentation,
+    mobileSuppressed,
+    hasImage,
+  );
   const uiBaseAlpha = Math.max(0, 1 - uiTransparency / 100);
   applyWorkspaceReading(root, palette, uiBaseAlpha);
   for (const variable of OPAQUE_SURFACE_VARIABLES) {
@@ -153,8 +174,6 @@ export function applyBackgroundAppearance(settings: MidTermSettingsPublic): void
       toRgba(rgb, transparencyToAlpha(transparency, variable.response ?? 1)),
     );
   }
-
-  const hasImage = shouldRenderBackgroundImage(settings);
 
   root.style.setProperty(
     '--app-background-image',

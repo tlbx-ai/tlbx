@@ -313,7 +313,13 @@ export class RichComposer {
         return true;
       });
     }
-    const placeholder = t('smartInput.placeholder');
+    const isCompactViewport =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 768px)').matches;
+    const placeholder = t(
+      isCompactViewport ? 'smartInput.placeholderMobile' : 'smartInput.placeholder',
+    );
     dom.dataset.empty = hasContent ? 'false' : 'true';
     dom.dataset.placeholder = placeholder;
     dom.setAttribute('aria-label', placeholder);
