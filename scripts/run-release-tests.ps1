@@ -14,7 +14,7 @@ Push-Location $repoRoot
 try {
     Write-Host "Running release clusters: $($categories -join ', ')" -ForegroundColor Cyan
     if ($categories -contains 'frontend' -or $categories -contains 'assets') {
-        Push-Location src/Ai.Tlbx.MidTerm
+        Push-Location src/Ai.Tlbx.Ade.Server
         try {
             if (-not $FrontendInstalled) {
                 & npm ci --include=dev --prefer-offline --no-audit --no-fund

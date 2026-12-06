@@ -29,11 +29,11 @@ MidTerm.Voice enables voice interaction with terminal sessions through browser a
 
 ### ✅ Phase 1: Server-Side Infrastructure (COMPLETE)
 
-Created `Ai.Tlbx.MidTerm.Voice` project:
+Created `Ai.Tlbx.Ade.Server.Voice` project:
 
 | File | Description | Status |
 |------|-------------|--------|
-| `Ai.Tlbx.MidTerm.Voice.csproj` | Project with VoiceAssistant + OpenAI provider refs | ✅ |
+| `Ai.Tlbx.Ade.Server.Voice.csproj` | Project with VoiceAssistant + OpenAI provider refs | ✅ |
 | `WebSockets/WebSocketAudioHardware.cs` | `IAudioHardwareAccess` impl for WebSocket | ✅ |
 | `WebSockets/VoiceWebSocketHandler.cs` | `/voice` endpoint handler | ✅ |
 | `WebSockets/VoiceJsonContext.cs` | AOT-safe JSON serialization | ✅ |
@@ -132,7 +132,7 @@ The browser audio code (from VoiceAssistant.Hardware.Web) includes:
 ## Running the Voice Server
 
 ```bash
-cd Ai.Tlbx.MidTerm.Voice
+cd Ai.Tlbx.Ade.Server.Voice
 dotnet run
 # Listening on http://0.0.0.0:3000
 # WebSocket endpoint: /voice

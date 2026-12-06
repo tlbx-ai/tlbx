@@ -4,13 +4,13 @@ This document is a current-source inventory of tlbx's settings surfaces. It is m
 
 Current sources used for this pass:
 
-- `src/Ai.Tlbx.MidTerm/src/static/index.html`
-- `src/Ai.Tlbx.MidTerm/src/ts/modules/settings/registry.ts`
-- `src/Ai.Tlbx.MidTerm/src/ts/modules/settings/persistence.ts`
-- `src/Ai.Tlbx.MidTerm/src/ts/modules/appServerControl/quickSettings.ts`
-- `src/Ai.Tlbx.MidTerm/src/ts/modules/hub/settings.ts`
-- `src/Ai.Tlbx.MidTerm/src/ts/modules/diagnostics/panel.ts`
-- `src/Ai.Tlbx.MidTerm/src/ts/modules/managerBar/managerBar.ts`
+- `src/Ai.Tlbx.Ade.Server/src/static/index.html`
+- `src/Ai.Tlbx.Ade.Server/src/ts/modules/settings/registry.ts`
+- `src/Ai.Tlbx.Ade.Server/src/ts/modules/settings/persistence.ts`
+- `src/Ai.Tlbx.Ade.Server/src/ts/modules/appServerControl/quickSettings.ts`
+- `src/Ai.Tlbx.Ade.Server/src/ts/modules/hub/settings.ts`
+- `src/Ai.Tlbx.Ade.Server/src/ts/modules/diagnostics/panel.ts`
+- `src/Ai.Tlbx.Ade.Server/src/ts/modules/managerBar/managerBar.ts`
 
 ## Legend
 

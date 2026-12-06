@@ -198,7 +198,7 @@ unofficial and is not maintained or support-guaranteed by the tlbx project.
 ```bash
 git clone https://github.com/tlbx-ai/tlbx.git tlbx
 cd tlbx
-dotnet build src/Ai.Tlbx.MidTerm/Ai.Tlbx.MidTerm.csproj
+dotnet build src/Ai.Tlbx.Ade.Server/Ai.Tlbx.Ade.Server.csproj
 ```
 
 Uninstallers: [macOS/Linux](https://get.tlbx.ai/uninstall.sh) · [Windows](https://get.tlbx.ai/uninstall.ps1)

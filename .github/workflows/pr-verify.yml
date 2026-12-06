@@ -30,9 +30,9 @@ jobs:
             11.0.100
       - run: npm install --global npm@12.2.0 --ignore-scripts
       - run: npm ci --include=dev --no-audit --no-fund
-        working-directory: src/Ai.Tlbx.MidTerm
+        working-directory: src/Ai.Tlbx.Ade.Server
       - run: npm run typecheck && npm run lint
-        working-directory: src/Ai.Tlbx.MidTerm
+        working-directory: src/Ai.Tlbx.Ade.Server
   server:
     name: PR server
     needs: frontend
@@ -73,4 +73,4 @@ jobs:
         shell: pwsh
         run: ./scripts/lint-build-scripts.ps1
       - name: Compile shared production protocols with analyzers
-        run: dotnet build src/Ai.Tlbx.MidTerm.Common/Ai.Tlbx.MidTerm.Common.csproj -c Release -warnaserror
+        run: dotnet build src/Ai.Tlbx.Ade.Common/Ai.Tlbx.Ade.Common.csproj -c Release -warnaserror

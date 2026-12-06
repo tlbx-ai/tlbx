@@ -280,17 +280,17 @@ ${tileMarkup}  <g${transformAttribute}>
 
 const config = parseArguments(process.argv.slice(2));
 const outputs = [
-  ['src/Ai.Tlbx.MidTerm/src/static/img/tlbx-toolbox.svg', svgDocument(config)],
+  ['src/Ai.Tlbx.Ade.Server/src/static/img/tlbx-toolbox.svg', svgDocument(config)],
   [
-    'src/Ai.Tlbx.MidTerm/src/static/img/tlbx-toolbox-foreground.svg',
+    'src/Ai.Tlbx.Ade.Server/src/static/img/tlbx-toolbox-foreground.svg',
     svgDocument(config, { foreground: true, title: 'tlbx adaptive icon foreground' }),
   ],
   [
-    'src/Ai.Tlbx.MidTerm/src/static/img/tlbx-toolbox-compact.svg',
+    'src/Ai.Tlbx.Ade.Server/src/static/img/tlbx-toolbox-compact.svg',
     svgDocument(config, { compact: true, pupilVariant: 'topbar', title: 'tlbx topbar toolbox mark' }),
   ],
   [
-    'src/Ai.Tlbx.MidTerm/src/static/favicon.svg',
+    'src/Ai.Tlbx.Ade.Server/src/static/favicon.svg',
     svgDocument(config, {
       compact: true,
       tile: 'rounded',
@@ -299,11 +299,11 @@ const outputs = [
     }),
   ],
   [
-    'src/Ai.Tlbx.MidTerm/src/static/favicon-large.svg',
+    'src/Ai.Tlbx.Ade.Server/src/static/favicon-large.svg',
     svgDocument(config, { tile: 'full', title: 'tlbx large app icon' }),
   ],
   [
-    'src/Ai.Tlbx.MidTerm/src/static/favicon-opaque.svg',
+    'src/Ai.Tlbx.Ade.Server/src/static/favicon-opaque.svg',
     svgDocument(config, {
       compact: true,
       tile: 'full',

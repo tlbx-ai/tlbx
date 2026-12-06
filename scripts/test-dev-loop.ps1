@@ -64,9 +64,9 @@ try {
     New-Item -ItemType Directory -Path $shimOutput -Force | Out-Null
     $shimNames = @('mttmux', 'mttmux.exe', 'mttmux.dll', 'mttmux.deps.json', 'mttmux.runtimeconfig.json', 'mttmux.pdb')
     foreach ($name in $shimNames) { [IO.File]::WriteAllText((Join-Path $shimOutput $name), "shim payload: $name") }
-    [IO.File]::WriteAllText((Join-Path $shimOutput 'Ai.Tlbx.MidTerm.Common.dll'), 'must not overwrite the new web dependency')
+    [IO.File]::WriteAllText((Join-Path $shimOutput 'Ai.Tlbx.Ade.Common.dll'), 'must not overwrite the new web dependency')
     New-Item -ItemType Directory -Path $DebugWebOutputDir -Force | Out-Null
-    $lockedPath = Join-Path $DebugWebOutputDir 'Ai.Tlbx.MidTerm.Common.dll'
+    $lockedPath = Join-Path $DebugWebOutputDir 'Ai.Tlbx.Ade.Common.dll'
     [IO.File]::WriteAllText($lockedPath, 'held by a surviving native MCP adapter')
     $locked = [IO.File]::Open($lockedPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
     try {
@@ -77,7 +77,7 @@ try {
             $index = [Array]::IndexOf($arguments, '--output')
             $destination = if ($index -ge 0) { [string]$arguments[$index + 1] } else { $DebugWebOutputDir }
             [IO.Directory]::CreateDirectory($destination) | Out-Null
-            [IO.File]::WriteAllText((Join-Path $destination 'Ai.Tlbx.MidTerm.Common.dll'), 'new shared runtime')
+            [IO.File]::WriteAllText((Join-Path $destination 'Ai.Tlbx.Ade.Common.dll'), 'new shared runtime')
             [IO.File]::WriteAllText((Join-Path $destination 'mt.dll'), 'compiler fixture')
             $global:LASTEXITCODE = 0
         }
@@ -87,7 +87,7 @@ try {
         foreach ($name in $shimNames) {
             if ([IO.File]::ReadAllText((Join-Path $first $name)) -ne "shim payload: $name") { throw "Missing or changed shim payload: $name" }
         }
-        if ([IO.File]::ReadAllText((Join-Path $first 'Ai.Tlbx.MidTerm.Common.dll')) -ne 'new shared runtime') { throw 'Shim copy replaced a web dependency' }
+        if ([IO.File]::ReadAllText((Join-Path $first 'Ai.Tlbx.Ade.Common.dll')) -ne 'new shared runtime') { throw 'Shim copy replaced a web dependency' }
         [IO.File]::WriteAllText((Join-Path $shimOutput 'mttmux.dll'), 'next shim generation')
         Build-WebServer
         if ($script:currentWebOutputDir -eq $first) { throw 'A later web build reused a live runtime generation' }

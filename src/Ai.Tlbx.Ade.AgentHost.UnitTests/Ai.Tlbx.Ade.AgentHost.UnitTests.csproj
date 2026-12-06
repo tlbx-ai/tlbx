@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <!-- Tests call APIs in the self-contained server and build host executables. -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.2" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ai.Tlbx.Ade.AgentHost\Ai.Tlbx.Ade.AgentHost.csproj" />
+    <ProjectReference Include="..\Ai.Tlbx.Ade.FakeCodex\Ai.Tlbx.Ade.FakeCodex.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Ai.Tlbx.Ade.FakeClaude\Ai.Tlbx.Ade.FakeClaude.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Ai.Tlbx.Ade.Server.UnitTests\FakeCodexPathScope.cs" Link="FakeCodexPathScope.cs" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server.UnitTests\FakeClaudePathScope.cs" Link="FakeClaudePathScope.cs" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server.UnitTests\FakeCodexWebSocketServer.cs" Link="FakeCodexWebSocketServer.cs" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server.UnitTests\AppServerControlHostProtocolTests.cs" Link="AppServerControlHostProtocolTests.cs" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server.UnitTests\AppServerControlHostTestClient.cs" Link="AppServerControlHostTestClient.cs" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server.UnitTests\MtAgentHostTestPathResolver.cs" Link="MtAgentHostTestPathResolver.cs" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server.UnitTests\MtAgentHostCodexIntegrationTests.cs" Link="MtAgentHostCodexIntegrationTests.cs" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server.UnitTests\MtAgentHostClaudeIntegrationTests.cs" Link="MtAgentHostClaudeIntegrationTests.cs" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server.UnitTests\MtAgentHostIntegrationTests.cs" Link="MtAgentHostIntegrationTests.cs" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server.UnitTests\PathSensitiveEnvironmentCollection.cs" Link="PathSensitiveEnvironmentCollection.cs" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server.UnitTests\TestExecutablePathResolver.cs" Link="TestExecutablePathResolver.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+</Project>

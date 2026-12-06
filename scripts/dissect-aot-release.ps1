@@ -240,7 +240,7 @@ function Invoke-OffineManagedResourceExtractor {
         [Parameter(Mandatory = $true)][string]$WebRootPrefix
     )
 
-    $extractorProject = Join-Path $RepoRoot "src\Ai.Tlbx.MidTerm.AotExtractor\Ai.Tlbx.MidTerm.AotExtractor.csproj"
+    $extractorProject = Join-Path $RepoRoot "src\Ai.Tlbx.Ade.Server.AotExtractor\Ai.Tlbx.Ade.Server.AotExtractor.csproj"
     if (-not (Test-Path $extractorProject)) {
         throw "Offline extractor project not found at $extractorProject"
     }
@@ -519,7 +519,7 @@ $managedResourceExtraction = Invoke-OffineManagedResourceExtractor `
     -RepoRoot $repoRoot `
     -MtExePath $mtExe `
     -DestinationRoot $webRootAnalysis `
-    -WebRootPrefix "Ai.Tlbx.MidTerm.wwwroot."
+    -WebRootPrefix "Ai.Tlbx.Ade.Server.wwwroot."
 
 $resourceInventory = foreach ($resource in $resources | Sort-Object Size -Descending) {
     $typeLabel = Format-ResourceLabel $resource.Type

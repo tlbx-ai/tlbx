@@ -76,12 +76,12 @@ These rules apply only to tlbx-ai/tlbx. The tlbx terminal product remains workfl
 
 - Midterm is programmed in c# and typescript -> all major data processing/protocol logic/business logic shall be handled in c#, the typescript frontend shall be held as lean as possible.
 - The main mt process is the control plane and must not load the native WebRTC stack. Run each Link peer in a dedicated child mode of the same signed mt executable, with inherited private IPC, bounded messages, bounded shutdown and parent-death cleanup. A native transport crash must close only that peer; authentication and HTTP authorization stay in the main process. Do not extract or trust a separate network executable. Preserve signature, native dependency and ABI verification.
-- Normal builds, PR checks and releases use only Git-tracked Connect native bundles from `src/Ai.Tlbx.MidTerm.ConnectNative/prebuilt/<rid>`, verify the pinned recipe and artifact hashes, and fail when bytes are missing, stale or tampered. Never fall back to `build.ps1`, vcpkg or another native source rebuild. Rebuild native dependencies explicitly only when their recipe changes, then check in the corresponding frozen binaries and verification evidence together.
+- Normal builds, PR checks and releases use only Git-tracked Connect native bundles from `src/Ai.Tlbx.Ade.ConnectNative/prebuilt/<rid>`, verify the pinned recipe and artifact hashes, and fail when bytes are missing, stale or tampered. Never fall back to `build.ps1`, vcpkg or another native source rebuild. Rebuild native dependencies explicitly only when their recipe changes, then check in the corresponding frozen binaries and verification evidence together.
 - Use best practices for maintainable memory efficient code that uses the newest available .net features >= .net 10
 - We do not have a big team continuously revisiting code quality, and we cannot afford to come back later to clean up avoidable leftovers. If a feature change or refactor supersedes logic, helpers, types, config, branches, or APIs, remove that dead code in the same change. Do not leave cleanup debt behind on the assumption that someone will revisit it later.
 - always search if somthing exist first before implementing new features/api surfaces
 - Midterm is in production, it is used by large teams and needs to be stable and performant
-- For keyed UI lists/trees, use `src/Ai.Tlbx.MidTerm/src/ts/utils/domReconcile.ts`; content-only hot updates must preserve DOM node identity and full rebuilds are only for structural add/remove/move/filter changes.
+- For keyed UI lists/trees, use `src/Ai.Tlbx.Ade.Server/src/ts/utils/domReconcile.ts`; content-only hot updates must preserve DOM node identity and full rebuilds are only for structural add/remove/move/filter changes.
 
 Rules:
 

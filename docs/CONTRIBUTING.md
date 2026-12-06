@@ -24,8 +24,8 @@ No separate signature is required — submitting a PR implies acceptance.
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feature/your-feature`)
 3. Make your changes
-4. Ensure the build passes: `dotnet build src/Ai.Tlbx.MidTerm/Ai.Tlbx.MidTerm.csproj`
-5. Run tests: `dotnet test src/Ai.Tlbx.MidTerm.Tests/Ai.Tlbx.MidTerm.Tests.csproj`
+4. Ensure the build passes: `dotnet build src/Ai.Tlbx.Ade.Server/Ai.Tlbx.Ade.Server.csproj`
+5. Run tests: `dotnet test src/Ai.Tlbx.Ade.Server.Tests/Ai.Tlbx.Ade.Server.Tests.csproj`
 6. Submit a pull request
 
 ### Code Style
@@ -54,7 +54,7 @@ See [CLAUDE.md](ai/CLAUDE.md) for detailed style guidelines.
 ```bash
 git clone https://github.com/tlbx-ai/tlbx.git
 cd tlbx
-dotnet build src/Ai.Tlbx.MidTerm/Ai.Tlbx.MidTerm.csproj
+dotnet build src/Ai.Tlbx.Ade.Server/Ai.Tlbx.Ade.Server.csproj
 ```
 
 ## Questions?

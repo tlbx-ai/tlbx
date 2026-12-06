@@ -6,9 +6,9 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Ai.Tlbx.MidTerm.Common/Ai.Tlbx.MidTerm.Common.csproj" />
-    <Compile Include="../Ai.Tlbx.MidTerm/Services/Updates/UpdateVerification.cs" Link="Verification/UpdateVerification.cs" />
-    <Compile Include="../Ai.Tlbx.MidTerm/Models/Update/VersionManifest.cs" Link="Verification/VersionManifest.cs" />
+    <ProjectReference Include="../Ai.Tlbx.Ade.Common/Ai.Tlbx.Ade.Common.csproj" />
+    <Compile Include="../Ai.Tlbx.Ade.Server/Services/Updates/UpdateVerification.cs" Link="Verification/UpdateVerification.cs" />
+    <Compile Include="../Ai.Tlbx.Ade.Server/Models/Update/VersionManifest.cs" Link="Verification/VersionManifest.cs" />
     <InternalsVisibleTo Include="Ai.Tlbx.Builds.Server.Tests" />
   </ItemGroup>
   <Target Name="ReadVersionJson" BeforeTargets="GetAssemblyVersion;BeforeCompile">
