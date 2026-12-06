@@ -723,9 +723,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var state = GetRequiredState(sessionId);
-
-        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        var state = await AcquireReadyStateAsync(sessionId, ct).ConfigureAwait(false);
         try
         {
             var effectiveRequest = ApplyPendingHandoffIfEligible(sessionId, request, out var deliveredPendingHandoff);
@@ -762,8 +760,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var state = GetRequiredState(sessionId);
-        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        var state = await AcquireReadyStateAsync(sessionId, ct).ConfigureAwait(false);
         try
         {
             // Read authoritative turn metadata under the same dispatch gate.
@@ -3404,6 +3401,28 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         return AiCliCommandLocator.FindExecutableInPath("dotnet");
     }
 
+    private async Task<HostRuntimeState> AcquireReadyStateAsync(string sessionId, CancellationToken ct)
+    {
+        if (!_states.TryGetValue(sessionId, out var state))
+        {
+            throw new InvalidOperationException($"App Server Controller host runtime is not attached: missing state for {sessionId}.");
+        }
+
+        // Wait on the per-session gate before asserting ProviderReady so a turn sent
+        // during an in-flight attach/init joins completion instead of failing with a race.
+        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            EnsureStateReady(sessionId, state);
+            return state;
+        }
+        catch
+        {
+            state.Gate.Release();
+            throw;
+        }
+    }
+
     private HostRuntimeState GetRequiredState(string sessionId)
     {
         if (!_states.TryGetValue(sessionId, out var state))
@@ -3411,6 +3430,12 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             throw new InvalidOperationException($"App Server Controller host runtime is not attached: missing state for {sessionId}.");
         }
 
+        EnsureStateReady(sessionId, state);
+        return state;
+    }
+
+    private static void EnsureStateReady(string sessionId, HostRuntimeState state)
+    {
         if (!state.ProviderReady)
         {
             throw new InvalidOperationException(state.LastAttachError ?? state.LastError ?? "Agent Controller native provider is still initializing.");
@@ -3423,8 +3448,6 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                     CultureInfo.InvariantCulture,
                     $"App Server Controller host runtime is not attached: state exists for {sessionId} but input is null (status={state.Status}, hostPid={state.HostPid}, hasConnection={(state.Connection is not null).ToString().ToLowerInvariant()}, hasProcess={(state.Process is not null).ToString().ToLowerInvariant()})."));
         }
-
-        return state;
     }
 
     private static async Task WaitForStreamCompletionAsync(Task task)

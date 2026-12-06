@@ -72,6 +72,7 @@ import {
   getAppServerControlQuickSettingsDraft,
   getAppServerControlQuickSettingsProvider,
   setAppServerControlQuickSettingsDraft,
+  waitForAppServerControlSessionReady,
 } from '../appServerControl/quickSettings';
 import {
   setAutomationOverflowProxyAnchor,
@@ -3342,6 +3343,9 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
       const liveSessionId = isPendingOrAttachingAcpSession(sessionId)
         ? await waitForAcpSessionReady(sessionId)
         : sessionId;
+      if (getAppServerControlStartupState(liveSessionId) === 'loading') {
+        await waitForAppServerControlSessionReady(liveSessionId);
+      }
       return submitAppServerControlComposerDraft({
         sessionId: liveSessionId,
         draft,

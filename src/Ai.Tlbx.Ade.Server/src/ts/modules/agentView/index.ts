@@ -1068,7 +1068,6 @@ async function connectAppServerControlHistory(
       await attachSessionAppServerControl(sessionId);
       ensureAppServerControlActivationIsCurrent(state, activationRunId);
     }
-    markAcpSessionReady(sessionId);
     setActivationState(
       state,
       'waiting-history-window',
@@ -1116,6 +1115,7 @@ async function connectAppServerControlHistory(
     state.streamConnected = false;
     disconnectAppServerControlQuickSettingsRuntime(sessionId);
     syncAppServerControlQuickSettingsFromHistory(snapshot, false);
+    markAcpSessionReady(sessionId);
     renderCurrentAgentView(sessionId, { immediate: true });
     openLiveAppServerControlStream(sessionId, snapshot.latestSequence);
   } catch (error) {
