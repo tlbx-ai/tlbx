@@ -157,6 +157,7 @@ import { initFileBrowser } from './modules/fileBrowser';
 import * as gitModule from './modules/git';
 import { initCommandsPanel } from './modules/commands';
 import { initWebPreview, syncActiveWebPreview } from './modules/web';
+import { initAndroidDeviceDock } from './modules/android/androidDeviceDock';
 import { initBackButtonGuard } from './modules/navigation/backButtonGuard';
 import {
   bindHubSettings,
@@ -502,6 +503,7 @@ async function init(): Promise<void> {
   gitModule.connectGitWebSocket();
   initCommandsPanel();
   initWebPreview();
+  initAndroidDeviceDock();
   initSessionShareButton();
   initDockState();
   initHubRuntime();

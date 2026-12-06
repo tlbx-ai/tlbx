@@ -23,6 +23,7 @@ internal sealed class TlbxMcpCatalog
         "agent",
         "repos",
         "browser",
+        "android",
         "boards",
         "control_plane",
         "queue",
@@ -126,6 +127,7 @@ internal sealed class TlbxMcpCatalog
         if (name.StartsWith("agent_", StringComparison.Ordinal)) return "agent";
         if (name.StartsWith("repo_", StringComparison.Ordinal) || name.StartsWith("repos_", StringComparison.Ordinal)) return "repos";
         if (name.StartsWith("browser_", StringComparison.Ordinal)) return "browser";
+        if (name.StartsWith("android_", StringComparison.Ordinal)) return "android";
         if (name.StartsWith("board_", StringComparison.Ordinal) || name.StartsWith("boards_", StringComparison.Ordinal)) return "boards";
         if (name.StartsWith("control_", StringComparison.Ordinal) || name.StartsWith("work_", StringComparison.Ordinal)
             || name.StartsWith("status_", StringComparison.Ordinal) || name.StartsWith("checkpoint", StringComparison.Ordinal)

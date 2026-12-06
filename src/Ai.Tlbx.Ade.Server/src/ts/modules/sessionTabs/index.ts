@@ -35,5 +35,6 @@ export {
   setActionVisible,
   setShareClickHandler,
   setTabVisible,
+  setDeviceClickHandler,
   setWebClickHandler,
 } from './tabBar';

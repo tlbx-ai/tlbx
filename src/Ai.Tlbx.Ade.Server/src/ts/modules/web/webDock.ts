@@ -59,9 +59,12 @@ function refreshDockReservations(): void {
  * Get the current web preview dock width (0 if hidden).
  */
 export function getWebPreviewDockWidth(): number {
-  const dock = document.getElementById('web-preview-dock');
-  if (dock && !dock.classList.contains('hidden')) return dock.offsetWidth;
-  return 0;
+  let width = 0;
+  for (const id of ['web-preview-dock', 'android-device-dock']) {
+    const dock = document.getElementById(id);
+    if (dock && !dock.classList.contains('hidden')) width += dock.offsetWidth;
+  }
+  return width;
 }
 
 /**
@@ -82,7 +85,13 @@ export function adjustInnerDockPositions(): void {
  */
 export function updateAllDockMargins(): void {
   let total = 0;
-  for (const id of ['git-dock', 'commands-dock', 'file-viewer-dock', 'web-preview-dock']) {
+  for (const id of [
+    'git-dock',
+    'commands-dock',
+    'file-viewer-dock',
+    'web-preview-dock',
+    'android-device-dock',
+  ]) {
     const el = document.getElementById(id);
     if (
       el &&
