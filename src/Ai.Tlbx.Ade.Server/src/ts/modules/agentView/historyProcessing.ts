@@ -846,6 +846,8 @@ export function applyOptimisticAppServerControlTurns(
     });
 
     if (!assistantCommitted) {
+      const submittedMs = Date.parse(turn.submittedAt);
+      const elapsedMs = Number.isFinite(submittedMs) ? Math.max(0, Date.now() - submittedMs) : 0;
       optimisticEntries.push({
         id: `optimistic-assistant:${turn.optimisticId}`,
         order: nextOrder++,
@@ -853,12 +855,10 @@ export function applyOptimisticAppServerControlTurns(
         tone: 'info',
         label: historyLabel('assistant'),
         title: '',
-        body: turn.status === 'submitted' ? 'Starting…' : 'Thinking…',
-        meta: formatHistoryMeta(
-          'assistant',
-          turn.status === 'submitted' ? 'Starting' : 'Running',
-          turn.submittedAt,
-        ),
+        body: appServerControlText('appServerControl.status.working', 'Working'),
+        meta: '',
+        busyIndicator: true,
+        busyElapsedText: formatAppServerControlTurnDuration(elapsedMs),
         live: true,
         pending: turn.status === 'submitted',
       });
@@ -946,6 +946,12 @@ export function withTrailingBusyIndicator(
       (currentTurnState.length === 0 && (sessionState === 'starting' || sessionState === 'running'))
     )
   ) {
+    if (
+      !requests.some((request) => request.state === 'open') &&
+      entries.some((entry) => entry.busyIndicator && entry.id.startsWith('optimistic-assistant:'))
+    ) {
+      return entries;
+    }
     return entries.filter((entry) => !entry.busyIndicator);
   }
 
@@ -1113,7 +1119,9 @@ function matchesBusyIndicatorSuppressedTurnText(
   });
 }
 
-function resolveBusyIndicatorElapsedMs(snapshot: AppServerControlHistorySnapshot): number | null {
+export function resolveBusyIndicatorElapsedMs(
+  snapshot: AppServerControlHistorySnapshot,
+): number | null {
   const startedAt = snapshot.currentTurn.startedAt ?? null;
   if (!startedAt) {
     return null;
@@ -1208,39 +1216,7 @@ export function withTurnDurationNotes(
   return appendTurnDurationEntries(entries, state);
 }
 
-export function syncBusyIndicatorTicker(args: {
-  snapshot: AppServerControlHistorySnapshot;
-  state: SessionAppServerControlViewState;
-  entries: readonly AppServerControlHistoryEntry[];
-  renderCurrentAgentView: (sessionId: string, options?: { immediate?: boolean }) => void;
-  updateBusyIndicatorElapsed: (sessionId: string, elapsedText: string) => boolean;
-  onBusyTick?: (sessionId: string) => void;
-}): void {
-  const { snapshot, state, entries, renderCurrentAgentView, updateBusyIndicatorElapsed } = args;
-  if (!entries.some((entry) => entry.busyIndicator)) {
-    if (state.busyIndicatorTickHandle !== null) {
-      window.clearTimeout(state.busyIndicatorTickHandle);
-      state.busyIndicatorTickHandle = null;
-    }
-    return;
-  }
-
-  if (state.busyIndicatorTickHandle !== null) {
-    return;
-  }
-
-  state.busyIndicatorTickHandle = window.setTimeout(() => {
-    state.busyIndicatorTickHandle = null;
-    const elapsedText = formatAppServerControlTurnDuration(resolveBusyIndicatorElapsedMs(snapshot));
-    if (!updateBusyIndicatorElapsed(snapshot.sessionId, elapsedText)) {
-      renderCurrentAgentView(snapshot.sessionId, { immediate: true });
-      return;
-    }
-
-    args.onBusyTick?.(snapshot.sessionId);
-    syncBusyIndicatorTicker(args);
-  }, 1000);
-}
+export { syncBusyIndicatorTicker } from './busyIndicatorTicker';
 
 export function withActivationIssueNotice(
   entries: AppServerControlHistoryEntry[],
