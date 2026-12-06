@@ -18,8 +18,10 @@ public sealed partial class AndroidDeviceService
     private const int MaxBatchSteps = 40;
     private const int MaxStepDelayMs = 15_000;
     private const int MaxArtifactsRetained = 40;
+    private static readonly TimeSpan MaxArtifactAge = TimeSpan.FromHours(24);
 
     private readonly AdbWireClient _adb;
+    private readonly SessionPathAllowlistService? _allowlistService;
     private readonly string _artifactDir;
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _approvals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CachedScreenshot> _latestScreenshots = new(StringComparer.Ordinal);
@@ -29,11 +31,17 @@ public sealed partial class AndroidDeviceService
     private sealed record CachedScreenshot(byte[] PngBytes, AndroidScreenshotInfo Info);
     public sealed record ArtifactEntry(string Id, string FilePath, string ContentType, DateTimeOffset CreatedAt);
 
-    public AndroidDeviceService(TtyHostSessionManager? sessionManager = null, AdbWireClient? adb = null, string? artifactDir = null)
+    public AndroidDeviceService(
+        TtyHostSessionManager? sessionManager = null,
+        SessionPathAllowlistService? allowlistService = null,
+        AdbWireClient? adb = null,
+        string? artifactDir = null)
     {
+        _allowlistService = allowlistService;
         _adb = adb ?? new AdbWireClient();
         _artifactDir = artifactDir ?? Path.Combine(Path.GetTempPath(), "tlbx-android-artifacts");
         Directory.CreateDirectory(_artifactDir);
+        PruneDiskArtifacts();
         if (sessionManager is not null)
         {
             sessionManager.OnSessionClosed += ClearSessionApprovals;
@@ -171,7 +179,7 @@ public sealed partial class AndroidDeviceService
             throw new AdbProtocolException("Device returned an invalid PNG from screencap.");
         }
 
-        var artifact = SaveArtifact(png, ".png", "image/png");
+        var artifact = SaveArtifact(png, ".png", "image/png", sessionId);
         var rev = Interlocked.Increment(ref _revisionCounter);
         var info = new AndroidScreenshotInfo
         {
@@ -384,7 +392,7 @@ public sealed partial class AndroidDeviceService
                 throw new AdbProtocolException("Device screenrecord produced an empty or invalid MP4 (some emulators/devices disable screenrecord).");
             }
 
-            var artifact = SaveArtifact(mp4, ".mp4", "video/mp4");
+            var artifact = SaveArtifact(mp4, ".mp4", "video/mp4", sessionId);
             return new AndroidScreenrecordResponse
             {
                 Serial = serial,
@@ -448,12 +456,16 @@ public sealed partial class AndroidDeviceService
         };
     }
 
-    private ArtifactEntry SaveArtifact(byte[] bytes, string extension, string contentType)
+    private ArtifactEntry SaveArtifact(byte[] bytes, string extension, string contentType, string? sessionId)
     {
         Directory.CreateDirectory(_artifactDir);
         var id = Guid.NewGuid().ToString("N")[..12] + extension;
         var path = Path.Combine(_artifactDir, id);
         File.WriteAllBytes(path, bytes);
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            _allowlistService?.RegisterPath(sessionId, path);
+        }
         var entry = new ArtifactEntry(id, path, contentType, DateTimeOffset.UtcNow);
         _artifacts[id] = entry;
         PruneArtifacts();
@@ -462,14 +474,50 @@ public sealed partial class AndroidDeviceService
 
     private void PruneArtifacts()
     {
-        if (_artifacts.Count <= MaxArtifactsRetained) return;
-        var oldest = _artifacts.Values.OrderBy(a => a.CreatedAt).Take(_artifacts.Count - MaxArtifactsRetained).ToList();
-        foreach (var item in oldest)
+        if (_artifacts.Count > MaxArtifactsRetained)
         {
-            if (_artifacts.TryRemove(item.Id, out _))
+            var oldest = _artifacts.Values.OrderBy(a => a.CreatedAt).Take(_artifacts.Count - MaxArtifactsRetained).ToList();
+            foreach (var item in oldest)
             {
-                try { File.Delete(item.FilePath); } catch { /* ignore */ }
+                if (_artifacts.TryRemove(item.Id, out _))
+                {
+                    try { File.Delete(item.FilePath); } catch { /* ignore */ }
+                }
             }
+        }
+        PruneDiskArtifacts();
+    }
+
+    internal void PruneDiskArtifacts(DateTimeOffset? now = null)
+    {
+        try
+        {
+            if (!Directory.Exists(_artifactDir)) return;
+            var cutoff = (now ?? DateTimeOffset.UtcNow) - MaxArtifactAge;
+            var files = new DirectoryInfo(_artifactDir).GetFiles();
+            var remaining = new List<FileInfo>(files.Length);
+            foreach (var file in files)
+            {
+                if (file.LastWriteTimeUtc < cutoff.UtcDateTime)
+                {
+                    try { file.Delete(); _artifacts.TryRemove(file.Name, out _); } catch { /* ignore */ }
+                }
+                else
+                {
+                    remaining.Add(file);
+                }
+            }
+            if (remaining.Count > MaxArtifactsRetained)
+            {
+                foreach (var excess in remaining.OrderBy(f => f.LastWriteTimeUtc).Take(remaining.Count - MaxArtifactsRetained))
+                {
+                    try { excess.Delete(); _artifacts.TryRemove(excess.Name, out _); } catch { /* ignore */ }
+                }
+            }
+        }
+        catch
+        {
+            // best effort disk cleanup
         }
     }
 
