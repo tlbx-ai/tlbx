@@ -23167,26 +23167,30 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   top: 100%;
   left: 20px;
   right: 20px;
-  z-index: 2;
+  z-index: 20;
   max-height: 45dvh;
   overflow: auto;
-  padding: 8px;
-  background: var(--bg-primary);
+  padding: 6px;
+  background: var(--bg-dropdown-opaque, var(--bg-settings-opaque, var(--bg-primary)));
   border: 1px solid var(--border-color);
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+  box-shadow: 0 12px 28px color-mix(in srgb, black 55%, transparent);
 }
 .settings-search-result {
   display: block;
   width: 100%;
   text-align: left;
-  padding: 10px;
+  padding: 9px 10px;
   border: 0;
+  border-radius: 5px;
   background: transparent;
   color: var(--text-primary);
   cursor: pointer;
 }
 .settings-search-result:hover,
 .settings-search-result:focus-visible {
-  background: var(--bg-tertiary);
+  background: var(--bg-hover, var(--bg-tertiary));
 }
 .hotkey-row {
   display: grid;
