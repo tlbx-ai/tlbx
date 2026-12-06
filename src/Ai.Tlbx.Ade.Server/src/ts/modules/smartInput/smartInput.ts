@@ -2576,7 +2576,10 @@ function renderAppServerControlStatusRow(
   summaryBtn.type = 'button';
   summaryBtn.className =
     'adaptive-footer-status-summary adaptive-footer-status-summary-appServerControl';
-  summaryBtn.textContent = formatAppServerControlQuickSettingsSummary(draft);
+  summaryBtn.textContent = formatAppServerControlQuickSettingsSummary(
+    draft,
+    getAppServerControlQuickSettingsProvider(sessionId),
+  );
   summaryBtn.dataset.planMode = draft.planMode;
   summaryBtn.setAttribute(
     'aria-expanded',

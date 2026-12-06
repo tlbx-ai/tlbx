@@ -1024,6 +1024,34 @@ function applyHistoryProgressNavigatorPosition(args: {
   if (thumb.style.translate !== translate) thumb.style.translate = translate;
 }
 
+const progressNavScrollTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
+function flashHistoryProgressNavigatorScrolling(host: HTMLElement): void {
+  host.dataset.scrolling = 'true';
+  const prev = progressNavScrollTimers.get(host);
+  if (prev !== undefined) globalThis.clearTimeout(prev);
+  const timer = globalThis.setTimeout(() => {
+    progressNavScrollTimers.delete(host);
+    host.dataset.scrolling = 'false';
+  }, 1000);
+  progressNavScrollTimers.set(host, timer);
+}
+
+function syncHistoryProgressNavigatorScrollState(
+  host: HTMLElement,
+  snapshot: AppServerControlHistorySnapshot | null,
+  viewport: HTMLElement | null,
+  refreshAnchorFromViewport: boolean,
+): void {
+  const scrollable =
+    Boolean(snapshot?.hasOlderHistory || snapshot?.hasNewerHistory) ||
+    (viewport !== null && viewport.scrollHeight > viewport.clientHeight + 8);
+  host.dataset.scrollable = scrollable ? 'true' : 'false';
+  if (scrollable && refreshAnchorFromViewport) {
+    flashHistoryProgressNavigatorScrolling(host);
+  }
+}
+
 function syncHistoryProgressNavigatorUi(
   state: SessionAppServerControlViewState | undefined,
   options: { refreshAnchorFromViewport?: boolean; refreshVisibleRange?: boolean } = {},
@@ -1037,12 +1065,19 @@ function syncHistoryProgressNavigatorUi(
   const snapshot = state.snapshot;
   const historyCount = resolveCanonicalHistoryCount(snapshot);
   if (prepareHistoryProgressNavigator(host, thumb, historyCount)) {
+    host.dataset.scrollable = 'false';
     state.historyNavigatorAnchorIndex = null;
     state.historyNavigatorVisibleCount = null;
     return;
   }
 
   const viewport = state.historyViewport;
+  syncHistoryProgressNavigatorScrollState(
+    host,
+    snapshot,
+    viewport,
+    options.refreshAnchorFromViewport === true,
+  );
   const refreshFromViewport =
     options.refreshAnchorFromViewport === true &&
     state.historyNavigatorMode !== 'drag-preview' &&

@@ -14662,9 +14662,9 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 @media (hover: none) {
   .agent-chat-quick-trigger {
-    width: 44px;
-    height: 44px;
-    opacity: 0.55;
+    width: 32px;
+    height: 32px;
+    opacity: 0.3;
   }
 }
 
@@ -14880,46 +14880,49 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
   .agent-history-progress-nav {
     position: absolute;
-    /* Clear the compact Search button's 44px hit target below the 40px bar. */
     top: 8px;
-    right: 0;
-    bottom: 0;
+    right: 2px;
+    bottom: 8px;
     z-index: 3;
-    width: 44px;
+    width: 10px;
     flex: none;
-    min-width: 44px;
-    border-radius: 22px;
+    min-width: 10px;
+    border-radius: 999px;
     background: transparent;
     box-shadow: none;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 220ms ease;
+  }
+
+  .agent-history-progress-nav[data-scrollable='true'][data-scrolling='true'],
+  .agent-history-progress-nav[data-scrollable='true'][data-mode='drag-preview'] {
+    opacity: 0.78;
+    pointer-events: auto;
   }
 
   .agent-history-progress-track {
-    top: 6px;
-    bottom: 6px;
-    width: 3px;
+    top: 4px;
+    bottom: 4px;
+    width: 2px;
     background: color-mix(in srgb, var(--agent-history-progress-accent) 10%, transparent);
-    opacity: 0.5;
+    opacity: 0.3;
   }
 
   .agent-history-progress-thumb {
-    width: 12px;
+    width: 4px;
     background: color-mix(
       in srgb,
-      var(--agent-history-progress-accent) 16%,
-      var(--agent-history-progress-surface) 84%
+      var(--agent-history-progress-accent) 26%,
+      var(--agent-history-progress-surface) 74%
     );
-    box-shadow: 0 0 0 1px var(--accent-blue-25);
-    box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--agent-history-progress-accent) 10%, transparent),
-      0 4px 12px color-mix(in srgb, var(--agent-history-progress-surface) 18%, transparent);
+    box-shadow: none;
   }
 
   .agent-history-progress-nav[data-mode='drag-preview'] .agent-history-progress-thumb,
   .agent-history-progress-nav:focus-visible .agent-history-progress-thumb {
+    width: 8px;
     box-shadow: 0 0 0 2px var(--accent-blue-25);
-    box-shadow:
-      0 0 0 2px color-mix(in srgb, var(--agent-history-progress-accent) 14%, transparent),
-      0 6px 16px color-mix(in srgb, var(--agent-history-progress-accent) 12%, transparent);
   }
 }
 
@@ -17629,7 +17632,7 @@ button.agent-history-attachment-image {
     --agent-history-column-inset: 10px;
   }
   .agent-history {
-    padding: 6px 0 20px;
+    padding: 10px 8px 20px;
     scroll-padding-bottom: 20px;
   }
   .agent-history-canvas {
@@ -17660,9 +17663,9 @@ button.agent-history-attachment-image {
   }
 
   .agent-history-header {
-    flex-wrap: wrap;
-    align-items: flex-start;
-    row-gap: 3px;
+    flex-wrap: nowrap;
+    align-items: baseline;
+    gap: 6px;
   }
 
   .agent-history-title {
@@ -17670,10 +17673,11 @@ button.agent-history-attachment-image {
   }
 
   .agent-history-meta {
-    width: 100%;
-    margin-left: 0;
-    white-space: normal;
-    font-size: 8px;
+    width: auto;
+    margin-left: auto;
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-size: 10px;
   }
 
   .agent-history-body {
@@ -17741,7 +17745,7 @@ button.agent-history-attachment-image {
 
 @media (max-width: 768px) {
   .agent-history {
-    padding-right: 44px;
+    padding: 10px 8px 20px;
   }
 }
 
@@ -23900,9 +23904,17 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   color: var(--text-primary);
   transform: none;
 }
-.adaptive-footer-dock[data-surface='appServerControl'] .smart-input-row > :is(.smart-input-expand-toggle, .smart-input-escape-btn, .smart-input-send-btn, .smart-input-tools-toggle):hover,
-.adaptive-footer-dock[data-surface='appServerControl'] .smart-input-row > :is(.smart-input-expand-toggle, .smart-input-escape-btn, .smart-input-send-btn, .smart-input-tools-toggle):focus-visible {
+@media (hover: hover) {
+  .adaptive-footer-dock[data-surface='appServerControl'] .smart-input-row > :is(.smart-input-expand-toggle, .smart-input-escape-btn, .smart-input-send-btn, .smart-input-tools-toggle):hover,
+  .adaptive-footer-dock[data-surface='appServerControl'] .smart-input-inline-tools .smart-input-tool-button:hover {
+    background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+    color: var(--text-primary);
+  }
+}
+.adaptive-footer-dock[data-surface='appServerControl'] .smart-input-row > :is(.smart-input-expand-toggle, .smart-input-escape-btn, .smart-input-send-btn, .smart-input-tools-toggle):focus-visible,
+.adaptive-footer-dock[data-surface='appServerControl'] .smart-input-inline-tools .smart-input-tool-button:focus-visible {
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  color: var(--text-primary);
 }
 .adaptive-footer-dock[data-surface='appServerControl'] .smart-input-tools-toggle { grid-column: 3; grid-row: 2; }
 .adaptive-footer-dock[data-surface='appServerControl'] .smart-input-expand-toggle { grid-column: 4; grid-row: 2; }
@@ -23929,10 +23941,67 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   color: var(--text-primary);
   box-shadow: none;
 }
-.adaptive-footer-dock[data-surface='appServerControl'] .smart-input-inline-tools .smart-input-tool-button:hover,
-.adaptive-footer-dock[data-surface='appServerControl'] .smart-input-inline-tools .smart-input-tool-button:focus-visible {
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-  color: var(--text-primary);
+
+@media (max-width: 768px) {
+  .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-row {
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+    grid-template-rows: minmax(40px, auto);
+    align-items: end;
+    gap: 2px;
+    padding: 4px;
+  }
+  .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-tools-toggle {
+    grid-column: 1;
+    grid-row: 1;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-inline-tools {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+  }
+  .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-inline-tools .smart-input-tool-button {
+    width: 38px;
+    height: 40px;
+    min-width: 38px;
+    min-height: 40px;
+  }
+  .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-editor {
+    grid-column: 3;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-rich-composer .ProseMirror {
+    min-height: 40px;
+    max-height: min(30dvh, 200px);
+    padding: 9px 6px;
+    padding-inline-end: 6px;
+  }
+  .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-expand-toggle {
+    display: none;
+  }
+  .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-escape-btn {
+    grid-column: 4;
+    grid-row: 1;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-escape-btn[data-idle='true'] {
+    display: none;
+  }
+  .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .smart-input-send-btn {
+    grid-column: 5;
+    grid-row: 1;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
 }
 
 @media (max-width: 600px) {

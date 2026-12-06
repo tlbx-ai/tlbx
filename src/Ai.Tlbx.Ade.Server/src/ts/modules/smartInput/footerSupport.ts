@@ -207,13 +207,32 @@ export function syncAppServerControlQuickSettingsControls(args: {
   syncRuntimeSettingControlStatus(appServerControlPermissionSelect, sessionId, 'permissionMode');
   syncRuntimeSettingControlStatus(appServerControlFastToggle, sessionId, 'fastMode');
 
-  if (appServerControlSettingsSummaryBtn) {
-    appServerControlSettingsSummaryBtn.textContent = formatAppServerControlQuickSettingsSummary({
+  syncSettingsSummaryButton(
+    appServerControlSettingsSummaryBtn,
+    draft,
+    effective,
+    resolvedProviderModel,
+    provider,
+  );
+}
+
+function syncSettingsSummaryButton(
+  button: HTMLButtonElement | null,
+  draft: AppServerControlQuickSettingsSummary,
+  effective: AppServerControlQuickSettingsSummary,
+  resolvedProviderModel: string | null,
+  provider: string | null,
+): void {
+  if (!button) return;
+  button.textContent = formatAppServerControlQuickSettingsSummary(
+    {
       ...draft,
       model: draft.model ?? resolvedProviderModel,
-    });
-    appServerControlSettingsSummaryBtn.dataset.planMode = draft.planMode;
-  }
+      modelOptions: preferQuickSettingsOptions(draft, effective, 'modelOptions') ?? [],
+    },
+    provider,
+  );
+  button.dataset.planMode = draft.planMode;
 }
 
 function syncPermissionOptions(
