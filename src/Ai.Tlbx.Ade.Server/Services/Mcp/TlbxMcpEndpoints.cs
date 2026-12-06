@@ -43,7 +43,7 @@ internal static class TlbxMcpEndpoints
         services.AddMcpServer(options =>
         {
             options.ServerInfo = new() { Name = "TLBX MCP", Version = Startup.CliCommands.GetVersion() };
-            options.ServerInstructions = "Verify self with context_get; omit unused optional args. Tier-1 tools cover common/agent workflows; call tools_discover for schemas of any listed subtool and invoke via tool_call or workflow_run. Operators need explicit targets. Mutations run once: inspect uncertain outcomes before retrying.";
+            options.ServerInstructions = "Verify self with context_get; keep session_set_topic current when starting or switching tasks; omit unused optional args. Tier-1 tools cover common/agent workflows; call tools_discover for schemas of any listed subtool and invoke via tool_call or workflow_run. Operators need explicit targets. Mutations run once: inspect uncertain outcomes before retrying.";
             options.Capabilities = new ServerCapabilities
             {
                 Tools = new ToolsCapability { ListChanged = true },

@@ -22,7 +22,12 @@ public sealed class McpSessionEnvironmentTracker
         public int WatchVersion;
         public int ChildReportVersion;
         public int AckedChildReportVersion;
+        public DateTimeOffset? LastTopicUpdatedAt;
+        public DateTimeOffset? LastTopicNoticeAt;
     }
+
+    private static readonly TimeSpan TopicStaleThreshold = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan TopicNoticeCooldown = TimeSpan.FromMinutes(5);
 
     private readonly ConcurrentDictionary<string, SessionEnvState> _states = new(StringComparer.Ordinal);
 
@@ -73,6 +78,17 @@ public sealed class McpSessionEnvironmentTracker
         }
     }
 
+    public void RecordTopicUpdated(string sessionId, DateTimeOffset? now = null)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) return;
+        var state = _states.GetOrAdd(sessionId, static _ => new SessionEnvState());
+        lock (state)
+        {
+            state.LastTopicUpdatedAt = now ?? DateTimeOffset.UtcNow;
+            state.LastTopicNoticeAt = null;
+        }
+    }
+
     public void RemoveSession(string sessionId)
     {
         if (!string.IsNullOrWhiteSpace(sessionId))
@@ -85,17 +101,24 @@ public sealed class McpSessionEnvironmentTracker
         string? selfSessionId,
         string operationName,
         TtyHostSessionManager sessionManager,
-        GitWatcherService gitWatcher)
+        GitWatcherService gitWatcher,
+        DateTimeOffset? now = null)
     {
         if (string.IsNullOrWhiteSpace(selfSessionId))
         {
             return null;
         }
 
+        var utcNow = now ?? DateTimeOffset.UtcNow;
+        var session = sessionManager.GetSession(selfSessionId);
+        var topicIsEmpty = session is not null && string.IsNullOrWhiteSpace(session.Topic);
+
         var state = _states.GetOrAdd(selfSessionId, static _ => new SessionEnvState());
         string? pendingReason;
         string[] restoredRepos;
         bool hasUnreadChildUpdate;
+        bool emitTopicMissing = false;
+        int? emitTopicStaleMinutes = null;
 
         lock (state)
         {
@@ -109,6 +132,24 @@ public sealed class McpSessionEnvironmentTracker
             {
                 state.AckedChildReportVersion = state.ChildReportVersion;
             }
+            if (operationName is "session_set_topic")
+            {
+                state.LastTopicUpdatedAt = utcNow;
+                state.LastTopicNoticeAt = null;
+            }
+            else if (state.LastTopicNoticeAt is null || utcNow - state.LastTopicNoticeAt.Value >= TopicNoticeCooldown)
+            {
+                if (topicIsEmpty)
+                {
+                    emitTopicMissing = true;
+                    state.LastTopicNoticeAt = utcNow;
+                }
+                else if (state.LastTopicUpdatedAt is { } updatedAt && utcNow - updatedAt >= TopicStaleThreshold)
+                {
+                    emitTopicStaleMinutes = (int)(utcNow - updatedAt).TotalMinutes;
+                    state.LastTopicNoticeAt = utcNow;
+                }
+            }
 
             pendingReason = state.LastAckedEpoch != epoch ? state.PendingReason : null;
             restoredRepos = state.RestoredRepos;
@@ -120,7 +161,7 @@ public sealed class McpSessionEnvironmentTracker
             .Where(c => c.BackgroundState is "needs_input" or "completed" or "failed")
             .ToList();
 
-        if (pendingReason is null && !hasUnreadChildUpdate && actionableChildren.Count == 0)
+        if (pendingReason is null && !hasUnreadChildUpdate && actionableChildren.Count == 0 && !emitTopicMissing && emitTopicStaleMinutes is null)
         {
             return null;
         }
@@ -140,6 +181,15 @@ public sealed class McpSessionEnvironmentTracker
                 notice["restoredRepos"] = arr;
             }
             notice["recheck"] = new JsonArray("context_get", "repos_list");
+        }
+
+        if (emitTopicMissing)
+        {
+            notice["topicMissing"] = true;
+        }
+        else if (emitTopicStaleMinutes is { } staleMinutes)
+        {
+            notice["topicStaleMinutes"] = staleMinutes;
         }
 
         if (actionableChildren.Count > 0 || hasUnreadChildUpdate)

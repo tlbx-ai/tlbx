@@ -1729,6 +1729,7 @@
   "smartInput.appServerControlModelCommand": "Abrir seletor de modelo do Agent Controller Session",
   "smartInput.appServerControlPlanCommand": "Alternar modo de plano do Agent Controller Session",
   "smartInput.attach": "Anexar arquivo",
+  "smartInput.improveTlbxIntegration": "Melhorar integração TLBX",
   "smartInput.attachmentSendFailed": "Falha no envio pelo Agent Controller Session",
   "smartInput.attachmentUploadFailed": "Falha no upload do anexo",
   "smartInput.autoSend": "Envio automático",

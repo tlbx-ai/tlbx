@@ -50,4 +50,19 @@ public sealed class BackgroundSessionAndEnvTrackerTests
             Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void McpStdioCommand_ClassifiesReconnectableFailuresAndReadOnlyTools()
+    {
+        Assert.True(TlbxMcpStdioCommand.IsReadOnlyToolForReconnect("context_get"));
+        Assert.True(TlbxMcpStdioCommand.IsReadOnlyToolForReconnect("repos_list"));
+        Assert.True(TlbxMcpStdioCommand.IsReadOnlyToolForReconnect("background_list"));
+        Assert.False(TlbxMcpStdioCommand.IsReadOnlyToolForReconnect("session_set_topic"));
+        Assert.False(TlbxMcpStdioCommand.IsReadOnlyToolForReconnect("agent_turn"));
+
+        Assert.True(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new HttpRequestException("refused"), CancellationToken.None));
+        Assert.True(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new ObjectDisposedException("McpClient"), CancellationToken.None));
+        Assert.False(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new InvalidOperationException("TLBX_MCP_AUTH_REJECTED: denied"), CancellationToken.None));
+        Assert.False(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new InvalidOperationException("TLBX_CONTEXT_INVALID: bad"), CancellationToken.None));
+    }
 }

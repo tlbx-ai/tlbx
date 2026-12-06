@@ -120,6 +120,7 @@ import {
   openFileInputPicker as showSmartInputFilePicker,
   renderTerminalStatusRow,
   syncSmartInputComposerExpandToggleState,
+  TLBX_INTEGRATION_PROMPT,
   type ToolKind,
 } from './smartInputView';
 import {
@@ -2224,6 +2225,22 @@ function getToolButtonRenderArgs(): Parameters<typeof createToolButtonsStrip>[0]
       if (sharedAttachInput) {
         openFileInputPicker(sharedAttachInput);
       }
+    },
+    onImproveIntegrationClick: (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const sessionId = $activeSessionId.get();
+      if (sessionId) {
+        const existing = getSessionDraftText(sessionId);
+        const prefix = existing.trim().length > 0 ? '\n\n' : '';
+        insertComposerTextAtSelection(
+          sessionId,
+          activeTextarea,
+          `${prefix}${TLBX_INTEGRATION_PROMPT}`,
+        );
+      }
+      setToolsPanelOpen(false);
+      focusSmartInput();
     },
     onMicPointerDown: (pinOnUse, event) => {
       event.preventDefault();

@@ -1729,6 +1729,7 @@
   "smartInput.appServerControlModelCommand": "打开 Agent Controller Session 模型选择器",
   "smartInput.appServerControlPlanCommand": "切换 Agent Controller Session 计划模式",
   "smartInput.attach": "附加文件",
+  "smartInput.improveTlbxIntegration": "优化 TLBX 集成",
   "smartInput.attachmentSendFailed": "Agent Controller Session 发送失败",
   "smartInput.attachmentUploadFailed": "附件上传失败",
   "smartInput.autoSend": "自动发送",
