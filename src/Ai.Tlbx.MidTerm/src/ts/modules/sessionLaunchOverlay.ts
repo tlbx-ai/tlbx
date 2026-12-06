@@ -352,6 +352,9 @@ export function syncAgentLaunchOverlay(
   provider: string | null | undefined,
   phase: LaunchPhase,
 ): void {
+  // Only show the launch telemetry overlay for sessions actually being launched in this browser tab,
+  // never when reconnecting/reopening an already-existing session (e.g. mobile over lnk.tlbx.ai).
+  if (!hasActiveSessionLaunch(sessionId)) return;
   const historyShell = panel.querySelector<HTMLElement>('.agent-history-shell');
   if (!historyShell) return;
   const resolved = provider || 'agent';

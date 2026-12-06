@@ -11,4 +11,5 @@ public sealed class SessionHeatSnapshot
     public DateTimeOffset? LastBellAt { get; init; }
     public int CurrentBytesPerSecond { get; init; }
     public double CurrentHeat { get; init; }
+    public Osc7501ProgramStatus? ProgramStatus { get; init; }
 }

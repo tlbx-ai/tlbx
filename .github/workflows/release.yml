@@ -370,14 +370,19 @@ jobs:
           $archive = "staging/mt-$rid.tar.gz"
           tar -cf - -C "staging/$rid" . | gzip -9 > $archive
 
-      - name: Build macOS native installer (.pkg)
+      - name: Build macOS native installers (.dmg + .pkg)
         if: startsWith(matrix.rid, 'osx-')
         shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           arch="${{ matrix.rid }}"
           arch="${arch#osx-}"
-          chmod +x ./scripts/installers/build-macos-pkg.sh
+          chmod +x ./scripts/installers/build-macos-pkg.sh ./scripts/installers/build-macos-dmg.sh
           ./scripts/installers/build-macos-pkg.sh "${{ github.ref_name }}" "$arch" "staging/${{ matrix.rid }}" "staging/tlbx-mac-${arch}.pkg"
+          ./scripts/installers/build-macos-dmg.sh "${{ github.ref_name }}" "staging/${{ matrix.rid }}" "staging/tlbx-mac-${arch}.dmg" "$arch"
 
       - name: Reuse latest SBOM and attest release
         uses: ./.github/actions/attest-release
@@ -394,12 +399,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $rid = '${{ matrix.rid }}'
-          $installer = if ($rid.StartsWith('osx-')) { "staging/tlbx-mac-$($rid.Substring(4)).pkg" } else { '' }
+          $installers = if ($rid.StartsWith('osx-')) {
+            $a = $rid.Substring(4)
+            @("staging/tlbx-mac-$a.dmg", "staging/tlbx-mac-$a.pkg")
+          } else { @() }
           ./scripts/upload-release-assets.ps1 `
             -Tag "${{ github.ref_name }}" `
             -ArchivePath "staging/mt-$rid.tar.gz" `
             -SbomPath "staging/mt-$rid.spdx.json" `
-            -InstallerPath $installer
+            -InstallerPath $installers
 
       - name: Preserve signed package after upload failure
         if: failure() && steps.release_upload.outcome == 'failure'
@@ -609,14 +617,19 @@ jobs:
           $archive = "staging/mt-$rid.tar.gz"
           tar -cf - -C "staging/$rid" . | gzip -9 > $archive
 
-      - name: Build macOS native installer (.pkg)
+      - name: Build macOS native installers (.dmg + .pkg)
         if: startsWith(matrix.rid, 'osx-')
         shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           arch="${{ matrix.rid }}"
           arch="${arch#osx-}"
-          chmod +x ./scripts/installers/build-macos-pkg.sh
+          chmod +x ./scripts/installers/build-macos-pkg.sh ./scripts/installers/build-macos-dmg.sh
           ./scripts/installers/build-macos-pkg.sh "${{ github.ref_name }}" "$arch" "staging/${{ matrix.rid }}" "staging/tlbx-mac-${arch}.pkg"
+          ./scripts/installers/build-macos-dmg.sh "${{ github.ref_name }}" "staging/${{ matrix.rid }}" "staging/tlbx-mac-${arch}.dmg" "$arch"
 
       - name: Reuse latest SBOM and attest release
         uses: ./.github/actions/attest-release
@@ -632,12 +645,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $rid = '${{ matrix.rid }}'
-          $installer = if ($rid.StartsWith('osx-')) { "staging/tlbx-mac-$($rid.Substring(4)).pkg" } else { '' }
+          $installers = if ($rid.StartsWith('osx-')) {
+            $a = $rid.Substring(4)
+            @("staging/tlbx-mac-$a.dmg", "staging/tlbx-mac-$a.pkg")
+          } else { @() }
           ./scripts/upload-release-assets.ps1 `
             -Tag "${{ github.ref_name }}" `
             -ArchivePath "staging/mt-$rid.tar.gz" `
             -SbomPath "staging/mt-$rid.spdx.json" `
-            -InstallerPath $installer
+            -InstallerPath $installers
 
       - name: Preserve signed package after upload failure
         if: failure() && steps.release_upload.outcome == 'failure'
@@ -757,25 +773,15 @@ jobs:
             Compress-Archive -Path "./staging/$rid/*" -DestinationPath $archive -CompressionLevel Fastest -Force
           }
 
-      - name: Build Windows native installer (.exe)
+      - name: Build Windows native installer (.msi)
         shell: pwsh
         run: |
           $rid = '${{ matrix.rid }}'
-          $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
-          $isccExe = if ($isccCmd) { $isccCmd.Source } else { $null }
-          if (-not $isccExe) {
-            $candidate = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-            if (Test-Path -LiteralPath $candidate) { $isccExe = $candidate }
-          }
-          if ($isccExe) {
-            $ver = ('${{ github.ref_name }}' -replace '^v', '')
-            $payload = (Resolve-Path "staging/$rid").Path
-            $outDir = (Resolve-Path "staging").Path
-            & $isccExe "/DAppVersion=$ver" "/DPayloadDir=$payload" "/DArchTag=$rid" "/DOutputDir=$outDir" "scripts/installers/tlbx.iss"
-            if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed for $rid" }
-          } else {
-            Write-Host "Inno Setup (iscc) not found on runner; skipping native .exe installer for $rid" -ForegroundColor Yellow
-          }
+          ./scripts/installers/build-windows-msi.ps1 `
+            -Version "${{ github.ref_name }}" `
+            -PayloadDir "staging/$rid" `
+            -Rid $rid `
+            -OutputDir "staging"
 
       - name: Reuse latest SBOM and attest release
         uses: ./.github/actions/attest-release
@@ -796,7 +802,7 @@ jobs:
             -Tag "${{ github.ref_name }}" `
             -ArchivePath "staging/mt-$rid.zip" `
             -SbomPath "staging/mt-$rid.spdx.json" `
-            -InstallerPath "staging/tlbx-setup-$rid.exe"
+            -InstallerPath "staging/tlbx-setup-$rid.msi"
 
       - name: Preserve signed package after upload failure
         if: failure() && steps.release_upload.outcome == 'failure'
@@ -969,25 +975,16 @@ jobs:
             Compress-Archive -Path "./staging/$rid/*" -DestinationPath $archive -CompressionLevel Fastest -Force
           }
 
-      - name: Build Windows native installer (.exe)
+      - name: Build and sign Windows native installer (.msi)
         shell: pwsh
         run: |
           $rid = '${{ matrix.rid }}'
-          $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
-          $isccExe = if ($isccCmd) { $isccCmd.Source } else { $null }
-          if (-not $isccExe) {
-            $candidate = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-            if (Test-Path -LiteralPath $candidate) { $isccExe = $candidate }
-          }
-          if ($isccExe) {
-            $ver = ('${{ github.ref_name }}' -replace '^v', '')
-            $payload = (Resolve-Path "staging/$rid").Path
-            $outDir = (Resolve-Path "staging").Path
-            & $isccExe "/DAppVersion=$ver" "/DPayloadDir=$payload" "/DArchTag=$rid" "/DOutputDir=$outDir" "scripts/installers/tlbx.iss"
-            if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed for $rid" }
-          } else {
-            Write-Host "Inno Setup (iscc) not found on runner; skipping native .exe installer for $rid" -ForegroundColor Yellow
-          }
+          ./scripts/installers/build-windows-msi.ps1 `
+            -Version "${{ github.ref_name }}" `
+            -PayloadDir "staging/$rid" `
+            -Rid $rid `
+            -OutputDir "staging"
+          ./scripts/sign-windows-binaries.ps1 -Files @("staging/tlbx-setup-$rid.msi")
 
       - name: Reuse latest SBOM and attest release
         uses: ./.github/actions/attest-release
@@ -1007,7 +1004,7 @@ jobs:
             -Tag "${{ github.ref_name }}" `
             -ArchivePath "staging/mt-$rid.zip" `
             -SbomPath "staging/mt-$rid.spdx.json" `
-            -InstallerPath "staging/tlbx-setup-$rid.exe"
+            -InstallerPath "staging/tlbx-setup-$rid.msi"
 
       - name: Preserve signed package after upload failure
         if: failure() && steps.release_upload.outcome == 'failure'

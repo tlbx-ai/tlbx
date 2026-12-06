@@ -4,6 +4,7 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
     <AssemblyName>tlbx</AssemblyName>
+    <ApplicationIcon>..\Ai.Tlbx.MidTerm\src\static\favicon\favicon.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

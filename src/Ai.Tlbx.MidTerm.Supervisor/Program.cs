@@ -32,6 +32,21 @@ if (args.Length > 0)
         return SetupInstaller.RunUninstall(purge, Console.WriteLine);
     }
 
+    if (string.Equals(cmd, "open", StringComparison.OrdinalIgnoreCase))
+    {
+        return await DesktopIntegration.RunOpenAsync(installRoot, Console.WriteLine).ConfigureAwait(false);
+    }
+
+    if (string.Equals(cmd, "tray", StringComparison.OrdinalIgnoreCase))
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return WindowsTrayHost.Run(installRoot);
+        }
+        Console.Error.WriteLine("`tlbx tray` is only supported on Windows (macOS uses tlbx.app in the Menu Bar).");
+        return 1;
+    }
+
     if (string.Equals(cmd, "status", StringComparison.OrdinalIgnoreCase))
     {
         var (ver, bin) = SupervisorEngine.ResolveActiveTarget(installRoot);
@@ -185,6 +200,8 @@ static void PrintHelp()
 
         Usage:
           tlbx                         Run supervisor (manages versions/ and auto-rollback)
+          tlbx open                    Open tlbx in the default browser (starts service if needed)
+          tlbx tray                    Run lightweight Windows system tray icon
           tlbx setup [options]         Install/migrate tlbx and register service or user autostart
           tlbx uninstall [--purge]     Stop and remove tlbx
           tlbx status                  Show active version and paths

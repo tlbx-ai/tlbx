@@ -35,8 +35,9 @@ public sealed class SessionSupervisorService
         var now = DateTimeOffset.UtcNow;
 
         var (state, customReason) = ResolveStateAndReason(session, profile, telemetry, now);
-        var needsAttention = session.AgentControlled &&
-            (state is DeadState or BlockedState or ShellState);
+        var oscNeedsAttention = telemetry.ProgramStatus?.State is "blocked" or "error";
+        var needsAttention = oscNeedsAttention ||
+            (session.AgentControlled && (state is DeadState or BlockedState or ShellState));
 
         var attentionReason = needsAttention
             ? customReason ?? state switch
@@ -60,7 +61,12 @@ public sealed class SessionSupervisorService
             LastBellAt = telemetry.LastBellAt,
             CurrentHeat = telemetry.CurrentHeat,
             LastTextOutputAt = telemetry.LastTextOutputAt,
-            TextActivityAgeMs = telemetry.LastTextOutputAt is { } textAt ? Math.Max(0, (now - textAt).TotalMilliseconds) : null
+            TextActivityAgeMs = telemetry.LastTextOutputAt is { } textAt ? Math.Max(0, (now - textAt).TotalMilliseconds) : null,
+            ProgramState = telemetry.ProgramStatus?.State,
+            ProgramKind = telemetry.ProgramStatus?.Kind,
+            ProgramApp = telemetry.ProgramStatus?.App,
+            ProgramMessage = telemetry.ProgramStatus?.Message,
+            ProgramProgress = telemetry.ProgramStatus?.Progress
         };
     }
 
@@ -107,6 +113,25 @@ public sealed class SessionSupervisorService
         if (session.AppServerControlOnly || _appServerControlHostRuntime?.OwnsSession(session.Id) == true)
         {
             return ResolveAppServerControlState(session, profile);
+        }
+
+        // Native OSC 7501 Program Status Protocol takes precedence over heuristic PTY activity detection.
+        if (telemetry.ProgramStatus is { } osc)
+        {
+            return osc.State switch
+            {
+                "working" => (BusyTurnState, null),
+                "blocked" => (BlockedState, osc.Kind switch
+                {
+                    "permission" => "permission-required",
+                    "question" => "question-pending",
+                    "auth" => "auth-required",
+                    _ => "program-blocked"
+                }),
+                "error" => (BlockedState, "program-error"),
+                "idle" or "done" => (IdlePromptState, null),
+                _ => (IdlePromptState, null)
+            };
         }
 
         if (!IsInteractiveAiProfile(profile))

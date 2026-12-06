@@ -5383,6 +5383,12 @@ export interface components {
       lastTextOutputAt: null | string;
       /** Format: double */
       textActivityAgeMs: null | number;
+      programState: null | string;
+      programKind: null | string;
+      programApp: null | string;
+      programMessage: null | string;
+      /** Format: int32 */
+      programProgress: null | number;
     };
     SetBookmarkRequest: {
       bookmarkId: string;

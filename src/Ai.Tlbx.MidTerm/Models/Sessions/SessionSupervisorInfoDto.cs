@@ -13,4 +13,9 @@ public sealed class SessionSupervisorInfoDto
     public double CurrentHeat { get; set; }
     public DateTimeOffset? LastTextOutputAt { get; set; }
     public double? TextActivityAgeMs { get; set; }
+    public string? ProgramState { get; set; }
+    public string? ProgramKind { get; set; }
+    public string? ProgramApp { get; set; }
+    public string? ProgramMessage { get; set; }
+    public int? ProgramProgress { get; set; }
 }

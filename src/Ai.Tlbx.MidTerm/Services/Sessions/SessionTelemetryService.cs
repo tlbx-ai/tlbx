@@ -44,6 +44,8 @@ public sealed class SessionTelemetryService
         public DateTimeOffset? LastBellAt { get; set; }
         public TerminalTextActivityParser TextActivityParser { get; } = new();
         public TerminalNotificationStreamParser NotificationParser { get; } = new();
+        public Osc7501StatusParser Osc7501Parser { get; } = new();
+        public Osc7501ProgramStatus? ProgramStatus { get; set; }
     }
 
     private readonly ConcurrentDictionary<string, SessionTelemetryState> _sessions = new(StringComparer.Ordinal);
@@ -72,6 +74,11 @@ public sealed class SessionTelemetryService
                 }
             }
             notifications = state.NotificationParser.Parse(sessionId, data);
+            if (state.Osc7501Parser.Parse(data, now, out var programStatus, out var cleared))
+            {
+                state.ProgramStatus = cleared ? null : programStatus;
+                notifyTextActivity = true;
+            }
             var bellCount = notifications.Count(notification => notification.Protocol == "bel");
             state.TotalOutputBytes += data.Length;
             state.LastOutputAt = now;
@@ -250,7 +257,8 @@ public sealed class SessionTelemetryService
                 LastTextOutputAt = state.LastTextOutputAt,
                 LastBellAt = state.LastBellAt,
                 CurrentBytesPerSecond = currentBytes,
-                CurrentHeat = TerminalHeat.FromTextOutput(state.LastTextOutputAt, now)
+                CurrentHeat = TerminalHeat.FromTextOutput(state.LastTextOutputAt, now),
+                ProgramStatus = state.ProgramStatus
             };
         }
     }
