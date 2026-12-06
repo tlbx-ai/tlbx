@@ -14,8 +14,12 @@ def validate_release(release, expected_tag):
         ]
     }
     optional_installers = {
+        "tlbx-setup-win-x64.msi",
+        "tlbx-setup-win-x86.msi",
         "tlbx-setup-win-x64.exe",
         "tlbx-setup-win-x86.exe",
+        "tlbx-mac-arm64.dmg",
+        "tlbx-mac-x64.dmg",
         "tlbx-mac-arm64.pkg",
         "tlbx-mac-x64.pkg",
     }
