@@ -1707,6 +1707,8 @@
   "sidebar.updateDismiss": "Ignorer",
   "sidebar.updateRestart": "Mettre à Jour et Redémarrer",
   "sidebar.voiceAssistant": "Assistant Vocal",
+  "sidebar.backgroundSessions": "Arrière-plan",
+  "sidebar.jumpToParent": "Aller à la session parente",
   "sidebar.voiceDefault": "Par défaut",
   "sidebar.voiceLabel": "Voix",
   "sidebar.voiceLoading": "Chargement...",

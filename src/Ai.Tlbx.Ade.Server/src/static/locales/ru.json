@@ -1707,6 +1707,8 @@
   "sidebar.updateDismiss": "Скрыть",
   "sidebar.updateRestart": "Обновить и перезапустить",
   "sidebar.voiceAssistant": "Голосовой ассистент",
+  "sidebar.backgroundSessions": "Фоновые",
+  "sidebar.jumpToParent": "Перейти к родительской сессии",
   "sidebar.voiceDefault": "По умолчанию",
   "sidebar.voiceLabel": "Голос",
   "sidebar.voiceLoading": "Загрузка...",

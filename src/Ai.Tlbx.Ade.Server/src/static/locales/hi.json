@@ -1707,6 +1707,8 @@
   "sidebar.updateDismiss": "हटाएं",
   "sidebar.updateRestart": "अपडेट और पुनरारंभ",
   "sidebar.voiceAssistant": "वॉइस असिस्टेंट",
+  "sidebar.backgroundSessions": "पृष्ठभूमि",
+  "sidebar.jumpToParent": "पैरेंट सेशन पर जाएं",
   "sidebar.voiceDefault": "डिफ़ॉल्ट",
   "sidebar.voiceLabel": "वॉइस",
   "sidebar.voiceLoading": "लोड हो रहा है...",

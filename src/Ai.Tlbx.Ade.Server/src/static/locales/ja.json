@@ -1707,6 +1707,8 @@
   "sidebar.updateDismiss": "閉じる",
   "sidebar.updateRestart": "アップデートして再起動",
   "sidebar.voiceAssistant": "音声アシスタント",
+  "sidebar.backgroundSessions": "バックグラウンド",
+  "sidebar.jumpToParent": "親セッションへ移動",
   "sidebar.voiceDefault": "デフォルト",
   "sidebar.voiceLabel": "音声",
   "sidebar.voiceLoading": "読み込み中...",

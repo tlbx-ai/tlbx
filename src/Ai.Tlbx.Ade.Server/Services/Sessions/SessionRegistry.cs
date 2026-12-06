@@ -56,6 +56,17 @@ internal sealed class SessionRegistry
 
     public ConcurrentDictionary<string, string> WorkspacePaths { get; } = new(StringComparer.Ordinal);
 
+    public sealed class BackgroundSessionRecord
+    {
+        public string? ParentSessionId { get; set; }
+        public string? Task { get; set; }
+        public string State { get; set; } = "running";
+        public string? Summary { get; set; }
+        public string? Question { get; set; }
+    }
+
+    public ConcurrentDictionary<string, BackgroundSessionRecord> BackgroundSessions { get; } = new(StringComparer.Ordinal);
+
     public ConcurrentDictionary<string, string> Surfaces { get; } = new(StringComparer.Ordinal);
 
     public int ClientCount => Clients.Count;
@@ -184,7 +195,14 @@ internal sealed class SessionRegistry
             ForegroundCommandLine = s.ForegroundCommandLine,
             AgentAttachPoint = s.AgentAttachPoint,
             Order = SessionOrder.TryGetValue(s.Id, out var order) ? order : int.MaxValue,
-            ParentSessionId = TmuxParentSessions.TryGetValue(s.Id, out var parentId) ? parentId : null,
+            ParentSessionId = BackgroundSessions.TryGetValue(s.Id, out var bg) && !string.IsNullOrWhiteSpace(bg.ParentSessionId)
+                ? bg.ParentSessionId
+                : TmuxParentSessions.TryGetValue(s.Id, out var parentId) ? parentId : null,
+            IsBackground = bg is not null,
+            BackgroundTask = bg?.Task,
+            BackgroundState = bg?.State,
+            BackgroundSummary = bg?.Summary,
+            BackgroundQuestion = bg?.Question,
             BookmarkId = BookmarkLinks.TryGetValue(s.Id, out var bookmarkId) ? bookmarkId : null,
             SpaceId = spaceId,
             WorkspacePath = GetWorkspacePath(s.Id),
@@ -218,6 +236,7 @@ internal sealed class SessionRegistry
         SpaceIds.TryRemove(sessionId, out _);
         WorkspacePaths.TryRemove(sessionId, out _);
         Surfaces.TryRemove(sessionId, out _);
+        BackgroundSessions.TryRemove(sessionId, out _);
         _sessionControlStateService?.RemoveSession(sessionId);
         _sessionLayoutStateService?.RemoveSession(sessionId);
 
@@ -660,6 +679,92 @@ internal sealed class SessionRegistry
                (string.IsNullOrWhiteSpace(spaceId)
                    ? SessionLaunchOrigins.AdHoc
                    : SessionLaunchOrigins.Space);
+    }
+
+    public bool SetBackgroundSession(string sessionId, string? parentSessionId, string? task)
+    {
+        if (!SessionCache.ContainsKey(sessionId))
+        {
+            return false;
+        }
+
+        BackgroundSessions[sessionId] = new BackgroundSessionRecord
+        {
+            ParentSessionId = string.IsNullOrWhiteSpace(parentSessionId) ? null : parentSessionId.Trim(),
+            Task = string.IsNullOrWhiteSpace(task) ? null : task.Trim(),
+            State = "running"
+        };
+        NotifyStateChange();
+        return true;
+    }
+
+    public BackgroundSessionRecord? UpdateBackgroundSessionReport(
+        string sessionId,
+        string status,
+        string summary,
+        string? question)
+    {
+        if (!SessionCache.ContainsKey(sessionId))
+        {
+            return null;
+        }
+
+        var normalizedState = status.Trim().ToLowerInvariant() switch
+        {
+            "done" or "completed" => "completed",
+            "needs_input" or "blocked" or "question" => "needs_input",
+            "failed" or "error" => "failed",
+            _ => "running"
+        };
+        var record = BackgroundSessions.AddOrUpdate(
+            sessionId,
+            _ => new BackgroundSessionRecord
+            {
+                State = normalizedState,
+                Summary = summary.Trim(),
+                Question = string.IsNullOrWhiteSpace(question) ? null : question.Trim()
+            },
+            (_, existing) =>
+            {
+                existing.State = normalizedState;
+                existing.Summary = summary.Trim();
+                existing.Question = string.IsNullOrWhiteSpace(question) ? null : question.Trim();
+                return existing;
+            });
+        NotifyStateChange();
+        return record;
+    }
+
+    public List<SessionInfoDto> GetBackgroundChildren(string parentSessionId)
+    {
+        var result = new List<SessionInfoDto>();
+        foreach (var kvp in BackgroundSessions)
+        {
+            if (string.Equals(kvp.Value.ParentSessionId, parentSessionId, StringComparison.Ordinal) &&
+                SessionCache.TryGetValue(kvp.Key, out var session))
+            {
+                result.Add(CreateSessionDto(session));
+            }
+        }
+        return result;
+    }
+
+    public List<SessionInfoDto> GetBackgroundSessions(string? parentSessionId = null)
+    {
+        var result = new List<SessionInfoDto>();
+        foreach (var kvp in BackgroundSessions)
+        {
+            if (!string.IsNullOrWhiteSpace(parentSessionId) &&
+                !string.Equals(kvp.Value.ParentSessionId, parentSessionId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            if (SessionCache.TryGetValue(kvp.Key, out var session))
+            {
+                result.Add(CreateSessionDto(session));
+            }
+        }
+        return result.OrderBy(s => s.CreatedAt).ToList();
     }
 
     private static bool IsAdHoc(string? launchOrigin)

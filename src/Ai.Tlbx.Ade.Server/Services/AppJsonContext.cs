@@ -351,6 +351,11 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(HubUpdateRolloutResponse))]
 
 // --- Git ---
+[JsonSerializable(typeof(Services.Sessions.ThreadSessionContextSnapshot))]
+[JsonSerializable(typeof(Services.Sessions.ThreadSessionContextStore))]
+[JsonSerializable(typeof(BackgroundSessionReportRequest))]
+[JsonSerializable(typeof(BackgroundSessionReportResponse))]
+[JsonSerializable(typeof(BackgroundSessionListResponse))]
 [JsonSerializable(typeof(GitStatusResponse))]
 [JsonSerializable(typeof(GitRepoBinding))]
 [JsonSerializable(typeof(GitRepoBinding[]))]

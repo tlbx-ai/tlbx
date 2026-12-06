@@ -394,6 +394,13 @@ public static partial class SessionApiEndpoints
                     {
                         sessionManager.SetSessionTopic(launchedSession.Id, request.Topic.Trim());
                     }
+                    if (request?.Background == true)
+                    {
+                        sessionManager.SetBackgroundSession(
+                            launchedSession.Id,
+                            request.ParentSessionId,
+                            request.BackgroundTask);
+                    }
                     if (browserId is not null)
                     {
                         terminalSizeControlService.AssignNewSession(
@@ -499,6 +506,19 @@ public static partial class SessionApiEndpoints
             if (!string.IsNullOrWhiteSpace(request.ResumeThreadId))
             {
                 sessionManager.SetAppServerControlResumeThreadId(sessionId, request.ResumeThreadId);
+                await app.Services.GetRequiredService<SessionContextSnapshotService>()
+                    .TryRestoreForThreadAsync(
+                        sessionId,
+                        request.ResumeThreadId,
+                        sessionManager,
+                        app.Services.GetRequiredService<Git.GitWatcherService>(),
+                        app.Services.GetRequiredService<Mcp.McpSessionEnvironmentTracker>(),
+                        ct).ConfigureAwait(false);
+            }
+
+            if (request.Background)
+            {
+                sessionManager.SetBackgroundSession(sessionId, request.ParentSessionId, request.BackgroundTask);
             }
 
             if (request.AppServerControlOnly)
@@ -896,6 +916,14 @@ public static partial class SessionApiEndpoints
                 if (!await appServerControlRuntime.ResumeAsync(session, request.ResumeThreadId.Trim(), directory, ct).ConfigureAwait(false))
                     return Results.Conflict(appServerControlRuntime.TryGetRuntimeSummary(id, out var runtime)
                         ? runtime.LastError ?? "Unable to resume the selected conversation." : "Unable to resume the selected conversation.");
+                await app.Services.GetRequiredService<SessionContextSnapshotService>()
+                    .TryRestoreForThreadAsync(
+                        id,
+                        request.ResumeThreadId.Trim(),
+                        sessionManager,
+                        app.Services.GetRequiredService<Git.GitWatcherService>(),
+                        app.Services.GetRequiredService<Mcp.McpSessionEnvironmentTracker>(),
+                        ct).ConfigureAwait(false);
                 return Results.Json(GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, id), AppJsonContext.Default.SessionInfoDto);
             }
             catch (InvalidOperationException ex) { return Results.Conflict(ex.Message); }
@@ -1714,7 +1742,56 @@ public static partial class SessionApiEndpoints
                 return Results.NotFound();
             }
             app.Services.GetRequiredService<ConversationIndexService>().UpdateSessionTopic(id, request.Topic);
+            app.Services.GetRequiredService<SessionContextSnapshotService>()
+                .SaveForSession(id, sessionManager, app.Services.GetRequiredService<Git.GitWatcherService>());
             return Results.Json(GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, id), AppJsonContext.Default.SessionInfoDto);
+        });
+
+        app.MapGet("/api/sessions/background", (string? parentSessionId) =>
+        {
+            var sessions = sessionManager.GetBackgroundSessions(parentSessionId);
+            return Results.Json(
+                new BackgroundSessionListResponse { Sessions = sessions },
+                AppJsonContext.Default.BackgroundSessionListResponse);
+        });
+
+        app.MapPost("/api/sessions/{id}/background/report", async (string id, BackgroundSessionReportRequest request, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Status))
+            {
+                return Results.BadRequest("status is required (done, needs_input, or failed).");
+            }
+            var record = sessionManager.UpdateBackgroundSessionReport(
+                id,
+                request.Status,
+                request.Summary ?? string.Empty,
+                request.Question);
+            if (record is null)
+            {
+                return Results.NotFound();
+            }
+
+            app.Services.GetRequiredService<Mcp.McpSessionEnvironmentTracker>()
+                .RecordBackgroundChildUpdate(record.ParentSessionId);
+
+            var closed = false;
+            if (request.AutoClose && string.Equals(record.State, "completed", StringComparison.Ordinal))
+            {
+                await sessionManager.CloseSessionAsync(id, ct).ConfigureAwait(false);
+                closed = true;
+            }
+
+            return Results.Json(
+                new BackgroundSessionReportResponse
+                {
+                    SessionId = id,
+                    ParentSessionId = record.ParentSessionId,
+                    State = record.State,
+                    Summary = record.Summary ?? string.Empty,
+                    Question = record.Question,
+                    Closed = closed
+                },
+                AppJsonContext.Default.BackgroundSessionReportResponse);
         });
 
         app.MapPut("/api/sessions/{id}/control", (string id, SetSessionControlRequest request) =>

@@ -135,6 +135,13 @@ public static class GitEndpoints
                 request.Label,
                 request.Role,
                 ct);
+            if (result.IsSuccess)
+            {
+                app.Services.GetService<Sessions.SessionContextSnapshotService>()
+                    ?.SaveForSession(request.SessionId, app.Services.GetRequiredService<Sessions.TtyHostSessionManager>(), gitWatcher);
+                app.Services.GetService<Mcp.McpSessionEnvironmentTracker>()
+                    ?.RecordWatchesChanged(request.SessionId);
+            }
             return result.IsSuccess && details == false
                 ? Results.Json(SummarizeRepos(result.Repos), GitJsonContext.Default.JsonObject)
                 : ToResult(result);
@@ -147,7 +154,15 @@ public static class GitEndpoints
                 return Results.BadRequest("sessionId and repoRoot required");
             }
 
-            return ToResult(await gitMetadata.RemoveAsync(sessionId, repoRoot, ct));
+            var removeResult = await gitMetadata.RemoveAsync(sessionId, repoRoot, ct);
+            if (removeResult.IsSuccess)
+            {
+                app.Services.GetService<Sessions.SessionContextSnapshotService>()
+                    ?.SaveForSession(sessionId, app.Services.GetRequiredService<Sessions.TtyHostSessionManager>(), gitWatcher);
+                app.Services.GetService<Mcp.McpSessionEnvironmentTracker>()
+                    ?.RecordWatchesChanged(sessionId);
+            }
+            return ToResult(removeResult);
         });
 
         app.MapPost("/api/git/repos/refresh", async (GitRepoRefreshRequest request, bool? details, CancellationToken ct) =>

@@ -1037,13 +1037,10 @@ public sealed partial class SessionUpdateStateService
         {
             await gitWatcher.RestoreSessionExtraReposAsync(targetSessionId, decoration.ExtraGitRepos)
                 .ConfigureAwait(false);
-            if (!decoration.AppServerControlOnly)
-            {
-                await sessionManager.SetSessionExtraGitReposMetadataAsync(
-                    targetSessionId,
-                    decoration.ExtraGitRepos,
-                    ct).ConfigureAwait(false);
-            }
+            await sessionManager.SetSessionExtraGitReposMetadataAsync(
+                targetSessionId,
+                decoration.ExtraGitRepos,
+                ct).ConfigureAwait(false);
         }
     }
 

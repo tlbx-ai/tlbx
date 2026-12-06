@@ -121,7 +121,7 @@ internal sealed class TlbxMcpCatalog
     internal static string ClassifyDomain(string name)
     {
         if (name.StartsWith("context_", StringComparison.Ordinal)) return "context";
-        if (name.StartsWith("session_", StringComparison.Ordinal) || name.StartsWith("sessions_", StringComparison.Ordinal) || name.StartsWith("tmux_", StringComparison.Ordinal)) return "sessions";
+        if (name.StartsWith("session_", StringComparison.Ordinal) || name.StartsWith("sessions_", StringComparison.Ordinal) || name.StartsWith("tmux_", StringComparison.Ordinal) || name.StartsWith("background_", StringComparison.Ordinal)) return "sessions";
         if (name.StartsWith("terminal_", StringComparison.Ordinal)) return "terminal";
         if (name.StartsWith("agent_", StringComparison.Ordinal)) return "agent";
         if (name.StartsWith("repo_", StringComparison.Ordinal) || name.StartsWith("repos_", StringComparison.Ordinal)) return "repos";

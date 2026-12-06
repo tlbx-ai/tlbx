@@ -1707,6 +1707,8 @@
   "sidebar.updateDismiss": "关闭",
   "sidebar.updateRestart": "更新并重启",
   "sidebar.voiceAssistant": "语音助手",
+  "sidebar.backgroundSessions": "后台任务",
+  "sidebar.jumpToParent": "跳转到父会话",
   "sidebar.voiceDefault": "默认",
   "sidebar.voiceLabel": "语音",
   "sidebar.voiceLoading": "加载中...",

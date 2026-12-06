@@ -1707,6 +1707,8 @@
   "sidebar.updateDismiss": "Dismiss",
   "sidebar.updateRestart": "Update & Restart",
   "sidebar.voiceAssistant": "Voice Assistant",
+  "sidebar.backgroundSessions": "Background",
+  "sidebar.jumpToParent": "Jump to parent session",
   "sidebar.voiceDefault": "Default",
   "sidebar.voiceLabel": "Voice",
   "sidebar.voiceLoading": "Loading...",

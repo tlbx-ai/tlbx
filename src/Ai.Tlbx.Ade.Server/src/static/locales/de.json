@@ -1707,6 +1707,8 @@
   "sidebar.updateDismiss": "Ausblenden",
   "sidebar.updateRestart": "Aktualisieren & Neustarten",
   "sidebar.voiceAssistant": "Sprachassistent",
+  "sidebar.backgroundSessions": "Hintergrund",
+  "sidebar.jumpToParent": "Zur Hauptsession springen",
   "sidebar.voiceDefault": "Standard",
   "sidebar.voiceLabel": "Sprache",
   "sidebar.voiceLoading": "Laden...",

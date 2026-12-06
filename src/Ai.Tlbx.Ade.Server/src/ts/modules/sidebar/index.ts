@@ -10,6 +10,7 @@ export * from './collapse';
 export * from './shareAccess';
 export * from './networkSection';
 export * from './voiceSection';
+export * from './backgroundSessionsSection';
 export * from './sidebarUpdater';
 export * from './sessionDrag';
 export { syncSidebarNavButtons } from './sidebarNav';

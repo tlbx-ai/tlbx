@@ -72,7 +72,7 @@ internal sealed class TlbxMcpApiTool : McpServerTool
             var self = context.Items[TlbxMcpEndpoints.SessionItem] as string;
             var invocation = _operation.Bind(arguments, self);
             var result = await services.GetRequiredService<TlbxMcpApiInvoker>()
-                .InvokeAsync(context, invocation, cancellationToken).ConfigureAwait(false);
+                .InvokeAsync(context, invocation, _operation.Name, cancellationToken).ConfigureAwait(false);
             return result;
         }
         catch (McpApiArgumentException ex) { return McpApiResult.Error("TLBX_MCP_INVALID_ARGUMENT", ex.Message); }
@@ -246,7 +246,10 @@ internal sealed class McpApiArgumentException(string message) : Exception(messag
 /// <summary>Invoke only registered fixed routes with the current authenticated caller's context.</summary>
 internal sealed class TlbxMcpApiInvoker(IEnumerable<EndpointDataSource> sources)
 {
-    internal async Task<CallToolResult> InvokeAsync(HttpContext caller, McpApiInvocation invocation, CancellationToken ct)
+    internal async Task<CallToolResult> InvokeAsync(HttpContext caller, McpApiInvocation invocation, CancellationToken ct) =>
+        await InvokeAsync(caller, invocation, string.Empty, ct).ConfigureAwait(false);
+
+    internal async Task<CallToolResult> InvokeAsync(HttpContext caller, McpApiInvocation invocation, string operationName, CancellationToken ct)
     {
         if (!RequestAccessContext.HasFullUserAccess(caller))
             return McpApiResult.Error("TLBX_MCP_AUTH_REQUIRED", "Full tlbx access is required.");
@@ -296,12 +299,25 @@ internal sealed class TlbxMcpApiInvoker(IEnumerable<EndpointDataSource> sources)
         else if (context.Response.ContentType?.StartsWith("application/octet-stream", StringComparison.OrdinalIgnoreCase) == true)
             data = new JsonObject { ["base64"] = Convert.ToBase64String(bytes), ["byteLength"] = bytes.Length };
         else data = JsonValue.Create(Encoding.UTF8.GetString(bytes));
-        return McpApiResult.Structured(new JsonObject
+        var payload = new JsonObject
         {
             ["statusCode"] = context.Response.StatusCode,
             ["contentType"] = context.Response.ContentType,
             ["data"] = data
-        }, context.Response.StatusCode >= 400);
+        };
+        var envTracker = caller.RequestServices.GetService<McpSessionEnvironmentTracker>();
+        var sessionManager = caller.RequestServices.GetService<Sessions.TtyHostSessionManager>();
+        var gitWatcher = caller.RequestServices.GetService<Git.GitWatcherService>();
+        var selfSessionId = caller.Items.TryGetValue(TlbxMcpEndpoints.SessionItem, out var selfObj) ? selfObj as string : null;
+        if (envTracker is not null && sessionManager is not null && gitWatcher is not null)
+        {
+            var notice = envTracker.BuildNoticeIfRelevant(selfSessionId, operationName, sessionManager, gitWatcher);
+            if (notice is not null)
+            {
+                payload["_tlbxNotice"] = notice;
+            }
+        }
+        return McpApiResult.Structured(payload, context.Response.StatusCode >= 400);
     }
 
     private sealed class BodyDetection(bool canHaveBody) : IHttpRequestBodyDetectionFeature

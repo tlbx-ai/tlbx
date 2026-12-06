@@ -28,4 +28,13 @@ public sealed class CreateSessionRequest
     /// different payload is rejected.
     /// </summary>
     public string? LaunchRequestId { get; set; }
+
+    /// <summary>Marks this session as a delegated background worker session.</summary>
+    public bool Background { get; set; }
+
+    /// <summary>Optional parent session ID that spawned this background session.</summary>
+    public string? ParentSessionId { get; set; }
+
+    /// <summary>Concise task description for a background session.</summary>
+    public string? BackgroundTask { get; set; }
 }

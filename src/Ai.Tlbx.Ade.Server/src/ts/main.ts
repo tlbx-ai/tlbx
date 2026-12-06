@@ -60,6 +60,7 @@ import {
   restoreSidebarState,
   setupSidebarResize,
   initShareAccessButton,
+  initBackgroundSessionsSection,
   initNetworkSection,
   initVoiceSection,
   initializeSessionList,
@@ -470,6 +471,7 @@ async function init(): Promise<void> {
   bindSearchEvents();
   setupGlobalFocusReclaim();
   initShareAccessButton();
+  initBackgroundSessionsSection(selectSession);
   initNetworkSection();
   initVoiceSection();
   bindVoiceEvents();
