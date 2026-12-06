@@ -375,6 +375,7 @@ export class RichComposer {
       attributes: {
         'aria-label': t('smartInput.placeholder'),
         'aria-multiline': 'true',
+        enterkeyhint: 'enter',
         role: 'textbox',
       },
       handleKeyDown: (view, event) => {
