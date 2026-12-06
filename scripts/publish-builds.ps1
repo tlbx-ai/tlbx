@@ -48,7 +48,7 @@ function Get-BuildPairs($Release) {
         $assets[$name] = $asset
     }
     $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($installer in @('tlbx-setup-win-x64.exe','tlbx-setup-win-x86.exe','tlbx-mac-arm64.pkg','tlbx-mac-x64.pkg')) {
+    foreach ($installer in @('tlbx-setup-win-x64.msi','tlbx-setup-win-x86.msi','tlbx-setup-win-x64.exe','tlbx-setup-win-x86.exe','tlbx-mac-arm64.dmg','tlbx-mac-x64.dmg','tlbx-mac-arm64.pkg','tlbx-mac-x64.pkg')) {
         $null = $known.Add($installer)
     }
     $pairs = @(
