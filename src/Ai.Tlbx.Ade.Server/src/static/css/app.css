@@ -25368,3 +25368,235 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   }
 }
 
+
+/* =============================================================================
+   Android Device Side-by-Side Dock (ADB)
+   ============================================================================= */
+
+.android-device-dock {
+  position: absolute;
+  top: var(--bar-height);
+  right: 0;
+  bottom: 0;
+  width: 380px;
+  max-width: 75%;
+  background: var(--web-preview-pane-background, var(--workspace-pane-background, var(--bg-primary)));
+  border-left: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  z-index: 52;
+}
+
+.android-device-dock.hidden {
+  display: none;
+}
+
+.android-device-dock-resize-grip {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 2;
+}
+
+.android-device-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+
+.android-device-dock-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.android-device-dock-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.android-device-dims {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.android-device-dock-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.android-device-dock-actions .btn-icon {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 7px;
+  font-size: 12px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle, var(--border-color));
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.android-device-dock-actions .btn-icon.active {
+  background: color-mix(in srgb, var(--accent-blue) 22%, transparent);
+  border-color: var(--accent-blue);
+  color: var(--text-primary);
+}
+
+.android-device-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+
+.android-device-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-input, var(--bg-primary));
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.android-device-approve-btn {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent-orange, #f59e0b) 65%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-orange, #f59e0b) 16%, transparent);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.android-device-approve-btn.is-approved {
+  border-color: color-mix(in srgb, var(--accent-green, #22c55e) 65%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-green, #22c55e) 18%, transparent);
+}
+
+.android-device-approve-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.android-device-status {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--bg-secondary) 80%, transparent);
+}
+
+.android-device-status.is-error {
+  color: var(--accent-red, #f87171);
+}
+
+.android-device-status.hidden {
+  display: none;
+}
+
+.android-device-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  overflow: hidden;
+  background: color-mix(in srgb, black 32%, var(--bg-primary));
+}
+
+.android-device-empty {
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+  padding: 16px;
+}
+
+.android-device-empty.hidden,
+.android-device-screen.hidden,
+.android-device-rec-link.hidden {
+  display: none;
+}
+
+.android-device-screen {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  box-shadow: 0 8px 24px color-mix(in srgb, black 45%, transparent);
+  cursor: crosshair;
+  user-select: none;
+}
+
+.android-device-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+
+.android-device-nav-row,
+.android-device-text-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.android-device-ctrl-btn {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface, var(--bg-primary));
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.android-device-ctrl-btn:hover {
+  border-color: var(--accent-blue);
+}
+
+.android-device-text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-input, var(--bg-primary));
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.android-device-rec-link {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--accent-blue);
+  text-decoration: underline;
+}

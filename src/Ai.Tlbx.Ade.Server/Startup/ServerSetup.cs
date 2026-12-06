@@ -156,6 +156,7 @@ public static class ServerSetup
         builder.Services.AddSingleton<TerminalSizeControlService>();
         builder.Services.AddSingleton<SessionUpdateStateService>();
         builder.Services.AddSingleton<SessionContextSnapshotService>();
+        builder.Services.AddSingleton<Services.Android.AndroidDeviceService>();
         builder.Services.AddSingleton<Ai.Tlbx.Ade.Server.Services.Mcp.McpSessionEnvironmentTracker>();
         builder.Services.AddSingleton<SessionLayoutStateService>();
         builder.Services.AddSingleton<SessionTelemetryService>();

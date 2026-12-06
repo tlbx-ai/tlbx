@@ -12,7 +12,7 @@ import { reconcileKeyedChildren } from '../../utils/domReconcile';
 
 export type SessionTabId = 'terminal' | 'agent' | 'files';
 
-export type IdeBarActionId = 'git' | 'commands' | 'inputHistory' | 'web' | 'share';
+export type IdeBarActionId = 'git' | 'commands' | 'inputHistory' | 'web' | 'device' | 'share';
 
 const INPUT_HISTORY_BUTTON_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">' +
@@ -27,6 +27,12 @@ const WEB_BUTTON_ICON =
   '<path d="M4 12h16"></path>' +
   '<path d="M12 4a11.5 11.5 0 0 1 0 16"></path>' +
   '<path d="M12 4a11.5 11.5 0 0 0 0 16"></path>' +
+  '</svg>';
+
+const DEVICE_BUTTON_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">' +
+  '<rect x="6" y="2.5" width="12" height="19" rx="2.2"></rect>' +
+  '<line x1="10" y1="18" x2="14" y2="18"></line>' +
   '</svg>';
 
 const SHARE_BUTTON_ICON =
@@ -610,6 +616,12 @@ export function setWebClickHandler(handler: () => void): void {
   webClickHandler = handler;
 }
 
+let deviceClickHandler: (() => void) | null = null;
+
+export function setDeviceClickHandler(handler: () => void): void {
+  deviceClickHandler = handler;
+}
+
 export function setShareClickHandler(handler: (sessionId: string) => void): void {
   shareClickHandler = handler;
 }
@@ -682,6 +694,16 @@ export function createTabBar(
     () => webClickHandler?.(),
   );
   actions.appendChild(webBtn);
+
+  const deviceBtn = createActionButton(
+    'device',
+    'ide-bar-btn ide-bar-device',
+    t('sessionTabs.device'),
+    t('sessionTabs.device'),
+    DEVICE_BUTTON_ICON,
+    () => deviceClickHandler?.(),
+  );
+  actions.appendChild(deviceBtn);
 
   const shareBtn = createActionButton(
     'share',

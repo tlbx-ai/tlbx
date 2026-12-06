@@ -253,6 +253,7 @@ internal static class TlbxMcpStdioCommand
         "status_list" or "work_list" or "checkpoints_list" or "control_plane_get" or "control_events" or
         "boards_list" or "board_get" or "artifacts_list" or "artifact_read" or
         "browser_status" or "browser_url" or "browser_previews" or
+        "android_devices" or "android_ui_tree" or "android_logcat" or
         "terminal_tail" or "terminal_buffer" or "update_status";
 
     internal static bool IsReconnectableUpstreamFailure(Exception error, CancellationToken ct)

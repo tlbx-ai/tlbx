@@ -3903,6 +3903,85 @@ Enable terminal key log to capture Enter and modifier events.</pre>
           </div>
         </aside>
 
+        <!-- Android Device Side-by-Side Dock -->
+        <aside id="android-device-dock" class="android-device-dock hidden">
+          <div class="android-device-dock-resize-grip"></div>
+          <div class="android-device-dock-header">
+            <div class="android-device-dock-brand">
+              <span class="android-device-dock-title" data-i18n="androidDevice.title">Device</span>
+              <span id="android-device-dims" class="android-device-dims"></span>
+            </div>
+            <div class="android-device-dock-actions">
+              <button
+                type="button"
+                id="android-device-auto-btn"
+                class="btn-icon active"
+                aria-pressed="true"
+                data-i18n-title="androidDevice.autoRefresh"
+                title="Auto-refresh"
+              >
+                Live
+              </button>
+              <button
+                type="button"
+                id="android-device-refresh"
+                class="btn-icon"
+                data-i18n-title="androidDevice.refresh"
+                title="Refresh devices"
+              >
+                ↻
+              </button>
+              <button
+                type="button"
+                id="android-device-close"
+                class="btn-icon"
+                aria-label="Close"
+                title="Close"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+          <div class="android-device-toolbar">
+            <select id="android-device-select" class="android-device-select"></select>
+            <button
+              type="button"
+              id="android-device-approve-btn"
+              class="android-device-approve-btn"
+              data-i18n="androidDevice.approve"
+            >
+              Approve for session
+            </button>
+          </div>
+          <div id="android-device-status" class="android-device-status hidden" role="status"></div>
+          <div class="android-device-stage">
+            <div id="android-device-empty" class="android-device-empty" data-i18n="androidDevice.noDevices">
+              No ADB device connected
+            </div>
+            <img id="android-device-screen" class="android-device-screen hidden" alt="Android device screen" />
+          </div>
+          <div class="android-device-controls">
+            <div class="android-device-nav-row">
+              <button type="button" id="android-device-back-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.back">Back</button>
+              <button type="button" id="android-device-home-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.home">Home</button>
+              <button type="button" id="android-device-recents-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.recents">Recents</button>
+              <button type="button" id="android-device-shot-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.screenshot">Shot</button>
+              <button type="button" id="android-device-record-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.record">Rec 5s</button>
+              <a id="android-device-recording-link" class="android-device-rec-link hidden" target="_blank" rel="noopener"></a>
+            </div>
+            <div class="android-device-text-row">
+              <input
+                type="text"
+                id="android-device-text-input"
+                class="android-device-text-input"
+                data-i18n-placeholder="androidDevice.sendTextPlaceholder"
+                placeholder="Type text to device..."
+              />
+              <button type="button" id="android-device-text-send" class="android-device-ctrl-btn">↵</button>
+            </div>
+          </div>
+        </aside>
+
         <!-- Touch Controller Bar (mobile only) -->
         <div id="touch-controller" class="touch-controller" aria-label="Terminal touch controls">
           <div class="touch-bar-main">

@@ -1,0 +1,96 @@
+using Ai.Tlbx.Ade.Server.Services.Android;
+using Xunit;
+
+namespace Ai.Tlbx.Ade.Server.UnitTests;
+
+public sealed class AndroidAdbWireProtocolTests
+{
+    [Fact]
+    public void ParseDeviceList_ParsesUsbEmulatorAndUnauthorizedDevices()
+    {
+        const string payload =
+            "emulator-5554          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:1\n" +
+            "R5CT12345AB            device usb:1-2 product:b0qxxx model:SM_S908B device:b0q transport_id:2\n" +
+            "192.168.1.50:5555      unauthorized transport_id:3\n";
+
+        var devices = AdbWireClient.ParseDeviceList(payload);
+
+        Assert.Equal(3, devices.Count);
+        Assert.True(devices[0].IsEmulator);
+        Assert.Equal("emulator-5554", devices[0].Serial);
+        Assert.Equal("device", devices[0].State);
+        Assert.Equal("sdk gphone64 x86 64", devices[0].Model);
+
+        Assert.False(devices[1].IsEmulator);
+        Assert.Equal("SM S908B", devices[1].Model);
+        Assert.Equal("2", devices[1].TransportId);
+
+        Assert.Equal("unauthorized", devices[2].State);
+    }
+
+    [Fact]
+    public void EscapeAndroidInputText_AndResolveKeyEvent_WorkCrossPlatform()
+    {
+        Assert.Equal("hello%sworld\\!", AdbWireClient.EscapeAndroidInputText("hello world!"));
+        Assert.Equal("KEYCODE_BACK", AdbWireClient.ResolveKeyEvent("back"));
+        Assert.Equal("KEYCODE_HOME", AdbWireClient.ResolveKeyEvent("HOME"));
+        Assert.Equal("KEYCODE_APP_SWITCH", AdbWireClient.ResolveKeyEvent("recents"));
+        Assert.Equal("66", AdbWireClient.ResolveKeyEvent("66"));
+    }
+
+    [Fact]
+    public void ParseUiHierarchy_ExtractsActionableNodesWithCenters()
+    {
+        const string xml = """
+            <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+            <hierarchy rotation="0">
+              <node index="0" text="" class="android.widget.FrameLayout" clickable="false" bounds="[0,0][1080,2400]">
+                <node index="0" text="Sign In" resource-id="ai.tlbx.mobile:id/sign_in_btn" class="android.widget.Button" clickable="true" enabled="true" focused="false" bounds="[100,400][500,520]" />
+                <node index="1" text="" content-desc="Settings" class="android.widget.ImageButton" clickable="true" enabled="true" focused="false" bounds="[960,80][1060,180]" />
+              </node>
+            </hierarchy>
+            """;
+
+        var nodes = AdbWireClient.ParseUiHierarchy(xml);
+
+        Assert.Equal(2, nodes.Count);
+        Assert.Equal("Sign In", nodes[0].Text);
+        Assert.Equal("sign_in_btn", nodes[0].ResourceId);
+        Assert.Equal("Button", nodes[0].ClassName);
+        Assert.Equal(300, nodes[0].CenterX);
+        Assert.Equal(460, nodes[0].CenterY);
+
+        Assert.Equal("Settings", nodes[1].ContentDesc);
+        Assert.Equal(1010, nodes[1].CenterX);
+        Assert.Equal(130, nodes[1].CenterY);
+    }
+
+    [Fact]
+    public void TryReadPngDimensions_ReadsIhdrBigEndianDimensions()
+    {
+        var png = new byte[24];
+        png[0] = 0x89; png[1] = 0x50; png[2] = 0x4E; png[3] = 0x47;
+        // 1080 = 0x00000438, 2400 = 0x00000960
+        png[16] = 0x00; png[17] = 0x00; png[18] = 0x04; png[19] = 0x38;
+        png[20] = 0x00; png[21] = 0x00; png[22] = 0x09; png[23] = 0x60;
+
+        var (width, height) = AdbWireClient.TryReadPngDimensions(png);
+
+        Assert.Equal(1080, width);
+        Assert.Equal(2400, height);
+    }
+
+    [Fact]
+    public void SessionApproval_IsScopedPerSessionAndClearedOnClose()
+    {
+        var svc = new AndroidDeviceService(sessionManager: null);
+
+        Assert.False(svc.IsApprovedForSession("sess-a", "emulator-5554"));
+        svc.SetSessionApproval("sess-a", "emulator-5554", true);
+        Assert.True(svc.IsApprovedForSession("sess-a", "emulator-5554"));
+        Assert.False(svc.IsApprovedForSession("sess-b", "emulator-5554"));
+
+        svc.ClearSessionApprovals("sess-a");
+        Assert.False(svc.IsApprovedForSession("sess-a", "emulator-5554"));
+    }
+}

@@ -539,6 +539,7 @@ public class Program
             sessionManager,
             webPreviewService,
             browserUiBridge);
+        Ai.Tlbx.Ade.Server.Services.Android.AndroidDeviceEndpoints.Map(app);
         var mainBrowserService = app.Services.GetRequiredService<MainBrowserService>();
         EndpointSetup.MapWebSocketMiddleware(
             app,

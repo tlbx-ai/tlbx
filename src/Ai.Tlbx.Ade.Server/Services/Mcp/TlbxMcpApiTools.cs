@@ -215,6 +215,13 @@ internal static partial class TlbxMcpApiTools
         yield return D("update_status", "GET", "/api/update/check", "Check the existing update channel without applying an update.");
         yield return D("update_apply", "POST", "/api/update/apply", "Start the existing update workflow. The connection may restart; never replay an unobserved apply automatically. Inspect update_status after reconnection.")
             .With(Q("source"), Q("detached", "boolean", "true"), Q("forceFull", "boolean", "false"));
+
+        yield return D("android_devices", "GET", "/api/android/devices", "List connected Android ADB devices/emulators and whether each device is approved for this session.").With(SessionQuery());
+        yield return ScopedBody("android_batch", "POST", "/api/android/batch", "Execute a chained sequence of Android ADB actions (tap, swipe, text, key, wait, launch, force_stop) with per-step delayMs and optional screenshot (default true) and UI tree capture at the end for a tight single-call feedback loop. Requires one-time per-session approval in the TLBX Device tab.", AppJsonContext.Default.AndroidBatchRequest);
+        yield return D("android_screenshot", "POST", "/api/android/screenshot", "Capture a fresh PNG screenshot from an approved Android device/emulator and return its artifact URL, dimensions, and file path.").With(SessionQuery(), Q("serial"));
+        yield return D("android_ui_tree", "GET", "/api/android/ui-tree", "Dump the current Android UI hierarchy (uiautomator) as compact clickable/labeled nodes with bounds and centerX/centerY coordinates.").With(SessionQuery(), Q("serial"));
+        yield return ScopedBody("android_screenrecord", "POST", "/api/android/screenrecord", "Record a short MP4 screen video (1-30s) on an approved Android device and save it as a downloadable artifact.", AppJsonContext.Default.AndroidScreenrecordRequest);
+        yield return D("android_logcat", "GET", "/api/android/logcat", "Read recent Android logcat output, optionally filtered by package name or log tag.").With(SessionQuery(), Q("serial"), Q("package"), Q("tag"), Q("lines", "integer", "120"));
     }
 
     private static McpApiOperation D(string name, string method, string path, string description) => new(name, method, path, description);
