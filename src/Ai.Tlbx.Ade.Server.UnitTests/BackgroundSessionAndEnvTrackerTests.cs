@@ -62,7 +62,68 @@ public sealed class BackgroundSessionAndEnvTrackerTests
 
         Assert.True(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new HttpRequestException("refused"), CancellationToken.None));
         Assert.True(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new ObjectDisposedException("McpClient"), CancellationToken.None));
+        Assert.True(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new TaskCanceledException("socket timeout after standby"), CancellationToken.None));
+        Assert.True(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new TimeoutException("deadline"), CancellationToken.None));
+        Assert.True(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new InvalidOperationException("TLBX_MCP_CONTEXT_UNAVAILABLE: HTTP 503"), CancellationToken.None));
+        Assert.True(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new InvalidOperationException("TLBX_MCP_CONTEXT_REVOKED: restarted"), CancellationToken.None));
         Assert.False(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new InvalidOperationException("TLBX_MCP_AUTH_REJECTED: denied"), CancellationToken.None));
         Assert.False(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new InvalidOperationException("TLBX_CONTEXT_INVALID: bad"), CancellationToken.None));
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        Assert.False(TlbxMcpStdioCommand.IsReconnectableUpstreamFailure(new TaskCanceledException("user canceled"), canceled.Token));
+    }
+
+    [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "IDISP014:Use a single instance of HttpClient", Justification = "Isolated test HttpClient with stub handler.")]
+    public async Task McpStdioRuntimeContext_FallsBackToLaunchRebindAfterServerRestartConflict()
+    {
+        var requests = new List<McpContextRequest>();
+        using var handler = new StubContextHandler(req =>
+        {
+            requests.Add(req);
+            if (req.ContextToken is not null)
+            {
+                return new HttpResponseMessage(System.Net.HttpStatusCode.Conflict)
+                {
+                    Content = new StringContent("TLBX_MCP_CONTEXT_REVOKED")
+                };
+            }
+            var token = req.BootstrapToken == "TLBXMCP-LAUNCH1.stub.sig" ? "tok-" + requests.Count : "tok-other";
+            var json = $"{{\"contextToken\":\"{token}\",\"sessionId\":\"sess-1\",\"mode\":\"runtime\",\"expiresAt\":\"{DateTimeOffset.UtcNow.AddMinutes(30):O}\"}}";
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+            };
+        });
+        using var http = new HttpClient(handler, disposeHandler: false);
+        var options = new McpStdioOptions
+        {
+            Origin = new Uri("https://localhost:2000"),
+            BaseUrl = "https://localhost:2000",
+            ApiKey = "test-key",
+            BootstrapToken = "TLBXMCP-LAUNCH1.stub.sig"
+        };
+        var creds = new McpStdioCredentials(options, new System.Net.CookieContainer());
+        using var ctx = new McpStdioRuntimeContext(http, creds, options);
+
+        // Initial bind uses launch capability.
+        var initial = await ctx.EnsureAsync(force: true, CancellationToken.None);
+        Assert.Equal("tok-1", initial);
+
+        // Forced renew after server restart: Renew returns 409, context automatically falls back to Bind with reusable TLBXMCP-LAUNCH1!
+        var rebound = await ctx.EnsureAsync(force: true, CancellationToken.None);
+        Assert.StartsWith("tok-", rebound, StringComparison.Ordinal);
+        Assert.NotEqual(initial, rebound, StringComparer.Ordinal);
+        Assert.Contains(requests, r => r.ContextToken is null && r.BootstrapToken == "TLBXMCP-LAUNCH1.stub.sig");
+    }
+
+    private sealed class StubContextHandler(Func<McpContextRequest, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = await request.Content!.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var parsed = System.Text.Json.JsonSerializer.Deserialize(body, McpClientJsonContext.Default.McpContextRequest)!;
+            return respond(parsed);
+        }
     }
 }
