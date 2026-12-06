@@ -4698,7 +4698,7 @@ export interface components {
       topic?: null | string;
       launchCommand?: null | string;
       launchRequestId?: null | string;
-      background: boolean;
+      background?: null | boolean;
       parentSessionId?: null | string;
       backgroundTask?: null | string;
     };
@@ -5750,7 +5750,7 @@ export interface components {
       slashCommands: string[];
       /** Format: int32 */
       slashCommandDelayMs: number;
-      background: boolean;
+      background?: null | boolean;
       parentSessionId?: null | string;
       backgroundTask?: null | string;
     };

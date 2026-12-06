@@ -5257,8 +5257,7 @@
       "CreateSessionRequest": {
         "required": [
           "cols",
-          "rows",
-          "background"
+          "rows"
         ],
         "type": "object",
         "properties": {
@@ -5325,7 +5324,10 @@
             ]
           },
           "background": {
-            "type": "boolean"
+            "type": [
+              "null",
+              "boolean"
+            ]
           },
           "parentSessionId": {
             "type": [
@@ -9562,8 +9564,7 @@
           "appServerControlOnly",
           "launchDelayMs",
           "slashCommands",
-          "slashCommandDelayMs",
-          "background"
+          "slashCommandDelayMs"
         ],
         "type": "object",
         "properties": {
@@ -9659,7 +9660,10 @@
             "format": "int32"
           },
           "background": {
-            "type": "boolean"
+            "type": [
+              "null",
+              "boolean"
+            ]
           },
           "parentSessionId": {
             "type": [
