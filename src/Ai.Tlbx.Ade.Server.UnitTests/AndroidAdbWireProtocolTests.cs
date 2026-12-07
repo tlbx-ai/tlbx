@@ -117,4 +117,54 @@ public sealed class AndroidAdbWireProtocolTests
             Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void AnnexBNalParser_ExtractsCodecAndEmitsKeyframeAndDelta()
+    {
+        var parser = new AnnexBNalParser();
+        // Delta before first keyframe should be ignored
+        byte[] preDelta = [0x00, 0x00, 0x00, 0x01, 0x41, 0xAA, 0xBB];
+        // SPS (profile=0x42, constraints=0xC0, level=0x28 -> avc1.42C028), PPS, IDR, Delta, trailing start code
+        byte[] stream =
+        [
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xC0, 0x28, 0x99,
+            0x00, 0x00, 0x00, 0x01, 0x68, 0xCE, 0x38, 0x80,
+            0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21,
+            0x00, 0x00, 0x00, 0x01, 0x41, 0x9A, 0x01, 0x02,
+            0x00, 0x00, 0x00, 0x01, 0x41, 0x9B
+        ];
+
+        Assert.Empty(parser.Push(preDelta));
+        var packets = parser.Push(stream);
+
+        Assert.Equal("avc1.42C028", parser.CodecString);
+        Assert.Equal(2, packets.Count);
+        Assert.True(packets[0].IsKeyFrame);
+        Assert.False(packets[1].IsKeyFrame);
+        Assert.True(packets[0].Payload.Length > 12);
+    }
+
+    [Fact]
+    public void TryParseWmSize_PrefersOverrideOverPhysical()
+    {
+        var (w1, h1) = AdbWireClient.TryParseWmSize("Physical size: 1080x2424\n");
+        Assert.Equal((1080, 2424), (w1, h1));
+
+        var (w2, h2) = AdbWireClient.TryParseWmSize("Physical size: 1080x2424\nOverride size: 720x1616\n");
+        Assert.Equal((720, 1616), (w2, h2));
+    }
+
+    [Fact]
+    public void IosMacDeviceService_ParsesSerialPrefixes()
+    {
+        Assert.True(IosMacDeviceService.IsIosSerial("ios-sim:1234-ABCD"));
+        Assert.True(IosMacDeviceService.IsSimulatorSerial("ios-sim:1234-ABCD"));
+        Assert.Equal("1234-ABCD", IosMacDeviceService.ExtractUdid("ios-sim:1234-ABCD"));
+
+        Assert.True(IosMacDeviceService.IsIosSerial("ios-dev:00008130-XYZ"));
+        Assert.False(IosMacDeviceService.IsSimulatorSerial("ios-dev:00008130-XYZ"));
+        Assert.Equal("00008130-XYZ", IosMacDeviceService.ExtractUdid("ios-dev:00008130-XYZ"));
+
+        Assert.False(IosMacDeviceService.IsIosSerial("55131JEBF09801"));
+    }
 }

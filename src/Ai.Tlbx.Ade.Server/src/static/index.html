@@ -3910,6 +3910,7 @@ Enable terminal key log to capture Enter and modifier events.</pre>
             <div class="android-device-dock-brand">
               <span class="android-device-dock-title" data-i18n="androidDevice.title">Device</span>
               <span id="android-device-dims" class="android-device-dims"></span>
+              <span id="android-device-stream-badge" class="android-device-stream-badge hidden"></span>
             </div>
             <div class="android-device-dock-actions">
               <button
@@ -3958,7 +3959,11 @@ Enable terminal key log to capture Enter and modifier events.</pre>
             <div id="android-device-empty" class="android-device-empty" data-i18n="androidDevice.noDevices">
               No ADB device connected
             </div>
-            <img id="android-device-screen" class="android-device-screen hidden" alt="Android device screen" />
+            <div class="android-device-viewport">
+              <canvas id="android-device-canvas" class="android-device-screen hidden"></canvas>
+              <img id="android-device-screen" class="android-device-screen hidden" alt="Device screen" />
+              <div id="android-device-ripple" class="android-device-ripple hidden"></div>
+            </div>
           </div>
           <div class="android-device-controls">
             <div class="android-device-nav-row">
