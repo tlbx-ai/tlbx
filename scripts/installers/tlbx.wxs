@@ -15,6 +15,7 @@
     <Property Id="ARPPRODUCTICON" Value="TlbxIcon.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://tlbx.ai" />
     <Property Id="ARPHELPLINK" Value="https://github.com/tlbx-ai/tlbx" />
+    <Property Id="MSIUSEREALADMINDETECTION" Value="1" />
 
     <StandardDirectory Id="ProgramFiles6432Folder">
       <Directory Id="INSTALLFOLDER" Name="tlbx">
