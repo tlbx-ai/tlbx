@@ -265,7 +265,7 @@ internal sealed class SessionRegistry
 
     public bool SetSessionNotes(string sessionId, string? notes)
     {
-        if (!SessionCache.ContainsKey(sessionId))
+        if (!SessionCache.TryGetValue(sessionId, out var session))
         {
             return false;
         }
@@ -286,7 +286,7 @@ internal sealed class SessionRegistry
 
     public bool SetSessionTopic(string sessionId, string? topic)
     {
-        if (!SessionCache.ContainsKey(sessionId))
+        if (!SessionCache.TryGetValue(sessionId, out var session))
         {
             return false;
         }
@@ -301,6 +301,7 @@ internal sealed class SessionRegistry
             SessionTopics[sessionId] = normalized;
         }
 
+        session.Topic = normalized;
         NotifyStateChange();
         return true;
     }

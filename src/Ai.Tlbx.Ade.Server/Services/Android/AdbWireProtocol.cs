@@ -108,12 +108,17 @@ public sealed partial class AdbWireClient
             Task<int> readTask = stream.ReadAsync(buffer, 0, buffer.Length, ct);
             if (pendingIdleFlush && onIdle is not null && !readTask.IsCompleted)
             {
-                var delayTask = Task.Delay(12, ct);
+                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var delayTask = Task.Delay(12, delayCts.Token);
                 var completed = await Task.WhenAny(readTask, delayTask).ConfigureAwait(false);
                 if (completed == delayTask)
                 {
                     await onIdle().ConfigureAwait(false);
                     pendingIdleFlush = false;
+                }
+                else
+                {
+                    await delayCts.CancelAsync().ConfigureAwait(false);
                 }
             }
 

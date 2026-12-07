@@ -18,6 +18,7 @@ export interface DeviceStreamMeta {
   width: number;
   height: number;
   codec: string | null;
+  targetFps?: number;
 }
 
 interface DeviceStreamErrorMsg {
@@ -42,10 +43,12 @@ function supportsWebCodecs(): boolean {
   );
 }
 
+const DEFAULT_TARGET_FPS = 10;
+
 function buildStreamUrl(serial: string, forceFrames: boolean): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const mode = forceFrames || !supportsWebCodecs() ? 'frames' : 'auto';
-  const params = new URLSearchParams({ serial, mode });
+  const params = new URLSearchParams({ serial, mode, fps: String(DEFAULT_TARGET_FPS) });
   return `${protocol}//${window.location.host}/ws/device-stream?${params.toString()}`;
 }
 
@@ -64,6 +67,10 @@ export class DeviceVideoStream {
   private decodingBitmap = false;
   private frameCounter = 0;
   private framesThisSecond = 0;
+  private targetPaintIntervalMs = Math.round(1000 / DEFAULT_TARGET_FPS);
+  private lastPaintAt = 0;
+  private pendingFrame: VideoFrame | null = null;
+  private paintTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
   private fpsTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
   private stopped = true;
@@ -172,6 +179,9 @@ export class DeviceVideoStream {
     }
 
     this.mode = msg.mode;
+    if (typeof msg.targetFps === 'number' && msg.targetFps > 0) {
+      this.targetPaintIntervalMs = Math.max(33, Math.round(1000 / msg.targetFps));
+    }
     if (msg.width > 0 && msg.height > 0) {
       this.touchWidth = msg.width;
       this.touchHeight = msg.height;
@@ -252,12 +262,56 @@ export class DeviceVideoStream {
   }
 
   private drawVideoFrame(frame: VideoFrame): void {
-    try {
-      const w = frame.displayWidth;
-      const h = frame.displayHeight;
-      this.drawToCanvas(frame, w, h);
-    } finally {
-      frame.close();
+    const now = performance.now();
+    const elapsed = now - this.lastPaintAt;
+    if (!this.hasRenderedFrame || elapsed >= this.targetPaintIntervalMs) {
+      this.clearPendingFrame();
+      this.lastPaintAt = now;
+      try {
+        this.drawToCanvas(frame, frame.displayWidth, frame.displayHeight);
+      } finally {
+        frame.close();
+      }
+      return;
+    }
+
+    // Coalesce high-rate H.264 frames to ~10 FPS canvas paints so hardware decoding stays
+    // in sync without burning browser CPU, while always painting the final resting frame.
+    if (this.pendingFrame) {
+      this.pendingFrame.close();
+    }
+    this.pendingFrame = frame;
+    if (this.paintTimer === null) {
+      const waitMs = Math.max(1, Math.round(this.targetPaintIntervalMs - elapsed));
+      this.paintTimer = globalThis.setTimeout(() => {
+        this.paintTimer = null;
+        const queued = this.pendingFrame;
+        this.pendingFrame = null;
+        if (!queued) return;
+        this.lastPaintAt = performance.now();
+        try {
+          if (!this.stopped) {
+            this.drawToCanvas(queued, queued.displayWidth, queued.displayHeight);
+          }
+        } finally {
+          queued.close();
+        }
+      }, waitMs);
+    }
+  }
+
+  private clearPendingFrame(): void {
+    if (this.paintTimer !== null) {
+      globalThis.clearTimeout(this.paintTimer);
+      this.paintTimer = null;
+    }
+    if (this.pendingFrame) {
+      try {
+        this.pendingFrame.close();
+      } catch {
+        // ignore close error
+      }
+      this.pendingFrame = null;
     }
   }
 
@@ -318,6 +372,7 @@ export class DeviceVideoStream {
   }
 
   private clearTimers(): void {
+    this.clearPendingFrame();
     if (this.fpsTimer !== null) {
       globalThis.clearInterval(this.fpsTimer);
       this.fpsTimer = null;
@@ -340,6 +395,7 @@ export class DeviceVideoStream {
   }
 
   private closeDecoder(): void {
+    this.clearPendingFrame();
     if (this.decoder) {
       try {
         if (this.decoder.state !== 'closed') {
