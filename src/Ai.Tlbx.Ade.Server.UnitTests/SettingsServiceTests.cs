@@ -122,4 +122,38 @@ public sealed class SettingsServiceTests : IDisposable
         Assert.Null(reloaded.CertificatePassword);
     }
 
+    [Fact]
+    public void ResolveServiceMode_WithSettingsDirOverride_PreservesWindowsServiceIdentity()
+    {
+        var detectCalled = false;
+
+        Assert.True(SettingsService.ResolveServiceMode(
+            hasSettingsDirectoryOverride: true,
+            serviceModeOverride: null,
+            isWindowsService: true,
+            detectServiceMode: () => { detectCalled = true; return false; }));
+        Assert.False(detectCalled);
+
+        Assert.False(SettingsService.ResolveServiceMode(
+            hasSettingsDirectoryOverride: true,
+            serviceModeOverride: false,
+            isWindowsService: true,
+            detectServiceMode: () => { detectCalled = true; return true; }));
+        Assert.False(detectCalled);
+
+        Assert.False(SettingsService.ResolveServiceMode(
+            hasSettingsDirectoryOverride: true,
+            serviceModeOverride: null,
+            isWindowsService: false,
+            detectServiceMode: () => { detectCalled = true; return true; }));
+        Assert.False(detectCalled);
+
+        Assert.True(SettingsService.ResolveServiceMode(
+            hasSettingsDirectoryOverride: false,
+            serviceModeOverride: null,
+            isWindowsService: false,
+            detectServiceMode: () => { detectCalled = true; return true; }));
+        Assert.True(detectCalled);
+    }
+
 }

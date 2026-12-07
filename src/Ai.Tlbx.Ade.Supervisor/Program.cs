@@ -96,7 +96,7 @@ var forwarded = args.Where(a =>
     !string.Equals(a, "run", StringComparison.OrdinalIgnoreCase) &&
     !string.Equals(a, "--service", StringComparison.OrdinalIgnoreCase)).ToArray();
 
-var engine = new SupervisorEngine(SupervisorOptions.CreateDefault(installRoot, settingsDir, forwarded));
+var engine = new SupervisorEngine(SupervisorOptions.CreateDefault(installRoot, settingsDir, forwarded, isServiceMode: isServiceFlag));
 
 if (OperatingSystem.IsWindows() && isServiceFlag)
 {

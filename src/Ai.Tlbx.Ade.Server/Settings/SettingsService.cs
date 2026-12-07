@@ -35,15 +35,46 @@ public sealed class SettingsService
         var overrideDirectory = GetSettingsDirectoryOverride();
         if (!string.IsNullOrWhiteSpace(overrideDirectory))
         {
-            IsRunningAsService = GetServiceModeOverride() ?? false;
+            IsRunningAsService = ResolveServiceMode(
+                hasSettingsDirectoryOverride: true,
+                serviceModeOverride: GetServiceModeOverride(),
+                isWindowsService: OperatingSystem.IsWindows() && IsWindowsService(),
+                detectServiceMode: DetectServiceMode);
             _settingsPath = Path.Combine(overrideDirectory, "settings.json");
             _secretStorage = SecretStorageFactory.Create(overrideDirectory, IsRunningAsService);
             return;
         }
 
-        IsRunningAsService = GetServiceModeOverride() ?? DetectServiceMode();
+        IsRunningAsService = ResolveServiceMode(
+            hasSettingsDirectoryOverride: false,
+            serviceModeOverride: GetServiceModeOverride(),
+            isWindowsService: OperatingSystem.IsWindows() && IsWindowsService(),
+            detectServiceMode: DetectServiceMode);
         _settingsPath = GetSettingsPath(IsRunningAsService);
         _secretStorage = SecretStorageFactory.Create(SettingsDirectory, IsRunningAsService);
+    }
+
+    internal static bool ResolveServiceMode(
+        bool hasSettingsDirectoryOverride,
+        bool? serviceModeOverride,
+        bool isWindowsService,
+        Func<bool> detectServiceMode)
+    {
+        if (serviceModeOverride is not null)
+        {
+            return serviceModeOverride.Value;
+        }
+
+        if (hasSettingsDirectoryOverride)
+        {
+            // When the v12 supervisor launches tlbx-server under Windows SCM with
+            // --settings-dir (setting TLBX_SETTINGS_DIR) and without TLBX_SERVICE_MODE,
+            // a LocalSystem process is still running as a Windows service and must
+            // impersonate RunAsUser for Git, file, and clipboard operations.
+            return isWindowsService;
+        }
+
+        return detectServiceMode();
     }
 
     internal SettingsService(string settingsDirectory)
