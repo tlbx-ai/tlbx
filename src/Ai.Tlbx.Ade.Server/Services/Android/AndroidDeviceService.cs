@@ -1,8 +1,12 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
+using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.Android;
 
@@ -24,6 +28,9 @@ public sealed partial class AndroidDeviceService
     private readonly IosMacDeviceService? _iosService;
     private readonly SessionPathAllowlistService? _allowlistService;
     private readonly string _artifactDir;
+    private readonly string? _approvedDevicesPath;
+    private readonly Lock _approvalFileLock = new();
+    private readonly ConcurrentDictionary<string, byte> _persistedApprovedDevices = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _approvals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CachedScreenshot> _latestScreenshots = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ArtifactEntry> _artifacts = new(StringComparer.Ordinal);
@@ -37,14 +44,21 @@ public sealed partial class AndroidDeviceService
         SessionPathAllowlistService? allowlistService = null,
         IosMacDeviceService? iosService = null,
         AdbWireClient? adb = null,
-        string? artifactDir = null)
+        string? artifactDir = null,
+        SettingsService? settingsService = null,
+        string? approvedDevicesPath = null)
     {
         _allowlistService = allowlistService;
         _iosService = iosService;
         _adb = adb ?? new AdbWireClient();
         _artifactDir = artifactDir ?? Path.Combine(Path.GetTempPath(), "tlbx-android-artifacts");
+        _approvedDevicesPath = approvedDevicesPath
+            ?? (settingsService is not null
+                ? Path.Combine(settingsService.SettingsDirectory, "approved-devices.json")
+                : null);
         Directory.CreateDirectory(_artifactDir);
         PruneDiskArtifacts();
+        LoadPersistedApprovals();
         if (sessionManager is not null)
         {
             sessionManager.OnSessionClosed += ClearSessionApprovals;
@@ -53,7 +67,15 @@ public sealed partial class AndroidDeviceService
 
     public bool IsApprovedForSession(string? sessionId, string serial)
     {
-        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(serial))
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            return false;
+        }
+        if (_persistedApprovedDevices.ContainsKey(serial))
+        {
+            return true;
+        }
+        if (string.IsNullOrWhiteSpace(sessionId))
         {
             return false;
         }
@@ -67,13 +89,20 @@ public sealed partial class AndroidDeviceService
 
         if (approved)
         {
+            _persistedApprovedDevices[serial] = 1;
             var set = _approvals.GetOrAdd(sessionId, static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal));
             set[serial] = 1;
         }
-        else if (_approvals.TryGetValue(sessionId, out var set))
+        else
         {
-            set.TryRemove(serial, out _);
+            _persistedApprovedDevices.TryRemove(serial, out _);
+            foreach (var sessionSet in _approvals.Values)
+            {
+                sessionSet.TryRemove(serial, out _);
+            }
         }
+
+        SavePersistedApprovals();
 
         return new AndroidApprovalResponse
         {
@@ -81,6 +110,80 @@ public sealed partial class AndroidDeviceService
             Serial = serial,
             Approved = approved
         };
+    }
+
+    private void LoadPersistedApprovals()
+    {
+        if (string.IsNullOrWhiteSpace(_approvedDevicesPath) || !File.Exists(_approvedDevicesPath))
+        {
+            return;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(_approvedDevicesPath, Encoding.UTF8));
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+            var count = doc.RootElement.GetArrayLength();
+            for (var i = 0; i < count; i++)
+            {
+                var elem = doc.RootElement[i];
+                if (elem.ValueKind == JsonValueKind.String)
+                {
+                    var serial = elem.GetString();
+                    if (!string.IsNullOrWhiteSpace(serial))
+                    {
+                        _persistedApprovedDevices[serial.Trim()] = 1;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(() => $"[Android] Failed to load persisted device approvals from '{_approvedDevicesPath}': {ex.Message}");
+        }
+    }
+
+    private void SavePersistedApprovals()
+    {
+        if (string.IsNullOrWhiteSpace(_approvedDevicesPath))
+        {
+            return;
+        }
+
+        lock (_approvalFileLock)
+        {
+            try
+            {
+                var dir = Path.GetDirectoryName(_approvedDevicesPath);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                var serials = _persistedApprovedDevices.Keys.OrderBy(static s => s, StringComparer.Ordinal).ToArray();
+                using var ms = new MemoryStream();
+                using (var writer = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
+                {
+                    writer.WriteStartArray();
+                    foreach (var s in serials)
+                    {
+                        writer.WriteStringValue(s);
+                    }
+                    writer.WriteEndArray();
+                }
+
+                var tmpPath = _approvedDevicesPath + ".tmp";
+                File.WriteAllBytes(tmpPath, ms.ToArray());
+                File.Move(tmpPath, _approvedDevicesPath, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(() => $"[Android] Failed to persist device approvals to '{_approvedDevicesPath}': {ex.Message}");
+            }
+        }
     }
 
     public void ClearSessionApprovals(string sessionId)
