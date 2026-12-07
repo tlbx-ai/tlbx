@@ -532,7 +532,7 @@ public static class CliCommands
         Console.WriteLine("Password Recovery:");
         Console.WriteLine("  If you forget your password:");
         Console.WriteLine("  1. Stop the tlbx service");
-        Console.WriteLine("  2. Run mt --set-password with the same settings directory/service identity");
+        Console.WriteLine("  2. Run tlbx --set-password with the same settings directory/service identity");
         Console.WriteLine("  3. Restart tlbx; existing login sessions are invalidated");
         Console.WriteLine();
         Console.WriteLine("Settings locations:");

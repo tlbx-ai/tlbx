@@ -4,9 +4,11 @@
 
 param(
     [switch]$Dev,
-    [int]$Port = 2000,
+    [int]$Port = 0,
+    [switch]$SystemMode,
     [switch]$UserMode,
     [switch]$NoBrowser,
+    [switch]$NonInteractive,
     [switch]$Uninstall
 )
 
@@ -17,6 +19,27 @@ $BuildsOrigin = 'https://builds.tlbx.ai'
 $Arch = if ([Environment]::Is64BitOperatingSystem) { 'win-x64' } else { 'win-x86' }
 $AssetName = "mt-$Arch.zip"
 $Channel = if ($Dev) { 'dev' } else { 'main' }
+
+function Test-IsElevated {
+    try {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = [Security.Principal.WindowsPrincipal]::new($id)
+        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch {
+        return $false
+    }
+}
+
+function Test-PasswordConfigured([string]$SettingsDir) {
+    $settingsPath = Join-Path $SettingsDir 'settings.json'
+    if (-not (Test-Path -LiteralPath $settingsPath)) { return $false }
+    try {
+        $json = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
+        return -not [string]::IsNullOrWhiteSpace([string]$json.passwordHash)
+    } catch {
+        return $false
+    }
+}
 
 if ($Uninstall) {
     $candidates = @(
@@ -32,6 +55,66 @@ if ($Uninstall) {
 }
 
 Write-Host "tlbx installer ($Arch, channel: $Channel)" -ForegroundColor Cyan
+
+$isElevated = Test-IsElevated
+$interactive = (-not $NonInteractive) -and [Environment]::UserInteractive
+
+# 1. Choose install mode (System-wide Windows Service vs. Current User)
+$useSystemMode = $false
+if ($SystemMode) {
+    $useSystemMode = $true
+} elseif ($UserMode) {
+    $useSystemMode = $false
+} elseif ($interactive) {
+    Write-Host ''
+    Write-Host 'Install mode:' -ForegroundColor White
+    Write-Host '  [1] System-wide Windows Service (recommended, starts on boot, requires Admin/UAC)'
+    Write-Host '  [2] Current user only (no Admin required)'
+    $choice = (Read-Host 'Choose [1/2] (default: 1)').Trim()
+    $useSystemMode = ($choice -ne '2')
+} else {
+    $useSystemMode = $isElevated
+}
+
+# 2. Ask for port if not explicitly provided
+if ($Port -le 0) {
+    if ($interactive) {
+        $portInput = (Read-Host 'Port (default: 2000)').Trim()
+        if ([string]::IsNullOrWhiteSpace($portInput)) {
+            $Port = 2000
+        } elseif (($portInput -match '^\d+$') -and ([int]$portInput -ge 1) -and ([int]$portInput -le 65535)) {
+            $Port = [int]$portInput
+        } else {
+            throw "Invalid port '$portInput'. Expected a number between 1 and 65535."
+        }
+    } else {
+        $Port = 2000
+    }
+}
+
+# 3. Elevate via UAC if system-wide Windows Service was chosen from a non-admin shell
+if ($useSystemMode -and -not $isElevated) {
+    Write-Host 'Requesting Administrator privileges (UAC) for system-wide Windows Service installation...' -ForegroundColor Yellow
+    $elevatedScript = Join-Path ([IO.Path]::GetTempPath()) ("tlbx-install-elevated-" + [Guid]::NewGuid().ToString('N') + ".ps1")
+    $scriptBody = $MyInvocation.MyCommand.ScriptBlock.ToString()
+    Set-Content -LiteralPath $elevatedScript -Value $scriptBody -Encoding UTF8
+
+    $shellExe = (Get-Process -Id $PID).Path
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $elevatedScript, '-SystemMode', '-Port', "$Port")
+    if ($Dev) { $argList += '-Dev' }
+    if ($NoBrowser) { $argList += '-NoBrowser' }
+    if ($NonInteractive) { $argList += '-NonInteractive' }
+
+    try {
+        $proc = Start-Process -FilePath $shellExe -ArgumentList $argList -Verb RunAs -PassThru -Wait
+        if ($proc.ExitCode -ne 0) {
+            throw "Elevated installation exited with code $($proc.ExitCode)."
+        }
+    } finally {
+        Remove-Item -LiteralPath $elevatedScript -Force -ErrorAction SilentlyContinue
+    }
+    return
+}
 
 $iwrBase = @{ UseBasicParsing = $true; TimeoutSec = 60 }
 if ($PSVersionTable.PSVersion.Major -ge 6) { $iwrBase.Remove('UseBasicParsing') }
@@ -72,13 +155,34 @@ try {
         throw "Downloaded archive $AssetName does not contain tlbx.exe."
     }
 
-    $setupArgs = @('setup', '--from-dir', $extractDir, '--port', "$Port")
-    if ($UserMode) { $setupArgs += '--user' }
-    if ($NoBrowser) { $setupArgs += '--no-browser' }
+    $setupArgs = @('setup', '--from-dir', $extractDir, '--port', "$Port", '--no-browser')
+    if ($useSystemMode) { $setupArgs += '--system' } else { $setupArgs += '--user' }
 
     & $supervisorExe @setupArgs
     if ($LASTEXITCODE -ne 0) {
         throw "tlbx setup failed with exit code $LASTEXITCODE."
+    }
+
+    $targetInstallRoot = if ($useSystemMode) { Join-Path $env:ProgramFiles 'tlbx' } else { Join-Path $env:LOCALAPPDATA 'tlbx' }
+    $targetSettingsDir = if ($useSystemMode) { Join-Path $env:ProgramData 'tlbx' } else { Join-Path $HOME '.tlbx' }
+    $installedTlbx = Join-Path $targetInstallRoot 'tlbx.exe'
+
+    # 4. Set login password interactively if not already configured
+    if ($interactive -and (Test-Path -LiteralPath $installedTlbx) -and -not (Test-PasswordConfigured $targetSettingsDir)) {
+        Write-Host ''
+        Write-Host 'Configure your tlbx login password:' -ForegroundColor Cyan
+        & $installedTlbx --set-password --settings-dir $targetSettingsDir
+        if ($LASTEXITCODE -eq 0 -and $useSystemMode) {
+            try {
+                Restart-Service -Name 'tlbx' -ErrorAction SilentlyContinue
+            } catch {
+                # Service will pick up password on next start
+            }
+        }
+    }
+
+    if (-not $NoBrowser -and (Test-Path -LiteralPath $installedTlbx)) {
+        & $installedTlbx open
     }
 }
 finally {

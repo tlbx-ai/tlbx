@@ -78,7 +78,7 @@ public static class WelcomeScreen
             Console.WriteLine();
             Console.ForegroundColor = ConsoleColor.Yellow;
             Console.WriteLine("  Access locked: no password is configured.");
-            Console.WriteLine("           Run mt --set-password locally to configure access.");
+            Console.WriteLine("           Run tlbx --set-password locally to configure access.");
             Console.ResetColor();
         }
 
@@ -108,7 +108,7 @@ public static class WelcomeScreen
         if (hasPassword)
             Log.Info(() => "Authentication: required (password configured)");
         else
-            Log.Warn(() => "Authentication: access locked; configure a password locally with mt --set-password");
+            Log.Warn(() => "Authentication: access locked; configure a password locally with tlbx --set-password");
 
         if (loadedCertificate is not null)
         {
