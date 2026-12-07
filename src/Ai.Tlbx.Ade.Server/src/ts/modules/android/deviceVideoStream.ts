@@ -56,6 +56,8 @@ export class DeviceVideoStream {
   private decoder: VideoDecoder | null = null;
   private activeSerial: string | null = null;
   private mode: 'h264' | 'frames' = 'frames';
+  private touchWidth = 0;
+  private touchHeight = 0;
   private forceFrames = false;
   private sawKeyframe = false;
   private hasRenderedFrame = false;
@@ -75,11 +77,30 @@ export class DeviceVideoStream {
     return !this.stopped && this.ws !== null && this.ws.readyState === WebSocket.OPEN;
   }
 
-  public getFrameDimensions(): { width: number; height: number } {
-    return {
-      width: this.callbacks.canvas.width,
-      height: this.callbacks.canvas.height,
-    };
+  public getTouchDimensions(): { width: number; height: number } {
+    const cw = this.callbacks.canvas.width;
+    const ch = this.callbacks.canvas.height;
+    if (this.touchWidth > 0 && this.touchHeight > 0) {
+      if (cw > 0 && ch > 0) {
+        const canvasLandscape = cw > ch;
+        const touchLandscape = this.touchWidth > this.touchHeight;
+        if (canvasLandscape !== touchLandscape) {
+          return { width: this.touchHeight, height: this.touchWidth };
+        }
+      }
+      return { width: this.touchWidth, height: this.touchHeight };
+    }
+    return { width: cw, height: ch };
+  }
+
+  public sendControl(payload: Record<string, unknown>): boolean {
+    if (!this.isActive() || !this.ws) return false;
+    try {
+      this.ws.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   public start(serial: string, forceFrames = false): void {
@@ -152,6 +173,8 @@ export class DeviceVideoStream {
 
     this.mode = msg.mode;
     if (msg.width > 0 && msg.height > 0) {
+      this.touchWidth = msg.width;
+      this.touchHeight = msg.height;
       this.callbacks.onDimensions(msg.width, msg.height);
     }
     if (msg.mode === 'h264' && msg.codec && supportsWebCodecs()) {
@@ -281,7 +304,7 @@ export class DeviceVideoStream {
       this.framesThisSecond = 0;
       if (this.hasRenderedFrame) {
         const prefix = this.mode === 'h264' ? 'H.264' : 'Live';
-        this.callbacks.onBadge(`${prefix} · ${fps} fps`);
+        this.callbacks.onBadge(fps > 0 ? `${prefix} · ${fps} fps` : `${prefix} · Live`);
       }
     }, 1000);
   }

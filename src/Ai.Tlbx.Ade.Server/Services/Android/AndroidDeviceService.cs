@@ -258,8 +258,37 @@ public sealed partial class AndroidDeviceService
         }
     }
 
-    public Task StreamAndroidH264RawAsync(string serial, Func<ReadOnlyMemory<byte>, ValueTask> onChunk, CancellationToken ct) =>
-        _adb.StreamExecAsync(serial, "screenrecord --output-format=h264 --bit-rate 4000000 --time-limit 180 -", onChunk, ct);
+    public Task StreamAndroidH264RawAsync(
+        string serial,
+        int screenWidth,
+        int screenHeight,
+        Func<ReadOnlyMemory<byte>, ValueTask> onChunk,
+        Func<ValueTask> onIdle,
+        CancellationToken ct)
+    {
+        var sizeArg = BuildScaledScreenrecordSizeArg(screenWidth, screenHeight);
+        var cmd = $"screenrecord --output-format=h264 {sizeArg}--bit-rate 2500000 --time-limit 180 -";
+        return _adb.StreamExecAsync(serial, cmd, onChunk, ct, onIdle);
+    }
+
+    public Task ExecuteDirectStepAsync(string serial, AndroidBatchStep step, CancellationToken ct) =>
+        ExecuteSingleStepAsync(serial, step, ct);
+
+    internal static string BuildScaledScreenrecordSizeArg(int width, int height)
+    {
+        if (width <= 0 || height <= 0) return string.Empty;
+        const int maxShortEdge = 720;
+        var shortEdge = Math.Min(width, height);
+        if (shortEdge <= maxShortEdge)
+        {
+            return string.Empty;
+        }
+        var scale = (double)maxShortEdge / shortEdge;
+        // H.264 MediaCodec encoders require dimensions divisible by 16.
+        var scaledW = Math.Max(160, ((int)Math.Round(width * scale) / 16) * 16);
+        var scaledH = Math.Max(160, ((int)Math.Round(height * scale) / 16) * 16);
+        return string.Create(CultureInfo.InvariantCulture, $"--size {scaledW}x{scaledH} ");
+    }
 
     public Task<byte[]> CaptureAndroidRawPngAsync(string serial, CancellationToken ct) =>
         _adb.ExecBytesAsync(serial, "screencap -p", ct);

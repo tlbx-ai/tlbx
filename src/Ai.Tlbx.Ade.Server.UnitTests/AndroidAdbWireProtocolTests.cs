@@ -167,4 +167,29 @@ public sealed class AndroidAdbWireProtocolTests
 
         Assert.False(IosMacDeviceService.IsIosSerial("55131JEBF09801"));
     }
+
+    [Fact]
+    public void AnnexBNalParser_FlushEmitsTailKeyframeImmediately()
+    {
+        var parser = new AnnexBNalParser();
+        byte[] singleBurst =
+        [
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xC0, 0x28, 0x99,
+            0x00, 0x00, 0x00, 0x01, 0x68, 0xCE, 0x38, 0x80,
+            0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21
+        ];
+
+        // Push holds the final IDR tail until either next start code or Flush()
+        Assert.Empty(parser.Push(singleBurst));
+        var flushed = parser.Flush();
+        Assert.Single(flushed);
+        Assert.True(flushed[0].IsKeyFrame);
+    }
+
+    [Fact]
+    public void BuildScaledScreenrecordSizeArg_ScalesHighResTo720MultipleOf16()
+    {
+        Assert.Equal(string.Empty, AndroidDeviceService.BuildScaledScreenrecordSizeArg(720, 1280));
+        Assert.Equal("--size 720x1616 ", AndroidDeviceService.BuildScaledScreenrecordSizeArg(1080, 2424));
+    }
 }

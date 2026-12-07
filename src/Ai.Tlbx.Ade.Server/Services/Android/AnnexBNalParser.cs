@@ -48,6 +48,28 @@ public sealed class AnnexBNalParser
         return packets;
     }
 
+    /// <summary>
+    /// Flushes the buffered tail NAL unit once the stream pauses between frames.
+    /// Android's damage-driven screenrecord pauses after emitting each frame, so without
+    /// flushing the tail NAL the latest frame (including the very first IDR) would stay
+    /// trapped until the next screen change.
+    /// </summary>
+    public IReadOnlyList<FramePacket> Flush()
+    {
+        if (_buffer.Length < 5)
+        {
+            return [];
+        }
+
+        var packets = new List<FramePacket>(1);
+        ProcessNal(_buffer, packets);
+        if (packets.Count > 0 || CodecString is not null)
+        {
+            _buffer = [];
+        }
+        return packets;
+    }
+
     private void ProcessNal(ReadOnlySpan<byte> nalWithStart, List<FramePacket> output)
     {
         var headerOffset = GetStartCodeLength(nalWithStart);
