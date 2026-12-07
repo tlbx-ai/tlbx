@@ -25434,6 +25434,22 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   font-variant-numeric: tabular-nums;
 }
 
+.android-device-stream-badge {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-green, #22c55e) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-green, #22c55e) 48%, transparent);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.android-device-stream-badge.hidden {
+  display: none;
+}
+
 .android-device-dock-actions {
   display: flex;
   align-items: center;
@@ -25528,6 +25544,46 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   padding: 8px;
   overflow: hidden;
   background: color-mix(in srgb, black 32%, var(--bg-primary));
+}
+
+.android-device-viewport {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.android-device-ripple {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  margin-left: -13px;
+  margin-top: -13px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-blue, #38bdf8);
+  background: color-mix(in srgb, var(--accent-blue, #38bdf8) 28%, transparent);
+  pointer-events: none;
+  animation: android-device-tap-ripple 380ms ease-out forwards;
+}
+
+.android-device-ripple.hidden {
+  display: none;
+}
+
+@keyframes android-device-tap-ripple {
+  0% {
+    transform: scale(0.5);
+    opacity: 0.95;
+  }
+
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
 }
 
 .android-device-empty {

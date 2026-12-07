@@ -84,6 +84,32 @@ public sealed partial class AdbWireClient
         return await ReadToEndAsync(stream, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Streams raw stdout bytes from an ADB <c>exec:</c> command in chunks without buffering the entire stream.
+    /// Used for live H.264 video streaming (<c>screenrecord --output-format=h264 -</c>).
+    /// </summary>
+    public async Task StreamExecAsync(
+        string serial,
+        string command,
+        Func<ReadOnlyMemory<byte>, ValueTask> onChunk,
+        CancellationToken ct)
+    {
+        using var tcp = await ConnectToTransportAsync(serial, ct).ConfigureAwait(false);
+        await using var stream = tcp.GetStream();
+        await SendCommandAsync(stream, "exec:" + command, ct).ConfigureAwait(false);
+
+        var buffer = new byte[32 * 1024];
+        while (!ct.IsCancellationRequested)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+            if (read <= 0)
+            {
+                break;
+            }
+            await onChunk(buffer.AsMemory(0, read)).ConfigureAwait(false);
+        }
+    }
+
     private async Task<TcpClient> ConnectAsync(CancellationToken ct)
     {
         var tcp = new TcpClient { NoDelay = true };
@@ -392,6 +418,25 @@ public sealed partial class AdbWireClient
         return nodes;
     }
 
+    public static (int Width, int Height) TryParseWmSize(string output)
+    {
+        if (string.IsNullOrWhiteSpace(output)) return (0, 0);
+        // Prefer "Override size: WxH" if present, otherwise "Physical size: WxH".
+        var matches = WmSizeRegex().Matches(output);
+        if (matches.Count == 0) return (0, 0);
+        var last = matches[^1];
+        if (int.TryParse(last.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var w) &&
+            int.TryParse(last.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var h) &&
+            w > 0 && h > 0)
+        {
+            return (w, h);
+        }
+        return (0, 0);
+    }
+
     [GeneratedRegex(@"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 1000)]
     private static partial Regex BoundsRegex();
+
+    [GeneratedRegex(@"(\d+)x(\d+)", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 1000)]
+    private static partial Regex WmSizeRegex();
 }
