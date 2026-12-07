@@ -118,7 +118,7 @@ public sealed class CertificateInfoService
     <array>
         <dict>
             <key>PayloadCertificateFileName</key>
-            <string>midterm.cer</string>
+            <string>tlbx.cer</string>
             <key>PayloadContent</key>
             <data>{certBase64}</data>
             <key>PayloadDescription</key>

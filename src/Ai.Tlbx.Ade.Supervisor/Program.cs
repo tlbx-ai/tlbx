@@ -23,11 +23,26 @@ if (args.Length > 0)
     if (string.Equals(cmd, "setup", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(cmd, "install", StringComparison.OrdinalIgnoreCase))
     {
+        if (HasHelpFlag(args[1..]))
+        {
+            PrintHelp();
+            return 0;
+        }
         return await RunSetupCommandAsync(installRoot, args[1..]).ConfigureAwait(false);
     }
 
     if (string.Equals(cmd, "uninstall", StringComparison.OrdinalIgnoreCase))
     {
+        if (HasHelpFlag(args[1..]))
+        {
+            Console.WriteLine("""
+                Usage: tlbx uninstall [--purge]
+
+                Stops and removes the tlbx service/autostart and installed binaries.
+                  --purge    Also delete settings, certificates, and saved history.
+                """);
+            return 0;
+        }
         var purge = args.Any(a => string.Equals(a, "--purge", StringComparison.OrdinalIgnoreCase));
         return SetupInstaller.RunUninstall(purge, Console.WriteLine);
     }
@@ -162,6 +177,12 @@ static async Task<int> ForwardCliToServerAsync(string installRoot, string[] cliA
     await proc.WaitForExitAsync().ConfigureAwait(false);
     return proc.ExitCode;
 }
+
+static bool HasHelpFlag(string[] subArgs) =>
+    subArgs.Any(a =>
+        string.Equals(a, "--help", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(a, "-h", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(a, "/?", StringComparison.OrdinalIgnoreCase));
 
 static string? ExtractOptionValue(string[] allArgs, string name)
 {

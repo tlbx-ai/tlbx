@@ -94,10 +94,31 @@ public static class CertificateSetup
         {
             writeEventLog?.Invoke($"LoadOrGenerateCertificate: Certificate file exists at {settings.CertificatePath}", false);
 
-            // Pre-flight validation: check key file exists
+            // Pre-flight validation: check key file exists (with self-healing migration from legacy midterm key name)
             var keyPath = OperatingSystem.IsWindows()
                 ? Path.Combine(settingsDir, "keys", $"{keyId}.dpapi")
                 : Path.Combine(settingsDir, $"{keyId}.key.enc");
+
+            if (!File.Exists(keyPath) &&
+                string.Equals(keyId, TlbxProductIdentity.CertificateKeyId, StringComparison.OrdinalIgnoreCase))
+            {
+                var legacyKeyPath = OperatingSystem.IsWindows()
+                    ? Path.Combine(settingsDir, "keys", $"{TlbxProductIdentity.LegacyCertificateKeyId}.dpapi")
+                    : Path.Combine(settingsDir, $"{TlbxProductIdentity.LegacyCertificateKeyId}.key.enc");
+                if (File.Exists(legacyKeyPath))
+                {
+                    try
+                    {
+                        File.Copy(legacyKeyPath, keyPath, overwrite: false);
+                        writeEventLog?.Invoke($"LoadOrGenerateCertificate: Migrated legacy key '{legacyKeyPath}' -> '{keyPath}'", false);
+                    }
+                    catch
+                    {
+                        keyId = TlbxProductIdentity.LegacyCertificateKeyId;
+                        keyPath = legacyKeyPath;
+                    }
+                }
+            }
 
             if (!File.Exists(keyPath))
             {
@@ -105,7 +126,7 @@ public static class CertificateSetup
                 writeEventLog?.Invoke($"LoadOrGenerateCertificate: {msg}", true);
                 LastCertificateError = msg;
                 Console.ForegroundColor = ConsoleColor.Yellow;
-                Console.WriteLine($"Warning: {msg}. Run 'mt --generate-cert --force' to regenerate.");
+                Console.WriteLine($"Warning: {msg}. Run 'tlbx --generate-cert --force' to regenerate.");
                 Console.ResetColor();
                 return null;
             }
@@ -117,7 +138,7 @@ public static class CertificateSetup
                 writeEventLog?.Invoke($"LoadOrGenerateCertificate: {msg}", true);
                 LastCertificateError = msg;
                 Console.ForegroundColor = ConsoleColor.Yellow;
-                Console.WriteLine($"Warning: {msg}. Run 'mt --generate-cert --force' to regenerate.");
+                Console.WriteLine($"Warning: {msg}. Run 'tlbx --generate-cert --force' to regenerate.");
                 Console.ResetColor();
                 return null;
             }

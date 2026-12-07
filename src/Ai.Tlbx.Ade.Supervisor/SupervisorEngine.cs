@@ -280,6 +280,7 @@ public sealed class SupervisorEngine
 
         psi.Environment[TlbxRuntimeLayout.SupervisorPidEnvVar] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
         psi.Environment[TlbxRuntimeLayout.InstallRootEnvVar] = _options.InstallRoot;
+        psi.Environment["TLBX_SERVICE_NAME"] = Environment.GetEnvironmentVariable("TLBX_SERVICE_NAME") ?? SetupInstaller.DefaultServiceName;
         if (!string.IsNullOrWhiteSpace(activeVersion))
         {
             psi.Environment[TlbxRuntimeLayout.ManagedVersionEnvVar] = activeVersion;
