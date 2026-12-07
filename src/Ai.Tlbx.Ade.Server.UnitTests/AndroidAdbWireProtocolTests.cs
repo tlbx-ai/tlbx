@@ -207,5 +207,17 @@ public sealed class AndroidAdbWireProtocolTests
         byte[] frameC = [1, 2, 3, 4, 5, 7];
         Assert.Equal(DeviceStreamWebSocketHandler.ComputeFrameHash(frameA), DeviceStreamWebSocketHandler.ComputeFrameHash(frameB));
         Assert.NotEqual(DeviceStreamWebSocketHandler.ComputeFrameHash(frameA), DeviceStreamWebSocketHandler.ComputeFrameHash(frameC));
+
+        // Verify AOT-safe JSON serialization (no reflection-based JsonSerializer.Serialize)
+        var metaWithCodec = DeviceStreamWebSocketHandler.BuildMetaJson("h264", "android", 1080, 2400, "avc1.640020", 10);
+        Assert.Contains("\"codec\":\"avc1.640020\"", metaWithCodec, StringComparison.Ordinal);
+        Assert.Contains("\"targetFps\":10", metaWithCodec, StringComparison.Ordinal);
+
+        var metaNullCodec = DeviceStreamWebSocketHandler.BuildMetaJson("h264", "android", 1080, 2400, null, 10);
+        Assert.Contains("\"codec\":null", metaNullCodec, StringComparison.Ordinal);
+
+        var errJson = DeviceStreamWebSocketHandler.BuildErrorJson("ADB \"error\"\nline2");
+        Assert.Contains("\"type\":\"error\"", errJson, StringComparison.Ordinal);
+        Assert.Contains("\\u0022error\\u0022", errJson, StringComparison.Ordinal);
     }
 }
