@@ -167,6 +167,12 @@ try {
     $targetSettingsDir = if ($useSystemMode) { Join-Path $env:ProgramData 'tlbx' } else { Join-Path $HOME '.tlbx' }
     $installedTlbx = Join-Path $targetInstallRoot 'tlbx.exe'
 
+    # Refresh PATH in the current PowerShell session so `tlbx` works immediately without reopening the terminal
+    $pathEntries = ($env:PATH -split ';') | Where-Object { $_ }
+    if (-not ($pathEntries | Where-Object { $_.TrimEnd('\') -ieq $targetInstallRoot.TrimEnd('\') })) {
+        $env:PATH = "$targetInstallRoot;$env:PATH"
+    }
+
     # 4. Set login password interactively if not already configured
     if ($interactive -and (Test-Path -LiteralPath $installedTlbx) -and -not (Test-PasswordConfigured $targetSettingsDir)) {
         Write-Host ''
