@@ -433,7 +433,7 @@ public static class TtyHostSpawner
         }
         if (!string.IsNullOrEmpty(workingDirectory))
         {
-            args += $" --cwd \"{workingDirectory}\"";
+            args += $" --cwd {QuoteCliArg(workingDirectory)}";
         }
         if (mtPort.HasValue)
         {
@@ -449,9 +449,30 @@ public static class TtyHostSpawner
         }
         if (!string.IsNullOrEmpty(tmuxBinDir))
         {
-            args += $" --tmux-bin-dir \"{tmuxBinDir}\"";
+            args += $" --tmux-bin-dir {QuoteCliArg(tmuxBinDir)}";
         }
         return args;
+    }
+
+    internal static string QuoteCliArg(string value)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // In Windows CommandLineToArgvW, backslashes immediately before the closing '"'
+            // escape the quote itself (e.g., --cwd "C:\" swallows subsequent flags).
+            var trailingBackslashes = 0;
+            for (var i = value.Length - 1; i >= 0 && value[i] == '\\'; i--)
+            {
+                trailingBackslashes++;
+            }
+
+            var escaped = value.Replace("\"", "\\\"", StringComparison.Ordinal);
+            return trailingBackslashes > 0
+                ? $"\"{escaped}{new string('\\', trailingBackslashes)}\""
+                : $"\"{escaped}\"";
+        }
+
+        return $"\"{value}\"";
     }
 
     private static ProcessStartInfo CreateRedirectedProcessStartInfo(
