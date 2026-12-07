@@ -86,27 +86,49 @@ public sealed partial class AdbWireClient
 
     /// <summary>
     /// Streams raw stdout bytes from an ADB <c>exec:</c> command in chunks without buffering the entire stream.
-    /// Used for live H.264 video streaming (<c>screenrecord --output-format=h264 -</c>).
+    /// Invokes <paramref name="onIdle"/> when a short read pause occurs so damage-driven H.264 encoders
+    /// (like Android <c>screenrecord</c>) flush their completed tail NAL unit with zero 1-frame stall.
     /// </summary>
     public async Task StreamExecAsync(
         string serial,
         string command,
         Func<ReadOnlyMemory<byte>, ValueTask> onChunk,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<ValueTask>? onIdle = null)
     {
         using var tcp = await ConnectToTransportAsync(serial, ct).ConfigureAwait(false);
         await using var stream = tcp.GetStream();
         await SendCommandAsync(stream, "exec:" + command, ct).ConfigureAwait(false);
 
         var buffer = new byte[32 * 1024];
+        var pendingIdleFlush = false;
+
         while (!ct.IsCancellationRequested)
         {
-            var read = await stream.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+            Task<int> readTask = stream.ReadAsync(buffer, 0, buffer.Length, ct);
+            if (pendingIdleFlush && onIdle is not null && !readTask.IsCompleted)
+            {
+                var delayTask = Task.Delay(12, ct);
+                var completed = await Task.WhenAny(readTask, delayTask).ConfigureAwait(false);
+                if (completed == delayTask)
+                {
+                    await onIdle().ConfigureAwait(false);
+                    pendingIdleFlush = false;
+                }
+            }
+
+            var read = await readTask.ConfigureAwait(false);
             if (read <= 0)
             {
+                if (pendingIdleFlush && onIdle is not null)
+                {
+                    await onIdle().ConfigureAwait(false);
+                }
                 break;
             }
+
             await onChunk(buffer.AsMemory(0, read)).ConfigureAwait(false);
+            pendingIdleFlush = true;
         }
     }
 

@@ -72,6 +72,7 @@ let busy = false;
 let initialized = false;
 let videoStream: DeviceVideoStream | null = null;
 let pointerStart: PointerStartState | null = null;
+let lastWheelSwipeAt = 0;
 
 function getEl(id: string): HTMLElement | null {
   return document.getElementById(id);
@@ -421,14 +422,31 @@ async function recordClip(): Promise<void> {
   }
 }
 
+function sendControlOrBatch(
+  wsPayload: Record<string, unknown>,
+  batchSteps: Array<Record<string, unknown>>,
+): void {
+  if (videoStream?.sendControl(wsPayload)) {
+    return;
+  }
+  void sendBatchSteps(batchSteps);
+}
+
 function mapPointerToDevice(
   target: HTMLCanvasElement | HTMLImageElement,
   clientX: number,
   clientY: number,
 ): { x: number; y: number } | null {
-  const natW = target instanceof HTMLCanvasElement ? target.width : target.naturalWidth;
-  const natH = target instanceof HTMLCanvasElement ? target.height : target.naturalHeight;
-  if (natW <= 0 || natH <= 0) return null;
+  let touchW = target instanceof HTMLCanvasElement ? target.width : target.naturalWidth;
+  let touchH = target instanceof HTMLCanvasElement ? target.height : target.naturalHeight;
+  if (target instanceof HTMLCanvasElement && videoStream) {
+    const dims = videoStream.getTouchDimensions();
+    if (dims.width > 0 && dims.height > 0) {
+      touchW = dims.width;
+      touchH = dims.height;
+    }
+  }
+  if (touchW <= 0 || touchH <= 0) return null;
 
   const rect = target.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
@@ -436,8 +454,8 @@ function mapPointerToDevice(
   const relX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
   const relY = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
   return {
-    x: Math.round(relX * natW),
-    y: Math.round(relY * natH),
+    x: Math.round(relX * touchW),
+    y: Math.round(relY * touchH),
   };
 }
 
@@ -489,7 +507,15 @@ function handleSurfacePointerUp(
 
   if (dist > SWIPE_THRESHOLD_PX) {
     const durationMs = Math.max(120, Math.min(1200, Date.now() - start.startedAt));
-    void sendBatchSteps([
+    const swipePayload = {
+      type: 'swipe',
+      x1: start.deviceX,
+      y1: start.deviceY,
+      x2: mapped.x,
+      y2: mapped.y,
+      durationMs,
+    };
+    sendControlOrBatch(swipePayload, [
       {
         action: 'swipe',
         x1: start.deviceX,
@@ -502,7 +528,31 @@ function handleSurfacePointerUp(
     return;
   }
 
-  void sendBatchSteps([{ action: 'tap', x: mapped.x, y: mapped.y }]);
+  sendControlOrBatch({ type: 'tap', x: mapped.x, y: mapped.y }, [
+    { action: 'tap', x: mapped.x, y: mapped.y },
+  ]);
+}
+
+function handleSurfaceWheel(target: HTMLCanvasElement | HTMLImageElement, event: WheelEvent): void {
+  if (Math.abs(event.deltaY) < 4) return;
+  event.preventDefault();
+  const now = Date.now();
+  if (now - lastWheelSwipeAt < 140) return;
+  lastWheelSwipeAt = now;
+
+  const center = mapPointerToDevice(target, event.clientX, event.clientY);
+  if (!center) return;
+  const dims =
+    target instanceof HTMLCanvasElement && videoStream
+      ? videoStream.getTouchDimensions()
+      : { width: target.clientWidth, height: target.clientHeight };
+  const span = Math.max(180, Math.round((dims.height || 1600) * 0.22));
+  const dir = event.deltaY > 0 ? -1 : 1;
+  const y1 = Math.max(40, Math.min((dims.height || 1600) - 40, center.y));
+  const y2 = Math.max(40, Math.min((dims.height || 1600) - 40, y1 + dir * span));
+  sendControlOrBatch({ type: 'swipe', x1: center.x, y1, x2: center.x, y2, durationMs: 180 }, [
+    { action: 'swipe', x1: center.x, y1, x2: center.x, y2, durationMs: 180 },
+  ]);
 }
 
 function bindSurfaceInteraction(target: HTMLCanvasElement | HTMLImageElement | null): void {
@@ -517,6 +567,13 @@ function bindSurfaceInteraction(target: HTMLCanvasElement | HTMLImageElement | n
   el.addEventListener('pointercancel', () => {
     pointerStart = null;
   });
+  el.addEventListener(
+    'wheel',
+    (event) => {
+      handleSurfaceWheel(target, event);
+    },
+    { passive: false },
+  );
 }
 
 function initResizeGrip(dock: HTMLElement): void {
@@ -590,13 +647,13 @@ export function toggleAndroidDeviceDock(): void {
 
 function bindNavigationControls(): void {
   getButtonEl('android-device-back-btn')?.addEventListener('click', () => {
-    void sendBatchSteps([{ action: 'key', key: 'BACK' }]);
+    sendControlOrBatch({ type: 'key', key: 'BACK' }, [{ action: 'key', key: 'BACK' }]);
   });
   getButtonEl('android-device-home-btn')?.addEventListener('click', () => {
-    void sendBatchSteps([{ action: 'key', key: 'HOME' }]);
+    sendControlOrBatch({ type: 'key', key: 'HOME' }, [{ action: 'key', key: 'HOME' }]);
   });
   getButtonEl('android-device-recents-btn')?.addEventListener('click', () => {
-    void sendBatchSteps([{ action: 'key', key: 'RECENTS' }]);
+    sendControlOrBatch({ type: 'key', key: 'RECENTS' }, [{ action: 'key', key: 'RECENTS' }]);
   });
   getButtonEl('android-device-shot-btn')?.addEventListener('click', () => {
     void captureFreshScreenshot();

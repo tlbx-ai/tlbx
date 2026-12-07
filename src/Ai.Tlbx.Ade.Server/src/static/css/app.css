@@ -25600,6 +25600,9 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 }
 
 .android-device-screen {
+  display: block;
+  width: auto;
+  height: auto;
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
@@ -25608,6 +25611,7 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   box-shadow: 0 8px 24px color-mix(in srgb, black 45%, transparent);
   cursor: crosshair;
   user-select: none;
+  touch-action: none;
 }
 
 .android-device-controls {
