@@ -30,10 +30,12 @@
       <ComponentGroupRef Id="TlbxPayload" />
     </Feature>
 
-    <!-- Run compiled `tlbx.exe setup` elevated during install/upgrade -->
+    <!-- Run compiled `tlbx.exe setup` elevated during install/upgrade.
+         Append '.' to [STAGINGFOLDER] because MSI directory properties always end with '\',
+         which would otherwise escape the closing quote in Windows CommandLineToArgvW. -->
     <CustomAction Id="RunTlbxSetup"
                   Directory="STAGINGFOLDER"
-                  ExeCommand="&quot;[STAGINGFOLDER]tlbx.exe&quot; setup --system --from-dir &quot;[STAGINGFOLDER]&quot; --no-browser"
+                  ExeCommand="&quot;[STAGINGFOLDER]tlbx.exe&quot; setup --system --from-dir &quot;[STAGINGFOLDER].&quot; --no-browser"
                   Execute="deferred"
                   Impersonate="no"
                   Return="check" />
