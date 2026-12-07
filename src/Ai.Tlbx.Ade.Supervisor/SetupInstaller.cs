@@ -161,6 +161,14 @@ public static class SetupInstaller
                 Thread.Sleep(1500);
             }
             StopRunningBinariesInRoot(installRoot, log);
+            if (isSystemMode)
+            {
+                var userRoot = GetDefaultInstallRoot(isSystemMode: false);
+                if (!PathsEqual(userRoot, installRoot) && Directory.Exists(userRoot))
+                {
+                    StopRunningBinariesInRoot(userRoot, log);
+                }
+            }
         }
 
         // 3. Stage versioned runtime binaries into <installRoot>/versions/<version>/

@@ -258,12 +258,15 @@ public static class CliCommands
                 {
                     if (OperatingSystem.IsWindows())
                     {
-                        var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-                        settingsDir = Path.Combine(programData, "MidTerm");
+                        settingsDir = TlbxProductIdentity.SelectSettingsDirectory(
+                            TlbxProductIdentity.GetWindowsServiceSettingsDirectory(),
+                            TlbxProductIdentity.GetLegacyWindowsServiceSettingsDirectory());
                     }
                     else
                     {
-                        settingsDir = "/usr/local/etc/midterm";
+                        settingsDir = TlbxProductIdentity.SelectSettingsDirectory(
+                            TlbxProductIdentity.UnixServiceSettingsDirectory,
+                            TlbxProductIdentity.LegacyUnixServiceSettingsDirectory);
                     }
                 }
 
@@ -536,9 +539,9 @@ public static class CliCommands
         Console.WriteLine("  3. Restart tlbx; existing login sessions are invalidated");
         Console.WriteLine();
         Console.WriteLine("Settings locations:");
-        Console.WriteLine("  Service: %ProgramData%\\MidTerm\\settings.json (Windows)");
-        Console.WriteLine("           /usr/local/etc/midterm/settings.json (Unix)");
-        Console.WriteLine("  User:    ~/.midterm/settings.json");
+        Console.WriteLine("  Service: %ProgramData%\\tlbx\\settings.json (Windows)");
+        Console.WriteLine("           /usr/local/etc/tlbx/settings.json (Unix)");
+        Console.WriteLine("  User:    ~/.tlbx/settings.json");
     }
 
     private static string ReadRedirectedSecret()

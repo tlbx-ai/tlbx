@@ -319,6 +319,17 @@ public static class LegacyMigration
         foreach (var file in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
         {
             var rel = Path.GetRelativePath(sourceDir, file);
+            var fileName = Path.GetFileName(rel);
+            if (string.Equals(fileName, "midterm.dpapi", StringComparison.OrdinalIgnoreCase))
+            {
+                var relDir = Path.GetDirectoryName(rel);
+                rel = string.IsNullOrEmpty(relDir) ? "tlbx.dpapi" : Path.Combine(relDir, "tlbx.dpapi");
+            }
+            else if (string.Equals(fileName, "midterm.key.enc", StringComparison.OrdinalIgnoreCase))
+            {
+                var relDir = Path.GetDirectoryName(rel);
+                rel = string.IsNullOrEmpty(relDir) ? "tlbx.key.enc" : Path.Combine(relDir, "tlbx.key.enc");
+            }
             var dest = Path.Combine(destDir, rel);
             var parent = Path.GetDirectoryName(dest);
             if (!string.IsNullOrWhiteSpace(parent))
