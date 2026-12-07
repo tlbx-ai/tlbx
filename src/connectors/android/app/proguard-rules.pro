@@ -3,9 +3,12 @@
 -overloadaggressively
 -mergeinterfacesaggressively
 
-# Keep the entry points
+# Keep entry points and WebView JS bridge
 -keep class ai.tlbx.app.MainActivity { *; }
--keep class ai.tlbx.app.TerminalActivity { *; }
+-keep class ai.tlbx.app.WorkspaceActivity { *; }
+-keepclassmembers class ai.tlbx.app.WorkspaceActivity$KeyProvisionBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
 
 # Strip Kotlin metadata
 -dontwarn kotlin.**
