@@ -52,7 +52,7 @@
       "Ai.Tlbx.Inference": {
         "type": "Transitive",
         "resolved": "2.11.0",
-        "contentHash": "yoRpDJ1gjPJLZukcoIv5tGBeQCD/XH9CZ4EMcwog0ojmI4vcsjNMPmWNcBC3Eu+bG2017lY+g6MkWgN8akecQg==",
+        "contentHash": "NLJkAtDBIpKog9q8oGDl7xq6kxvgyfrOoIkpjsQvkRblVeLf9FVsFmmVNu36F38F/Eit7T/3iNjjhRJd8e38wg==",
         "dependencies": {
           "Microsoft.Extensions.Http": "9.0.23",
           "Polly.Core": "8.9.1"
@@ -61,12 +61,12 @@
       "Ai.Tlbx.VoiceAssistant": {
         "type": "Transitive",
         "resolved": "11.16.0",
-        "contentHash": "N8eZk9z8rKrxGbtOnBouLMzcHlAdhP9m+sAmhTuH5oOjo6MpJg04m92jjdSfRJG5EGGKWARItdUVs+Nyu+6NYQ=="
+        "contentHash": "tiPJK1ZmmkDnb6LYfobDjDHDKszNC+7V9GyX/i+yVJXnLbBu5D/5+FIuquUhsrTTcdNIrpLJnAo1WL7nuZIGPA=="
       },
       "Ai.Tlbx.VoiceAssistant.Provider.OpenAi": {
         "type": "Transitive",
         "resolved": "11.16.0",
-        "contentHash": "Y78jescWl6gtkN/edqfoM2XnqXcq1Cx2mP+bREhZ7E5+nys+Iwj/lFxhoi7McGpd0b5lDGLAuHSfYG2ndb3Xtg==",
+        "contentHash": "huutE22dsL4CRcjjh7MN2CtCXvC4yi9rqgd1WRK5q2vKLRjTZdhZyAmxHqlM9ImDGx8xwOMwO63bES+IcZdUCg==",
         "dependencies": {
           "Ai.Tlbx.VoiceAssistant": "11.16.0"
         }
