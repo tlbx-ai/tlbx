@@ -3008,12 +3008,18 @@ public static partial class SessionApiEndpoints
                     return BuildAgentTurnWaitResponse(sessionId, expectedTurnId, started, latest, completed: false, timedOut: false, "needsInput", openRequests);
                 }
 
-                var turnState = latest.CurrentTurn.State ?? string.Empty;
+                var turnState = (latest.CurrentTurn.State ?? string.Empty).Trim().ToLowerInvariant();
                 var isActiveTurnState = turnState is "running" or "starting" or "waiting" or "in_progress";
-                var turnMatches = string.IsNullOrWhiteSpace(expectedTurnId)
+                var isTerminalTurnState = turnState is "completed" or "failed" or "cancelled" or "canceled" or "interrupted" or "error" or "stopped";
+                var sessionState = (latest.Session.State ?? string.Empty).Trim().ToLowerInvariant();
+                var isTerminalSessionError = sessionState is "error" or "failed" or "disconnected" or "closed";
+                var hasExpectedTurn = !string.IsNullOrWhiteSpace(expectedTurnId);
+                var turnMatches = !hasExpectedTurn
                     || string.Equals(latest.CurrentTurn.TurnId, expectedTurnId, StringComparison.Ordinal);
 
-                var settled = !isActiveTurnState && (turnMatches || !string.Equals(latest.Session.State, "running", StringComparison.OrdinalIgnoreCase));
+                var settled = hasExpectedTurn
+                    ? (turnMatches && isTerminalTurnState) || isTerminalSessionError
+                    : !isActiveTurnState && !string.Equals(sessionState, "running", StringComparison.Ordinal);
                 if (settled)
                 {
                     var status = string.IsNullOrWhiteSpace(turnState) ? (latest.Session.State ?? "completed") : turnState;
@@ -3064,6 +3070,12 @@ public static partial class SessionApiEndpoints
                     assistantMessage = item.Body;
                     break;
                 }
+            }
+
+            if (string.IsNullOrWhiteSpace(assistantMessage) &&
+                !string.IsNullOrWhiteSpace(latest.Streams?.AssistantText))
+            {
+                assistantMessage = latest.Streams.AssistantText;
             }
         }
 

@@ -100,6 +100,7 @@ public static class HarnessHandoffBuilder
         var seenChangedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var blocks = new List<HandoffBlock>();
         var includedTurns = 0;
+        var hasPriorConversationTurns = false;
 
         foreach (var item in input.HistoryItems)
         {
@@ -118,7 +119,11 @@ public static class HarnessHandoffBuilder
             {
                 case "user":
                 {
-                    if (!input.IsDelta)
+                    // Only unwrap an embedded prior handoff envelope when earlier turns
+                    // are not already present in HistoryItems (e.g. after resuming a
+                    // post-handoff native thread without an in-memory prefix). Otherwise
+                    // re-extracting duplicates every prior hop exponentially.
+                    if (!input.IsDelta && !hasPriorConversationTurns)
                     {
                         foreach (var priorLine in ExtractPriorHandoffTranscriptLines(item.Body))
                         {
@@ -131,6 +136,10 @@ public static class HarnessHandoffBuilder
                             var priorIsAssistant = priorLine.StartsWith("Assistant:", StringComparison.Ordinal);
                             blocks.Add(new HandoffBlock(priorLine, priorIsUser, priorIsAssistant));
                             includedTurns++;
+                            if (priorIsUser || priorIsAssistant)
+                            {
+                                hasPriorConversationTurns = true;
+                            }
                         }
                     }
 
@@ -142,6 +151,7 @@ public static class HarnessHandoffBuilder
 
                     blocks.Add(new HandoffBlock($"User: {Truncate(cleaned, MaxSingleMessageChars)}", IsUser: true, IsAssistant: false));
                     includedTurns++;
+                    hasPriorConversationTurns = true;
                     break;
                 }
                 case "assistant":
@@ -154,6 +164,7 @@ public static class HarnessHandoffBuilder
 
                     blocks.Add(new HandoffBlock($"Assistant: {Truncate(body, MaxSingleMessageChars)}", IsUser: false, IsAssistant: true));
                     includedTurns++;
+                    hasPriorConversationTurns = true;
                     break;
                 }
                 case "plan":

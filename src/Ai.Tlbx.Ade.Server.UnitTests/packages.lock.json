@@ -46,23 +46,23 @@
       },
       "Ai.Tlbx.Inference": {
         "type": "Transitive",
-        "resolved": "2.6.0",
-        "contentHash": "M1zi4zmW3arsWNOdbhTLEQtzqzmx7wgg2DiU9RWHd8PV6cbjQmvFwiAgV+SLYuGV9NOyexhc6SXUzHhtp1KRnQ==",
+        "resolved": "2.11.0",
+        "contentHash": "yoRpDJ1gjPJLZukcoIv5tGBeQCD/XH9CZ4EMcwog0ojmI4vcsjNMPmWNcBC3Eu+bG2017lY+g6MkWgN8akecQg==",
         "dependencies": {
-          "Polly.Core": "8.8.0"
+          "Polly.Core": "8.9.1"
         }
       },
       "Ai.Tlbx.VoiceAssistant": {
         "type": "Transitive",
-        "resolved": "11.5.0",
-        "contentHash": "5ZATBztbdJHUi3zs80VmAaYcRuADldlk1EimQb3sB5OcLifwJ13SFXXMI1od/H9VwNP3sBmS3Gggzd7rBeT23A=="
+        "resolved": "11.16.0",
+        "contentHash": "N8eZk9z8rKrxGbtOnBouLMzcHlAdhP9m+sAmhTuH5oOjo6MpJg04m92jjdSfRJG5EGGKWARItdUVs+Nyu+6NYQ=="
       },
       "Ai.Tlbx.VoiceAssistant.Provider.OpenAi": {
         "type": "Transitive",
-        "resolved": "11.5.0",
-        "contentHash": "9Cwz+BLNB6e1a80YlKz+7K51+NnRAqiWWn89b4xfIGjncFCt+roh7Lg/WzpZQs8RY5QjRvDs4NPMjOMHfu451g==",
+        "resolved": "11.16.0",
+        "contentHash": "Y78jescWl6gtkN/edqfoM2XnqXcq1Cx2mP+bREhZ7E5+nys+Iwj/lFxhoi7McGpd0b5lDGLAuHSfYG2ndb3Xtg==",
         "dependencies": {
-          "Ai.Tlbx.VoiceAssistant": "11.5.0"
+          "Ai.Tlbx.VoiceAssistant": "11.16.0"
         }
       },
       "Microsoft.ApplicationInsights": {
@@ -162,8 +162,8 @@
       },
       "Polly.Core": {
         "type": "Transitive",
-        "resolved": "8.8.0",
-        "contentHash": "TewV9uNFsoRFggoFbTAGFwsMYPuckA+wTIpQPyhLL9BANRPQRENz2S4bwATrB3HBOakN5oKLFIllPiDnVecmJg=="
+        "resolved": "8.9.1",
+        "contentHash": "L0vfggkkI2nDAW9lCFYSqX9g/+3TkVXhAq+sh6owBq656X9XW0kE2NG+dPYGNQGeK66HS1rKHRPWMm1bMv91kw=="
       },
       "SourceGear.sqlite3": {
         "type": "Transitive",
@@ -305,8 +305,8 @@
         "dependencies": {
           "Acornima": "[1.8.0, )",
           "Ai.Tlbx.Ade.Common": "[4.0.1, )",
-          "Ai.Tlbx.Inference": "[2.6.0, )",
-          "Ai.Tlbx.VoiceAssistant.Provider.OpenAi": "[11.5.0, )",
+          "Ai.Tlbx.Inference": "[2.11.0, )",
+          "Ai.Tlbx.VoiceAssistant.Provider.OpenAi": "[11.16.0, )",
           "Microsoft.Data.Sqlite.Core": "[11.0.0, )",
           "Microsoft.Extensions.Hosting.WindowsServices": "[11.0.0, )",
           "ModelContextProtocol.AspNetCore": "[2.3.0, )",
