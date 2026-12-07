@@ -94,7 +94,7 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         {
             if (ws.State == WebSocketState.Open)
             {
-                await SendTextJsonAsync(ws, sendLock, $"{{\"type\":\"error\",\"message\":{JsonSerializer.Serialize(ex.Message)}}}", CancellationToken.None).ConfigureAwait(false);
+                await SendTextJsonAsync(ws, sendLock, BuildErrorJson(ex.Message), CancellationToken.None).ConfigureAwait(false);
             }
         }
         finally
@@ -327,18 +327,28 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         {
             if (ws.State == WebSocketState.Open)
             {
-                await SendTextJsonAsync(ws, sendLock, $"{{\"type\":\"error\",\"message\":{JsonSerializer.Serialize(ex.Message)}}}", CancellationToken.None).ConfigureAwait(false);
+                await SendTextJsonAsync(ws, sendLock, BuildErrorJson(ex.Message), CancellationToken.None).ConfigureAwait(false);
             }
         }
     }
 
+    internal static string BuildMetaJson(string mode, string platform, int width, int height, string? codec, int targetFps)
+    {
+        var codecPart = codec is null ? "null" : $"\"{JsonEncodedText.Encode(codec)}\"";
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{{\"type\":\"meta\",\"mode\":\"{JsonEncodedText.Encode(mode)}\",\"platform\":\"{JsonEncodedText.Encode(platform)}\",\"width\":{width},\"height\":{height},\"codec\":{codecPart},\"targetFps\":{targetFps}}}");
+    }
+
+    internal static string BuildErrorJson(string? message)
+    {
+        var encoded = JsonEncodedText.Encode(message ?? "Unknown error");
+        return $"{{\"type\":\"error\",\"message\":\"{encoded}\"}}";
+    }
+
     private static Task SendMetaAsync(WebSocket ws, SemaphoreSlim sendLock, string mode, string platform, int width, int height, string? codec, int targetFps, CancellationToken ct)
     {
-        var codecPart = codec is null ? "null" : JsonSerializer.Serialize(codec);
-        var json = string.Create(
-            CultureInfo.InvariantCulture,
-            $"{{\"type\":\"meta\",\"mode\":\"{mode}\",\"platform\":\"{platform}\",\"width\":{width},\"height\":{height},\"codec\":{codecPart},\"targetFps\":{targetFps}}}");
-        return SendTextJsonAsync(ws, sendLock, json, ct);
+        return SendTextJsonAsync(ws, sendLock, BuildMetaJson(mode, platform, width, height, codec, targetFps), ct);
     }
 
     private static async Task SendBinaryFrameAsync(WebSocket ws, SemaphoreSlim sendLock, byte frameType, byte[] payload, CancellationToken ct)
