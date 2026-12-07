@@ -2,146 +2,309 @@ package ai.tlbx.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipboardManager
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.WindowInsets
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
 
-    private lateinit var store: ServerStore
-    private lateinit var nameInput: EditText
-    private lateinit var addressInput: EditText
-    private lateinit var serverList: LinearLayout
-    private lateinit var saveButton: Button
-    private lateinit var cancelButton: Button
-    private var editingId: String? = null
-    private var launchedAutomatically = false
+    private lateinit var store: TunnelStore
+    private lateinit var tunnelInput: EditText
+    private lateinit var keyInput: EditText
+    private lateinit var statusText: TextView
+    private lateinit var verifyButton: Button
+    private lateinit var openWorkspaceButton: Button
+    private lateinit var resetButton: Button
+    private lateinit var machinesCard: View
+    private lateinit var machinesList: LinearLayout
+
+    private val executor = Executors.newSingleThreadExecutor()
+    private var verifiedOrigin: String? = null
+    private var verifiedRootKey: ByteArray? = null
+    private var verifiedDevices: List<TunnelDevice> = emptyList()
+    private var autoLaunched = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.AppTheme)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        store = ServerStore(this)
-        nameInput = findViewById(R.id.edit_name)
-        addressInput = findViewById(R.id.edit_url)
-        serverList = findViewById(R.id.server_list)
-        saveButton = findViewById(R.id.btn_save)
-        cancelButton = findViewById(R.id.btn_cancel)
+        store = TunnelStore(this)
+        tunnelInput = findViewById(R.id.edit_tunnel_server)
+        keyInput = findViewById(R.id.edit_link_key)
+        statusText = findViewById(R.id.text_status)
+        verifyButton = findViewById(R.id.btn_verify_key)
+        openWorkspaceButton = findViewById(R.id.btn_open_workspace)
+        resetButton = findViewById(R.id.btn_reset_tunnel)
+        machinesCard = findViewById(R.id.machines_card)
+        machinesList = findViewById(R.id.machines_list)
 
-        saveButton.setOnClickListener { saveAndOpen() }
-        cancelButton.setOnClickListener { resetEditor() }
-        BackgroundRefreshScheduler.schedule(this)
+        applySystemInsets(findViewById(R.id.setup_root))
 
-        renderServers()
-        if (savedInstanceState == null) {
-            store.active()?.let {
-                launchedAutomatically = true
-                openServer(it)
-            }
+        tunnelInput.setText(store.tunnelOrigin)
+        findViewById<Button>(R.id.btn_paste_key).setOnClickListener { pasteKeyFromClipboard() }
+        verifyButton.setOnClickListener { verifyAndListMachines() }
+        openWorkspaceButton.setOnClickListener { openWorkspace() }
+        resetButton.setOnClickListener { confirmReset() }
+
+        updateExistingTunnelUi()
+
+        val explicitSetup = intent?.action == ACTION_TUNNEL_SETUP ||
+            intent?.getBooleanExtra(EXTRA_OPEN_SETUP, false) == true
+        if (savedInstanceState == null && !explicitSetup && store.isProvisioned) {
+            autoLaunched = true
+            openWorkspace()
         }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        updateExistingTunnelUi()
     }
 
     override fun onResume() {
         super.onResume()
-        if (launchedAutomatically) launchedAutomatically = false else renderServers()
-    }
-
-    private fun renderServers() {
-        serverList.removeAllViews()
-        val servers = store.loadAll()
-        findViewById<View>(R.id.saved_instances_heading).visibility =
-            if (servers.isEmpty()) View.GONE else View.VISIBLE
-
-        servers.forEach { server ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, dp(8), 0, dp(8))
-            }
-            row.addView(Button(this).apply {
-                text = getString(R.string.instance_button, server.name, server.url)
-                isAllCaps = false
-                setOnClickListener { openServer(server) }
-            })
-            row.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(Button(this@MainActivity).apply {
-                    text = getString(R.string.edit_instance)
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    setOnClickListener { editServer(server) }
-                })
-                addView(Button(this@MainActivity).apply {
-                    text = getString(R.string.remove_instance)
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    setOnClickListener { confirmDelete(server) }
-                })
-            })
-            serverList.addView(row)
+        if (autoLaunched) {
+            autoLaunched = false
+        } else {
+            updateExistingTunnelUi()
         }
     }
 
-    private fun editServer(server: Server) {
-        editingId = server.id
-        nameInput.setText(server.name)
-        addressInput.setText(server.url)
-        saveButton.setText(R.string.save_and_open)
-        cancelButton.visibility = View.VISIBLE
-        addressInput.requestFocus()
+    override fun onDestroy() {
+        clearVerifiedKey()
+        executor.shutdownNow()
+        super.onDestroy()
     }
 
-    private fun resetEditor() {
-        editingId = null
-        nameInput.text.clear()
-        addressInput.text.clear()
-        saveButton.setText(R.string.add_and_open)
-        cancelButton.visibility = View.GONE
+    private fun applySystemInsets(root: View) {
+        val baseLeft = root.paddingLeft
+        val baseTop = root.paddingTop
+        val baseRight = root.paddingRight
+        val baseBottom = root.paddingBottom
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                view.setPadding(
+                    baseLeft + bars.left,
+                    baseTop + bars.top,
+                    baseRight + bars.right,
+                    baseBottom + bars.bottom
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                view.setPadding(
+                    baseLeft + insets.systemWindowInsetLeft,
+                    baseTop + insets.systemWindowInsetTop,
+                    baseRight + insets.systemWindowInsetRight,
+                    baseBottom + insets.systemWindowInsetBottom
+                )
+            }
+            insets
+        }
+        root.requestApplyInsets()
     }
 
-    private fun saveAndOpen() {
-        val normalizedUrl = try {
-            Server.normalizeUrl(addressInput.text.toString())
-        } catch (error: IllegalArgumentException) {
-            Toast.makeText(this, error.message ?: getString(R.string.invalid_address), Toast.LENGTH_LONG).show()
+    private fun updateExistingTunnelUi() {
+        val provisioned = store.isProvisioned
+        openWorkspaceButton.visibility = if (provisioned) View.VISIBLE else View.GONE
+        resetButton.visibility = if (provisioned) View.VISIBLE else View.GONE
+    }
+
+    private fun pasteKeyFromClipboard() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
+        val text = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+        if (text.isNullOrEmpty()) {
+            Toast.makeText(this, R.string.clipboard_empty, Toast.LENGTH_SHORT).show()
             return
         }
-        val existing = editingId?.let(store::load)
-        val server = Server(
-            id = existing?.id ?: java.util.UUID.randomUUID().toString(),
-            name = nameInput.text.toString().trim().ifBlank { Server.defaultName(normalizedUrl) },
-            url = normalizedUrl,
-            lastConnected = existing?.lastConnected ?: 0,
-            lastRefresh = existing?.lastRefresh ?: 0
-        )
-        store.save(server)
-        BackgroundRefreshScheduler.schedule(this)
-        resetEditor()
-        renderServers()
-        openServer(server)
+        keyInput.setText(text)
+        keyInput.setSelection(text.length)
+        showStatus(null)
     }
 
-    private fun openServer(server: Server) {
-        store.save(server)
-        startActivity(Intent(this, TerminalActivity::class.java).apply {
-            putExtra(TerminalActivity.EXTRA_SERVER_ID, server.id)
-        })
+    private fun verifyAndListMachines() {
+        val origin = try {
+            LinkKeyCrypto.normalizeTunnelOrigin(tunnelInput.text.toString())
+        } catch (err: IllegalArgumentException) {
+            showStatus(err.message ?: "Invalid tunnel server")
+            return
+        }
+        tunnelInput.setText(origin)
+
+        val rootKey = try {
+            LinkKeyCrypto.parseRootKey(keyInput.text.toString())
+        } catch (err: IllegalArgumentException) {
+            showStatus(err.message ?: "Invalid Link key")
+            return
+        }
+
+        showStatus(null)
+        verifyButton.isEnabled = false
+        verifyButton.setText(R.string.btn_verifying)
+        machinesCard.visibility = View.GONE
+
+        executor.execute {
+            try {
+                val devices = TunnelClient.fetchVaultDevices(origin, rootKey)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        rootKey.fill(0)
+                        return@runOnUiThread
+                    }
+                    verifyButton.isEnabled = true
+                    verifyButton.setText(R.string.btn_verify_key)
+                    clearVerifiedKey()
+                    verifiedOrigin = origin
+                    verifiedRootKey = rootKey
+                    verifiedDevices = devices
+
+                    if (devices.size == 1 && devices[0].online) {
+                        provisionAndOpen(origin, rootKey, devices, devices[0])
+                    } else {
+                        renderVerifiedMachines(origin, devices)
+                    }
+                }
+            } catch (err: Exception) {
+                rootKey.fill(0)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    verifyButton.isEnabled = true
+                    verifyButton.setText(R.string.btn_verify_key)
+                    showStatus(err.message ?: "Could not verify key against $origin")
+                }
+            }
+        }
     }
 
-    private fun confirmDelete(server: Server) {
+    private fun renderVerifiedMachines(origin: String, devices: List<TunnelDevice>) {
+        machinesList.removeAllViews()
+        machinesCard.visibility = View.VISIBLE
+
+        if (devices.isEmpty()) {
+            machinesList.addView(TextView(this).apply {
+                text = getString(R.string.no_machines_found)
+                setTextColor(getColor(R.color.text_secondary))
+                textSize = 13f
+            })
+            machinesList.addView(Button(this).apply {
+                text = getString(R.string.provision_without_machine)
+                isAllCaps = false
+                setTextColor(getColor(android.R.color.white))
+                setBackgroundResource(R.drawable.bg_btn_primary)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(44)
+                ).apply { topMargin = dp(12) }
+                setOnClickListener {
+                    val key = verifiedRootKey ?: return@setOnClickListener
+                    provisionAndOpen(origin, key, emptyList(), null)
+                }
+            })
+            return
+        }
+
+        devices.sortedByDescending { it.online }.forEachIndexed { idx, device ->
+            val stateLabel = if (device.online) getString(R.string.machine_online) else getString(R.string.machine_offline)
+            val bullet = if (device.online) "●" else "○"
+            val row = Button(this).apply {
+                text = "$bullet  ${device.name}   ($stateLabel)"
+                isAllCaps = false
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                setTextColor(
+                    if (device.online) getColor(R.color.text_primary)
+                    else getColor(R.color.text_secondary)
+                )
+                setBackgroundResource(if (device.online) R.drawable.bg_btn_primary else R.drawable.bg_btn_secondary)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx > 0) topMargin = dp(8)
+                }
+                setOnClickListener {
+                    val key = verifiedRootKey ?: return@setOnClickListener
+                    provisionAndOpen(origin, key, verifiedDevices, device)
+                }
+            }
+            machinesList.addView(row)
+        }
+    }
+
+    private fun provisionAndOpen(
+        origin: String,
+        rootKey: ByteArray,
+        devices: List<TunnelDevice>,
+        selected: TunnelDevice?
+    ) {
+        PendingKeyProvisioning.stage(origin, rootKey, devices, selected)
+        store.tunnelOrigin = origin
+        store.isProvisioned = true
+        store.lastSlug = selected?.linkSlug
+        keyInput.text.clear()
+        clearVerifiedKey()
+        machinesCard.visibility = View.GONE
+        openWorkspace()
+    }
+
+    private fun openWorkspace() {
+        startActivity(Intent(this, WorkspaceActivity::class.java))
+    }
+
+    private fun confirmReset() {
         AlertDialog.Builder(this)
-            .setTitle(getString(R.string.remove_instance_title, server.name))
-            .setMessage(R.string.remove_instance_body)
+            .setTitle(R.string.reset_confirm_title)
+            .setMessage(R.string.reset_confirm_body)
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.remove_instance) { _, _ ->
-                store.delete(server.id)
-                if (editingId == server.id) resetEditor()
-                renderServers()
+            .setPositiveButton(R.string.reset_confirm_action) { _, _ ->
+                PendingKeyProvisioning.clear()
+                clearVerifiedKey()
+                store.clear()
+                WebStorage.getInstance().deleteAllData()
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+                machinesCard.visibility = View.GONE
+                keyInput.text.clear()
+                updateExistingTunnelUi()
+                Toast.makeText(this, R.string.reset_done, Toast.LENGTH_SHORT).show()
             }
             .show()
     }
 
+    private fun clearVerifiedKey() {
+        verifiedRootKey?.fill(0)
+        verifiedRootKey = null
+        verifiedOrigin = null
+        verifiedDevices = emptyList()
+    }
+
+    private fun showStatus(message: String?) {
+        if (message.isNullOrBlank()) {
+            statusText.visibility = View.GONE
+            statusText.text = ""
+        } else {
+            statusText.text = message
+            statusText.visibility = View.VISIBLE
+        }
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        const val ACTION_TUNNEL_SETUP = "ai.tlbx.app.ACTION_TUNNEL_SETUP"
+        const val EXTRA_OPEN_SETUP = "open_setup"
+    }
 }
