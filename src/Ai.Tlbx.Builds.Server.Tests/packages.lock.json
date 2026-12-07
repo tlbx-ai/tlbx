@@ -151,14 +151,14 @@
           "xunit.v3.runner.common": "[4.0.2]"
         }
       },
+      "ai.tlbx.ade.common": {
+        "type": "Project"
+      },
       "ai.tlbx.builds.server": {
         "type": "Project",
         "dependencies": {
-          "Ai.Tlbx.MidTerm.Common": "[4.0.1, )"
+          "Ai.Tlbx.Ade.Common": "[4.0.1, )"
         }
-      },
-      "ai.tlbx.midterm.common": {
-        "type": "Project"
       }
     }
   }

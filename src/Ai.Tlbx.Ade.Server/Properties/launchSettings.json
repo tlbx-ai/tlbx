@@ -1,0 +1,13 @@
+{
+  "profiles": {
+    "Ai.Tlbx.Ade.Server.Aot": {
+      "commandName": "Project",
+      "commandLineArgs": "--port 2001",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "https://localhost:2001"
+    }
+  }
+}

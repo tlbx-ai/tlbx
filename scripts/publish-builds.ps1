@@ -48,6 +48,9 @@ function Get-BuildPairs($Release) {
         $assets[$name] = $asset
     }
     $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($installer in @('tlbx-setup-win-x64.msi','tlbx-setup-win-x86.msi','tlbx-setup-win-x64.exe','tlbx-setup-win-x86.exe','tlbx-mac-arm64.dmg','tlbx-mac-x64.dmg','tlbx-mac-arm64.pkg','tlbx-mac-x64.pkg')) {
+        $null = $known.Add($installer)
+    }
     $pairs = @(
         foreach ($rid in $script:BuildPlatforms) {
             $extension = if ($rid.StartsWith('win-')) { 'zip' } else { 'tar.gz' }
@@ -116,19 +119,113 @@ function Assert-BuildSbom([string]$Path) {
     return $sbom
 }
 
-function Assert-BuildArchive([string]$Path, [string]$ReleaseTag, [string]$Rid, [string]$ExtractDir) {
-    # Reuse only the reviewed local installer verifier, never code from an archive.
-    $tokens=$null; $errors=$null
-    $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../install.ps1'), [ref]$tokens, [ref]$errors)
-    if ($errors.Count) { throw 'Local installer verifier has parser errors.' }
-    foreach ($name in @('Convert-DerEcdsaSignatureToP1363','Test-ReleaseMetadataSignature','Assert-SignedRelease')) {
-        $definition=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true)
-        if (-not $definition) { throw "Local release verifier is missing: $name." }
-        Invoke-Expression $definition.Extent.Text
+function Test-ReleaseMetadataSignature {
+    param(
+        [Parameter(Mandatory=$true)][byte[]]$PayloadBytes,
+        [Parameter(Mandatory=$true)][byte[]]$SignatureBytes,
+        [Parameter(Mandatory=$true)][byte[]]$PublicKeyBytes
+    )
+    $ecdsa = [System.Security.Cryptography.ECDsa]::Create()
+    try {
+        $bytesRead = 0
+        $ecdsa.ImportSubjectPublicKeyInfo($PublicKeyBytes, [ref]$bytesRead)
+        return $ecdsa.VerifyData(
+            $PayloadBytes,
+            $SignatureBytes,
+            [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+            [System.Security.Cryptography.DSASignatureFormat]::Rfc3279DerSequence)
+    } finally {
+        $ecdsa.Dispose()
     }
+}
+
+function Assert-SignedRelease {
+    param(
+        [Parameter(Mandatory=$true)][string]$ExtractDir,
+        [Parameter(Mandatory=$true)][string]$ExpectedVersion,
+        [Parameter(Mandatory=$true)][string]$ExpectedPlatform,
+        [Parameter(Mandatory=$true)][string]$ExpectedChannel
+    )
+    $publicKeyBase64 = 'MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE9txOtWhrtgO7q8Hlpe7tzv8ARMHaLYpO1JFm9psIc6LyBMLgwgz0GXfL+kU7iDVK0GyE6q2nsz7AEhKfwfbQY7d+k/WKPDEvV6OzYIYStxW4v2mAKNY1XHyuOntapcb/'
+    $manifestPath = Join-Path $ExtractDir 'version.json'
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        throw 'Downloaded release is missing its signed version.json manifest.'
+    }
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    if ($manifest.signatureVersion -ne 2 -or
+        [string]::IsNullOrWhiteSpace([string]$manifest.signedPayload) -or
+        [string]::IsNullOrWhiteSpace([string]$manifest.metadataSignature)) {
+        throw 'Downloaded release does not use the required signed manifest-v2 format.'
+    }
+    $payloadBytes = [Convert]::FromBase64String([string]$manifest.signedPayload)
+    $signatureBytes = [Convert]::FromBase64String([string]$manifest.metadataSignature)
+    $publicKeyBytes = [Convert]::FromBase64String($publicKeyBase64)
+    if (-not (Test-ReleaseMetadataSignature -PayloadBytes $payloadBytes -SignatureBytes $signatureBytes -PublicKeyBytes $publicKeyBytes)) {
+        throw 'Downloaded release metadata signature is invalid.'
+    }
+    $payload = [System.Text.Encoding]::UTF8.GetString($payloadBytes) | ConvertFrom-Json
+    $expectedVersionNormalized = $ExpectedVersion.Trim().TrimStart('v', 'V')
+    $payloadVersionNormalized = ([string]$payload.web).Trim().TrimStart('v', 'V')
+    $metadataMatches =
+        $payload.signatureVersion -eq 2 -and
+        [string]$payload.web -ceq [string]$manifest.web -and
+        [string]$payload.pty -ceq [string]$manifest.pty -and
+        [int]$payload.protocol -eq [int]$manifest.protocol -and
+        [string]$payload.minCompatiblePty -ceq [string]$manifest.minCompatiblePty -and
+        [bool]$payload.webOnly -eq [bool]$manifest.webOnly -and
+        [string]$payload.platform -ieq $ExpectedPlatform -and
+        [string]$manifest.platform -ieq $ExpectedPlatform -and
+        [string]$payload.channel -ieq $ExpectedChannel -and
+        [string]$manifest.channel -ieq $ExpectedChannel -and
+        $payloadVersionNormalized -ieq $expectedVersionNormalized
+    if (-not $metadataMatches) {
+        throw 'Downloaded release metadata does not match the selected version, channel, or platform.'
+    }
+    $signedChecksums = @($payload.checksums.PSObject.Properties)
+    $manifestChecksums = @($manifest.checksums.PSObject.Properties)
+    if ($signedChecksums.Count -eq 0 -or $signedChecksums.Count -ne $manifestChecksums.Count) {
+        throw 'Downloaded release has missing or inconsistent signed checksums.'
+    }
+    foreach ($checksum in $signedChecksums) {
+        $fileName = [string]$checksum.Name
+        $expectedHash = ([string]$checksum.Value).ToLowerInvariant()
+        $normalizedFileName = $fileName.Replace('\', '/')
+        $segments = @($normalizedFileName.Split('/'))
+        if ([string]::IsNullOrWhiteSpace($fileName) -or
+            [System.IO.Path]::IsPathRooted($fileName) -or
+            $segments.Count -eq 0 -or
+            @($segments | Where-Object { [string]::IsNullOrWhiteSpace($_) -or $_ -in @('.', '..') }).Count -gt 0 -or
+            $expectedHash -notmatch '^[0-9a-f]{64}$') {
+            throw "Downloaded release contains an unsafe checksum entry: $fileName"
+        }
+        $manifestProperty = $manifest.checksums.PSObject.Properties[$fileName]
+        if ($null -eq $manifestProperty -or ([string]$manifestProperty.Value).ToLowerInvariant() -ne $expectedHash) {
+            throw "Downloaded release checksum metadata is inconsistent for $fileName."
+        }
+        $relativePlatformPath = $normalizedFileName.Replace('/', [System.IO.Path]::DirectorySeparatorChar)
+        $filePath = [System.IO.Path]::GetFullPath((Join-Path $ExtractDir $relativePlatformPath))
+        $extractRoot = [System.IO.Path]::GetFullPath($ExtractDir).TrimEnd([char[]]@('\', '/'))
+        if (-not $filePath.StartsWith($extractRoot + [System.IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Downloaded release contains an unsafe checksum entry: $fileName"
+        }
+        if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) {
+            throw "Downloaded release is missing signed file $fileName."
+        }
+        $actualHash = (Get-FileHash -LiteralPath $filePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualHash -ne $expectedHash) {
+            throw "Downloaded release checksum verification failed for $fileName."
+        }
+    }
+}
+
+function Assert-BuildArchive([string]$Path, [string]$ReleaseTag, [string]$Rid, [string]$ExtractDir) {
     $windows=$Rid.StartsWith('win-')
     $allowed=@('version.json','runtime-inputs.json','SHA256SUMS.txt','THIRD-PARTY-LICENSES.txt')
-    $allowed += if ($windows) { @('mt.exe','mthost.exe','mtagenthost.exe','mttmux.exe','conpty.dll','x64/OpenConsole.exe','arm64/OpenConsole.exe','x86/OpenConsole.exe') } else { @('mt','mthost','mtagenthost','mttmux') }
+    $allowed += if ($windows) {
+        @('tlbx.exe','tlbx-server.exe','tlbx-pty.exe','tlbx-agent.exe','tlbx-tmux.exe','mt.exe','mthost.exe','mtagenthost.exe','mttmux.exe','conpty.dll','x64/OpenConsole.exe','arm64/OpenConsole.exe','x86/OpenConsole.exe')
+    } else {
+        @('tlbx','tlbx-server','tlbx-pty','tlbx-agent','mt','mthost','mtagenthost','mttmux')
+    }
     $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $null=New-Item -ItemType Directory -Path $ExtractDir
     if ($windows) {
@@ -166,8 +263,18 @@ function Assert-BuildArchive([string]$Path, [string]$ReleaseTag, [string]$Rid, [
             }
         } finally { $reader.Dispose(); $gzip.Dispose(); $stream.Dispose() }
     }
-    foreach ($binary in $(if ($windows) { @('mt.exe','mthost.exe','mtagenthost.exe','mttmux.exe') } else { @('mt','mthost','mtagenthost') })) {
-        if (-not $seen.Contains($binary)) { throw "Release archive is missing $binary." }
+    $hasNewSet = if ($windows) {
+        @('tlbx.exe','tlbx-server.exe','tlbx-pty.exe','tlbx-agent.exe','tlbx-tmux.exe') | Where-Object { -not $seen.Contains($_) }
+    } else {
+        @('tlbx','tlbx-server','tlbx-pty','tlbx-agent') | Where-Object { -not $seen.Contains($_) }
+    }
+    $hasLegacySet = if ($windows) {
+        @('mt.exe','mthost.exe','mtagenthost.exe','mttmux.exe') | Where-Object { -not $seen.Contains($_) }
+    } else {
+        @('mt','mthost','mtagenthost') | Where-Object { -not $seen.Contains($_) }
+    }
+    if (@($hasNewSet).Count -gt 0 -and @($hasLegacySet).Count -gt 0) {
+        throw "Release archive is missing required binaries: $($hasNewSet -join ', ')."
     }
     $channel=if ($ReleaseTag.EndsWith('-dev')) { 'dev' } else { 'stable' }
     Assert-SignedRelease -ExtractDir $ExtractDir -ExpectedVersion $ReleaseTag -ExpectedPlatform $Rid -ExpectedChannel $channel

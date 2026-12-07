@@ -67,8 +67,8 @@ jobs:
       - name: Audit selected native dependency graph
         shell: pwsh
         run: |
-          ./src/Ai.Tlbx.MidTerm.ConnectNative/prepare.ps1 -RuntimeIdentifier '${{ matrix.rid }}'
-          ./src/Ai.Tlbx.MidTerm.ConnectNative/audit.ps1 -RuntimeIdentifier '${{ matrix.rid }}'
+          ./src/Ai.Tlbx.Ade.ConnectNative/prepare.ps1 -RuntimeIdentifier '${{ matrix.rid }}'
+          ./src/Ai.Tlbx.Ade.ConnectNative/audit.ps1 -RuntimeIdentifier '${{ matrix.rid }}'
       - name: Download and verify latest published platform package
         id: package
         shell: pwsh
@@ -82,14 +82,14 @@ jobs:
           path: .artifacts/sbom-source
           persist-credentials: false
           sparse-checkout: |
-            src/Ai.Tlbx.MidTerm.ConnectNative
+            src/Ai.Tlbx.Ade.ConnectNative
             scripts
       - name: Generate fresh SPDX snapshot
         uses: ./.github/actions/generate-release-sbom
         with:
           scan-path: ${{ steps.package.outputs.scan-path }}
           sbom-path: .artifacts/sbom-snapshot/mt-${{ matrix.rid }}.spdx.json
-          native-source-root: .artifacts/sbom-source/src/Ai.Tlbx.MidTerm.ConnectNative
+          native-source-root: .artifacts/sbom-source/src/Ai.Tlbx.Ade.ConnectNative
       - name: Record snapshot origin and digest
         shell: pwsh
         env:
@@ -131,14 +131,14 @@ jobs:
           node-version: '26.12.0'
       - run: npm install --global npm@12.2.0 --ignore-scripts
       - name: Install frontend test dependencies
-        working-directory: src/Ai.Tlbx.MidTerm
+        working-directory: src/Ai.Tlbx.Ade.Server
         run: npm ci --include=dev --prefer-offline --no-audit --no-fund
       - name: Prepare application assets for integration and AOT tests
         if: inputs.suite != 'frontend'
         shell: pwsh
         run: |
           $version = (Get-Content src/version.json | ConvertFrom-Json).web
-          ./src/Ai.Tlbx.MidTerm/frontend-build.ps1 -Publish -SkipVerify -Version $version
+          ./src/Ai.Tlbx.Ade.Server/frontend-build.ps1 -Publish -SkipVerify -Version $version
       - name: Run explicitly selected test clusters
         shell: pwsh
         env:
@@ -204,17 +204,17 @@ jobs:
       - name: Prepare and verify committed native Linux package
         if: steps.changes.outputs.native == 'true'
         shell: pwsh
-        run: ./src/Ai.Tlbx.MidTerm.ConnectNative/prepare.ps1 -RuntimeIdentifier linux-x64
+        run: ./src/Ai.Tlbx.Ade.ConnectNative/prepare.ps1 -RuntimeIdentifier linux-x64
       - name: Verify committed native C API exports
         if: steps.changes.outputs.native == 'true'
         shell: bash
         run: |
           native_tmp=$(mktemp -d)
           trap 'rm -rf "$native_tmp"' EXIT
-          cc src/Ai.Tlbx.MidTerm.ConnectNative/smoke/load.c -ldl -o "$native_tmp/load"
+          cc src/Ai.Tlbx.Ade.ConnectNative/smoke/load.c -ldl -o "$native_tmp/load"
           python3 - "$native_tmp" <<'PY'
           import json, os, pathlib, re, shutil, subprocess, sys, zipfile
-          root = pathlib.Path('src/Ai.Tlbx.MidTerm.ConnectNative')
+          root = pathlib.Path('src/Ai.Tlbx.Ade.ConnectNative')
           temporary = pathlib.Path(sys.argv[1])
           native = temporary / 'native'
           native.mkdir()
@@ -225,7 +225,7 @@ jobs:
                   with bundle.open(item) as source, (native / item.filename).open('wb') as target:
                       shutil.copyfileobj(source, target)
           manifest = json.loads((native / 'manifest.json').read_text())
-          api = pathlib.Path('src/Ai.Tlbx.MidTerm/Services/Connect/ConnectNativeApi.cs').read_text()
+          api = pathlib.Path('src/Ai.Tlbx.Ade.Server/Services/Connect/ConnectNativeApi.cs').read_text()
           exports = sorted(set(re.findall(r'NativeLibrary\.GetExport\(\s*library,\s*"(rtc[A-Za-z0-9]+)"\s*\)', api)))
           if not exports:
               raise ValueError('No exact native C API export inventory found')
@@ -249,7 +249,7 @@ jobs:
           persist-credentials: false
       - name: Verify native URL parsing with libc++
         if: needs.native-linux.outputs.native == 'true'
-        run: python3 src/Ai.Tlbx.MidTerm.ConnectNative/smoke/regex.py
+        run: python3 src/Ai.Tlbx.Ade.ConnectNative/smoke/regex.py
   macos-context:
     if: inputs.suite == 'all' || inputs.suite == 'native'
     name: macOS CLI and MCP process identity
@@ -270,9 +270,9 @@ jobs:
       - name: Build the production process identity code and protocol tests
         # Match macOS release builds: existing Unix host analyzer warnings stay visible.
         # This job gates actual macOS process behavior; broad .NET suites run locally.
-        run: dotnet build src/Ai.Tlbx.MidTerm.UnitTests -c Release -p:SkipFrontendBuild=true -p:SkipConnectNativeBuild=true -p:RunAnalyzersDuringBuild=false -p:UseSharedCompilation=false
+        run: dotnet build src/Ai.Tlbx.Ade.Server.UnitTests -c Release -p:SkipFrontendBuild=true -p:SkipConnectNativeBuild=true -p:RunAnalyzersDuringBuild=false -p:UseSharedCompilation=false
       - name: Verify macOS identity and native stdio artifact/process workflows
-        run: dotnet src/Ai.Tlbx.MidTerm.UnitTests/bin/Release/net11.0/Ai.Tlbx.MidTerm.UnitTests.dll --filter-class '*MacSessionProcessContextTests' '*SessionCliContextServiceTests' '*TlbxMcpNativeProcessLifetimeTests' --report-trx --results-directory .artifacts/macos-context
+        run: dotnet src/Ai.Tlbx.Ade.Server.UnitTests/bin/Release/net11.0/Ai.Tlbx.Ade.Server.UnitTests.dll --filter-class '*MacSessionProcessContextTests' '*SessionCliContextServiceTests' '*TlbxMcpNativeProcessLifetimeTests' --report-trx --results-directory .artifacts/macos-context
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

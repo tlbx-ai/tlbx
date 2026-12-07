@@ -1,0 +1,63 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="tlbx"
+           Manufacturer="tlbx.ai"
+           Version="$(var.MsiVersion)"
+           UpgradeCode="8D9F4A12-3C7E-4B61-9A25-5E81C4B0F219"
+           Scope="perMachine"
+           Compressed="yes">
+    <SummaryInformation Description="tlbx — browser control station for terminals and AI agents"
+                        Manufacturer="tlbx.ai" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of tlbx is already installed." />
+
+    <Icon Id="TlbxIcon.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="TlbxIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://tlbx.ai" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/tlbx-ai/tlbx" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="tlbx">
+        <Directory Id="STAGINGFOLDER" Name="msi-payload" />
+      </Directory>
+    </StandardDirectory>
+
+    <ComponentGroup Id="TlbxPayload" Directory="STAGINGFOLDER">
+      <Files Include="$(var.PayloadDir)\**" />
+    </ComponentGroup>
+
+    <Feature Id="Main" Title="tlbx" Level="1">
+      <ComponentGroupRef Id="TlbxPayload" />
+    </Feature>
+
+    <!-- Run compiled `tlbx.exe setup` elevated during install/upgrade -->
+    <CustomAction Id="RunTlbxSetup"
+                  Directory="STAGINGFOLDER"
+                  ExeCommand="&quot;[STAGINGFOLDER]tlbx.exe&quot; setup --system --from-dir &quot;[STAGINGFOLDER]&quot; --no-browser"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+
+    <!-- Open tlbx in the user's browser on interactive installs (skip on quiet/winget/GPO installs) -->
+    <CustomAction Id="OpenTlbxAfterInstall"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]tlbx.exe&quot; open"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="asyncNoWait" />
+
+    <!-- Run `tlbx.exe uninstall` on full uninstall (not during upgrades) -->
+    <CustomAction Id="RunTlbxUninstall"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]tlbx.exe&quot; uninstall"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="RunTlbxSetup" After="InstallFiles" Condition="NOT REMOVE" />
+      <Custom Action="OpenTlbxAfterInstall" After="InstallFinalize" Condition="NOT REMOVE AND UILevel &gt; 2" />
+      <Custom Action="RunTlbxUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

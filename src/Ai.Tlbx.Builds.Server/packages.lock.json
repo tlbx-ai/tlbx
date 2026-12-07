@@ -14,7 +14,7 @@
         "resolved": "3.0.303",
         "contentHash": "IBcDi9Gq15J7F7Akw/KCVrxMsms13e7rgA6ssVhoqn+3BWDvCg3RAhzPMK8foJapDMgz5tG4cDHO/JImrnn1cw=="
       },
-      "ai.tlbx.midterm.common": {
+      "ai.tlbx.ade.common": {
         "type": "Project"
       }
     }

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Library</OutputType>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ai.Tlbx.Ade.Common\Ai.Tlbx.Ade.Common.csproj" />
+  </ItemGroup>
+
+  <!-- Source-link runtime models (single source of truth for OpenAPI generation) -->
+  <ItemGroup>
+    <Compile Include="..\Ai.Tlbx.Ade.Server\Models\**\*.cs" LinkBase="Models" />
+    <Compile Remove="..\Ai.Tlbx.Ade.Server\Models\WebSocketCommand.cs" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server\Settings\SettingsEnums.cs" LinkBase="Settings" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server\Settings\MidTermSettingsPublic.cs" LinkBase="Settings" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server\Settings\TerminalColorSchemeDefinition.cs" LinkBase="Settings" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server\Settings\ManagerBarButton.cs" LinkBase="Settings" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server\Settings\ManagerBarTrigger.cs" LinkBase="Settings" />
+    <Compile Include="..\Ai.Tlbx.Ade.Server\Settings\ManagerBarScheduleEntry.cs" LinkBase="Settings" />
+  </ItemGroup>
+
+</Project>

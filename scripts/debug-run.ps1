@@ -27,11 +27,11 @@ Start-Sleep -Seconds 1
 
 # Step 2: Clean build artifacts
 Write-Host "[2/6] Cleaning build artifacts..." -ForegroundColor Yellow
-$mtBin = Join-Path $repoRoot "src\Ai.Tlbx.MidTerm\bin"
-$mtObj = Join-Path $repoRoot "src\Ai.Tlbx.MidTerm\obj"
-$mthostBin = Join-Path $repoRoot "src\Ai.Tlbx.MidTerm.TtyHost\bin"
-$mthostObj = Join-Path $repoRoot "src\Ai.Tlbx.MidTerm.TtyHost\obj"
-$wwwroot = Join-Path $repoRoot "src\Ai.Tlbx.MidTerm\wwwroot"
+$mtBin = Join-Path $repoRoot "src\Ai.Tlbx.Ade.Server\bin"
+$mtObj = Join-Path $repoRoot "src\Ai.Tlbx.Ade.Server\obj"
+$mthostBin = Join-Path $repoRoot "src\Ai.Tlbx.Ade.TtyHost\bin"
+$mthostObj = Join-Path $repoRoot "src\Ai.Tlbx.Ade.TtyHost\obj"
+$wwwroot = Join-Path $repoRoot "src\Ai.Tlbx.Ade.Server\wwwroot"
 
 if (Test-Path $mtBin) { Remove-Item $mtBin -Recurse -Force }
 if (Test-Path $mtObj) { Remove-Item $mtObj -Recurse -Force }
@@ -47,8 +47,8 @@ New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 # Step 4: Publish mt as self-contained (includes frontend)
 # Using publish with --self-contained to get standalone mt.exe without needing dotnet.exe
 Write-Host "[4/6] Publishing mt (self-contained debug)..." -ForegroundColor Yellow
-$mtProj = Join-Path $repoRoot "src\Ai.Tlbx.MidTerm\Ai.Tlbx.MidTerm.csproj"
-$mtPublishDir = Join-Path $repoRoot "src\Ai.Tlbx.MidTerm\bin\Debug\net11.0\win-x64"
+$mtProj = Join-Path $repoRoot "src\Ai.Tlbx.Ade.Server\Ai.Tlbx.Ade.Server.csproj"
+$mtPublishDir = Join-Path $repoRoot "src\Ai.Tlbx.Ade.Server\bin\Debug\net11.0\win-x64"
 # Note: We disable AOT but enable self-contained for faster debug builds
 # The _REINVOKE_SUCCESS_ error is expected - it actually means success
 dotnet publish $mtProj -c Debug -r win-x64 --self-contained -p:PublishAot=false -p:PublishSingleFile=false 2>&1 | Out-Null
@@ -57,8 +57,8 @@ if (-not (Test-Path $mtExe)) { throw "mt publish failed - mt.exe not found" }
 
 # Step 5: Publish mthost as self-contained
 Write-Host "[5/6] Publishing mthost (self-contained debug)..." -ForegroundColor Yellow
-$mthostProj = Join-Path $repoRoot "src\Ai.Tlbx.MidTerm.TtyHost\Ai.Tlbx.MidTerm.TtyHost.csproj"
-$mthostPublishDir = Join-Path $repoRoot "src\Ai.Tlbx.MidTerm.TtyHost\bin\Debug\net11.0-windows10.0.19041.0\win-x64"
+$mthostProj = Join-Path $repoRoot "src\Ai.Tlbx.Ade.TtyHost\Ai.Tlbx.Ade.TtyHost.csproj"
+$mthostPublishDir = Join-Path $repoRoot "src\Ai.Tlbx.Ade.TtyHost\bin\Debug\net11.0-windows10.0.19041.0\win-x64"
 dotnet publish $mthostProj -c Debug -f net11.0-windows10.0.19041.0 -r win-x64 --self-contained -p:PublishAot=false -p:PublishSingleFile=false 2>&1 | Out-Null
 $mthostExe = Join-Path $mthostPublishDir "mthost.exe"
 if (-not (Test-Path $mthostExe)) { throw "mthost publish failed - mthost.exe not found" }

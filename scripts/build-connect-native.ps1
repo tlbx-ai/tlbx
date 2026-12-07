@@ -13,7 +13,7 @@ try {
     Move-TlbxNativeCache $repoRoot
     $run = Start-TlbxBuildRun $repoRoot "native-build-$RuntimeIdentifier"
     Move-TlbxNativeCache $repoRoot -IntoRecipe
-    & "$repoRoot/src/Ai.Tlbx.MidTerm.ConnectNative/build.ps1" -RuntimeIdentifier $RuntimeIdentifier *> (Join-Path $run.Path 'build.log')
+    & "$repoRoot/src/Ai.Tlbx.Ade.ConnectNative/build.ps1" -RuntimeIdentifier $RuntimeIdentifier *> (Join-Path $run.Path 'build.log')
     if (-not $?) { throw "Native rebuild failed; inspect $($run.Path)/build.log" }
     $succeeded = $true
 } finally {

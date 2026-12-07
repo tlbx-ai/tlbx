@@ -62,7 +62,7 @@ function Assert-ReleaseRuntimeSelection {
             $tag = $webTag
         }
     }
-    $changed = @(& git diff --name-only "refs/tags/$tag" -- 'src/Ai.Tlbx.MidTerm.TtyHost' 'src/Ai.Tlbx.MidTerm.AgentHost' 'src/Ai.Tlbx.MidTerm.Common' 'src/Ai.Tlbx.MidTerm.TmuxShim' 'src/Directory.*' 'Directory.*' 'global.json' '*NuGet.Config' '*nuget.config')
+    $changed = @(& git diff --name-only "refs/tags/$tag" -- 'src/Ai.Tlbx.Ade.TtyHost' 'src/Ai.Tlbx.Ade.AgentHost' 'src/Ai.Tlbx.Ade.Common' 'src/Ai.Tlbx.Ade.TmuxShim' 'src/Directory.*' 'Directory.*' 'global.json' '*NuGet.Config' '*nuget.config')
     if ($LASTEXITCODE -ne 0) { throw 'Could not compare runtime sources with their release baseline.' }
     if ($changed.Count -gt 0) {
         throw "Host runtime inputs changed since ${tag}; choose -mthostUpdate yes so installed hosts receive them:`n$($changed -join "`n")"

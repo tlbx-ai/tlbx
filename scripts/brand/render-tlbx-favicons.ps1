@@ -6,12 +6,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$compactSource = Join-Path $repoRoot 'src\Ai.Tlbx.MidTerm\src\static\favicon.svg'
-$compactOpaqueSource = Join-Path $repoRoot 'src\Ai.Tlbx.MidTerm\src\static\favicon-opaque.svg'
-$largeSource = Join-Path $repoRoot 'src\Ai.Tlbx.MidTerm\src\static\favicon-large.svg'
-$foregroundSource = Join-Path $repoRoot 'src\Ai.Tlbx.MidTerm\src\static\img\tlbx-toolbox-foreground.svg'
-$faviconRoot = Join-Path $repoRoot 'src\Ai.Tlbx.MidTerm\src\static\favicon'
-$staticRoot = Join-Path $repoRoot 'src\Ai.Tlbx.MidTerm\src\static'
+$compactSource = Join-Path $repoRoot 'src\Ai.Tlbx.Ade.Server\src\static\favicon.svg'
+$compactOpaqueSource = Join-Path $repoRoot 'src\Ai.Tlbx.Ade.Server\src\static\favicon-opaque.svg'
+$largeSource = Join-Path $repoRoot 'src\Ai.Tlbx.Ade.Server\src\static\favicon-large.svg'
+$foregroundSource = Join-Path $repoRoot 'src\Ai.Tlbx.Ade.Server\src\static\img\tlbx-toolbox-foreground.svg'
+$faviconRoot = Join-Path $repoRoot 'src\Ai.Tlbx.Ade.Server\src\static\favicon'
+$staticRoot = Join-Path $repoRoot 'src\Ai.Tlbx.Ade.Server\src\static'
 
 if (-not (Test-Path -LiteralPath $ChromePath)) {
     throw "Chrome not found at $ChromePath"
@@ -115,7 +115,7 @@ if ($WebsiteRoot) {
 
 if ($ProductAssets) {
     $staticImageRoot = Join-Path $staticRoot 'img'
-    $bridgeIconRoot = Join-Path $repoRoot 'src\Ai.Tlbx.MidTerm\src\mobile-device-bridge\icons'
+    $bridgeIconRoot = Join-Path $repoRoot 'src\Ai.Tlbx.Ade.Server\src\mobile-device-bridge\icons'
     $storeAssetRoot = Join-Path $repoRoot 'docs\chrome-web-store\mobile-device-bridge\assets'
     $sharedAssetRoot = Join-Path $repoRoot 'src\connectors\shared-assets'
     $androidRoot = Join-Path $repoRoot 'src\connectors\android\app\src\main\res'

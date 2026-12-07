@@ -156,7 +156,7 @@ Offline behavioral tests run through `test-release-build-system.ps1` on Windows
 and Linux, including unchanged findings, regressions and failed audit responses.
 
 Connect native dependencies are built explicitly once per recipe and committed as
-`src/Ai.Tlbx.MidTerm.ConnectNative/prebuilt/<RID>` artifacts. Normal builds, PRs and
+`src/Ai.Tlbx.Ade.ConnectNative/prebuilt/<RID>` artifacts. Normal builds, PRs and
 releases run offline `prepare.ps1 -RuntimeIdentifier <RID>` through
 `ConnectNative.targets`: verify the recipe/index hashes, then stage the unchanged
 bundle, manifest, SPDX source graph and backport VEX into `bin/<RID>`. Missing,
@@ -176,7 +176,7 @@ For an explicit refresh on the RID's native toolchain host, after changing the r
 
 ```powershell
 $rid = 'win-x64'
-$native = 'src/Ai.Tlbx.MidTerm.ConnectNative'
+$native = 'src/Ai.Tlbx.Ade.ConnectNative'
 & ./scripts/build-connect-native.ps1 -RuntimeIdentifier $rid
 New-Item -ItemType Directory -Force "$native/prebuilt/$rid" | Out-Null
 'bundle.zip','manifest.json','native-dependencies.spdx.json','native-backports.vex.json' |

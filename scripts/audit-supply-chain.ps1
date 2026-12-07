@@ -58,8 +58,8 @@ if ($Scope -in @('server','all')) {
     $architecture = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
     $nativeRid = if ($IsWindows) { "win-$architecture" } elseif ($IsMacOS) { "osx-$architecture" } else { "linux-$architecture" }
     Write-Host 'Supply-chain gate: committed native Connect graph and known-Critical scanner controls' -ForegroundColor Cyan
-    & (Join-Path $repoRoot 'src/Ai.Tlbx.MidTerm.ConnectNative/prepare.ps1') -RuntimeIdentifier $nativeRid
-    & (Join-Path $repoRoot 'src/Ai.Tlbx.MidTerm.ConnectNative/audit.ps1') -RuntimeIdentifier $nativeRid
+    & (Join-Path $repoRoot 'src/Ai.Tlbx.Ade.ConnectNative/prepare.ps1') -RuntimeIdentifier $nativeRid
+    & (Join-Path $repoRoot 'src/Ai.Tlbx.Ade.ConnectNative/audit.ps1') -RuntimeIdentifier $nativeRid
 }
 
 if ($Scope -in @('server','tooling','all')) {
@@ -71,8 +71,8 @@ if ($Scope -in @('server','tooling','all')) {
     }
     $npmWorkspaces = @()
     if ($Scope -in @('server','all')) {
-        $npmWorkspaces += Join-Path $repoRoot 'src/Ai.Tlbx.MidTerm'
-        $npmWorkspaces += Join-Path $repoRoot 'src/Ai.Tlbx.MidTerm.AgentHost/ClaudeBridge'
+        $npmWorkspaces += Join-Path $repoRoot 'src/Ai.Tlbx.Ade.Server'
+        $npmWorkspaces += Join-Path $repoRoot 'src/Ai.Tlbx.Ade.AgentHost/ClaudeBridge'
     }
     if ($Scope -in @('tooling','all')) {
         $npmWorkspaces += Join-Path $repoRoot 'docs/marketing/ScreenshotAutomation'
@@ -83,7 +83,7 @@ if ($Scope -in @('server','tooling','all')) {
         } else {
             @("ci")
         }
-        if (-not ($FrontendInstalled -and $workspace -eq (Join-Path $repoRoot 'src/Ai.Tlbx.MidTerm'))) {
+        if (-not ($FrontendInstalled -and $workspace -eq (Join-Path $repoRoot 'src/Ai.Tlbx.Ade.Server'))) {
             Invoke-Checked -FilePath "npm" -ArgumentList $ciArguments -WorkingDirectory $workspace
         }
         $relativeWorkspace = [IO.Path]::GetRelativePath($repoRoot, $workspace).Replace('\', '/')
@@ -111,8 +111,8 @@ if ($Scope -in @('server','tooling','all')) {
     }
 }
 if ($Scope -in @('server','all')) {
-    Invoke-Checked -FilePath "npm" -ArgumentList @("run", "build") -WorkingDirectory (Join-Path $repoRoot "src/Ai.Tlbx.MidTerm.AgentHost/ClaudeBridge")
-    Invoke-Checked -FilePath "git" -ArgumentList @("diff", "--exit-code", "--", "src/Ai.Tlbx.MidTerm.AgentHost/ClaudeBridge/dist/claude-agent-sdk-bridge.mjs") -WorkingDirectory $repoRoot
+    Invoke-Checked -FilePath "npm" -ArgumentList @("run", "build") -WorkingDirectory (Join-Path $repoRoot "src/Ai.Tlbx.Ade.AgentHost/ClaudeBridge")
+    Invoke-Checked -FilePath "git" -ArgumentList @("diff", "--exit-code", "--", "src/Ai.Tlbx.Ade.AgentHost/ClaudeBridge/dist/claude-agent-sdk-bridge.mjs") -WorkingDirectory $repoRoot
 }
 if ($Scope -in @('server','all')) {
 

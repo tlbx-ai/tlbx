@@ -84,7 +84,7 @@ try {
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("tlbx-baseline-sdk-" + [Guid]::NewGuid().ToString('N'))
 $globalPath = Join-Path $repoRoot 'global.json'
-$relativeLock = 'src/Ai.Tlbx.MidTerm/packages.lock.json'
+$relativeLock = 'src/Ai.Tlbx.Ade.Server/packages.lock.json'
 $lockPath = Join-Path $repoRoot $relativeLock
 $globalHash = (Get-FileHash -LiteralPath $globalPath).Hash
 $lockHash = (Get-FileHash -LiteralPath $lockPath).Hash

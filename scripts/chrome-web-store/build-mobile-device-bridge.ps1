@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "../..")
-$source = Join-Path $repoRoot "src/Ai.Tlbx.MidTerm/src/mobile-device-bridge"
+$source = Join-Path $repoRoot "src/Ai.Tlbx.Ade.Server/src/mobile-device-bridge"
 $manifestPath = Join-Path $source "manifest.json"
 $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
 $version = [string]$manifest.version

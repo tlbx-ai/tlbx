@@ -54,7 +54,7 @@ Die Locks in `mthost` sind nicht ein globaler Lock über alle Terminals: Der reg
 
 ### A. Layout-ACK wird verworfen, identischer Zustand sofort erneut gesendet
 
-Datei: `src/Ai.Tlbx.MidTerm/src/ts/modules/layout/layoutStore.ts`, insbesondere `applyServerLayoutState` (534), `shouldIgnoreServerLayoutSnapshot` (575), `reconcilePendingServerLayoutSnapshot` (591), `syncLayoutToServer` (639), `scheduleLayoutSync` (686).
+Datei: `src/Ai.Tlbx.Ade.Server/src/ts/modules/layout/layoutStore.ts`, insbesondere `applyServerLayoutState` (534), `shouldIgnoreServerLayoutSnapshot` (575), `reconcilePendingServerLayoutSnapshot` (591), `syncLayoutToServer` (639), `scheduleLayoutSync` (686).
 
 `shouldIgnoreServerLayoutSnapshot` verwirft einen Snapshot, wenn dessen Inhalt schon dem lokalen Zustand entspricht. Der Rücksprung erfolgt **vor** Aktualisierung der bestätigten Serverrevision und vor dem Löschen des ausstehenden lokalen Zustands. Auch ein passendes ACK kann damit ignoriert werden. `syncLayoutToServer` sieht weiterhin einen unbestätigten Zustand und plant im `finally` sofort den nächsten Versuch. Jeder Versuch serialisiert Layout, schreibt gegebenenfalls synchronen localStorage und führt Fetch/JSON-Verarbeitung aus.
 

@@ -83,18 +83,18 @@ tlbx is a web-based terminal multiplexer. Native AOT compiled, runs on macOS/Win
 
 ```bash
 # Build web server (debug)
-dotnet build src/Ai.Tlbx.MidTerm/Ai.Tlbx.MidTerm.csproj
+dotnet build src/Ai.Tlbx.Ade.Server/Ai.Tlbx.Ade.Server.csproj
 
 # Integration tests
-dotnet test src/Ai.Tlbx.MidTerm.Tests/Ai.Tlbx.MidTerm.Tests.csproj
+dotnet test src/Ai.Tlbx.Ade.Server.Tests/Ai.Tlbx.Ade.Server.Tests.csproj
 
 # Unit tests
-dotnet test src/Ai.Tlbx.MidTerm.UnitTests/Ai.Tlbx.MidTerm.UnitTests.csproj
+dotnet test src/Ai.Tlbx.Ade.Server.UnitTests/Ai.Tlbx.Ade.Server.UnitTests.csproj
 
 # AOT publish (platform-specific)
-pwsh -File src/Ai.Tlbx.MidTerm/build-aot.ps1 # Windows
-./src/Ai.Tlbx.MidTerm/build-aot-linux.sh # Linux
-./src/Ai.Tlbx.MidTerm/build-aot-macos.sh # macOS
+pwsh -File src/Ai.Tlbx.Ade.Server/build-aot.ps1 # Windows
+./src/Ai.Tlbx.Ade.Server/build-aot-linux.sh # Linux
+./src/Ai.Tlbx.Ade.Server/build-aot-macos.sh # macOS
 ```
 
 ## Asset Optimization
@@ -108,14 +108,14 @@ C:/Tools/pngcrush/pngcrush_1_8_11_w64.exe -ow -reduce -brute <file.png>
 
 ## Testing
 
-When adding new functionality beyond styling changes, consider adding tests. `Ai.Tlbx.MidTerm.Tests` uses xUnit with `WebApplicationFactory` for HTTP and WebSocket coverage, and `Ai.Tlbx.MidTerm.UnitTests` covers smaller units.
+When adding new functionality beyond styling changes, consider adding tests. `Ai.Tlbx.Ade.Server.Tests` uses xUnit with `WebApplicationFactory` for HTTP and WebSocket coverage, and `Ai.Tlbx.Ade.Server.UnitTests` covers smaller units.
 
 ## Code Layout
 
-- `src/Ai.Tlbx.MidTerm/` is the main web server plus frontend TypeScript.
-- `src/Ai.Tlbx.MidTerm.TtyHost/` is the PTY host used for terminal processes.
-- `src/Ai.Tlbx.MidTerm.Common/` holds shared protocol, logging, and shell abstractions.
-- `src/Ai.Tlbx.MidTerm.Tests/` contains integration tests; `src/Ai.Tlbx.MidTerm.UnitTests/` contains unit tests.
+- `src/Ai.Tlbx.Ade.Server/` is the main web server plus frontend TypeScript.
+- `src/Ai.Tlbx.Ade.TtyHost/` is the PTY host used for terminal processes.
+- `src/Ai.Tlbx.Ade.Common/` holds shared protocol, logging, and shell abstractions.
+- `src/Ai.Tlbx.Ade.Server.Tests/` contains integration tests; `src/Ai.Tlbx.Ade.Server.UnitTests/` contains unit tests.
 - `scripts/` holds build, install, release, and promotion scripts.
 - `docs/` holds product and implementation docs.
 - `Services/` is organized by domain. Reuse an existing area if one fits: `Browser`, `Certificates`, `Git`, `Secrets`, `Security`, `Sessions`, `StaticFiles`, `Tmux`, `Updates`, `WebPreview`, `WebSockets`.
@@ -296,8 +296,8 @@ git log --oneline $(git describe --tags --abbrev=0)..HEAD
 Use these commits to draft `-ReleaseTitle` (concise headline) and `-ReleaseNotes` (array of meaningful changelog entries). **Do NOT ask the user to confirm release titles or notes — write them yourself with care and proceed immediately.** The user trusts you to make good choices, and asking breaks their multi-agent workflow.
 
 **Step 5 — Determine `-mthostUpdate`**
-- Check if any commits touched `Ai.Tlbx.MidTerm.TtyHost/`, `Ai.Tlbx.MidTerm.Common/`, or protocol code → `yes`
-- Check if `Ai.Tlbx.MidTerm.AgentHost/` changed in a way that must ship to running installs → `yes`
+- Check if any commits touched `Ai.Tlbx.Ade.TtyHost/`, `Ai.Tlbx.Ade.Common/`, or protocol code → `yes`
+- Check if `Ai.Tlbx.Ade.AgentHost/` changed in a way that must ship to running installs → `yes`
 - Web-only / frontend-only changes → `no`
 - If unclear, default to `yes` (safer)
 
@@ -387,8 +387,8 @@ Password preservation: install scripts preserve an existing `passwordHash` durin
 **version.json is the single source of truth for all version numbers.**
 
 Both csproj files read their versions dynamically at build time via MSBuild targets:
-- `Ai.Tlbx.MidTerm.csproj` reads `web` → `$(WebVersion)`
-- `Ai.Tlbx.MidTerm.TtyHost.csproj` reads `pty` → `$(PtyVersion)`
+- `Ai.Tlbx.Ade.Server.csproj` reads `web` → `$(WebVersion)`
+- `Ai.Tlbx.Ade.TtyHost.csproj` reads `pty` → `$(PtyVersion)`
 
 **DO NOT:**
 - Add hardcoded `<Version>X.Y.Z</Version>` to csproj files

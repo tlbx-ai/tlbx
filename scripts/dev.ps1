@@ -39,11 +39,11 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 . "$PSScriptRoot/build-storage.ps1"
-$WebProjectDir = Join-Path $RepoRoot "src/Ai.Tlbx.MidTerm"
-$WebProjectFile = Join-Path $WebProjectDir "Ai.Tlbx.MidTerm.csproj"
+$WebProjectDir = Join-Path $RepoRoot "src/Ai.Tlbx.Ade.Server"
+$WebProjectFile = Join-Path $WebProjectDir "Ai.Tlbx.Ade.Server.csproj"
 $WebRootDir = Join-Path $WebProjectDir "wwwroot"
-$AgentHostProjectFile = Join-Path $RepoRoot "src/Ai.Tlbx.MidTerm.AgentHost/Ai.Tlbx.MidTerm.AgentHost.csproj"
-$TmuxShimProjectFile = Join-Path $RepoRoot "src/Ai.Tlbx.MidTerm.TmuxShim/Ai.Tlbx.MidTerm.TmuxShim.csproj"
+$AgentHostProjectFile = Join-Path $RepoRoot "src/Ai.Tlbx.Ade.AgentHost/Ai.Tlbx.Ade.AgentHost.csproj"
+$TmuxShimProjectFile = Join-Path $RepoRoot "src/Ai.Tlbx.Ade.TmuxShim/Ai.Tlbx.Ade.TmuxShim.csproj"
 $DefaultSettingsDir = Join-Path $RepoRoot ".dev\midterm-local"
 $SettingsDir = if ([string]::IsNullOrWhiteSpace($SettingsDir)) { $DefaultSettingsDir } else { $SettingsDir }
 $SettingsDir = [System.IO.Path]::GetFullPath($SettingsDir)

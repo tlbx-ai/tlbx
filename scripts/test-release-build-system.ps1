@@ -4,11 +4,11 @@ $ErrorActionPreference = 'Stop'
 & "$PSScriptRoot/test-release-upload.ps1"
 & "$PSScriptRoot/test-advisory-regression.ps1"
 & "$PSScriptRoot/test-dev-loop.ps1"
-& python "$PSScriptRoot/../src/Ai.Tlbx.MidTerm.ConnectNative/test-package.py"
+& python "$PSScriptRoot/../src/Ai.Tlbx.Ade.ConnectNative/test-package.py"
 if ($LASTEXITCODE -ne 0) { throw 'Native Connect packaging contracts failed.' }
-& python "$PSScriptRoot/../src/Ai.Tlbx.MidTerm.ConnectNative/test-backports.py"
+& python "$PSScriptRoot/../src/Ai.Tlbx.Ade.ConnectNative/test-backports.py"
 if ($LASTEXITCODE -ne 0) { throw 'Native Connect backport binding contracts failed.' }
-& python "$PSScriptRoot/../src/Ai.Tlbx.MidTerm.ConnectNative/test-prebuilt.py"
+& python "$PSScriptRoot/../src/Ai.Tlbx.Ade.ConnectNative/test-prebuilt.py"
 if ($LASTEXITCODE -ne 0) { throw 'Committed native Connect artifact contracts failed.' }
 . "$PSScriptRoot/release-test-clusters.ps1"
 . "$PSScriptRoot/runtime-reuse.ps1"
@@ -38,7 +38,7 @@ exit [int]$env:TLBX_NATIVE_FIXTURE_EXIT_CODE
 Set-Content -LiteralPath (Join-Path $PSScriptRoot 'compiler-invoked') -Value 'unexpected'
 throw 'Normal builds must never fall back to compiling native dependencies.'
 '@ | Set-Content -LiteralPath (Join-Path $nativeExecFixture 'build.ps1')
-    $nativeTargets = [Security.SecurityElement]::Escape((Join-Path $repoRoot 'src/Ai.Tlbx.MidTerm/ConnectNative.targets'))
+    $nativeTargets = [Security.SecurityElement]::Escape((Join-Path $repoRoot 'src/Ai.Tlbx.Ade.Server/ConnectNative.targets'))
     "<Project><Import Project=`"$nativeTargets`" /></Project>" | Set-Content -LiteralPath (Join-Path $nativeExecFixture 'fixture.proj')
     $dotnetBinary = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
     foreach ($exitCode in @(0,17)) {
@@ -81,7 +81,7 @@ function global:git {
         'show' { @{pty=$global:TlbxRuntimeBaselineVersion;web='1.3.0'} | ConvertTo-Json -Compress }
         'diff' {
             $global:TlbxRuntimeBaselineDiff = $args[2]
-            if ($global:TlbxRuntimeBaselineChanged) { 'src/Ai.Tlbx.MidTerm.Common/Changed.cs' }
+            if ($global:TlbxRuntimeBaselineChanged) { 'src/Ai.Tlbx.Ade.Common/Changed.cs' }
         }
         default { throw "Unexpected baseline probe: $args" }
     }
@@ -138,7 +138,7 @@ Assert-Check (Test-RuntimeReuseMetadata $metadata $fingerprint win-x64 '1.2.3-de
 Assert-Check (-not (Test-RuntimeReuseMetadata $metadata changed win-x64 '1.2.3-dev')) 'Changed inputs accepted.'
 
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ("tlbx-build-tests-" + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force "$fixture/scripts", "$fixture/src/Ai.Tlbx.MidTerm" | Out-Null
+New-Item -ItemType Directory -Force "$fixture/scripts", "$fixture/src/Ai.Tlbx.Ade.Server" | Out-Null
 $global:TlbxBuildTestCalls = [Collections.Generic.List[string]]::new()
 function global:npm {
     $global:TlbxBuildTestCalls.Add("npm $args")
@@ -184,7 +184,7 @@ try {
     $baseline = "$fixture/baseline"
     New-Item -ItemType Directory -Force "$baseline/x64", "$baseline/arm64" | Out-Null
     $checksums = @{}
-    foreach ($file in @('mthost.exe','mtagenthost.exe','mttmux.exe','conpty.dll','x64/OpenConsole.exe','arm64/OpenConsole.exe')) {
+    foreach ($file in @('tlbx-pty.exe','tlbx-agent.exe','tlbx-tmux.exe','conpty.dll','x64/OpenConsole.exe','arm64/OpenConsole.exe')) {
         Set-Content "$baseline/$file" "fixture bytes for $file"
         $checksums[$file] = (Get-FileHash "$baseline/$file").Hash.ToLowerInvariant()
     }
@@ -207,14 +207,14 @@ try {
     $candidateVersion = @{web='1.2.4-dev'; pty='1.2.3-dev'; webOnly=$true}
     Assert-Check (Restore-ReleasedHostRuntimes $fixture win-x64 Release $candidateVersion $fingerprint) 'Matching attested fixture was not reused.'
     $dirs = Get-RuntimePublishDirectories $fixture win-x64 Release
-    Assert-Check ((Get-FileHash "$($dirs.mthost)/mthost.exe").Hash.ToLowerInvariant() -eq $checksums['mthost.exe']) 'Reused mthost bytes changed.'
-    Assert-Check (Test-Path "$($dirs.mthost)/arm64/OpenConsole.exe") 'ConPTY support files were not transferred.'
+    Assert-Check ((Get-FileHash "$($dirs['tlbx-pty'])/tlbx-pty.exe").Hash.ToLowerInvariant() -eq $checksums['tlbx-pty.exe']) 'Reused tlbx-pty bytes changed.'
+    Assert-Check (Test-Path "$($dirs['tlbx-pty'])/arm64/OpenConsole.exe") 'ConPTY support files were not transferred.'
     Assert-Check (-not (Restore-ReleasedHostRuntimes $fixture win-x64 Release $candidateVersion 'changed-inputs')) 'Changed runtime inputs reused a baseline.'
     Assert-Check (-not (Restore-ReleasedHostRuntimes $fixture win-x64 Release @{web='1.2.4'; pty='1.2.3'; webOnly=$true} $fingerprint)) 'Stable release reused dev hosts.'
     $global:TlbxBuildTestRejectAttestation = $true
     Assert-Throws { Restore-ReleasedHostRuntimes $fixture win-x64 Release $candidateVersion $fingerprint } 'Failed provenance verification did not stop reuse.'
     $global:TlbxBuildTestRejectAttestation = $false
-    Set-Content "$baseline/mthost.exe" 'tampered bytes'
+    Set-Content "$baseline/tlbx-pty.exe" 'tampered bytes'
     Compress-Archive "$baseline/*" $global:TlbxBuildTestArchive -Force
     Assert-Throws { Restore-ReleasedHostRuntimes $fixture win-x64 Release $candidateVersion $fingerprint } 'Corrupt host bytes were reused.'
 
@@ -230,7 +230,7 @@ try {
         Assert-Check (((& "$PSScriptRoot/get-mobile-changes.ps1" -Base base -Head head) -join ',') -eq 'android=false,ios=true') 'iOS-only changes build Android.'
         $global:TlbxBuildTestChangedPaths = @('src/connectors/shared-assets/icon-source.png')
         Assert-Check (((& "$PSScriptRoot/get-mobile-changes.ps1" -Base base -Head head) -join ',') -eq 'android=true,ios=true') 'Shared mobile changes missed a platform.'
-        $global:TlbxBuildTestChangedPaths = @('src/Ai.Tlbx.MidTerm/src/ts/main.ts')
+        $global:TlbxBuildTestChangedPaths = @('src/Ai.Tlbx.Ade.Server/src/ts/main.ts')
         Assert-Check (((& "$PSScriptRoot/get-mobile-changes.ps1" -Base base -Head head) -join ',') -eq 'android=false,ios=false') 'Server UI changes build mobile apps.'
         $global:TlbxBuildTestChangedPaths = @('scripts/advisory-regression.ps1')
         Assert-Check (((& "$PSScriptRoot/get-mobile-changes.ps1" -Base base -Head head) -join ',') -eq 'android=true,ios=false') 'Shared advisory policy changes missed Android verification.'

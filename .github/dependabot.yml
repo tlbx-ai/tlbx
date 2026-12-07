@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directory: /src/Ai.Tlbx.MidTerm
+    directory: /src/Ai.Tlbx.Ade.Server
     target-branch: dev
     schedule:
       interval: weekly
@@ -19,7 +19,7 @@ updates:
         dependency-type: development
 
   - package-ecosystem: npm
-    directory: /src/Ai.Tlbx.MidTerm.AgentHost/ClaudeBridge
+    directory: /src/Ai.Tlbx.Ade.AgentHost/ClaudeBridge
     target-branch: dev
     schedule:
       interval: weekly

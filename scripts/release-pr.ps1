@@ -48,7 +48,7 @@ function Assert-PublishedReleaseAssets {
         $extension = if ($rid.StartsWith('win-')) { 'zip' } else { 'tar.gz' }
         $pairs[$rid] = @("mt-$rid.$extension", "mt-$rid.spdx.json")
     }
-    $known = @($pairs.Values | ForEach-Object { $_ })
+    $known = @($pairs.Values | ForEach-Object { $_ }) + @('tlbx-setup-win-x64.msi', 'tlbx-setup-win-x86.msi', 'tlbx-setup-win-x64.exe', 'tlbx-setup-win-x86.exe', 'tlbx-mac-arm64.dmg', 'tlbx-mac-x64.dmg', 'tlbx-mac-arm64.pkg', 'tlbx-mac-x64.pkg')
     $seen = @{}
     foreach ($asset in $Release.assets) {
         if ($asset.name -notin $known -or $seen.ContainsKey($asset.name) -or $asset.size -le 0) {

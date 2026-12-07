@@ -12,7 +12,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-$frontendRoot = Join-Path $RepoRoot "src/Ai.Tlbx.MidTerm"
+$frontendRoot = Join-Path $RepoRoot "src/Ai.Tlbx.Ade.Server"
 $frontendBuildScript = Join-Path $frontendRoot "frontend-build.ps1"
 if (-not (Test-Path $frontendRoot -PathType Container)) {
     throw "Frontend root not found: $frontendRoot"

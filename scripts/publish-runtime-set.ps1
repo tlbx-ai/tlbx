@@ -27,13 +27,18 @@ New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
 
 $projects = @(
     @{
-        Name = "mt"
-        Path = "src/Ai.Tlbx.MidTerm/Ai.Tlbx.MidTerm.csproj"
+        Name = "tlbx"
+        Path = "src/Ai.Tlbx.Ade.Supervisor/Ai.Tlbx.Ade.Supervisor.csproj"
+        ExtraArgs = @("-p:IsPublishing=true", "-p:ContinuousIntegrationBuild=true")
+    },
+    @{
+        Name = "tlbx-server"
+        Path = "src/Ai.Tlbx.Ade.Server/Ai.Tlbx.Ade.Server.csproj"
         ExtraArgs = @("-p:IsPublishing=true", "-p:SkipFrontendBuild=true", "-p:ContinuousIntegrationBuild=true")
     },
     @{
-        Name = "mthost"
-        Path = "src/Ai.Tlbx.MidTerm.TtyHost/Ai.Tlbx.MidTerm.TtyHost.csproj"
+        Name = "tlbx-pty"
+        Path = "src/Ai.Tlbx.Ade.TtyHost/Ai.Tlbx.Ade.TtyHost.csproj"
         ExtraArgs = @(
             "-f", $(if ($Rid.StartsWith("win-", [System.StringComparison]::OrdinalIgnoreCase)) { "net11.0-windows10.0.19041.0" } else { "net11.0" }),
             "-p:IsPublishing=true",
@@ -41,23 +46,23 @@ $projects = @(
         )
     },
     @{
-        Name = "mtagenthost"
-        Path = "src/Ai.Tlbx.MidTerm.AgentHost/Ai.Tlbx.MidTerm.AgentHost.csproj"
+        Name = "tlbx-agent"
+        Path = "src/Ai.Tlbx.Ade.AgentHost/Ai.Tlbx.Ade.AgentHost.csproj"
         ExtraArgs = @("-p:IsPublishing=true", "-p:ContinuousIntegrationBuild=true")
     },
     @{
-        Name = "mttmux"
-        Path = "src/Ai.Tlbx.MidTerm.TmuxShim/Ai.Tlbx.MidTerm.TmuxShim.csproj"
+        Name = "tlbx-tmux"
+        Path = "src/Ai.Tlbx.Ade.TmuxShim/Ai.Tlbx.Ade.TmuxShim.csproj"
         ExtraArgs = @("-p:IsPublishing=true", "-p:ContinuousIntegrationBuild=true")
     }
 )
 
 if (-not $Rid.StartsWith("win-", [System.StringComparison]::OrdinalIgnoreCase)) {
-    $projects = @($projects | Where-Object { $_.Name -ne "mttmux" })
+    $projects = @($projects | Where-Object { $_.Name -ne "tlbx-tmux" })
 }
 
 $processes = @()
-if ($hostsReused) { $projects = @($projects | Where-Object Name -eq 'mt') }
+if ($hostsReused) { $projects = @($projects | Where-Object { $_.Name -in @('tlbx', 'tlbx-server') }) }
 Push-Location $RepoRoot
 try {
     # One solution restore deduplicates Common and evaluates the complete locked
@@ -77,14 +82,14 @@ try {
     & dotnet restore $restoreSolution --locked-mode --verbosity minimal
     if ($LASTEXITCODE -ne 0) { throw 'Locked production runtime restore failed.' }
 
-    & dotnet build "src/Ai.Tlbx.MidTerm.Common/Ai.Tlbx.MidTerm.Common.csproj" `
+    & dotnet build "src/Ai.Tlbx.Ade.Common/Ai.Tlbx.Ade.Common.csproj" `
         -c $Configuration `
         -r $Rid `
         --no-restore `
         --verbosity minimal `
         -p:ContinuousIntegrationBuild=true
     if ($LASTEXITCODE -ne 0) {
-        throw "dotnet build failed for Ai.Tlbx.MidTerm.Common"
+        throw "dotnet build failed for Ai.Tlbx.Ade.Common"
     }
 
     foreach ($project in $projects) {
@@ -102,7 +107,7 @@ try {
         ) + $project.ExtraArgs
         # Limit competing code-generation threads in the smaller Windows hosts.
         # Runtime code optimization and the large mt compiler stay unchanged.
-        if ($Rid.StartsWith('win-') -and $project.Name -in @('mthost', 'mtagenthost')) {
+        if ($Rid.StartsWith('win-') -and $project.Name -in @('tlbx', 'tlbx-pty', 'tlbx-agent')) {
             $argumentList += '-p:IlcSingleThreaded=true'
         }
 
@@ -155,7 +160,7 @@ try {
     }
 
     if ($Rid -in @("win-x64", "win-x86")) {
-        $mthostPublishDir = Join-Path $RepoRoot "src/Ai.Tlbx.MidTerm.TtyHost/bin/$Configuration/net11.0-windows10.0.19041.0/$Rid/publish"
+        $mthostPublishDir = Join-Path $RepoRoot "src/Ai.Tlbx.Ade.TtyHost/bin/$Configuration/net11.0-windows10.0.19041.0/$Rid/publish"
         $requiredConptyFiles = @("conpty.dll", "x64/OpenConsole.exe", "arm64/OpenConsole.exe")
         if ($Rid -eq "win-x86") {
             $requiredConptyFiles += "x86/OpenConsole.exe"

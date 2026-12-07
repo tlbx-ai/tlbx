@@ -12,24 +12,24 @@ $dotnetHostPath = (Get-Command dotnet -CommandType Application | Select-Object -
 
 $projects = @(
     @{
-        Name = "Ai.Tlbx.MidTerm.Tests"
-        Path = "src/Ai.Tlbx.MidTerm.Tests/Ai.Tlbx.MidTerm.Tests.csproj"
+        Name = "Ai.Tlbx.Ade.Server.Tests"
+        Path = "src/Ai.Tlbx.Ade.Server.Tests/Ai.Tlbx.Ade.Server.Tests.csproj"
         ExtraArgs = @("-p:SkipFrontendBuild=true", "-p:ContinuousIntegrationBuild=true")
     },
     @{
-        Name = "Ai.Tlbx.MidTerm.UnitTests"
-        Path = "src/Ai.Tlbx.MidTerm.UnitTests/Ai.Tlbx.MidTerm.UnitTests.csproj"
+        Name = "Ai.Tlbx.Ade.Server.UnitTests"
+        Path = "src/Ai.Tlbx.Ade.Server.UnitTests/Ai.Tlbx.Ade.Server.UnitTests.csproj"
         ExtraArgs = @("-p:SkipFrontendBuild=true", "-p:ContinuousIntegrationBuild=true")
     },
     @{
-        Name = "Ai.Tlbx.MidTerm.AgentHost.UnitTests"
-        Path = "src/Ai.Tlbx.MidTerm.AgentHost.UnitTests/Ai.Tlbx.MidTerm.AgentHost.UnitTests.csproj"
+        Name = "Ai.Tlbx.Ade.AgentHost.UnitTests"
+        Path = "src/Ai.Tlbx.Ade.AgentHost.UnitTests/Ai.Tlbx.Ade.AgentHost.UnitTests.csproj"
         ExtraArgs = @("-p:ContinuousIntegrationBuild=true")
     }
 )
 
 if ($Suite -eq 'server') {
-    $projects = @($projects | Where-Object Name -ne 'Ai.Tlbx.MidTerm.AgentHost.UnitTests')
+    $projects = @($projects | Where-Object Name -ne 'Ai.Tlbx.Ade.AgentHost.UnitTests')
 }
 
 Push-Location $RepoRoot
