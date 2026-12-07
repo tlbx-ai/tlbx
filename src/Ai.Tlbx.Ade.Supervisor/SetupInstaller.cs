@@ -95,12 +95,39 @@ public static class SetupInstaller
         var settingsDir = request.SettingsDirectoryOverride ?? GetDefaultSettingsDirectory(isSystemMode);
         var version = TlbxRuntimeLayout.IsValidVersionToken(request.Version) ? request.Version.Trim() : "0.0.0";
 
+        Directory.CreateDirectory(installRoot);
+        Directory.CreateDirectory(settingsDir);
+
+        var setupLogPath = Path.Combine(settingsDir, "setup.log");
+        void LogBoth(string message)
+        {
+            log(message);
+            AppendSetupLog(setupLogPath, message);
+        }
+
+        try
+        {
+            return await RunSetupCoreAsync(request, installRoot, settingsDir, version, isSystemMode, LogBoth).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LogBoth($"SETUP FAILED: {ex}");
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunSetupCoreAsync(
+        SetupRequest request,
+        string installRoot,
+        string settingsDir,
+        string version,
+        bool isSystemMode,
+        Action<string> log)
+    {
         log($"Installing tlbx {version} ({(isSystemMode ? "system service" : "user mode")})");
         log($"  Install root: {installRoot}");
         log($"  Settings dir: {settingsDir}");
-
-        Directory.CreateDirectory(installRoot);
-        Directory.CreateDirectory(settingsDir);
+        log($"  Source dir:   {request.SourceDirectory}");
 
         // 1. Migrate & clean legacy MidTerm installations safely before starting.
         if (request.MigrateLegacy)
@@ -118,7 +145,8 @@ public static class SetupInstaller
         var stagingDir = Path.Combine(TlbxRuntimeLayout.GetVersionsDirectory(installRoot), $".staging-{Guid.NewGuid():N}");
         Directory.CreateDirectory(stagingDir);
 
-        var sourceDir = Path.GetFullPath(request.SourceDirectory);
+        var sanitizedSource = request.SourceDirectory.Trim().Trim('"');
+        var sourceDir = Path.GetFullPath(sanitizedSource);
         CopyVersionFiles(sourceDir, stagingDir);
 
         if (Directory.Exists(versionDir))
@@ -501,6 +529,25 @@ public static class SetupInstaller
         }
         catch
         {
+        }
+    }
+
+    private static void AppendSetupLog(string logPath, string message)
+    {
+        var line = string.Create(CultureInfo.InvariantCulture, $"[{DateTimeOffset.UtcNow:O}] {message}{Environment.NewLine}");
+        try
+        {
+            File.AppendAllText(logPath, line, new UTF8Encoding(false));
+        }
+        catch
+        {
+            try
+            {
+                File.AppendAllText(Path.Combine(Path.GetTempPath(), "tlbx-setup.log"), line, new UTF8Encoding(false));
+            }
+            catch
+            {
+            }
         }
     }
 

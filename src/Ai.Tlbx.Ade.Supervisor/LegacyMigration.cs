@@ -29,7 +29,9 @@ public static class LegacyMigration
         "layout.json",
         "spaces.json",
         "tlbx.pem",
-        "midterm.pem"
+        "midterm.pem",
+        "tlbx.dpapi",
+        "midterm.dpapi"
     ];
 
     private static readonly string[] PreservedDirectoryNames =
@@ -88,7 +90,9 @@ public static class LegacyMigration
 
                 var destName = string.Equals(fileName, TlbxProductIdentity.LegacyCertificateFileName, StringComparison.OrdinalIgnoreCase)
                     ? TlbxProductIdentity.CertificateFileName
-                    : fileName;
+                    : string.Equals(fileName, "midterm.dpapi", StringComparison.OrdinalIgnoreCase)
+                        ? "tlbx.dpapi"
+                        : fileName;
                 var dest = Path.Combine(targetSettingsDir, destName);
                 if (File.Exists(dest))
                 {
@@ -231,11 +235,12 @@ public static class LegacyMigration
                 {
                     log($"Stopping and removing legacy Windows service '{name}'...");
                     RunQuiet("sc.exe", ["stop", name]);
-                    Thread.Sleep(1500);
+                    Thread.Sleep(2000);
                     RunQuiet("sc.exe", ["delete", name]);
                     actions.Add($"removed legacy service: {name}");
                 }
             }
+            StopLegacyWindowsProcesses(actions, log);
         }
         else if (OperatingSystem.IsLinux())
         {
@@ -268,6 +273,41 @@ public static class LegacyMigration
                     TlbxRuntimeLayout.TryDeleteFile(plist);
                     actions.Add($"removed legacy launchd plist: {plist}");
                 }
+            }
+        }
+    }
+
+    private static void StopLegacyWindowsProcesses(List<string> actions, Action<string> log)
+    {
+        var legacyInstallPrefix = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), TlbxProductIdentity.LegacyProductName);
+        foreach (var procName in new[] { "mt", "mthost", "mtagenthost" })
+        {
+            try
+            {
+                foreach (var proc in Process.GetProcessesByName(procName))
+                {
+                    using (proc)
+                    {
+                        try
+                        {
+                            var path = proc.MainModule?.FileName;
+                            if (!string.IsNullOrWhiteSpace(path) &&
+                                path.StartsWith(legacyInstallPrefix, StringComparison.OrdinalIgnoreCase))
+                            {
+                                log(string.Create(CultureInfo.InvariantCulture, $"Stopping lingering legacy process {procName} (PID {proc.Id})..."));
+                                proc.Kill(entireProcessTree: true);
+                                proc.WaitForExit(3000);
+                                actions.Add(string.Create(CultureInfo.InvariantCulture, $"stopped legacy process: {procName} ({proc.Id})"));
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+            }
+            catch
+            {
             }
         }
     }
