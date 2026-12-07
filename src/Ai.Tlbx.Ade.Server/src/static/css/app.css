@@ -21076,9 +21076,9 @@ button.agent-history-attachment-image {
   .adaptive-footer-dock .smart-input-appServerControl-settings.smart-input-appServerControl-settings-sheet {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+    gap: 8px;
     width: 100%;
-    padding: 12px;
+    padding: 8px;
     overflow: hidden auto;
     max-height: 50dvh;
     background: var(--bg-elevated-opaque);
@@ -21089,16 +21089,34 @@ button.agent-history-attachment-image {
     display: flex;
     grid-column: 1 / -1;
     justify-content: flex-end;
-    min-height: 44px;
+    min-height: 36px;
   }
   .adaptive-footer-dock .smart-input-appServerControl-settings-sheet .smart-input-appServerControl-actions::before { display: none; }
   .adaptive-footer-dock .smart-input-appServerControl-settings-sheet .smart-input-appServerControl-actions button {
-    min-height: 44px;
-    min-width: 44px;
+    min-height: 36px;
+    min-width: 36px;
   }
-  .adaptive-footer-dock .smart-input-appServerControl-settings.smart-input-appServerControl-settings-sheet > .smart-input-appServerControl-field { display: flex; flex-direction: column; align-items: stretch; width: 100%; gap: 5px; }
+  .adaptive-footer-dock .smart-input-appServerControl-settings.smart-input-appServerControl-settings-sheet > .smart-input-appServerControl-field {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    min-width: 0;
+    gap: 4px;
+  }
+  .adaptive-footer-dock .smart-input-appServerControl-settings.smart-input-appServerControl-settings-sheet > .smart-input-appServerControl-field:first-of-type {
+    grid-column: 1 / -1;
+  }
   .adaptive-footer-dock .smart-input-appServerControl-settings-sheet .smart-input-appServerControl-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
-  .adaptive-footer-dock .smart-input-appServerControl-settings-sheet .smart-input-appServerControl-dropdown-trigger { width: 100%; min-height: 44px; }
+  .adaptive-footer-dock .smart-input-appServerControl-settings-sheet .smart-input-appServerControl-dropdown-trigger {
+    width: 100%;
+    min-height: 38px;
+    padding: 0 10px;
+    justify-content: flex-start;
+  }
+  .adaptive-footer-dock .smart-input-appServerControl-settings-sheet .smart-input-appServerControl-dropdown-trigger-chevron {
+    margin-left: auto;
+  }
   .adaptive-footer-dock .smart-input-appServerControl-settings-sheet > .smart-input-native-config { grid-column: 1 / -1; }
   .adaptive-footer-dock .smart-input-appServerControl-settings-sheet .smart-input-native-config-panel { box-sizing: border-box; width: 100%; max-height: none; overflow: visible; }
 }
@@ -25056,13 +25074,60 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 @media (max-width: 560px) {
   .smart-input-harness-model-menu {
     grid-template-columns: 1fr;
-    grid-template-rows: 132px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .smart-input-harness-pane {
     border-right: 0;
     border-bottom: 1px solid color-mix(in srgb, var(--border-color) 72%, transparent);
+    height: auto;
     max-height: none;
+  }
+
+  .smart-input-harness-pane .smart-input-harness-pane-header {
+    display: none;
+  }
+
+  .smart-input-harness-list {
+    flex-flow: row nowrap;
+    overflow: auto hidden;
+    gap: 4px;
+    padding: 6px;
+    scrollbar-width: none;
+  }
+
+  .smart-input-harness-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .smart-input-harness-option {
+    flex: 0 0 auto;
+    width: auto;
+    padding: 5px 10px;
+    border: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent);
+    border-radius: 999px;
+    white-space: nowrap;
+    font-size: 0.76rem;
+  }
+
+  .smart-input-harness-option.is-focused {
+    border-color: color-mix(in srgb, var(--accent-blue) 65%, transparent);
+  }
+
+  .smart-input-harness-chevron {
+    display: none;
+  }
+
+  .smart-input-model-list {
+    gap: 2px;
+    padding: 4px 6px;
+  }
+
+  .smart-input-model-list .smart-input-appServerControl-dropdown-option {
+    min-height: 36px;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 6px;
   }
 
   .global-history-shell {
@@ -25495,6 +25560,9 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 }
 
 .android-device-dock-actions .btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 28px;
   height: 26px;
   padding: 0 7px;
@@ -25589,6 +25657,8 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
+  height: 100%;
   max-width: 100%;
   max-height: 100%;
   min-width: 0;
@@ -25652,13 +25722,24 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   touch-action: none;
 }
 
-.android-device-controls {
+.android-device-controls-popover {
+  position: absolute;
+  top: 40px;
+  right: 8px;
+  left: 8px;
+  z-index: 6;
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 8px;
-  border-top: 1px solid var(--border-color);
-  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-elevated-opaque, var(--bg-secondary));
+  box-shadow: 0 10px 28px color-mix(in srgb, black 55%, transparent);
+}
+
+.android-device-controls-popover.hidden {
+  display: none;
 }
 
 .android-device-nav-row,

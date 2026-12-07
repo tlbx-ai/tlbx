@@ -65,7 +65,7 @@ interface PointerStartState {
 }
 
 let isOpen = false;
-let autoRefresh = true;
+let controlsPopoverOpen = false;
 let selectedSerial: string | null = null;
 let devices: AndroidDeviceInfo[] = [];
 let busy = false;
@@ -160,11 +160,31 @@ function syncLiveStream(): void {
   if (!stream) return;
 
   const dev = getSelectedDevice();
-  if (!isOpen || !autoRefresh || !dev || dev.state !== 'device') {
+  if (!isOpen || !dev || dev.state !== 'device') {
     stream.stop();
     return;
   }
   stream.start(dev.serial);
+}
+
+function formatDeviceLabel(device: AndroidDeviceInfo, allDevices: AndroidDeviceInfo[]): string {
+  const baseName = (device.model || device.device || device.serial).trim();
+  const duplicateModel = allDevices.some(
+    (other) =>
+      other.serial !== device.serial &&
+      (other.model || other.device || other.serial).trim().toLowerCase() === baseName.toLowerCase(),
+  );
+  const parts: string[] = [baseName];
+  if (duplicateModel) {
+    const shortSerial = device.serial.length > 10 ? `${device.serial.slice(0, 8)}…` : device.serial;
+    parts.push(`(${shortSerial})`);
+  }
+  if (device.isEmulator) {
+    parts.push('· Emulator');
+  } else if (device.state !== 'device') {
+    parts.push(`· ${device.state}`);
+  }
+  return parts.join(' ');
 }
 
 function renderDeviceSelect(): void {
@@ -177,6 +197,7 @@ function renderDeviceSelect(): void {
     opt.value = '';
     opt.textContent = t('androidDevice.noDevices');
     select.appendChild(opt);
+    select.title = '';
     selectedSerial = null;
     updateApprovalButton();
     return;
@@ -190,14 +211,25 @@ function renderDeviceSelect(): void {
   for (const device of devices) {
     const opt = document.createElement('option');
     opt.value = device.serial;
-    const tag = device.isEmulator ? 'Emulator' : device.state;
-    const check = device.approvedForSession ? ' ✓' : '';
-    opt.textContent = `${device.model} (${device.serial} · ${tag})${check}`;
+    opt.textContent = formatDeviceLabel(device, devices);
     opt.selected = device.serial === selectedSerial;
     select.appendChild(opt);
   }
 
+  const active = getSelectedDevice();
+  select.title = active
+    ? `${active.model || active.serial} · ${active.serial} (${active.state})`
+    : '';
   updateApprovalButton();
+}
+
+function setControlsPopoverOpen(open: boolean): void {
+  controlsPopoverOpen = open;
+  const popover = getEl('android-device-controls-popover');
+  const toggleBtn = getButtonEl('android-device-controls-toggle');
+  popover?.classList.toggle('hidden', !open);
+  toggleBtn?.classList.toggle('active', open);
+  toggleBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 
 function updateApprovalButton(): void {
@@ -220,7 +252,7 @@ function updateApprovalButton(): void {
   btn.title = dev.approvedForSession ? t('androidDevice.revoke') : t('androidDevice.approve');
 }
 
-async function applyActiveDeviceState(startStreamIfOnline: boolean): Promise<void> {
+function applyActiveDeviceState(startStreamIfOnline: boolean): void {
   const active = getSelectedDevice();
   if (active && active.state !== 'device') {
     videoStream?.stop();
@@ -230,11 +262,7 @@ async function applyActiveDeviceState(startStreamIfOnline: boolean): Promise<voi
   setStatusMessage('', false);
   if (!startStreamIfOnline || !active) return;
 
-  if (autoRefresh) {
-    syncLiveStream();
-  } else {
-    await captureFreshScreenshot();
-  }
+  syncLiveStream();
 }
 
 async function refreshDevices(startStreamIfOnline = false): Promise<void> {
@@ -260,7 +288,7 @@ async function refreshDevices(startStreamIfOnline = false): Promise<void> {
       setStatusMessage(t('androidDevice.noDevices'), false);
       return;
     }
-    await applyActiveDeviceState(startStreamIfOnline);
+    applyActiveDeviceState(startStreamIfOnline);
   } catch (error) {
     log.warn(() => `Failed to list devices: ${String(error)}`);
     setStatusMessage(String(error), true);
@@ -629,6 +657,7 @@ export function openAndroidDeviceDock(): void {
 export function closeAndroidDeviceDock(): void {
   const dock = getEl('android-device-dock');
   isOpen = false;
+  setControlsPopoverOpen(false);
   videoStream?.stop();
   dock?.classList.add('hidden');
   setActionButtonActive('device', false);
@@ -704,22 +733,33 @@ export function initAndroidDeviceDock(): void {
   });
   getSelectEl('android-device-select')?.addEventListener('change', (event) => {
     selectedSerial = (event.target as HTMLSelectElement).value || null;
+    const active = getSelectedDevice();
+    const select = event.target as HTMLSelectElement;
+    select.title = active
+      ? `${active.model || active.serial} · ${active.serial} (${active.state})`
+      : '';
     updateApprovalButton();
-    if (autoRefresh) {
-      syncLiveStream();
-    } else {
-      void captureFreshScreenshot();
-    }
+    syncLiveStream();
   });
   getButtonEl('android-device-approve-btn')?.addEventListener('click', () => {
     void toggleSessionApproval();
   });
-  getButtonEl('android-device-auto-btn')?.addEventListener('click', (event) => {
-    autoRefresh = !autoRefresh;
-    const btn = event.currentTarget as HTMLButtonElement;
-    btn.classList.toggle('active', autoRefresh);
-    btn.setAttribute('aria-pressed', autoRefresh ? 'true' : 'false');
-    syncLiveStream();
+  getButtonEl('android-device-controls-toggle')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setControlsPopoverOpen(!controlsPopoverOpen);
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!controlsPopoverOpen) return;
+    const target = event.target as Node | null;
+    const popover = getEl('android-device-controls-popover');
+    const toggleBtn = getButtonEl('android-device-controls-toggle');
+    if (target && (popover?.contains(target) || toggleBtn?.contains(target))) return;
+    setControlsPopoverOpen(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && controlsPopoverOpen) {
+      setControlsPopoverOpen(false);
+    }
   });
   bindSurfaceInteraction(getCanvasEl('android-device-canvas'));
   bindSurfaceInteraction(getImageEl('android-device-screen'));

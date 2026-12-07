@@ -3918,13 +3918,17 @@ Enable terminal key log to capture Enter and modifier events.</pre>
             <div class="android-device-dock-actions">
               <button
                 type="button"
-                id="android-device-auto-btn"
-                class="btn-icon active"
-                aria-pressed="true"
-                data-i18n-title="androidDevice.autoRefresh"
-                title="Auto-refresh"
+                id="android-device-controls-toggle"
+                class="btn-icon"
+                aria-haspopup="true"
+                aria-expanded="false"
+                aria-controls="android-device-controls-popover"
+                title="Device controls"
               >
-                Live
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2" y="6" width="20" height="12" rx="2" />
+                  <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+                </svg>
               </button>
               <button
                 type="button"
@@ -3944,6 +3948,26 @@ Enable terminal key log to capture Enter and modifier events.</pre>
               >
                 ×
               </button>
+            </div>
+          </div>
+          <div id="android-device-controls-popover" class="android-device-controls-popover hidden" role="dialog" aria-label="Device controls">
+            <div class="android-device-nav-row">
+              <button type="button" id="android-device-back-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.back">Back</button>
+              <button type="button" id="android-device-home-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.home">Home</button>
+              <button type="button" id="android-device-recents-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.recents">Recents</button>
+              <button type="button" id="android-device-shot-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.screenshot">Shot</button>
+              <button type="button" id="android-device-record-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.record">Rec 5s</button>
+              <a id="android-device-recording-link" class="android-device-rec-link hidden" target="_blank" rel="noopener"></a>
+            </div>
+            <div class="android-device-text-row">
+              <input
+                type="text"
+                id="android-device-text-input"
+                class="android-device-text-input"
+                data-i18n-placeholder="androidDevice.sendTextPlaceholder"
+                placeholder="Type text to device..."
+              />
+              <button type="button" id="android-device-text-send" class="android-device-ctrl-btn">↵</button>
             </div>
           </div>
           <div class="android-device-toolbar">
@@ -3966,26 +3990,6 @@ Enable terminal key log to capture Enter and modifier events.</pre>
               <canvas id="android-device-canvas" class="android-device-screen hidden"></canvas>
               <img id="android-device-screen" class="android-device-screen hidden" alt="Device screen" />
               <div id="android-device-ripple" class="android-device-ripple hidden"></div>
-            </div>
-          </div>
-          <div class="android-device-controls">
-            <div class="android-device-nav-row">
-              <button type="button" id="android-device-back-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.back">Back</button>
-              <button type="button" id="android-device-home-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.home">Home</button>
-              <button type="button" id="android-device-recents-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.recents">Recents</button>
-              <button type="button" id="android-device-shot-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.screenshot">Shot</button>
-              <button type="button" id="android-device-record-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.record">Rec 5s</button>
-              <a id="android-device-recording-link" class="android-device-rec-link hidden" target="_blank" rel="noopener"></a>
-            </div>
-            <div class="android-device-text-row">
-              <input
-                type="text"
-                id="android-device-text-input"
-                class="android-device-text-input"
-                data-i18n-placeholder="androidDevice.sendTextPlaceholder"
-                placeholder="Type text to device..."
-              />
-              <button type="button" id="android-device-text-send" class="android-device-ctrl-btn">↵</button>
             </div>
           </div>
         </aside>
