@@ -64,7 +64,7 @@
     "@xterm/addon-search": "0.17.0-beta.310",
     "@xterm/addon-unicode11": "0.10.0-beta.310",
     "@xterm/addon-web-links": "0.13.0-beta.310",
-    "@xterm/addon-webgl": "0.20.0-beta.309",
+    "@xterm/addon-webgl": "0.20.0-beta.333",
     "@xterm/xterm": "6.1.0-beta.315",
     "@zumer/snapdom": "3.7.1",
     "dompurify": "3.4.17",
