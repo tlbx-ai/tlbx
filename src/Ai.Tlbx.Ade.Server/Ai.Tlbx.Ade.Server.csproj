@@ -85,8 +85,8 @@
   <ItemGroup>
     <PackageReference Include="Acornima" Version="1.8.0" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.3.0" />
-    <PackageReference Include="Ai.Tlbx.VoiceAssistant.Provider.OpenAi" Version="11.5.0" />
-    <PackageReference Include="Ai.Tlbx.Inference" Version="2.6.0" />
+    <PackageReference Include="Ai.Tlbx.VoiceAssistant.Provider.OpenAi" Version="11.16.0" />
+    <PackageReference Include="Ai.Tlbx.Inference" Version="2.11.0" />
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="11.0.0" />
     <PackageReference Include="StbImageSharp" Version="2.30.16" />
     <PackageReference Include="StbImageWriteSharp" Version="1.16.7" />

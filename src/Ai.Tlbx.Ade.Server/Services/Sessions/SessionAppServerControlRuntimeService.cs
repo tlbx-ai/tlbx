@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Common.Protocol;
 using Ai.Tlbx.Ade.Server.Models.Sessions;
@@ -234,6 +235,111 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
             throw new InvalidOperationException("Session working directory is missing or unavailable.");
         }
 
+        // Fast path: switching model/effort/permission/fastMode on the same already-attached
+        // harness does not need host teardown or a redundant self-handoff envelope.
+        if (string.Equals(fromProfile, targetProfile, StringComparison.OrdinalIgnoreCase) &&
+            _hostRuntime.OwnsSession(session.Id))
+        {
+            var sameHarnessWindow = _hostRuntime.TryGetCachedHistoryWindow(session.Id, out var sameCached)
+                ? sameCached
+                : await GetHistoryWindowAsync(session.Id, startIndex: null, count: 16, updateCache: false, ct: ct).ConfigureAwait(false);
+            var activeThreadId = sameHarnessWindow?.Thread?.ThreadId;
+            if (string.IsNullOrWhiteSpace(activeThreadId))
+            {
+                activeThreadId = session.AppServerControlResumeThreadId;
+            }
+
+            var currentModel = sameHarnessWindow?.QuickSettings?.Model;
+            var configSettings = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            if (!string.IsNullOrWhiteSpace(request.TargetModel))
+            {
+                configSettings["model"] = JsonSerializer.SerializeToElement(request.TargetModel.Trim(), AppServerControlHostJsonContext.Default.String);
+            }
+            if (!string.IsNullOrWhiteSpace(request.TargetEffort))
+            {
+                configSettings["effort"] = JsonSerializer.SerializeToElement(request.TargetEffort.Trim(), AppServerControlHostJsonContext.Default.String);
+            }
+            if (!string.IsNullOrWhiteSpace(request.TargetPermissionMode))
+            {
+                configSettings["permissionMode"] = JsonSerializer.SerializeToElement(request.TargetPermissionMode.Trim(), AppServerControlHostJsonContext.Default.String);
+            }
+            if (request.TargetFastMode is bool sameFast)
+            {
+                configSettings["fastMode"] = JsonSerializer.SerializeToElement(
+                    sameFast ? AppServerControlQuickSettings.FastModeOn : AppServerControlQuickSettings.FastModeOff,
+                    AppServerControlHostJsonContext.Default.String);
+            }
+
+            if (configSettings.Count > 0 && !string.IsNullOrWhiteSpace(activeThreadId))
+            {
+                await ConfigureAsync(
+                    session.Id,
+                    new AppServerControlConfigureRequest
+                    {
+                        ExpectedThreadId = activeThreadId,
+                        Settings = configSettings
+                    },
+                    ct).ConfigureAwait(false);
+            }
+
+            var updatedSameWindow = _hostRuntime.TryGetCachedHistoryWindow(session.Id, out var postCfg) ? postCfg : sameHarnessWindow;
+            var sameResolvedModel = !string.IsNullOrWhiteSpace(request.TargetModel)
+                ? request.TargetModel.Trim()
+                : updatedSameWindow?.QuickSettings?.Model ?? currentModel;
+            var sameConversationId = _conversationIndex?.EnsureConversationForSession(
+                session.Id,
+                targetProfile,
+                activeThreadId,
+                cwd,
+                tlbxTopic: session.Topic,
+                model: sameResolvedModel,
+                effort: request.TargetEffort ?? updatedSameWindow?.QuickSettings?.Effort,
+                permissionMode: request.TargetPermissionMode ?? updatedSameWindow?.QuickSettings?.PermissionMode,
+                fastMode: request.TargetFastMode) ?? $"conv_{Guid.NewGuid():N}"[..17];
+
+            string? sameImmediateTurnId = null;
+            var samePromptText = !string.IsNullOrWhiteSpace(request.Message)
+                ? request.Message.Trim()
+                : !string.IsNullOrWhiteSpace(request.HandoffNote)
+                    ? request.HandoffNote.Trim()
+                    : null;
+            if (!string.IsNullOrWhiteSpace(samePromptText))
+            {
+                var turnStart = await StartTurnAsync(
+                    session.Id,
+                    new AppServerControlTurnRequest
+                    {
+                        Text = samePromptText,
+                        Model = request.TargetModel,
+                        Effort = request.TargetEffort,
+                        PermissionMode = request.TargetPermissionMode,
+                        FastMode = request.TargetFastMode is bool fm
+                            ? (fm ? AppServerControlQuickSettings.FastModeOn : AppServerControlQuickSettings.FastModeOff)
+                            : null,
+                        Attachments = []
+                    },
+                    ct).ConfigureAwait(false);
+                sameImmediateTurnId = turnStart.TurnId;
+            }
+
+            return new AgentHarnessHandoffResponse
+            {
+                SessionId = session.Id,
+                ConversationId = sameConversationId,
+                FromProvider = fromProfile,
+                FromModel = currentModel,
+                ToProvider = targetProfile,
+                ToModel = sameResolvedModel,
+                ResumedExistingSegment = true,
+                HandoffMode = "none",
+                IncludedTurns = 0,
+                SkippedToolCalls = 0,
+                HandoffChars = 0,
+                PendingInlineDelivery = false,
+                ImmediateTurnId = sameImmediateTurnId
+            };
+        }
+
         // Snapshot canonical RAM history before swapping the underlying AgentHost.
         var historyItems = new List<AppServerControlHistoryItem>();
         string? fromModel = null;
@@ -304,6 +410,22 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
         var resumeSegmentThreadId = previousTargetSegment?.NativeThreadId;
         var isDelta = !string.IsNullOrWhiteSpace(resumeSegmentThreadId);
 
+        // When returning to a previously visited harness (A -> B -> ... -> A), find the last
+        // handoff divider where targetProfile handed off so the delta only contains turns that
+        // happened on other harnesses after targetProfile left.
+        long? deltaAfterOrder = null;
+        if (isDelta)
+        {
+            if (string.Equals(fromProfile, targetProfile, StringComparison.Ordinal))
+            {
+                deltaAfterOrder = previousTargetSegment?.LastHandedOffOrder;
+            }
+            else
+            {
+                deltaAfterOrder = FindLastDepartureOrderForProvider(historyItems, targetProfile);
+            }
+        }
+
         var handoff = HarnessHandoffBuilder.Build(new HarnessHandoffBuildInput(
             ConversationId: conversationId,
             FromProvider: fromProfile,
@@ -316,12 +438,7 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
             AgentTopic: agentTopic,
             HandoffNote: request.HandoffNote,
             IsDelta: isDelta,
-            // Order numbers are local to each AgentHost process/thread, so a previous target
-            // segment's LastHandedOffOrder cannot be compared against a different source provider's
-            // history items. Include all turns from the current segment when returning to a prior provider.
-            AfterOrder: isDelta && string.Equals(fromProfile, targetProfile, StringComparison.Ordinal)
-                ? previousTargetSegment?.LastHandedOffOrder
-                : null,
+            AfterOrder: deltaAfterOrder,
             HistoryItems: historyItems));
 
         var targetPreferences = BuildTargetPreferencesOverride(request);
@@ -424,6 +541,7 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
                 var metaParts = new List<string>(2);
                 if (handoff.IncludedTurns > 0) metaParts.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{handoff.IncludedTurns} turns"));
                 if (handoff.SkippedToolCalls > 0) metaParts.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{handoff.SkippedToolCalls} tools omitted"));
+                var dividerNow = DateTimeOffset.UtcNow;
                 carriedHistory.Add(new AppServerControlHistoryItem
                 {
                     EntryId = $"handoff-divider:{Guid.NewGuid():N}",
@@ -432,7 +550,9 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
                     Title = $"{fromSide} → {toSide}",
                     Status = metaParts.Count > 0 ? string.Join(" · ", metaParts) : string.Empty,
                     Body = ExtractHandoffDividerBody(handoff.Envelope),
-                    UpdatedAt = DateTimeOffset.UtcNow
+                    EstimatedHeightPx = 72,
+                    CreatedAt = dividerNow,
+                    UpdatedAt = dividerNow
                 });
             }
             _hostRuntime.SetHandoffHistoryPrefix(session.Id, carriedHistory);
@@ -494,6 +614,36 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
             PendingInlineDelivery = _hostRuntime.HasPendingHandoff(session.Id),
             ImmediateTurnId = immediateTurnId
         };
+    }
+
+    internal static long? FindLastDepartureOrderForProvider(
+        IReadOnlyList<AppServerControlHistoryItem> historyItems,
+        string provider)
+    {
+        if (historyItems.Count == 0 || string.IsNullOrWhiteSpace(provider))
+        {
+            return null;
+        }
+
+        var normalized = provider.Trim();
+        for (var i = historyItems.Count - 1; i >= 0; i--)
+        {
+            var item = historyItems[i];
+            if (!string.Equals(item.ItemType, "harness_handoff", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var title = (item.Title ?? string.Empty).Trim();
+            if (title.StartsWith(normalized + " (", StringComparison.OrdinalIgnoreCase) ||
+                title.StartsWith(normalized + " →", StringComparison.OrdinalIgnoreCase) ||
+                title.StartsWith(normalized + " ->", StringComparison.OrdinalIgnoreCase))
+            {
+                return item.Order;
+            }
+        }
+
+        return null;
     }
 
     private static string ExtractHandoffDividerBody(string envelope)

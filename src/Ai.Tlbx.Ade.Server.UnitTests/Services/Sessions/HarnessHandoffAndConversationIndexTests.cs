@@ -511,4 +511,173 @@ public sealed class HarnessHandoffAndConversationIndexTests : IDisposable
         Assert.Equal(2, patch.HistoryCount);
         Assert.Equal([0, 1], patch.HistoryUpserts.Select(item => item.Order));
     }
+
+    [Fact]
+    public void Build_MultiHopWithMergedHistoryPrefix_DoesNotDuplicatePriorTurns()
+    {
+        var firstHandoff = HarnessHandoffBuilder.Build(new HarnessHandoffBuildInput(
+            ConversationId: "conv_multi_prefix",
+            FromProvider: "antigravity",
+            FromModel: "gemini-4-hydrogen",
+            FromThreadId: "ag-1",
+            ToProvider: "codex",
+            ToModel: "gpt-6-luna",
+            WorkingDirectory: @"Q:\repos\Jpa",
+            TlbxTopic: "Multi-hop",
+            AgentTopic: null,
+            HandoffNote: null,
+            IsDelta: false,
+            AfterOrder: null,
+            HistoryItems:
+            [
+                new AppServerControlHistoryItem { Order = 1, Kind = "user", Body = "Remember CHARLIE-AGY-303." },
+                new AppServerControlHistoryItem { Order = 2, Kind = "assistant", Body = "OK CHARLIE-AGY-303" }
+            ]));
+
+        // Simulate merged history window on Codex: prefix items (0..2) + Codex's own post-handoff turn (3..4).
+        var secondHandoff = HarnessHandoffBuilder.Build(new HarnessHandoffBuildInput(
+            ConversationId: "conv_multi_prefix",
+            FromProvider: "codex",
+            FromModel: "gpt-6-luna",
+            FromThreadId: "codex-1",
+            ToProvider: "claude",
+            ToModel: "claude-haiku-5-5",
+            WorkingDirectory: @"Q:\repos\Jpa",
+            TlbxTopic: "Multi-hop",
+            AgentTopic: null,
+            HandoffNote: null,
+            IsDelta: false,
+            AfterOrder: null,
+            HistoryItems:
+            [
+                new AppServerControlHistoryItem { Order = 0, Kind = "user", Body = "Remember CHARLIE-AGY-303." },
+                new AppServerControlHistoryItem { Order = 1, Kind = "assistant", Body = "OK CHARLIE-AGY-303" },
+                new AppServerControlHistoryItem { Order = 2, Kind = "notice", ItemType = "harness_handoff", Title = "antigravity (gemini-4-hydrogen) → codex (gpt-6-luna)" },
+                new AppServerControlHistoryItem { Order = 3, Kind = "user", Body = $"{firstHandoff.Envelope}\n\nWhat was the codeword?" },
+                new AppServerControlHistoryItem { Order = 4, Kind = "assistant", Body = "CHARLIE-AGY-303" }
+            ]));
+
+        Assert.Equal(4, secondHandoff.IncludedTurns);
+        Assert.Equal(1, secondHandoff.Envelope.Split("Remember CHARLIE-AGY-303.", StringSplitOptions.None).Length - 1);
+        Assert.Contains("User: What was the codeword?", secondHandoff.Envelope, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ConversationIndex_IgnoresSessionIdPlaceholder_ClosesOutgoingSegmentAfterTargetAttach_AndExtractsTopicFromItems()
+    {
+        var indexPath = Path.Combine(_tempDir, "conv-index-fixes.json");
+        using var service = new ConversationIndexService(indexPath);
+
+        // 1. Placeholder window where ThreadId == sessionId must be ignored (no phantom segment).
+        service.RecordSessionWindowSnapshot(
+            sessionId: "15cf2126",
+            provider: "codex",
+            workingDirectory: @"Q:\repos\tlbx-1",
+            tlbxTopic: null,
+            window: new AppServerControlHistoryWindowResponse
+            {
+                SessionId = "15cf2126",
+                Provider = "codex",
+                Thread = new AppServerControlThreadSummary { ThreadId = "15cf2126" },
+                History = []
+            });
+        Assert.Null(service.GetConversationIdForSession("15cf2126"));
+
+        // 2. Real threadId with empty History but populated Items must populate AgentTopic & PreviewText.
+        service.RecordSessionWindowSnapshot(
+            sessionId: "15cf2126",
+            provider: "codex",
+            workingDirectory: @"Q:\repos\tlbx-1",
+            tlbxTopic: null,
+            window: new AppServerControlHistoryWindowResponse
+            {
+                SessionId = "15cf2126",
+                Provider = "codex",
+                Thread = new AppServerControlThreadSummary { ThreadId = "codex-real-uuid-1" },
+                QuickSettings = new AppServerControlQuickSettingsSummary { Model = "gpt-6-luna" },
+                History = [],
+                Items =
+                [
+                    new AppServerControlItemSummary { ItemId = "u1", ItemType = "user_message", Detail = "Remember ALPHA-101" },
+                    new AppServerControlItemSummary { ItemId = "a1", ItemType = "assistant_message", Detail = "OK ALPHA-101" }
+                ]
+            });
+
+        // 3. Simulate target harness firing HistoryWindowCached BEFORE RecordHarnessSwitch runs.
+        service.RecordSessionWindowSnapshot(
+            sessionId: "15cf2126",
+            provider: "claude",
+            workingDirectory: @"Q:\repos\tlbx-1",
+            tlbxTopic: null,
+            window: new AppServerControlHistoryWindowResponse
+            {
+                SessionId = "15cf2126",
+                Provider = "claude",
+                Thread = new AppServerControlThreadSummary { ThreadId = "claude-real-uuid-2" },
+                QuickSettings = new AppServerControlQuickSettingsSummary { Model = "claude-haiku-5-5" },
+                History = []
+            });
+
+        service.RecordHarnessSwitch(
+            sessionId: "15cf2126",
+            fromProvider: "codex",
+            fromNativeThreadId: "codex-real-uuid-1",
+            fromLastHandedOffOrder: 5,
+            toProvider: "claude",
+            toNativeThreadId: "claude-real-uuid-2",
+            toModel: "claude-haiku-5-5",
+            toEffort: null,
+            toPermissionMode: "auto",
+            toFastMode: false,
+            workingDirectory: @"Q:\repos\tlbx-1",
+            tlbxTopic: null,
+            agentTopic: null,
+            handoffSnapshot: null);
+
+        var prevCodex = service.TryFindPreviousSegmentForProvider("15cf2126", "codex");
+        Assert.NotNull(prevCodex);
+        Assert.Equal("codex-real-uuid-1", prevCodex!.NativeThreadId);
+        Assert.NotNull(prevCodex.EndedAtUtc);
+        Assert.Equal(5, prevCodex.LastHandedOffOrder);
+    }
+
+    [Fact]
+    public void FindLastDepartureOrderForProvider_ReturnsDividerOrderForDeltaReturn()
+    {
+        var items = new List<AppServerControlHistoryItem>
+        {
+            new() { Order = 0, Kind = "user", Body = "Turn 1 on Antigravity" },
+            new() { Order = 1, Kind = "assistant", Body = "Reply 1 on Antigravity" },
+            new() { Order = 2, Kind = "notice", ItemType = "harness_handoff", Title = "antigravity (gemini-4-hydrogen) → codex (gpt-6-luna)" },
+            new() { Order = 3, Kind = "user", Body = "Turn 2 on Codex" },
+            new() { Order = 4, Kind = "assistant", Body = "Reply 2 on Codex" },
+            new() { Order = 5, Kind = "notice", ItemType = "harness_handoff", Title = "codex (gpt-6-luna) → grok (grok-4.7-build-fast)" },
+            new() { Order = 6, Kind = "user", Body = "Turn 3 on Grok" },
+            new() { Order = 7, Kind = "assistant", Body = "Reply 3 on Grok" }
+        };
+
+        var afterOrder = SessionAppServerControlRuntimeService.FindLastDepartureOrderForProvider(items, "antigravity");
+        Assert.Equal(2, afterOrder);
+
+        var delta = HarnessHandoffBuilder.Build(new HarnessHandoffBuildInput(
+            ConversationId: "conv_return",
+            FromProvider: "grok",
+            FromModel: "grok-4.7-build-fast",
+            FromThreadId: "grok-1",
+            ToProvider: "antigravity",
+            ToModel: "gemini-4-hydrogen",
+            WorkingDirectory: @"Q:\repos\tlbx-1",
+            TlbxTopic: null,
+            AgentTopic: null,
+            HandoffNote: null,
+            IsDelta: true,
+            AfterOrder: afterOrder,
+            HistoryItems: items));
+
+        Assert.Equal("delta", delta.HandoffMode);
+        Assert.Equal(4, delta.IncludedTurns);
+        Assert.DoesNotContain("Turn 1 on Antigravity", delta.Envelope, StringComparison.Ordinal);
+        Assert.Contains("Turn 2 on Codex", delta.Envelope, StringComparison.Ordinal);
+        Assert.Contains("Turn 3 on Grok", delta.Envelope, StringComparison.Ordinal);
+    }
 }

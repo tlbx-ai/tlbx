@@ -68,7 +68,12 @@ public sealed class ConversationIndexService : IDisposable
         }
 
         var normalizedProvider = provider.Trim().ToLowerInvariant();
-        var normalizedThreadId = string.IsNullOrWhiteSpace(nativeThreadId) ? string.Empty : nativeThreadId.Trim();
+        var rawThreadId = string.IsNullOrWhiteSpace(nativeThreadId) ? string.Empty : nativeThreadId.Trim();
+        // Never record the tlbx sessionId itself as a provider nativeThreadId (e.g., Codex's
+        // transient placeholder before thread/start or thread/resume confirms the real UUID).
+        var normalizedThreadId = string.Equals(rawThreadId, sessionId.Trim(), StringComparison.OrdinalIgnoreCase)
+            ? string.Empty
+            : rawThreadId;
         var now = DateTimeOffset.UtcNow;
 
         lock (_lock)
@@ -157,8 +162,9 @@ public sealed class ConversationIndexService : IDisposable
 
         RecordObservedModels(provider, window.QuickSettings);
 
-        var threadId = window.Thread?.ThreadId;
-        if (string.IsNullOrWhiteSpace(threadId))
+        var threadId = window.Thread?.ThreadId?.Trim();
+        if (string.IsNullOrWhiteSpace(threadId) ||
+            string.Equals(threadId, sessionId.Trim(), StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -181,6 +187,40 @@ public sealed class ConversationIndexService : IDisposable
             {
                 previewText = ExtractSingleLineSummary(item.Body, MaxPreviewChars);
             }
+        }
+
+        // On brand-new sessions, cached live patches keep window.History empty until a full
+        // history.window.get read; fall back to window.Items and Streams so Turn 1 immediately
+        // populates agentTopic and previewText in the resume catalog.
+        if ((agentTopic is null || previewText is null) && window.Items.Count > 0)
+        {
+            foreach (var summary in window.Items)
+            {
+                var detail = summary.Detail;
+                if (string.IsNullOrWhiteSpace(detail))
+                {
+                    continue;
+                }
+
+                if (string.Equals(summary.ItemType, "user_message", StringComparison.OrdinalIgnoreCase))
+                {
+                    var cleaned = HarnessHandoffBuilder.StripExistingHandoffEnvelope(detail);
+                    if (!string.IsNullOrWhiteSpace(cleaned))
+                    {
+                        agentTopic ??= ExtractSingleLineSummary(cleaned, MaxAgentTopicChars);
+                        previewText ??= ExtractSingleLineSummary(cleaned, MaxPreviewChars);
+                    }
+                }
+                else if (string.Equals(summary.ItemType, "assistant_message", StringComparison.OrdinalIgnoreCase))
+                {
+                    previewText = ExtractSingleLineSummary(detail, MaxPreviewChars);
+                }
+            }
+        }
+
+        if (previewText is null && !string.IsNullOrWhiteSpace(window.Streams?.AssistantText))
+        {
+            previewText = ExtractSingleLineSummary(window.Streams.AssistantText, MaxPreviewChars);
         }
 
         var qs = window.QuickSettings;
@@ -308,31 +348,59 @@ public sealed class ConversationIndexService : IDisposable
 
         lock (_lock)
         {
+            var normalizedFromThreadId = string.IsNullOrWhiteSpace(fromNativeThreadId) ||
+                                         string.Equals(fromNativeThreadId.Trim(), sessionId.Trim(), StringComparison.OrdinalIgnoreCase)
+                ? string.Empty
+                : fromNativeThreadId.Trim();
+            var normalizedToThreadId = string.IsNullOrWhiteSpace(toNativeThreadId) ||
+                                       string.Equals(toNativeThreadId.Trim(), sessionId.Trim(), StringComparison.OrdinalIgnoreCase)
+                ? string.Empty
+                : toNativeThreadId.Trim();
+
             var convId = EnsureConversationForSessionLocked(
                 sessionId,
                 normalizedFrom,
-                fromNativeThreadId,
+                normalizedFromThreadId,
                 workingDirectory,
                 tlbxTopic,
                 agentTopic,
                 now);
             var entry = _conversations[convId];
 
-            if (entry.Segments.Count > 0)
+            // Locate the outgoing segment for normalizedFrom scanning backwards, because
+            // attaching the target harness can already fire HistoryWindowCached and append
+            // the target segment before RecordHarnessSwitch runs.
+            ConversationSegmentDto? outgoing = null;
+            for (var i = entry.Segments.Count - 1; i >= 0; i--)
             {
-                var last = entry.Segments[^1];
-                if (string.Equals(last.Provider, normalizedFrom, StringComparison.OrdinalIgnoreCase))
+                var candidate = entry.Segments[i];
+                if (!string.Equals(candidate.Provider, normalizedFrom, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!string.IsNullOrWhiteSpace(fromNativeThreadId) && string.IsNullOrWhiteSpace(last.NativeThreadId))
-                    {
-                        last.NativeThreadId = fromNativeThreadId.Trim();
-                    }
+                    continue;
+                }
 
-                    last.EndedAtUtc = now;
-                    if (fromLastHandedOffOrder is long order)
-                    {
-                        last.LastHandedOffOrder = order;
-                    }
+                if (!string.IsNullOrEmpty(normalizedFromThreadId) &&
+                    !string.IsNullOrEmpty(candidate.NativeThreadId) &&
+                    !string.Equals(candidate.NativeThreadId, normalizedFromThreadId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                outgoing = candidate;
+                break;
+            }
+
+            if (outgoing is not null)
+            {
+                if (!string.IsNullOrEmpty(normalizedFromThreadId) && string.IsNullOrWhiteSpace(outgoing.NativeThreadId))
+                {
+                    outgoing.NativeThreadId = normalizedFromThreadId;
+                }
+
+                outgoing.EndedAtUtc = now;
+                if (fromLastHandedOffOrder is long order)
+                {
+                    outgoing.LastHandedOffOrder = order;
                 }
             }
 
@@ -344,7 +412,7 @@ public sealed class ConversationIndexService : IDisposable
             UpsertActiveSegmentLocked(
                 entry,
                 normalizedTo,
-                string.IsNullOrWhiteSpace(toNativeThreadId) ? string.Empty : toNativeThreadId.Trim(),
+                normalizedToThreadId,
                 toModel,
                 toEffort,
                 toPermissionMode,

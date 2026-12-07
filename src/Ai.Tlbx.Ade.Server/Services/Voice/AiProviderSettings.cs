@@ -9,9 +9,13 @@ namespace Ai.Tlbx.Ade.Server.Services.Voice;
 public sealed class AiProviderSettings(SettingsService settings)
 {
     private readonly Lock _gate = new();
+    internal const string LiveVoiceModelId = "gpt-live-1.1";
     internal static readonly string[] Providers = ["openai", "google", "anthropic", "xai"];
-    internal static readonly AiModel[] WorkerModels = [AiModel.Gpt61Sol, AiModel.Gpt6Luna,
-        AiModel.ClaudeSonnet46, AiModel.Gemini35Flash, AiModel.Grok41Fast];
+    internal static readonly AiModel[] WorkerModels = [
+        AiModel.Gpt61Sol, AiModel.Gpt6Luna,
+        AiModel.ClaudeSonnet55, AiModel.ClaudeSonnet46,
+        AiModel.Gemini4Neon, AiModel.Gemini38Flash, AiModel.Gemini35Flash,
+        AiModel.Grok47, AiModel.Grok41Fast];
     private const string ModelKey = "tlbx.ai.worker_model";
 
     public string? GetKey(string provider)
@@ -49,7 +53,7 @@ public sealed class AiProviderSettings(SettingsService settings)
     public JsonObject Status() => new()
     {
         ["providers"] = new JsonArray(Providers.Select(p => (JsonNode)ProviderStatus(p)).ToArray()),
-        ["workerModel"] = WorkerModel.ToString(), ["voiceModel"] = "gpt-live-1",
+        ["workerModel"] = WorkerModel.ToString(), ["voiceModel"] = LiveVoiceModelId,
         ["workerModels"] = new JsonArray(WorkerModels.Select(m => (JsonNode)new JsonObject {
             ["id"] = m.ToString(), ["name"] = m.ToDisplayName(), ["provider"] = ProviderFor(m) }).ToArray())
     };

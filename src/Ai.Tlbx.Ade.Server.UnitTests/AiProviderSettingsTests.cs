@@ -85,6 +85,41 @@ public sealed class AiProviderSettingsTests : IDisposable
         Assert.Equal(4, BinaryPrimitives.ReadInt32LittleEndian(wav.AsSpan(40)));
     }
 
+    [Fact]
+    public void LiveVoiceModelAndVoicesMatchVoiceAssistant1116()
+    {
+        Directory.CreateDirectory(_directory);
+        var settings = new AiProviderSettings(new SettingsService(_directory));
+        var status = settings.Status();
+        Assert.Equal("gpt-live-1.1", status["voiceModel"]!.GetValue<string>());
+
+        foreach (var validVoice in new[] { "marin", "Cedar", "nuri", "juni", "flitz", "quartz", "ripple", "willow" })
+        {
+            Assert.True(VoiceOrchestrationSession.TryParseLiveVoice(validVoice, out var parsed), validVoice);
+            Assert.NotEqual(default, parsed);
+        }
+
+        Assert.False(VoiceOrchestrationSession.TryParseLiveVoice("nonexistent-voice", out _));
+        Assert.False(VoiceOrchestrationSession.TryParseLiveVoice("", out _));
+    }
+
+    [Fact]
+    public void MergeTranscriptFragmentsCombinesConsecutiveSameRoleFragments()
+    {
+        var input = new System.Text.Json.Nodes.JsonArray(
+            new System.Text.Json.Nodes.JsonObject { ["role"] = "user", ["text"] = "Hallo ", ["start_ms"] = 100, ["end_ms"] = 200 },
+            new System.Text.Json.Nodes.JsonObject { ["role"] = "user", ["text"] = "Welt", ["start_ms"] = 200, ["end_ms"] = 350 },
+            new System.Text.Json.Nodes.JsonObject { ["role"] = "assistant", ["text"] = "Hi!", ["start_ms"] = 400, ["end_ms"] = 500 });
+
+        var merged = VoiceOrchestrationSession.MergeTranscriptFragments(input);
+        Assert.Equal(2, merged.Count);
+        Assert.Equal("user", merged[0]!["role"]!.GetValue<string>());
+        Assert.Equal("Hallo Welt", merged[0]!["text"]!.GetValue<string>());
+        Assert.Equal(350, merged[0]!["end_ms"]!.GetValue<int>());
+        Assert.Equal("assistant", merged[1]!["role"]!.GetValue<string>());
+        Assert.Equal("Hi!", merged[1]!["text"]!.GetValue<string>());
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory)) Directory.Delete(_directory, true);
