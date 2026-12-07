@@ -151,7 +151,19 @@ public static class SetupInstaller
             }
         }
 
-        // 2. Stage versioned runtime binaries into <installRoot>/versions/<version>/
+        // 2. Stop any existing tlbx service/server processes rooted in installRoot before replacing files
+        if (OperatingSystem.IsWindows())
+        {
+            if (isSystemMode && RunQuiet("sc.exe", ["query", DefaultServiceName]) == 0)
+            {
+                log($"Stopping existing Windows service '{DefaultServiceName}' before updating binaries...");
+                RunQuiet("sc.exe", ["stop", DefaultServiceName]);
+                Thread.Sleep(1500);
+            }
+            StopRunningBinariesInRoot(installRoot, log);
+        }
+
+        // 3. Stage versioned runtime binaries into <installRoot>/versions/<version>/
         var versionDir = TlbxRuntimeLayout.GetVersionDirectory(installRoot, version);
         var stagingDir = Path.Combine(TlbxRuntimeLayout.GetVersionsDirectory(installRoot), $".staging-{Guid.NewGuid():N}");
         Directory.CreateDirectory(stagingDir);
@@ -170,18 +182,6 @@ public static class SetupInstaller
         else
         {
             Directory.Move(stagingDir, versionDir);
-        }
-
-        // 3. Stop any existing tlbx service/processes rooted in installRoot before replacing tlbx(.exe)
-        if (OperatingSystem.IsWindows())
-        {
-            if (isSystemMode && RunQuiet("sc.exe", ["query", DefaultServiceName]) == 0)
-            {
-                log($"Stopping existing Windows service '{DefaultServiceName}' before updating supervisor binary...");
-                RunQuiet("sc.exe", ["stop", DefaultServiceName]);
-                Thread.Sleep(1500);
-            }
-            StopRunningSupervisorsInRoot(installRoot, log);
         }
 
         // 4. Install/update the supervisor binary (<installRoot>/tlbx(.exe))
@@ -514,36 +514,39 @@ public static class SetupInstaller
         using var _ = Process.Start(psi);
     }
 
-    private static void StopRunningSupervisorsInRoot(string installRoot, Action<string> log)
+    private static void StopRunningBinariesInRoot(string installRoot, Action<string> log)
     {
         var currentPid = Environment.ProcessId;
         var rootPrefix = Path.GetFullPath(installRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        try
+        foreach (var procName in new[] { TlbxRuntimeLayout.SupervisorBaseName, TlbxRuntimeLayout.ServerBaseName })
         {
-            foreach (var proc in Process.GetProcessesByName(TlbxRuntimeLayout.SupervisorBaseName))
+            try
             {
-                using (proc)
+                foreach (var proc in Process.GetProcessesByName(procName))
                 {
-                    if (proc.Id == currentPid) continue;
-                    try
+                    using (proc)
                     {
-                        var path = proc.MainModule?.FileName;
-                        if (!string.IsNullOrWhiteSpace(path) &&
-                            path.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                        if (proc.Id == currentPid) continue;
+                        try
                         {
-                            log(string.Create(CultureInfo.InvariantCulture, $"Stopping existing tlbx process (PID {proc.Id}) before binary update..."));
-                            proc.Kill(entireProcessTree: false);
-                            proc.WaitForExit(3000);
+                            var path = proc.MainModule?.FileName;
+                            if (!string.IsNullOrWhiteSpace(path) &&
+                                path.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                            {
+                                log(string.Create(CultureInfo.InvariantCulture, $"Stopping existing {procName} process (PID {proc.Id}) before binary update..."));
+                                proc.Kill(entireProcessTree: false);
+                                proc.WaitForExit(3000);
+                            }
                         }
-                    }
-                    catch
-                    {
+                        catch
+                        {
+                        }
                     }
                 }
             }
-        }
-        catch
-        {
+            catch
+            {
+            }
         }
     }
 
