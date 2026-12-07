@@ -85,13 +85,41 @@ export function buildDownloadUrl(path: string, sessionId?: string | null): strin
   return url;
 }
 
-export function downloadFile(path: string, sessionId?: string | null): void {
+function triggerAnchorDownload(href: string, fileName: string): void {
   const link = document.createElement('a');
-  link.href = buildDownloadUrl(path, sessionId);
-  link.download = getFileName(path);
+  link.href = href;
+  link.download = fileName;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+}
+
+export function downloadFile(path: string, sessionId?: string | null): void {
+  const url = buildDownloadUrl(path, sessionId);
+  const fileName = getFileName(path);
+
+  // Fetch through the active page pipeline (including lnk.tlbx.ai E2EE Connect tunnels)
+  // before triggering the browser download via a Blob URL, because direct <a href="/api/...">
+  // download navigations in Chrome can bypass the tunnel/SW and return 404.
+  void (async () => {
+    try {
+      const response = await fetch(url, { credentials: 'same-origin' });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      try {
+        triggerAnchorDownload(blobUrl, fileName);
+      } finally {
+        globalThis.setTimeout(() => {
+          URL.revokeObjectURL(blobUrl);
+        }, 60_000);
+      }
+    } catch {
+      triggerAnchorDownload(url, fileName);
+    }
+  })();
 }
 
 export async function loadBinaryPreviewPage(options: {
