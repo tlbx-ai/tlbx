@@ -1,7 +1,6 @@
 {
-  "web": "12.5.6-dev",
-  "pty": "12.2.0",
+  "web": "12.5.7-dev",
+  "pty": "12.5.7-dev",
   "protocol": 1,
-  "minCompatiblePty": "12.2.0-dev",
-  "webOnly": true
+  "minCompatiblePty": "12.5.7-dev"
 }
