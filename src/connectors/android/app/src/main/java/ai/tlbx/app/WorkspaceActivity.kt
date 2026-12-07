@@ -8,6 +8,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
@@ -15,6 +16,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -34,12 +36,16 @@ import android.widget.Toast
 import java.net.URI
 
 /**
- * Full-screen browser shell for the provisioned tlbx Link tunnel.
- * Zero permanent native chrome — tlbx owns 100% of the viewport between system bars and IME.
+ * Full-screen, high-performance browser shell for the provisioned tlbx Link tunnel.
+ * - Zero permanent native chrome.
+ * - Edge-to-edge system bar & display-cutout insets with consumed propagation (no double bottom padding).
+ * - Dynamic status bar theming synchronized with the loaded tlbx theme.
+ * - Just-in-time runtime permissions for Voice AI (microphone), camera, and multi-file uploads.
  */
 class WorkspaceActivity : Activity() {
 
     private lateinit var store: TunnelStore
+    private lateinit var rootView: View
     private lateinit var webView: WebView
     private lateinit var portalSettingsPill: Button
     private lateinit var errorOverlay: View
@@ -54,15 +60,20 @@ class WorkspaceActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+        }
         setContentView(R.layout.activity_workspace)
 
         store = TunnelStore(this)
+        rootView = findViewById(R.id.workspace_root)
         webView = findViewById(R.id.webview)
         portalSettingsPill = findViewById(R.id.btn_portal_settings)
         errorOverlay = findViewById(R.id.error_overlay)
         errorDetail = findViewById(R.id.error_detail)
 
-        applySystemInsets(findViewById(R.id.workspace_root))
+        applySystemBarAppearance(DEFAULT_CHROME_BG)
+        applyDeviceInsets(rootView)
 
         portalSettingsPill.setOnClickListener { openTunnelSetup() }
         findViewById<Button>(R.id.btn_error_retry).setOnClickListener {
@@ -76,7 +87,6 @@ class WorkspaceActivity : Activity() {
         registerPredictiveBack()
 
         if (pendingProvision != null) {
-            // Load the tunnel origin first so IndexedDB provisioning runs on the exact origin.
             webView.loadUrl("${store.tunnelOrigin}/")
         } else if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
             webView.loadUrl(store.targetUrl())
@@ -85,18 +95,28 @@ class WorkspaceActivity : Activity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView() {
-        webView.setBackgroundColor(getColor(R.color.bg_dark))
+        webView.setBackgroundColor(DEFAULT_CHROME_BG)
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
+
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            @Suppress("DEPRECATION")
+            databaseEnabled = true
+            cacheMode = WebSettings.LOAD_DEFAULT
             mediaPlaybackRequiresUserGesture = false
             loadWithOverviewMode = false
             useWideViewPort = true
             allowFileAccess = false
             allowContentAccess = true
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            offscreenPreRaster = true
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             safeBrowsingEnabled = true
-            userAgentString = "$userAgentString tlbx-android/2.0"
+            userAgentString = "$userAgentString tlbx-android/2.1"
         }
 
         CookieManager.getInstance().apply {
@@ -118,20 +138,7 @@ class WorkspaceActivity : Activity() {
             ): Boolean {
                 fileChooserCallback?.onReceiveValue(null)
                 fileChooserCallback = filePathCallback
-                val intent = runCatching { fileChooserParams.createIntent() }.getOrElse {
-                    Intent(Intent.ACTION_GET_CONTENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
-                    }
-                }
-                return try {
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(intent, REQ_FILE_CHOOSER)
-                    true
-                } catch (_: ActivityNotFoundException) {
-                    fileChooserCallback = null
-                    false
-                }
+                return launchFileChooser(fileChooserParams)
             }
 
             override fun onPermissionRequest(request: PermissionRequest) {
@@ -139,17 +146,33 @@ class WorkspaceActivity : Activity() {
                     request.deny()
                     return
                 }
-                val wantsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-                if (!wantsAudio) {
+                val wantedResources = request.resources.filter {
+                    it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                        it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                }
+                if (wantedResources.isEmpty()) {
                     request.deny()
                     return
                 }
-                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+
+                val missingAndroidPermissions = mutableListOf<String>()
+                if (wantedResources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    missingAndroidPermissions.add(Manifest.permission.RECORD_AUDIO)
+                }
+                if (wantedResources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+                    checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    missingAndroidPermissions.add(Manifest.permission.CAMERA)
+                }
+
+                if (missingAndroidPermissions.isEmpty()) {
+                    request.grant(wantedResources.toTypedArray())
                 } else {
                     pendingWebPermission?.deny()
                     pendingWebPermission = request
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO)
+                    requestPermissions(missingAndroidPermissions.toTypedArray(), REQ_WEB_PERMISSIONS)
                 }
             }
         }
@@ -161,6 +184,7 @@ class WorkspaceActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String?) {
                 updatePortalChrome(url)
+                syncStatusBarColorFromPage()
                 if (pendingProvision != null && !provisioningInjected && sameOrigin(url, store.tunnelOrigin)) {
                     provisioningInjected = true
                     injectOneShotKeyProvisioning()
@@ -199,6 +223,124 @@ class WorkspaceActivity : Activity() {
                 return true
             }
         }
+    }
+
+    private fun launchFileChooser(params: WebChromeClient.FileChooserParams): Boolean {
+        val acceptTypes = params.acceptTypes
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+
+        val contentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (acceptTypes.size == 1 && acceptTypes[0].contains('/')) acceptTypes[0] else "*/*"
+            if (acceptTypes.size > 1) {
+                putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes.toTypedArray())
+            }
+            if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+        }
+
+        val chooser = Intent.createChooser(contentIntent, null)
+        return try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(chooser, REQ_FILE_CHOOSER)
+            true
+        } catch (_: ActivityNotFoundException) {
+            fileChooserCallback = null
+            false
+        }
+    }
+
+    private fun syncStatusBarColorFromPage() {
+        val probe = """
+            (() => {
+              const topbar = document.querySelector('.mobile-topbar') || document.querySelector('header');
+              const meta = document.querySelector('meta[name="theme-color"]');
+              const bg = topbar ? getComputedStyle(topbar).backgroundColor : '';
+              if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') return bg;
+              if (meta && meta.content) return meta.content;
+              return getComputedStyle(document.body).backgroundColor || '';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(probe) { raw ->
+            val parsed = parseCssColor(raw) ?: DEFAULT_CHROME_BG
+            applySystemBarAppearance(parsed)
+        }
+    }
+
+    private fun applySystemBarAppearance(bgColor: Int) {
+        rootView.setBackgroundColor(bgColor)
+        val luminance = (0.299 * Color.red(bgColor) + 0.587 * Color.green(bgColor) + 0.114 * Color.blue(bgColor)) / 255.0
+        val lightBars = luminance > 0.55
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.setSystemBarsAppearance(
+                if (lightBars) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else 0,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            )
+        }
+    }
+
+    private fun parseCssColor(raw: String?): Int? {
+        val cleaned = raw?.trim()?.trim('"')?.trim() ?: return null
+        if (cleaned.startsWith("#")) {
+            return runCatching { Color.parseColor(cleaned) }.getOrNull()
+        }
+        val match = Regex("rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)").find(cleaned) ?: return null
+        val r = match.groupValues[1].toIntOrNull()?.coerceIn(0, 255) ?: return null
+        val g = match.groupValues[2].toIntOrNull()?.coerceIn(0, 255) ?: return null
+        val b = match.groupValues[3].toIntOrNull()?.coerceIn(0, 255) ?: return null
+        return Color.rgb(r, g, b)
+    }
+
+    /**
+     * Device-accurate edge-to-edge inset handling:
+     * - Top/sides respect both status bar and display cutout (notch/punch-hole).
+     * - Bottom uses full IME height when keyboard is open; when closed, keeps only a compact
+     *   gesture-pill clearance (max 10dp for gesture nav) or full 3-button nav height.
+     * - Returns WindowInsets.CONSUMED so WebView does NOT double-apply env(safe-area-inset-*).
+     */
+    private fun applyDeviceInsets(root: View) {
+        val gestureMaxPx = (10f * resources.displayMetrics.density).toInt()
+        val gestureThresholdPx = (32f * resources.displayMetrics.density).toInt()
+
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val status = insets.getInsets(WindowInsets.Type.statusBars())
+                val nav = insets.getInsets(WindowInsets.Type.navigationBars())
+                val cutout = insets.getInsets(WindowInsets.Type.displayCutout())
+                val ime = insets.getInsets(WindowInsets.Type.ime())
+
+                val left = maxOf(nav.left, cutout.left)
+                val top = maxOf(status.top, cutout.top)
+                val right = maxOf(nav.right, cutout.right)
+                val bottom = when {
+                    ime.bottom > 0 -> ime.bottom
+                    nav.bottom in 1..gestureThresholdPx -> minOf(nav.bottom, gestureMaxPx)
+                    else -> nav.bottom
+                }
+                view.setPadding(left, top, right, bottom)
+                WindowInsets.CONSUMED
+            } else {
+                @Suppress("DEPRECATION")
+                val bottom = if (insets.systemWindowInsetBottom in 1..gestureThresholdPx) {
+                    minOf(insets.systemWindowInsetBottom, gestureMaxPx)
+                } else {
+                    insets.systemWindowInsetBottom
+                }
+                @Suppress("DEPRECATION")
+                view.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    bottom
+                )
+                @Suppress("DEPRECATION")
+                insets.consumeSystemWindowInsets()
+            }
+        }
+        root.requestApplyInsets()
     }
 
     /**
@@ -332,44 +474,47 @@ class WorkspaceActivity : Activity() {
         else -> 80
     }
 
-    private fun applySystemInsets(root: View) {
-        root.setOnApplyWindowInsetsListener { view, insets ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            } else {
-                @Suppress("DEPRECATION")
-                view.setPadding(
-                    insets.systemWindowInsetLeft,
-                    insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight,
-                    insets.systemWindowInsetBottom
-                )
-            }
-            insets
-        }
-        root.requestApplyInsets()
-    }
-
     @Deprecated("Handled via startActivityForResult without AndroidX dependency")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == REQ_FILE_CHOOSER) {
             val callback = fileChooserCallback
             fileChooserCallback = null
-            val uris = WebChromeClient.FileChooserParams.parseResult(resultCode, data)
-            callback?.onReceiveValue(uris)
+            if (callback != null) {
+                val uris = extractSelectedUris(resultCode, data)
+                callback.onReceiveValue(uris)
+            }
             return
         }
         super.onActivityResult(requestCode, resultCode, data)
     }
 
+    private fun extractSelectedUris(resultCode: Int, data: Intent?): Array<Uri>? {
+        if (resultCode != RESULT_OK || data == null) return null
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) {
+            return Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+        }
+        return WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        if (requestCode == REQ_RECORD_AUDIO) {
+        if (requestCode == REQ_WEB_PERMISSIONS) {
             val pending = pendingWebPermission
             pendingWebPermission = null
             if (pending != null) {
-                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                    pending.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                val granted = mutableListOf<String>()
+                if (pending.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                ) {
+                    granted.add(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                }
+                if (pending.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+                    checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                ) {
+                    granted.add(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                }
+                if (granted.isNotEmpty()) {
+                    pending.grant(granted.toTypedArray())
                 } else {
                     pending.deny()
                 }
@@ -386,6 +531,7 @@ class WorkspaceActivity : Activity() {
 
     override fun onStop() {
         backgroundedAt = System.currentTimeMillis()
+        CookieManager.getInstance().flush()
         super.onStop()
     }
 
@@ -397,6 +543,7 @@ class WorkspaceActivity : Activity() {
                 "window.dispatchEvent(new Event('online'));window.dispatchEvent(new Event('focus'));",
                 null
             )
+            syncStatusBarColorFromPage()
         }
     }
 
@@ -442,8 +589,9 @@ class WorkspaceActivity : Activity() {
     }
 
     companion object {
+        private const val DEFAULT_CHROME_BG = 0xFF05070B.toInt()
         private const val JS_BRIDGE_NAME = "__tlbxAndroidProvision"
         private const val REQ_FILE_CHOOSER = 1001
-        private const val REQ_RECORD_AUDIO = 1002
+        private const val REQ_WEB_PERMISSIONS = 1002
     }
 }

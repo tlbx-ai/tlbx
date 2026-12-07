@@ -33,14 +33,24 @@ class MainActivity : Activity() {
     private var verifiedOrigin: String? = null
     private var verifiedRootKey: ByteArray? = null
     private var verifiedDevices: List<TunnelDevice> = emptyList()
-    private var autoLaunched = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.AppTheme)
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+        }
 
         store = TunnelStore(this)
+        val explicitSetup = intent?.action == ACTION_TUNNEL_SETUP ||
+            intent?.getBooleanExtra(EXTRA_OPEN_SETUP, false) == true
+        if (savedInstanceState == null && !explicitSetup && store.isProvisioned) {
+            openWorkspace(finishCurrent = true)
+            return
+        }
+
+        setContentView(R.layout.activity_main)
+
         tunnelInput = findViewById(R.id.edit_tunnel_server)
         keyInput = findViewById(R.id.edit_link_key)
         statusText = findViewById(R.id.text_status)
@@ -55,17 +65,10 @@ class MainActivity : Activity() {
         tunnelInput.setText(store.tunnelOrigin)
         findViewById<Button>(R.id.btn_paste_key).setOnClickListener { pasteKeyFromClipboard() }
         verifyButton.setOnClickListener { verifyAndListMachines() }
-        openWorkspaceButton.setOnClickListener { openWorkspace() }
+        openWorkspaceButton.setOnClickListener { openWorkspace(finishCurrent = true) }
         resetButton.setOnClickListener { confirmReset() }
 
         updateExistingTunnelUi()
-
-        val explicitSetup = intent?.action == ACTION_TUNNEL_SETUP ||
-            intent?.getBooleanExtra(EXTRA_OPEN_SETUP, false) == true
-        if (savedInstanceState == null && !explicitSetup && store.isProvisioned) {
-            autoLaunched = true
-            openWorkspace()
-        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -76,11 +79,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (autoLaunched) {
-            autoLaunched = false
-        } else {
-            updateExistingTunnelUi()
-        }
+        updateExistingTunnelUi()
     }
 
     override fun onDestroy() {
@@ -257,11 +256,20 @@ class MainActivity : Activity() {
         keyInput.text.clear()
         clearVerifiedKey()
         machinesCard.visibility = View.GONE
-        openWorkspace()
+        openWorkspace(finishCurrent = true)
     }
 
-    private fun openWorkspace() {
+    private fun openWorkspace(finishCurrent: Boolean = false) {
         startActivity(Intent(this, WorkspaceActivity::class.java))
+        if (finishCurrent) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            } else {
+                @Suppress("DEPRECATION")
+                overridePendingTransition(0, 0)
+            }
+            finish()
+        }
     }
 
     private fun confirmReset() {
