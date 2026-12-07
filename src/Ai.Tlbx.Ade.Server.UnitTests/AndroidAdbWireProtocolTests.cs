@@ -187,9 +187,25 @@ public sealed class AndroidAdbWireProtocolTests
     }
 
     [Fact]
-    public void BuildScaledScreenrecordSizeArg_ScalesHighResTo720MultipleOf16()
+    public void BuildScaledScreenrecordSizeArg_ScalesHighResTo540MultipleOf16()
     {
-        Assert.Equal(string.Empty, AndroidDeviceService.BuildScaledScreenrecordSizeArg(720, 1280));
-        Assert.Equal("--size 720x1616 ", AndroidDeviceService.BuildScaledScreenrecordSizeArg(1080, 2424));
+        Assert.Equal(string.Empty, AndroidDeviceService.BuildScaledScreenrecordSizeArg(540, 1200));
+        Assert.Equal("--size 528x1200 ", AndroidDeviceService.BuildScaledScreenrecordSizeArg(1080, 2424));
+        Assert.Equal("--size 528x1200 ", AndroidDeviceService.BuildScaledScreenrecordSizeArg(1080, 2400));
+    }
+
+    [Fact]
+    public void DeviceStreamWebSocketHandler_ClampsTargetFpsAndHashesStaticFrames()
+    {
+        Assert.Equal(DeviceStreamWebSocketHandler.DefaultTargetFps, DeviceStreamWebSocketHandler.ClampTargetFps(null));
+        Assert.Equal(DeviceStreamWebSocketHandler.DefaultTargetFps, DeviceStreamWebSocketHandler.ClampTargetFps("abc"));
+        Assert.Equal(10, DeviceStreamWebSocketHandler.ClampTargetFps("10"));
+        Assert.Equal(30, DeviceStreamWebSocketHandler.ClampTargetFps("120"));
+
+        byte[] frameA = [1, 2, 3, 4, 5, 6];
+        byte[] frameB = [1, 2, 3, 4, 5, 6];
+        byte[] frameC = [1, 2, 3, 4, 5, 7];
+        Assert.Equal(DeviceStreamWebSocketHandler.ComputeFrameHash(frameA), DeviceStreamWebSocketHandler.ComputeFrameHash(frameB));
+        Assert.NotEqual(DeviceStreamWebSocketHandler.ComputeFrameHash(frameA), DeviceStreamWebSocketHandler.ComputeFrameHash(frameC));
     }
 }

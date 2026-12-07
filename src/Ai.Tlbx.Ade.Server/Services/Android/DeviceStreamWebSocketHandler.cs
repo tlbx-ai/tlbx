@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net.WebSockets;
 using System.Text;
@@ -19,11 +21,36 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
     private const byte FrameH264Delta = 0x02;
     private const byte FramePng = 0x03;
     private const byte FrameJpeg = 0x04;
+    internal const int DefaultTargetFps = 10;
+
+    internal static int ClampTargetFps(string? rawFps)
+    {
+        if (int.TryParse(rawFps, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+        {
+            return Math.Clamp(parsed, 1, 30);
+        }
+        return DefaultTargetFps;
+    }
+
+    internal static ulong ComputeFrameHash(ReadOnlySpan<byte> data)
+    {
+        // Fast 64-bit FNV-1a over payload length + sampled/full bytes to skip duplicate static frames.
+        const ulong offsetBasis = 14695981039346656037UL;
+        const ulong prime = 1099511628211UL;
+        var hash = offsetBasis ^ (ulong)data.Length;
+        for (var i = 0; i < data.Length; i++)
+        {
+            hash ^= data[i];
+            hash *= prime;
+        }
+        return hash;
+    }
 
     public async Task HandleAsync(HttpContext context)
     {
         var serial = context.Request.Query["serial"].ToString().Trim();
         var mode = context.Request.Query["mode"].ToString().Trim().ToLowerInvariant();
+        var targetFps = ClampTargetFps(context.Request.Query["fps"].ToString());
         if (string.IsNullOrWhiteSpace(serial))
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
@@ -40,18 +67,18 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         {
             if (IosMacDeviceService.IsIosSerial(serial))
             {
-                await StreamIosFramesAsync(ws, serial, sendLock, cts.Token).ConfigureAwait(false);
+                await StreamIosFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
             }
             else if (mode == "frames")
             {
-                await StreamAndroidPngFramesAsync(ws, serial, sendLock, cts.Token).ConfigureAwait(false);
+                await StreamAndroidPngFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
             }
             else
             {
-                var h264Worked = await TryStreamAndroidH264Async(ws, serial, sendLock, cts.Token).ConfigureAwait(false);
+                var h264Worked = await TryStreamAndroidH264Async(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
                 if (!h264Worked && !cts.IsCancellationRequested && ws.State == WebSocketState.Open)
                 {
-                    await StreamAndroidPngFramesAsync(ws, serial, sendLock, cts.Token).ConfigureAwait(false);
+                    await StreamAndroidPngFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
                 }
             }
         }
@@ -85,7 +112,7 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         }
     }
 
-    private async Task<bool> TryStreamAndroidH264Async(WebSocket ws, string serial, SemaphoreSlim sendLock, CancellationToken ct)
+    private async Task<bool> TryStreamAndroidH264Async(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
     {
         var (touchW, touchH) = await deviceService.TryGetAndroidScreenSizeAsync(serial, ct).ConfigureAwait(false);
 
@@ -102,7 +129,7 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
                     touchW = pw;
                     touchH = ph;
                 }
-                await SendMetaAsync(ws, sendLock, "h264", "android", touchW, touchH, null, ct).ConfigureAwait(false);
+                await SendMetaAsync(ws, sendLock, "h264", "android", touchW, touchH, null, targetFps, ct).ConfigureAwait(false);
                 await SendBinaryFrameAsync(ws, sendLock, FramePng, initialPng, ct).ConfigureAwait(false);
             }
         }
@@ -126,7 +153,7 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
                 if (parser.CodecString is not null && parser.CodecString != lastCodec)
                 {
                     lastCodec = parser.CodecString;
-                    await SendMetaAsync(ws, sendLock, "h264", "android", touchW, touchH, lastCodec, ct).ConfigureAwait(false);
+                    await SendMetaAsync(ws, sendLock, "h264", "android", touchW, touchH, lastCodec, targetFps, ct).ConfigureAwait(false);
                 }
                 foreach (var pkt in packets)
                 {
@@ -178,40 +205,66 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         return emittedAnyKeyframe;
     }
 
-    private async Task StreamAndroidPngFramesAsync(WebSocket ws, string serial, SemaphoreSlim sendLock, CancellationToken ct)
+    private async Task StreamAndroidPngFramesAsync(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
     {
+        var frameIntervalMs = Math.Max(33, 1000 / Math.Max(1, targetFps));
         var sentMeta = false;
+        ulong? lastHash = null;
         while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
         {
+            var startedAt = Stopwatch.GetTimestamp();
             var png = await deviceService.CaptureAndroidRawPngAsync(serial, ct).ConfigureAwait(false);
             if (png.Length > 24)
             {
                 if (!sentMeta)
                 {
                     var (w, h) = AdbWireClient.TryReadPngDimensions(png);
-                    await SendMetaAsync(ws, sendLock, "frames", "android", w, h, null, ct).ConfigureAwait(false);
+                    await SendMetaAsync(ws, sendLock, "frames", "android", w, h, null, targetFps, ct).ConfigureAwait(false);
                     sentMeta = true;
                 }
-                await SendBinaryFrameAsync(ws, sendLock, FramePng, png, ct).ConfigureAwait(false);
+                var hash = ComputeFrameHash(png);
+                if (hash != lastHash)
+                {
+                    lastHash = hash;
+                    await SendBinaryFrameAsync(ws, sendLock, FramePng, png, ct).ConfigureAwait(false);
+                }
             }
-            await Task.Delay(30, ct).ConfigureAwait(false);
+            var elapsedMs = (int)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+            var remainingMs = frameIntervalMs - elapsedMs;
+            if (remainingMs > 0)
+            {
+                await Task.Delay(remainingMs, ct).ConfigureAwait(false);
+            }
         }
     }
 
-    private async Task StreamIosFramesAsync(WebSocket ws, string serial, SemaphoreSlim sendLock, CancellationToken ct)
+    private async Task StreamIosFramesAsync(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
     {
+        var frameIntervalMs = Math.Max(33, 1000 / Math.Max(1, targetFps));
         var sentMeta = false;
+        ulong? lastHash = null;
         while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
         {
+            var startedAt = Stopwatch.GetTimestamp();
             var (bytes, contentType) = await deviceService.CaptureIosRawFrameAsync(serial, preferJpeg: true, ct).ConfigureAwait(false);
             if (!sentMeta)
             {
-                await SendMetaAsync(ws, sendLock, "frames", "ios", 0, 0, null, ct).ConfigureAwait(false);
+                await SendMetaAsync(ws, sendLock, "frames", "ios", 0, 0, null, targetFps, ct).ConfigureAwait(false);
                 sentMeta = true;
             }
-            var kind = contentType.Contains("jpeg", StringComparison.OrdinalIgnoreCase) ? FrameJpeg : FramePng;
-            await SendBinaryFrameAsync(ws, sendLock, kind, bytes, ct).ConfigureAwait(false);
-            await Task.Delay(35, ct).ConfigureAwait(false);
+            var hash = ComputeFrameHash(bytes);
+            if (hash != lastHash)
+            {
+                lastHash = hash;
+                var kind = contentType.Contains("jpeg", StringComparison.OrdinalIgnoreCase) ? FrameJpeg : FramePng;
+                await SendBinaryFrameAsync(ws, sendLock, kind, bytes, ct).ConfigureAwait(false);
+            }
+            var elapsedMs = (int)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+            var remainingMs = frameIntervalMs - elapsedMs;
+            if (remainingMs > 0)
+            {
+                await Task.Delay(remainingMs, ct).ConfigureAwait(false);
+            }
         }
     }
 
@@ -279,32 +332,40 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         }
     }
 
-    private static Task SendMetaAsync(WebSocket ws, SemaphoreSlim sendLock, string mode, string platform, int width, int height, string? codec, CancellationToken ct)
+    private static Task SendMetaAsync(WebSocket ws, SemaphoreSlim sendLock, string mode, string platform, int width, int height, string? codec, int targetFps, CancellationToken ct)
     {
         var codecPart = codec is null ? "null" : JsonSerializer.Serialize(codec);
         var json = string.Create(
             CultureInfo.InvariantCulture,
-            $"{{\"type\":\"meta\",\"mode\":\"{mode}\",\"platform\":\"{platform}\",\"width\":{width},\"height\":{height},\"codec\":{codecPart}}}");
+            $"{{\"type\":\"meta\",\"mode\":\"{mode}\",\"platform\":\"{platform}\",\"width\":{width},\"height\":{height},\"codec\":{codecPart},\"targetFps\":{targetFps}}}");
         return SendTextJsonAsync(ws, sendLock, json, ct);
     }
 
     private static async Task SendBinaryFrameAsync(WebSocket ws, SemaphoreSlim sendLock, byte frameType, byte[] payload, CancellationToken ct)
     {
         if (ws.State != WebSocketState.Open) return;
-        var packet = new byte[1 + payload.Length];
-        packet[0] = frameType;
-        Buffer.BlockCopy(payload, 0, packet, 1, payload.Length);
-        await sendLock.WaitAsync(ct).ConfigureAwait(false);
+        var packetLength = 1 + payload.Length;
+        var packet = ArrayPool<byte>.Shared.Rent(packetLength);
         try
         {
-            if (ws.State == WebSocketState.Open)
+            packet[0] = frameType;
+            Buffer.BlockCopy(payload, 0, packet, 1, payload.Length);
+            await sendLock.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
-                await ws.SendAsync(packet, WebSocketMessageType.Binary, endOfMessage: true, ct).ConfigureAwait(false);
+                if (ws.State == WebSocketState.Open)
+                {
+                    await ws.SendAsync(packet.AsMemory(0, packetLength), WebSocketMessageType.Binary, endOfMessage: true, ct).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                sendLock.Release();
             }
         }
         finally
         {
-            sendLock.Release();
+            ArrayPool<byte>.Shared.Return(packet);
         }
     }
 
