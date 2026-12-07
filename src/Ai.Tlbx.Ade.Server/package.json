@@ -71,7 +71,7 @@
     "markdown-it": "15.0.3",
     "nanostores": "^1.5.5",
     "openapi-fetch": "^0.17.0",
-    "pdfjs-dist": "6.4.299",
+    "pdfjs-dist": "6.5.438",
     "prosemirror-commands": "1.7.2",
     "prosemirror-history": "1.5.1",
     "prosemirror-inputrules": "1.5.1",
