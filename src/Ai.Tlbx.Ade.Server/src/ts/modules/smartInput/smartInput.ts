@@ -3116,18 +3116,33 @@ async function addAppServerControlComposerFiles(
   const insertedReferenceIds: string[] = [];
   let errorMessage: string | null = null;
 
-  for (const file of files) {
-    if (
-      isAppServerControlComposerImageFile(file) &&
-      file.size > MAX_APP_SERVER_CONTROL_IMAGE_BYTES
-    ) {
-      errorMessage = `${t('smartInput.imageTooLarge')}: ${file.name}`;
-      continue;
-    }
+  const uploadResults = await Promise.all(
+    files.map(async (file) => {
+      if (
+        isAppServerControlComposerImageFile(file) &&
+        file.size > MAX_APP_SERVER_CONTROL_IMAGE_BYTES
+      ) {
+        return {
+          file,
+          uploadedPath: null,
+          error: `${t('smartInput.imageTooLarge')}: ${file.name}`,
+        };
+      }
+      const uploadedPath = await uploadFile(sessionId, file);
+      if (!uploadedPath) {
+        return {
+          file,
+          uploadedPath: null,
+          error: `${t('smartInput.attachmentUploadFailed')}: ${file.name}`,
+        };
+      }
+      return { file, uploadedPath, error: null };
+    }),
+  );
 
-    const uploadedPath = await uploadFile(sessionId, file);
-    if (!uploadedPath) {
-      errorMessage ??= `${t('smartInput.attachmentUploadFailed')}: ${file.name}`;
+  for (const { file, uploadedPath, error } of uploadResults) {
+    if (error || !uploadedPath) {
+      errorMessage ??= error;
       continue;
     }
 

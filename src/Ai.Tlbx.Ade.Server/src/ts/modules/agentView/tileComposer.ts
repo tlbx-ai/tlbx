@@ -123,8 +123,13 @@ function ensureTiledComposerHooks(): void {
 
       const next = [...(tileAttachments.get(sessionId) ?? [])];
       let errorMessage: string | null = null;
-      for (const file of files) {
-        const uploadedPath = await uploadFile(sessionId, file);
+      const results = await Promise.all(
+        files.map(async (file) => ({
+          file,
+          uploadedPath: await uploadFile(sessionId, file),
+        })),
+      );
+      for (const { file, uploadedPath } of results) {
         if (!uploadedPath) {
           errorMessage ??= `${t('smartInput.attachmentUploadFailed')}: ${file.name}`;
           continue;

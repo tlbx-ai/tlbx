@@ -25,6 +25,7 @@ export function richAttachmentView(
   preview.className = 'rich-composer-attachment-preview';
   const image = document.createElement('img');
   image.draggable = false;
+  image.decoding = 'async';
   const label = document.createElement('span');
   preview.append(image, label);
   const remove = document.createElement('button');
