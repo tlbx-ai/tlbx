@@ -79,6 +79,21 @@ public sealed class SystemHealthServiceTests : IDisposable
         Assert.Equal(expected, SystemHealthService.IsNewerSemver(candidate, current));
     }
 
+    [Theory]
+    [InlineData("codex", null, "npm install -g @openai/codex@latest")]
+    [InlineData("claude", @"C:\Users\johan\.local\bin\claude.exe", "claude update")]
+    [InlineData("gemini", null, "npm install -g @google/gemini-cli@latest")]
+    [InlineData("copilot", @"C:\Users\johan\AppData\Local\Microsoft\WinGet\Links\copilot.exe", "winget upgrade --id GitHub.Copilot")]
+    [InlineData("antigravity", @"C:\Users\johan\AppData\Local\agy\bin\agy.exe", "agy update")]
+    [InlineData("grok", @"C:\Users\johan\.grok\bin\grok.exe", "grok update")]
+    [InlineData("opencode", @"C:\ProgramData\chocolatey\bin\opencode.exe", "choco upgrade opencode -y")]
+    public void ResolveHarnessUpdateSpecMapsAllSupportedHarnesses(string profile, string? exePath, string expectedDisplay)
+    {
+        var spec = SystemHealthService.ResolveHarnessUpdateSpec(profile, exePath);
+        Assert.NotNull(spec);
+        Assert.Equal(expectedDisplay, spec!.DisplayCommand);
+    }
+
     public void Dispose()
     {
         try { if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true); } catch { }

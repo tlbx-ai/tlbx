@@ -121,6 +121,8 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(HarnessMcpWiringDto))]
 [JsonSerializable(typeof(SystemHealthRepairRequestDto))]
 [JsonSerializable(typeof(SystemHealthRepairResponseDto))]
+[JsonSerializable(typeof(SystemHealthUpdateRequestDto))]
+[JsonSerializable(typeof(SystemHealthUpdateResponseDto))]
 [JsonSerializable(typeof(WorkerBootstrapResponse))]
 [JsonSerializable(typeof(ProviderResumeCatalogEntryDto))]
 [JsonSerializable(typeof(List<ProviderResumeCatalogEntryDto>))]

@@ -6814,15 +6814,16 @@ body::before {
 
 .modal-content {
   position: relative;
-  background-color: var(--bg-dialog, var(--bg-elevated-opaque));
+  background: var(--bg-dialog, var(--bg-elevated-opaque));
   border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border-radius: 12px;
   max-width: 600px;
   max-height: 80vh;
   width: 90%;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 8px 32px var(--shadow-color-lg);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 42%);
+  overflow: hidden;
 }
 
 .modal-header {
@@ -11777,7 +11778,9 @@ body.shared-session-mode .session-tab-bar {
   max-width: 900px;
   max-height: 85vh;
   width: 95%;
-  background: var(--workspace-pane-background);
+  background: var(--bg-dialog, var(--bg-elevated-opaque));
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 42%);
 }
 
 .file-viewer-navigation {
@@ -23181,19 +23184,19 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   transform: translateX(-50%);
   margin: 0;
   padding: 0;
-  width: min(680px, calc(100vw - 24px));
-  max-height: 78vh;
-  background: var(--bg-secondary);
+  width: min(720px, calc(100vw - 24px));
+  max-height: 80vh;
+  background: var(--bg-dialog, var(--bg-elevated-opaque));
   color: var(--text-primary);
   border: 1px solid var(--border-color);
   border-radius: 12px;
-  box-shadow: 0 20px 60px rgb(0 0 0 / 55%);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 42%);
   overflow: hidden;
 }
 
 .system-health-dialog::backdrop {
-  background: rgb(0 0 0 / 55%);
-  backdrop-filter: blur(2px);
+  background: var(--overlay-bg-dark, rgb(0 0 0 / 60%));
+  backdrop-filter: blur(3px);
 }
 
 .system-health-header {
@@ -23201,9 +23204,9 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--border-color);
-  background: var(--bg-sidebar);
+  background: var(--bg-dialog-chrome, var(--bg-elevated-opaque));
 }
 
 .system-health-heading-wrap {
@@ -23292,7 +23295,7 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   padding: 10px 12px;
   border: 1px solid var(--border-color);
   border-radius: 9px;
-  background: var(--bg-primary);
+  background: color-mix(in srgb, var(--bg-tertiary) 42%, var(--bg-dialog, var(--bg-elevated-opaque)));
 }
 
 .system-health-row.is-uninstalled {
@@ -23388,6 +23391,17 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   color: #fff;
 }
 
+.system-health-action-btn.is-warn {
+  background: rgb(251 191 36 / 18%);
+  border-color: rgb(251 191 36 / 45%);
+  color: #fcd34d;
+}
+
+.system-health-action-btn.is-warn:hover {
+  background: rgb(251 191 36 / 28%);
+  border-color: #fbbf24;
+}
+
 .system-health-action-btn:disabled {
   opacity: 0.6;
   cursor: default;
@@ -23418,9 +23432,10 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   width: min(620px, calc(100vw - 32px));
   max-height: min(560px, 72dvh);
   color: var(--text-primary);
-  background: var(--bg-primary-opaque, var(--bg-elevated-opaque));
+  background: var(--bg-dialog, var(--bg-elevated-opaque));
   border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 42%);
   overflow: hidden;
 }
 .command-palette::backdrop {

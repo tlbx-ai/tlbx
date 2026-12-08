@@ -18,5 +18,11 @@ public static class SystemHealthEndpoints
             var result = await healthService.RepairMcpAsync(request, ct).ConfigureAwait(false);
             return Results.Json(result, AppJsonContext.Default.SystemHealthRepairResponseDto, statusCode: result.Success ? 200 : 400);
         });
+
+        app.MapPost("/api/system-health/update-harness", async (SystemHealthUpdateRequestDto request, CancellationToken ct) =>
+        {
+            var result = await healthService.UpdateHarnessAsync(request, ct).ConfigureAwait(false);
+            return Results.Json(result, AppJsonContext.Default.SystemHealthUpdateResponseDto, statusCode: result.Success ? 200 : 400);
+        });
     }
 }
