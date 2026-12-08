@@ -78,6 +78,20 @@ public sealed class TlbxMcpInstallationTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_root, "private")));
     }
 
+    [Fact]
+    public void ResolveStableLauncherCommandPrefersSupervisorBinaryOverVersionedServer()
+    {
+        var installRoot = Path.Combine(_root, "install");
+        var versionDir = Path.Combine(installRoot, "versions", "12.5.19-dev");
+        Directory.CreateDirectory(versionDir);
+        var serverExe = Path.Combine(versionDir, OperatingSystem.IsWindows() ? "tlbx-server.exe" : "tlbx-server");
+        var launcherExe = Path.Combine(installRoot, OperatingSystem.IsWindows() ? "tlbx.exe" : "tlbx");
+        File.WriteAllText(serverExe, "");
+        Assert.Equal(serverExe, TlbxMcpInstallation.ResolveStableLauncherCommand(serverExe));
+        File.WriteAllText(launcherExe, "");
+        Assert.Equal(launcherExe, TlbxMcpInstallation.ResolveStableLauncherCommand(serverExe));
+    }
+
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(false, true, false)]
