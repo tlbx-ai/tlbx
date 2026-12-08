@@ -1,0 +1,399 @@
+using System.Buffers;
+using System.Diagnostics;
+using System.Globalization;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+
+namespace Ai.Tlbx.Ade.Server.Services.Android;
+
+/// <summary>
+/// High-framerate bidirectional live screen + control WebSocket handler (/ws/device-stream?serial=...&amp;mode=auto|h264|frames).
+/// Streams real-time H.264 Annex-B frames (30-60 FPS for WebCodecs) on Android with an instant initial frame
+/// and seamless fallback to memory-only PNG/JPEG frame streaming (zero disk writes) for emulators and macOS iOS.
+/// Incoming JSON text frames execute low-latency tap/swipe/key/text commands directly on the device without
+/// HTTP roundtrip or device re-enumeration overhead.
+/// Binary framing: [0x01=H264 Keyframe | 0x02=H264 Delta | 0x03=PNG | 0x04=JPEG] + payload.
+/// </summary>
+public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceService)
+{
+    private const byte FrameH264Key = 0x01;
+    private const byte FrameH264Delta = 0x02;
+    private const byte FramePng = 0x03;
+    private const byte FrameJpeg = 0x04;
+    internal const int DefaultTargetFps = 10;
+
+    internal static int ClampTargetFps(string? rawFps)
+    {
+        if (int.TryParse(rawFps, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+        {
+            return Math.Clamp(parsed, 1, 30);
+        }
+        return DefaultTargetFps;
+    }
+
+    internal static ulong ComputeFrameHash(ReadOnlySpan<byte> data)
+    {
+        // Fast 64-bit FNV-1a over payload length + sampled/full bytes to skip duplicate static frames.
+        const ulong offsetBasis = 14695981039346656037UL;
+        const ulong prime = 1099511628211UL;
+        var hash = offsetBasis ^ (ulong)data.Length;
+        for (var i = 0; i < data.Length; i++)
+        {
+            hash ^= data[i];
+            hash *= prime;
+        }
+        return hash;
+    }
+
+    public async Task HandleAsync(HttpContext context)
+    {
+        var serial = context.Request.Query["serial"].ToString().Trim();
+        var mode = context.Request.Query["mode"].ToString().Trim().ToLowerInvariant();
+        var targetFps = ClampTargetFps(context.Request.Query["fps"].ToString());
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        using var ws = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        using var sendLock = new SemaphoreSlim(1, 1);
+
+        var receiveTask = ReceiveClientCommandsAsync(ws, serial, sendLock, cts);
+
+        try
+        {
+            if (IosMacDeviceService.IsIosSerial(serial))
+            {
+                await StreamIosFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
+            }
+            else if (mode == "frames")
+            {
+                await StreamAndroidPngFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
+            }
+            else
+            {
+                var h264Worked = await TryStreamAndroidH264Async(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
+                if (!h264Worked && !cts.IsCancellationRequested && ws.State == WebSocketState.Open)
+                {
+                    await StreamAndroidPngFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Client disconnected
+        }
+        catch (WebSocketException)
+        {
+            // Client closed socket
+        }
+        catch (Exception ex)
+        {
+            if (ws.State == WebSocketState.Open)
+            {
+                await SendTextJsonAsync(ws, sendLock, BuildErrorJson(ex.Message), CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await cts.CancelAsync().ConfigureAwait(false);
+            try { await receiveTask.ConfigureAwait(false); } catch { /* ignore */ }
+            if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
+            {
+                try
+                {
+                    await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None).ConfigureAwait(false);
+                }
+                catch { /* ignore */ }
+            }
+        }
+    }
+
+    private async Task<bool> TryStreamAndroidH264Async(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
+    {
+        var (touchW, touchH) = await deviceService.TryGetAndroidScreenSizeAsync(serial, ct).ConfigureAwait(false);
+
+        // Immediately send one initial PNG frame so even a completely static screen appears in <200ms
+        // while damage-driven H.264 screenrecord warms up.
+        try
+        {
+            var initialPng = await deviceService.CaptureAndroidRawPngAsync(serial, ct).ConfigureAwait(false);
+            if (initialPng.Length > 24)
+            {
+                var (pw, ph) = AdbWireClient.TryReadPngDimensions(initialPng);
+                if (touchW <= 0 || touchH <= 0)
+                {
+                    touchW = pw;
+                    touchH = ph;
+                }
+                await SendMetaAsync(ws, sendLock, "h264", "android", touchW, touchH, null, targetFps, ct).ConfigureAwait(false);
+                await SendBinaryFrameAsync(ws, sendLock, FramePng, initialPng, ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Non-fatal: continue to H.264 stream
+        }
+
+        var emittedAnyKeyframe = false;
+        string? lastCodec = null;
+        var consecutiveEmptySegments = 0;
+
+        while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+        {
+            var parser = new AnnexBNalParser();
+            var receivedAnyBytes = false;
+            var gotFrameThisSegment = false;
+
+            async ValueTask EmitPacketsAsync(IReadOnlyList<AnnexBNalParser.FramePacket> packets)
+            {
+                if (parser.CodecString is not null && parser.CodecString != lastCodec)
+                {
+                    lastCodec = parser.CodecString;
+                    await SendMetaAsync(ws, sendLock, "h264", "android", touchW, touchH, lastCodec, targetFps, ct).ConfigureAwait(false);
+                }
+                foreach (var pkt in packets)
+                {
+                    if (pkt.IsKeyFrame)
+                    {
+                        emittedAnyKeyframe = true;
+                        gotFrameThisSegment = true;
+                    }
+                    await SendBinaryFrameAsync(ws, sendLock, pkt.IsKeyFrame ? FrameH264Key : FrameH264Delta, pkt.Payload, ct).ConfigureAwait(false);
+                }
+            }
+
+            try
+            {
+                await deviceService.StreamAndroidH264RawAsync(
+                    serial,
+                    touchW,
+                    touchH,
+                    async chunk =>
+                    {
+                        receivedAnyBytes = true;
+                        await EmitPacketsAsync(parser.Push(chunk.Span)).ConfigureAwait(false);
+                    },
+                    async () =>
+                    {
+                        await EmitPacketsAsync(parser.Flush()).ConfigureAwait(false);
+                    },
+                    ct).ConfigureAwait(false);
+            }
+            catch (AdbProtocolException) when (!emittedAnyKeyframe)
+            {
+                return false;
+            }
+
+            if (!gotFrameThisSegment && !receivedAnyBytes)
+            {
+                consecutiveEmptySegments++;
+                if (!emittedAnyKeyframe || consecutiveEmptySegments >= 2)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                consecutiveEmptySegments = 0;
+            }
+        }
+
+        return emittedAnyKeyframe;
+    }
+
+    private async Task StreamAndroidPngFramesAsync(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
+    {
+        var frameIntervalMs = Math.Max(33, 1000 / Math.Max(1, targetFps));
+        var sentMeta = false;
+        ulong? lastHash = null;
+        while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+        {
+            var startedAt = Stopwatch.GetTimestamp();
+            var png = await deviceService.CaptureAndroidRawPngAsync(serial, ct).ConfigureAwait(false);
+            if (png.Length > 24)
+            {
+                if (!sentMeta)
+                {
+                    var (w, h) = AdbWireClient.TryReadPngDimensions(png);
+                    await SendMetaAsync(ws, sendLock, "frames", "android", w, h, null, targetFps, ct).ConfigureAwait(false);
+                    sentMeta = true;
+                }
+                var hash = ComputeFrameHash(png);
+                if (hash != lastHash)
+                {
+                    lastHash = hash;
+                    await SendBinaryFrameAsync(ws, sendLock, FramePng, png, ct).ConfigureAwait(false);
+                }
+            }
+            var elapsedMs = (int)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+            var remainingMs = frameIntervalMs - elapsedMs;
+            if (remainingMs > 0)
+            {
+                await Task.Delay(remainingMs, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task StreamIosFramesAsync(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
+    {
+        var frameIntervalMs = Math.Max(33, 1000 / Math.Max(1, targetFps));
+        var sentMeta = false;
+        ulong? lastHash = null;
+        while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+        {
+            var startedAt = Stopwatch.GetTimestamp();
+            var (bytes, contentType) = await deviceService.CaptureIosRawFrameAsync(serial, preferJpeg: true, ct).ConfigureAwait(false);
+            if (!sentMeta)
+            {
+                await SendMetaAsync(ws, sendLock, "frames", "ios", 0, 0, null, targetFps, ct).ConfigureAwait(false);
+                sentMeta = true;
+            }
+            var hash = ComputeFrameHash(bytes);
+            if (hash != lastHash)
+            {
+                lastHash = hash;
+                var kind = contentType.Contains("jpeg", StringComparison.OrdinalIgnoreCase) ? FrameJpeg : FramePng;
+                await SendBinaryFrameAsync(ws, sendLock, kind, bytes, ct).ConfigureAwait(false);
+            }
+            var elapsedMs = (int)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+            var remainingMs = frameIntervalMs - elapsedMs;
+            if (remainingMs > 0)
+            {
+                await Task.Delay(remainingMs, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task ReceiveClientCommandsAsync(WebSocket ws, string serial, SemaphoreSlim sendLock, CancellationTokenSource cts)
+    {
+        var buf = new byte[4096];
+        using var msgBuf = new MemoryStream();
+        try
+        {
+            while (!cts.IsCancellationRequested && ws.State == WebSocketState.Open)
+            {
+                var res = await ws.ReceiveAsync(buf, cts.Token).ConfigureAwait(false);
+                if (res.MessageType == WebSocketMessageType.Close)
+                {
+                    await cts.CancelAsync().ConfigureAwait(false);
+                    return;
+                }
+                if (res.MessageType != WebSocketMessageType.Text)
+                {
+                    continue;
+                }
+
+                msgBuf.Write(buf, 0, res.Count);
+                if (!res.EndOfMessage) continue;
+
+                var json = Encoding.UTF8.GetString(msgBuf.ToArray());
+                msgBuf.SetLength(0);
+                _ = ExecuteControlCommandAsync(ws, serial, json, sendLock, cts.Token);
+            }
+        }
+        catch
+        {
+            await cts.CancelAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task ExecuteControlCommandAsync(WebSocket ws, string serial, string json, SemaphoreSlim sendLock, CancellationToken ct)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var type = root.TryGetProperty("type", out var t) ? t.GetString() : null;
+            if (string.IsNullOrWhiteSpace(type)) return;
+
+            var step = new AndroidBatchStep { Action = type };
+            if (root.TryGetProperty("x", out var x) && x.TryGetInt32(out var xv)) step.X = xv;
+            if (root.TryGetProperty("y", out var y) && y.TryGetInt32(out var yv)) step.Y = yv;
+            if (root.TryGetProperty("x1", out var x1) && x1.TryGetInt32(out var x1v)) step.X1 = x1v;
+            if (root.TryGetProperty("y1", out var y1) && y1.TryGetInt32(out var y1v)) step.Y1 = y1v;
+            if (root.TryGetProperty("x2", out var x2) && x2.TryGetInt32(out var x2v)) step.X2 = x2v;
+            if (root.TryGetProperty("y2", out var y2) && y2.TryGetInt32(out var y2v)) step.Y2 = y2v;
+            if (root.TryGetProperty("durationMs", out var dur) && dur.TryGetInt32(out var durv)) step.DurationMs = durv;
+            if (root.TryGetProperty("key", out var key)) step.Key = key.GetString();
+            if (root.TryGetProperty("text", out var text)) step.Text = text.GetString();
+
+            await deviceService.ExecuteDirectStepAsync(serial, step, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (ws.State == WebSocketState.Open)
+            {
+                await SendTextJsonAsync(ws, sendLock, BuildErrorJson(ex.Message), CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+    }
+
+    internal static string BuildMetaJson(string mode, string platform, int width, int height, string? codec, int targetFps)
+    {
+        var codecPart = codec is null ? "null" : $"\"{JsonEncodedText.Encode(codec)}\"";
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{{\"type\":\"meta\",\"mode\":\"{JsonEncodedText.Encode(mode)}\",\"platform\":\"{JsonEncodedText.Encode(platform)}\",\"width\":{width},\"height\":{height},\"codec\":{codecPart},\"targetFps\":{targetFps}}}");
+    }
+
+    internal static string BuildErrorJson(string? message)
+    {
+        var encoded = JsonEncodedText.Encode(message ?? "Unknown error");
+        return $"{{\"type\":\"error\",\"message\":\"{encoded}\"}}";
+    }
+
+    private static Task SendMetaAsync(WebSocket ws, SemaphoreSlim sendLock, string mode, string platform, int width, int height, string? codec, int targetFps, CancellationToken ct)
+    {
+        return SendTextJsonAsync(ws, sendLock, BuildMetaJson(mode, platform, width, height, codec, targetFps), ct);
+    }
+
+    private static async Task SendBinaryFrameAsync(WebSocket ws, SemaphoreSlim sendLock, byte frameType, byte[] payload, CancellationToken ct)
+    {
+        if (ws.State != WebSocketState.Open) return;
+        var packetLength = 1 + payload.Length;
+        var packet = ArrayPool<byte>.Shared.Rent(packetLength);
+        try
+        {
+            packet[0] = frameType;
+            Buffer.BlockCopy(payload, 0, packet, 1, payload.Length);
+            await sendLock.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (ws.State == WebSocketState.Open)
+                {
+                    await ws.SendAsync(packet.AsMemory(0, packetLength), WebSocketMessageType.Binary, endOfMessage: true, ct).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                sendLock.Release();
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(packet);
+        }
+    }
+
+    private static async Task SendTextJsonAsync(WebSocket ws, SemaphoreSlim sendLock, string json, CancellationToken ct)
+    {
+        if (ws.State != WebSocketState.Open) return;
+        var bytes = Encoding.UTF8.GetBytes(json);
+        await sendLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (ws.State == WebSocketState.Open)
+            {
+                await ws.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            sendLock.Release();
+        }
+    }
+}

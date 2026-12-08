@@ -1,9 +1,10 @@
 /**
- * Android Device Side-by-Side Dock
+ * Mobile Device Side-by-Side Dock (Android ADB + macOS iOS Simulator/iPhone)
  *
  * Opens side-by-side next to the active Agent/Terminal view (like Browser),
- * manages per-session one-time ADB device approval, live screenshot watching,
- * interactive click-to-tap, hardware keys, text input, and short screen recordings.
+ * manages per-session one-time device approval, high-framerate live video streaming
+ * (H.264 WebCodecs / zero-disk memory frames), mouse click-to-tap and drag-to-swipe,
+ * hardware keys, text input, and short screen recordings.
  */
 
 import { $activeSessionId } from '../../stores';
@@ -12,19 +13,22 @@ import { setActionButtonActive, setDeviceClickHandler } from '../sessionTabs';
 import { autoResizeAllTerminalsImmediate } from '../terminal/scaling';
 import { adjustInnerDockPositions, updateAllDockMargins } from '../web/webDock';
 import { createLogger } from '../logging';
+import { DeviceVideoStream } from './deviceVideoStream';
 
 const log = createLogger('androidDeviceDock');
 
 const DOCK_WIDTH_KEY = 'mt-android-device-dock-width';
 const DOCK_MIN_WIDTH = 280;
 const DOCK_DEFAULT_WIDTH = 380;
-const POLL_INTERVAL_MS = 1800;
+const SWIPE_THRESHOLD_PX = 12;
 
 interface AndroidDeviceInfo {
   serial: string;
   state: string;
   model: string;
   device?: string | null;
+  platform?: string;
+  supportsTouchControl?: boolean;
   isEmulator: boolean;
   approvedForSession: boolean;
 }
@@ -52,14 +56,24 @@ interface AndroidScreenrecordResponse {
   artifactUrl: string;
 }
 
+interface PointerStartState {
+  clientX: number;
+  clientY: number;
+  deviceX: number;
+  deviceY: number;
+  startedAt: number;
+}
+
 let isOpen = false;
-let autoRefresh = true;
+let drawerOpen = false;
+let controlsPopoverOpen = false;
 let selectedSerial: string | null = null;
 let devices: AndroidDeviceInfo[] = [];
-let lastRevision = -1;
-let pollTimer: ReturnType<typeof globalThis.setInterval> | null = null;
 let busy = false;
 let initialized = false;
+let videoStream: DeviceVideoStream | null = null;
+let pointerStart: PointerStartState | null = null;
+let lastWheelSwipeAt = 0;
 
 function getEl(id: string): HTMLElement | null {
   return document.getElementById(id);
@@ -81,6 +95,10 @@ function getImageEl(id: string): HTMLImageElement | null {
   return document.getElementById(id) as HTMLImageElement | null;
 }
 
+function getCanvasEl(id: string): HTMLCanvasElement | null {
+  return document.getElementById(id) as HTMLCanvasElement | null;
+}
+
 function getAnchorEl(id: string): HTMLAnchorElement | null {
   return document.getElementById(id) as HTMLAnchorElement | null;
 }
@@ -98,6 +116,78 @@ function setStatusMessage(message: string, isError = false): void {
   statusEl.classList.toggle('hidden', !message);
 }
 
+function setStreamBadge(label: string): void {
+  const badge = getEl('android-device-stream-badge');
+  if (!badge) return;
+  badge.textContent = label;
+  badge.classList.toggle('hidden', !label);
+}
+
+function setDimensionsLabel(width: number, height: number): void {
+  const dims = getEl('android-device-dims');
+  if (dims && width > 0 && height > 0) {
+    dims.textContent = `${width}×${height}`;
+  }
+}
+
+function ensureVideoStream(): DeviceVideoStream | null {
+  if (videoStream) return videoStream;
+  const canvas = getCanvasEl('android-device-canvas');
+  if (!canvas) return null;
+
+  videoStream = new DeviceVideoStream({
+    canvas,
+    onFirstFrame: () => {
+      canvas.classList.remove('hidden');
+      getImageEl('android-device-screen')?.classList.add('hidden');
+      getEl('android-device-empty')?.classList.add('hidden');
+      setStatusMessage('', false);
+    },
+    onDimensions: (w, h) => {
+      setDimensionsLabel(w, h);
+    },
+    onBadge: (label) => {
+      setStreamBadge(label);
+    },
+    onError: (message) => {
+      setStatusMessage(message, true);
+    },
+  });
+  return videoStream;
+}
+
+function syncLiveStream(): void {
+  const stream = ensureVideoStream();
+  if (!stream) return;
+
+  const dev = getSelectedDevice();
+  if (!isOpen || !dev || dev.state !== 'device') {
+    stream.stop();
+    return;
+  }
+  stream.start(dev.serial);
+}
+
+function formatDeviceLabel(device: AndroidDeviceInfo, allDevices: AndroidDeviceInfo[]): string {
+  const baseName = (device.model || device.device || device.serial).trim();
+  const duplicateModel = allDevices.some(
+    (other) =>
+      other.serial !== device.serial &&
+      (other.model || other.device || other.serial).trim().toLowerCase() === baseName.toLowerCase(),
+  );
+  const parts: string[] = [baseName];
+  if (duplicateModel) {
+    const shortSerial = device.serial.length > 10 ? `${device.serial.slice(0, 8)}…` : device.serial;
+    parts.push(`(${shortSerial})`);
+  }
+  if (device.isEmulator) {
+    parts.push('· Emulator');
+  } else if (device.state !== 'device') {
+    parts.push(`· ${device.state}`);
+  }
+  return parts.join(' ');
+}
+
 function renderDeviceSelect(): void {
   const select = getSelectEl('android-device-select');
   if (!select) return;
@@ -108,6 +198,7 @@ function renderDeviceSelect(): void {
     opt.value = '';
     opt.textContent = t('androidDevice.noDevices');
     select.appendChild(opt);
+    select.title = '';
     selectedSerial = null;
     updateApprovalButton();
     return;
@@ -121,37 +212,78 @@ function renderDeviceSelect(): void {
   for (const device of devices) {
     const opt = document.createElement('option');
     opt.value = device.serial;
-    const tag = device.isEmulator ? 'Emulator' : device.state;
-    const check = device.approvedForSession ? ' ✓' : '';
-    opt.textContent = `${device.model} (${device.serial} · ${tag})${check}`;
+    opt.textContent = formatDeviceLabel(device, devices);
     opt.selected = device.serial === selectedSerial;
     select.appendChild(opt);
   }
 
+  const active = getSelectedDevice();
+  select.title = active
+    ? `${active.model || active.serial} · ${active.serial} (${active.state})`
+    : '';
   updateApprovalButton();
+}
+
+function setDrawerOpen(open: boolean): void {
+  drawerOpen = open;
+  const drawer = getEl('android-device-drawer');
+  const handle = getButtonEl('android-device-pulldown-handle');
+  drawer?.classList.toggle('hidden', !open);
+  handle?.classList.toggle('is-open', open);
+  handle?.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (!open) {
+    setControlsPopoverOpen(false);
+  }
+}
+
+function setControlsPopoverOpen(open: boolean): void {
+  controlsPopoverOpen = open;
+  const popover = getEl('android-device-controls-popover');
+  const toggleBtn = getButtonEl('android-device-controls-toggle');
+  popover?.classList.toggle('hidden', !open);
+  toggleBtn?.classList.toggle('active', open);
+  toggleBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 
 function updateApprovalButton(): void {
   const btn = getButtonEl('android-device-approve-btn');
-  if (!btn) return;
+  const handle = getButtonEl('android-device-pulldown-handle');
   const dev = getSelectedDevice();
-  const sessionId = $activeSessionId.get();
-  if (!dev || !sessionId) {
-    btn.disabled = true;
-    btn.classList.remove('is-approved');
-    btn.textContent = t('androidDevice.approve');
+  if (!dev) {
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.remove('is-approved');
+      btn.textContent = t('androidDevice.approve');
+    }
+    handle?.classList.remove('is-approved', 'needs-approval');
     return;
   }
 
-  btn.disabled = dev.state !== 'device';
-  btn.classList.toggle('is-approved', dev.approvedForSession);
-  btn.textContent = dev.approvedForSession
-    ? t('androidDevice.approved')
-    : t('androidDevice.approve');
-  btn.title = dev.approvedForSession ? t('androidDevice.revoke') : t('androidDevice.approve');
+  const approved = dev.approvedForSession;
+  if (btn) {
+    btn.disabled = dev.state !== 'device';
+    btn.classList.toggle('is-approved', approved);
+    btn.textContent = approved ? t('androidDevice.approved') : t('androidDevice.approve');
+    btn.title = approved ? t('androidDevice.revoke') : t('androidDevice.approve');
+  }
+  handle?.classList.toggle('is-approved', approved);
+  handle?.classList.toggle('needs-approval', !approved && dev.state === 'device');
 }
 
-async function refreshDevices(captureIfOnline = false): Promise<void> {
+function applyActiveDeviceState(startStreamIfOnline: boolean): void {
+  const active = getSelectedDevice();
+  if (active && active.state !== 'device') {
+    videoStream?.stop();
+    setStatusMessage(`${active.serial}: ${active.state}`, true);
+    return;
+  }
+  setStatusMessage('', false);
+  if (!startStreamIfOnline || !active) return;
+
+  syncLiveStream();
+}
+
+async function refreshDevices(startStreamIfOnline = false): Promise<void> {
   const sessionId = $activeSessionId.get();
   const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : '';
   try {
@@ -165,33 +297,26 @@ async function refreshDevices(captureIfOnline = false): Promise<void> {
     renderDeviceSelect();
 
     if (!data.available) {
+      videoStream?.stop();
       setStatusMessage(data.error ?? `ADB unavailable (${data.endpoint})`, true);
       return;
     }
     if (devices.length === 0) {
+      videoStream?.stop();
       setStatusMessage(t('androidDevice.noDevices'), false);
       return;
     }
-
-    const active = getSelectedDevice();
-    if (active && active.state !== 'device') {
-      setStatusMessage(`${active.serial}: ${active.state}`, true);
-      return;
-    }
-    setStatusMessage('', false);
-    if (captureIfOnline && active) {
-      await captureFreshScreenshot();
-    }
+    applyActiveDeviceState(startStreamIfOnline);
   } catch (error) {
-    log.warn(() => `Failed to list Android devices: ${String(error)}`);
+    log.warn(() => `Failed to list devices: ${String(error)}`);
     setStatusMessage(String(error), true);
   }
 }
 
 async function toggleSessionApproval(): Promise<void> {
-  const sessionId = $activeSessionId.get();
+  const sessionId = $activeSessionId.get() || 'global';
   const dev = getSelectedDevice();
-  if (!sessionId || !dev) return;
+  if (!dev) return;
 
   const nextApproved = !dev.approvedForSession;
   try {
@@ -205,10 +330,12 @@ async function toggleSessionApproval(): Promise<void> {
       setStatusMessage(`Approval failed (${res.status})`, true);
       return;
     }
-    dev.approvedForSession = nextApproved;
+    const payload = (await res.json()) as { approved?: boolean };
+    dev.approvedForSession = payload.approved ?? nextApproved;
     renderDeviceSelect();
-    if (nextApproved) {
-      await captureFreshScreenshot();
+    updateApprovalButton();
+    if (dev.approvedForSession && !videoStream?.isActive()) {
+      syncLiveStream();
     }
   } catch (error) {
     setStatusMessage(String(error), true);
@@ -217,17 +344,15 @@ async function toggleSessionApproval(): Promise<void> {
 
 function updateScreenImage(serial: string, revision: number, width: number, height: number): void {
   const img = getImageEl('android-device-screen');
+  const canvas = getCanvasEl('android-device-canvas');
   const empty = getEl('android-device-empty');
-  const dims = getEl('android-device-dims');
   if (!img) return;
 
-  lastRevision = revision;
   img.src = `/api/android/devices/${encodeURIComponent(serial)}/screenshot.png?rev=${revision}&t=${Date.now()}`;
   img.classList.remove('hidden');
+  canvas?.classList.add('hidden');
   empty?.classList.add('hidden');
-  if (dims && width > 0 && height > 0) {
-    dims.textContent = `${width}×${height}`;
-  }
+  setDimensionsLabel(width, height);
 }
 
 async function captureFreshScreenshot(): Promise<void> {
@@ -249,7 +374,9 @@ async function captureFreshScreenshot(): Promise<void> {
     }
     const info = (await res.json()) as AndroidScreenshotInfo;
     setStatusMessage('', false);
-    updateScreenImage(dev.serial, info.revision, info.width, info.height);
+    if (!videoStream?.isActive()) {
+      updateScreenImage(dev.serial, info.revision, info.width, info.height);
+    }
   } catch (error) {
     setStatusMessage(String(error), true);
   } finally {
@@ -257,32 +384,10 @@ async function captureFreshScreenshot(): Promise<void> {
   }
 }
 
-async function pollLiveUpdates(): Promise<void> {
-  if (!isOpen || !autoRefresh || busy) return;
-  const dev = getSelectedDevice();
-  if (!dev || dev.state !== 'device') return;
-  try {
-    const infoRes = await fetch(
-      `/api/android/devices/${encodeURIComponent(dev.serial)}/screenshot-info`,
-      { credentials: 'same-origin' },
-    );
-    if (infoRes.ok) {
-      const info = (await infoRes.json()) as AndroidScreenshotInfo;
-      if (info.revision !== lastRevision) {
-        updateScreenImage(dev.serial, info.revision, info.width, info.height);
-        return;
-      }
-    }
-    await captureFreshScreenshot();
-  } catch {
-    // ignore transient poll failures
-  }
-}
-
 async function sendBatchSteps(steps: Array<Record<string, unknown>>): Promise<void> {
   const dev = getSelectedDevice();
-  if (!dev || dev.state !== 'device' || busy) return;
-  busy = true;
+  if (!dev || dev.state !== 'device') return;
+  const streamActive = videoStream?.isActive() ?? false;
   try {
     const sessionId = $activeSessionId.get();
     const res = await fetch('/api/android/batch', {
@@ -293,7 +398,7 @@ async function sendBatchSteps(steps: Array<Record<string, unknown>>): Promise<vo
         sessionId,
         serial: dev.serial,
         steps,
-        captureScreenshot: true,
+        captureScreenshot: !streamActive,
         captureUiTree: false,
       }),
     });
@@ -311,7 +416,7 @@ async function sendBatchSteps(steps: Array<Record<string, unknown>>): Promise<vo
     } else {
       setStatusMessage('', false);
     }
-    if (result.screenshot) {
+    if (result.screenshot && !streamActive) {
       updateScreenImage(
         dev.serial,
         result.screenshot.revision,
@@ -321,8 +426,6 @@ async function sendBatchSteps(steps: Array<Record<string, unknown>>): Promise<vo
     }
   } catch (error) {
     setStatusMessage(String(error), true);
-  } finally {
-    busy = false;
   }
 }
 
@@ -367,31 +470,158 @@ async function recordClip(): Promise<void> {
   }
 }
 
-function handleScreenClick(event: MouseEvent): void {
-  const img = getImageEl('android-device-screen');
-  if (!img || !img.naturalWidth || !img.naturalHeight) return;
-  const rect = img.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return;
-
-  const relX = (event.clientX - rect.left) / rect.width;
-  const relY = (event.clientY - rect.top) / rect.height;
-  const x = Math.round(Math.max(0, Math.min(1, relX)) * img.naturalWidth);
-  const y = Math.round(Math.max(0, Math.min(1, relY)) * img.naturalHeight);
-  void sendBatchSteps([{ action: 'tap', x, y, delayMs: 250 }]);
-}
-
-function startPolling(): void {
-  stopPolling();
-  pollTimer = globalThis.setInterval(() => {
-    void pollLiveUpdates();
-  }, POLL_INTERVAL_MS);
-}
-
-function stopPolling(): void {
-  if (pollTimer !== null) {
-    globalThis.clearInterval(pollTimer);
-    pollTimer = null;
+function sendControlOrBatch(
+  wsPayload: Record<string, unknown>,
+  batchSteps: Array<Record<string, unknown>>,
+): void {
+  if (videoStream?.sendControl(wsPayload)) {
+    return;
   }
+  void sendBatchSteps(batchSteps);
+}
+
+function mapPointerToDevice(
+  target: HTMLCanvasElement | HTMLImageElement,
+  clientX: number,
+  clientY: number,
+): { x: number; y: number } | null {
+  let touchW = target instanceof HTMLCanvasElement ? target.width : target.naturalWidth;
+  let touchH = target instanceof HTMLCanvasElement ? target.height : target.naturalHeight;
+  if (target instanceof HTMLCanvasElement && videoStream) {
+    const dims = videoStream.getTouchDimensions();
+    if (dims.width > 0 && dims.height > 0) {
+      touchW = dims.width;
+      touchH = dims.height;
+    }
+  }
+  if (touchW <= 0 || touchH <= 0) return null;
+
+  const rect = target.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+
+  const relX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  const relY = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+  return {
+    x: Math.round(relX * touchW),
+    y: Math.round(relY * touchH),
+  };
+}
+
+function showTapRipple(target: HTMLElement, clientX: number, clientY: number): void {
+  const ripple = getEl('android-device-ripple');
+  const viewport = target.parentElement;
+  if (!ripple || !viewport) return;
+  const vpRect = viewport.getBoundingClientRect();
+  ripple.style.left = `${clientX - vpRect.left}px`;
+  ripple.style.top = `${clientY - vpRect.top}px`;
+  ripple.classList.remove('hidden');
+  // Restart CSS animation
+  ripple.style.animation = 'none';
+  ripple.getBoundingClientRect();
+  ripple.style.animation = '';
+}
+
+function handleSurfacePointerDown(
+  target: HTMLCanvasElement | HTMLImageElement,
+  event: PointerEvent,
+): void {
+  if (event.button !== 0) return;
+  const mapped = mapPointerToDevice(target, event.clientX, event.clientY);
+  if (!mapped) return;
+
+  pointerStart = {
+    clientX: event.clientX,
+    clientY: event.clientY,
+    deviceX: mapped.x,
+    deviceY: mapped.y,
+    startedAt: Date.now(),
+  };
+  target.setPointerCapture(event.pointerId);
+}
+
+function handleSurfacePointerUp(
+  target: HTMLCanvasElement | HTMLImageElement,
+  event: PointerEvent,
+): void {
+  if (!pointerStart) return;
+  const start = pointerStart;
+  pointerStart = null;
+
+  const mapped = mapPointerToDevice(target, event.clientX, event.clientY);
+  if (!mapped) return;
+
+  const dist = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY);
+  showTapRipple(target, event.clientX, event.clientY);
+
+  if (dist > SWIPE_THRESHOLD_PX) {
+    const durationMs = Math.max(120, Math.min(1200, Date.now() - start.startedAt));
+    const swipePayload = {
+      type: 'swipe',
+      x1: start.deviceX,
+      y1: start.deviceY,
+      x2: mapped.x,
+      y2: mapped.y,
+      durationMs,
+    };
+    sendControlOrBatch(swipePayload, [
+      {
+        action: 'swipe',
+        x1: start.deviceX,
+        y1: start.deviceY,
+        x2: mapped.x,
+        y2: mapped.y,
+        durationMs,
+      },
+    ]);
+    return;
+  }
+
+  sendControlOrBatch({ type: 'tap', x: mapped.x, y: mapped.y }, [
+    { action: 'tap', x: mapped.x, y: mapped.y },
+  ]);
+}
+
+function handleSurfaceWheel(target: HTMLCanvasElement | HTMLImageElement, event: WheelEvent): void {
+  if (Math.abs(event.deltaY) < 4) return;
+  event.preventDefault();
+  const now = Date.now();
+  if (now - lastWheelSwipeAt < 140) return;
+  lastWheelSwipeAt = now;
+
+  const center = mapPointerToDevice(target, event.clientX, event.clientY);
+  if (!center) return;
+  const dims =
+    target instanceof HTMLCanvasElement && videoStream
+      ? videoStream.getTouchDimensions()
+      : { width: target.clientWidth, height: target.clientHeight };
+  const span = Math.max(180, Math.round((dims.height || 1600) * 0.22));
+  const dir = event.deltaY > 0 ? -1 : 1;
+  const y1 = Math.max(40, Math.min((dims.height || 1600) - 40, center.y));
+  const y2 = Math.max(40, Math.min((dims.height || 1600) - 40, y1 + dir * span));
+  sendControlOrBatch({ type: 'swipe', x1: center.x, y1, x2: center.x, y2, durationMs: 180 }, [
+    { action: 'swipe', x1: center.x, y1, x2: center.x, y2, durationMs: 180 },
+  ]);
+}
+
+function bindSurfaceInteraction(target: HTMLCanvasElement | HTMLImageElement | null): void {
+  if (!target) return;
+  const el: HTMLElement = target;
+  el.addEventListener('pointerdown', (event) => {
+    handleSurfacePointerDown(target, event);
+  });
+  el.addEventListener('pointerup', (event) => {
+    handleSurfacePointerUp(target, event);
+  });
+  el.addEventListener('pointercancel', () => {
+    pointerStart = null;
+  });
+  el.addEventListener(
+    'wheel',
+    (event) => {
+      handleSurfaceWheel(target, event);
+    },
+    { passive: false },
+  );
 }
 
 function initResizeGrip(dock: HTMLElement): void {
@@ -442,13 +672,13 @@ export function openAndroidDeviceDock(): void {
   autoResizeAllTerminalsImmediate();
 
   void refreshDevices(true);
-  if (autoRefresh) startPolling();
 }
 
 export function closeAndroidDeviceDock(): void {
   const dock = getEl('android-device-dock');
   isOpen = false;
-  stopPolling();
+  setDrawerOpen(false);
+  videoStream?.stop();
   dock?.classList.add('hidden');
   setActionButtonActive('device', false);
   adjustInnerDockPositions();
@@ -466,13 +696,13 @@ export function toggleAndroidDeviceDock(): void {
 
 function bindNavigationControls(): void {
   getButtonEl('android-device-back-btn')?.addEventListener('click', () => {
-    void sendBatchSteps([{ action: 'key', key: 'BACK', delayMs: 250 }]);
+    sendControlOrBatch({ type: 'key', key: 'BACK' }, [{ action: 'key', key: 'BACK' }]);
   });
   getButtonEl('android-device-home-btn')?.addEventListener('click', () => {
-    void sendBatchSteps([{ action: 'key', key: 'HOME', delayMs: 250 }]);
+    sendControlOrBatch({ type: 'key', key: 'HOME' }, [{ action: 'key', key: 'HOME' }]);
   });
   getButtonEl('android-device-recents-btn')?.addEventListener('click', () => {
-    void sendBatchSteps([{ action: 'key', key: 'RECENTS', delayMs: 250 }]);
+    sendControlOrBatch({ type: 'key', key: 'RECENTS' }, [{ action: 'key', key: 'RECENTS' }]);
   });
   getButtonEl('android-device-shot-btn')?.addEventListener('click', () => {
     void captureFreshScreenshot();
@@ -489,8 +719,8 @@ function bindTextInputControls(): void {
     if (!value) return;
     if (textInput) textInput.value = '';
     void sendBatchSteps([
-      { action: 'text', text: value, delayMs: 150 },
-      { action: 'key', key: 'ENTER', delayMs: 250 },
+      { action: 'text', text: value, delayMs: 120 },
+      { action: 'key', key: 'ENTER' },
     ]);
   };
   getButtonEl('android-device-text-send')?.addEventListener('click', sendTextAction);
@@ -523,22 +753,40 @@ export function initAndroidDeviceDock(): void {
   });
   getSelectEl('android-device-select')?.addEventListener('change', (event) => {
     selectedSerial = (event.target as HTMLSelectElement).value || null;
-    lastRevision = -1;
+    const active = getSelectedDevice();
+    const select = event.target as HTMLSelectElement;
+    select.title = active
+      ? `${active.model || active.serial} · ${active.serial} (${active.state})`
+      : '';
     updateApprovalButton();
-    void captureFreshScreenshot();
+    syncLiveStream();
   });
   getButtonEl('android-device-approve-btn')?.addEventListener('click', () => {
     void toggleSessionApproval();
   });
-  getButtonEl('android-device-auto-btn')?.addEventListener('click', (event) => {
-    autoRefresh = !autoRefresh;
-    const btn = event.currentTarget as HTMLButtonElement;
-    btn.classList.toggle('active', autoRefresh);
-    btn.setAttribute('aria-pressed', autoRefresh ? 'true' : 'false');
-    if (autoRefresh && isOpen) startPolling();
-    else stopPolling();
+  getButtonEl('android-device-pulldown-handle')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setDrawerOpen(!drawerOpen);
   });
-  getImageEl('android-device-screen')?.addEventListener('click', handleScreenClick);
+  getButtonEl('android-device-controls-toggle')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setControlsPopoverOpen(!controlsPopoverOpen);
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!drawerOpen) return;
+    const target = event.target as Node | null;
+    const drawer = getEl('android-device-drawer');
+    const handle = getButtonEl('android-device-pulldown-handle');
+    if (target && (drawer?.contains(target) || handle?.contains(target))) return;
+    setDrawerOpen(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && drawerOpen) {
+      setDrawerOpen(false);
+    }
+  });
+  bindSurfaceInteraction(getCanvasEl('android-device-canvas'));
+  bindSurfaceInteraction(getImageEl('android-device-screen'));
   bindNavigationControls();
   bindTextInputControls();
 

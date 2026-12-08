@@ -1,0 +1,410 @@
+/**
+ * High-framerate live Device screen stream client (/ws/device-stream).
+ *
+ * Supports hardware-accelerated WebCodecs H.264 decoding (30-60 FPS on Android)
+ * with automatic fallback to memory-only PNG/JPEG bitmap frames (Android emulators
+ * & macOS iOS Simulators/iPhones).
+ */
+
+const FRAME_H264_KEY = 0x01;
+const FRAME_H264_DELTA = 0x02;
+const FRAME_PNG = 0x03;
+const FRAME_JPEG = 0x04;
+
+export interface DeviceStreamMeta {
+  type: 'meta';
+  mode: 'h264' | 'frames';
+  platform: 'android' | 'ios';
+  width: number;
+  height: number;
+  codec: string | null;
+  targetFps?: number;
+}
+
+interface DeviceStreamErrorMsg {
+  type: 'error';
+  message: string;
+}
+
+type StreamServerMessage = DeviceStreamMeta | DeviceStreamErrorMsg;
+
+export interface DeviceVideoStreamCallbacks {
+  canvas: HTMLCanvasElement;
+  onFirstFrame: () => void;
+  onDimensions: (width: number, height: number) => void;
+  onBadge: (label: string) => void;
+  onError: (message: string) => void;
+}
+
+function supportsWebCodecs(): boolean {
+  return (
+    typeof globalThis.VideoDecoder === 'function' &&
+    typeof globalThis.EncodedVideoChunk === 'function'
+  );
+}
+
+const DEFAULT_TARGET_FPS = 10;
+
+function buildStreamUrl(serial: string, forceFrames: boolean): string {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const mode = forceFrames || !supportsWebCodecs() ? 'frames' : 'auto';
+  const params = new URLSearchParams({ serial, mode, fps: String(DEFAULT_TARGET_FPS) });
+  return `${protocol}//${window.location.host}/ws/device-stream?${params.toString()}`;
+}
+
+export class DeviceVideoStream {
+  private readonly callbacks: DeviceVideoStreamCallbacks;
+  private readonly ctx: CanvasRenderingContext2D | null;
+  private ws: WebSocket | null = null;
+  private decoder: VideoDecoder | null = null;
+  private activeSerial: string | null = null;
+  private mode: 'h264' | 'frames' = 'frames';
+  private touchWidth = 0;
+  private touchHeight = 0;
+  private forceFrames = false;
+  private sawKeyframe = false;
+  private hasRenderedFrame = false;
+  private decodingBitmap = false;
+  private frameCounter = 0;
+  private framesThisSecond = 0;
+  private targetPaintIntervalMs = Math.round(1000 / DEFAULT_TARGET_FPS);
+  private lastPaintAt = 0;
+  private pendingFrame: VideoFrame | null = null;
+  private paintTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  private fpsTimer: ReturnType<typeof globalThis.setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  private stopped = true;
+
+  public constructor(callbacks: DeviceVideoStreamCallbacks) {
+    this.callbacks = callbacks;
+    this.ctx = callbacks.canvas.getContext('2d');
+  }
+
+  public isActive(): boolean {
+    return !this.stopped && this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  }
+
+  public getTouchDimensions(): { width: number; height: number } {
+    const cw = this.callbacks.canvas.width;
+    const ch = this.callbacks.canvas.height;
+    if (this.touchWidth > 0 && this.touchHeight > 0) {
+      if (cw > 0 && ch > 0) {
+        const canvasLandscape = cw > ch;
+        const touchLandscape = this.touchWidth > this.touchHeight;
+        if (canvasLandscape !== touchLandscape) {
+          return { width: this.touchHeight, height: this.touchWidth };
+        }
+      }
+      return { width: this.touchWidth, height: this.touchHeight };
+    }
+    return { width: cw, height: ch };
+  }
+
+  public sendControl(payload: Record<string, unknown>): boolean {
+    if (!this.isActive() || !this.ws) return false;
+    try {
+      this.ws.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public start(serial: string, forceFrames = false): void {
+    this.stop();
+    this.stopped = false;
+    this.activeSerial = serial;
+    this.forceFrames = forceFrames;
+    this.hasRenderedFrame = false;
+    this.connect();
+    this.startFpsTicker();
+  }
+
+  public stop(): void {
+    this.stopped = true;
+    this.clearTimers();
+    this.closeSocket();
+    this.closeDecoder();
+    this.sawKeyframe = false;
+    this.decodingBitmap = false;
+    this.framesThisSecond = 0;
+    this.callbacks.onBadge('');
+  }
+
+  private connect(): void {
+    if (this.stopped || !this.activeSerial) return;
+    this.closeSocket();
+    this.closeDecoder();
+    this.sawKeyframe = false;
+
+    const url = buildStreamUrl(this.activeSerial, this.forceFrames);
+    const socket = new WebSocket(url);
+    socket.binaryType = 'arraybuffer';
+    this.ws = socket;
+
+    socket.onmessage = (event: MessageEvent) => {
+      if (this.ws !== socket) return;
+      if (typeof event.data === 'string') {
+        this.handleTextMessage(event.data);
+      } else if (event.data instanceof ArrayBuffer) {
+        this.handleBinaryFrame(new Uint8Array(event.data));
+      }
+    };
+
+    socket.onclose = () => {
+      if (this.ws !== socket) return;
+      this.ws = null;
+      if (!this.stopped) {
+        this.callbacks.onBadge('Reconnecting…');
+        this.scheduleReconnect();
+      }
+    };
+
+    socket.onerror = () => {
+      // onclose handles reconnect
+    };
+  }
+
+  private handleTextMessage(raw: string): void {
+    let msg: StreamServerMessage;
+    try {
+      msg = JSON.parse(raw) as StreamServerMessage;
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'error') {
+      this.callbacks.onError(msg.message);
+      return;
+    }
+
+    this.mode = msg.mode;
+    if (typeof msg.targetFps === 'number' && msg.targetFps > 0) {
+      this.targetPaintIntervalMs = Math.max(33, Math.round(1000 / msg.targetFps));
+    }
+    if (msg.width > 0 && msg.height > 0) {
+      this.touchWidth = msg.width;
+      this.touchHeight = msg.height;
+      this.callbacks.onDimensions(msg.width, msg.height);
+    }
+    if (msg.mode === 'h264' && msg.codec && supportsWebCodecs()) {
+      this.configureH264Decoder(msg.codec);
+    }
+  }
+
+  private configureH264Decoder(codec: string): void {
+    this.closeDecoder();
+    this.sawKeyframe = false;
+
+    const decoder = new VideoDecoder({
+      output: (frame: VideoFrame) => {
+        this.drawVideoFrame(frame);
+      },
+      error: () => {
+        this.fallbackToFramesMode();
+      },
+    });
+
+    try {
+      decoder.configure({
+        codec,
+        optimizeForLatency: true,
+      });
+      this.decoder = decoder;
+    } catch {
+      try {
+        decoder.close();
+      } catch {
+        // ignore close error
+      }
+      this.fallbackToFramesMode();
+    }
+  }
+
+  private fallbackToFramesMode(): void {
+    if (this.stopped || this.forceFrames) return;
+    this.forceFrames = true;
+    this.closeDecoder();
+    this.connect();
+  }
+
+  private handleBinaryFrame(bytes: Uint8Array): void {
+    if (bytes.length < 2) return;
+    const frameType = bytes[0];
+    const payload = bytes.subarray(1);
+
+    if (frameType === FRAME_H264_KEY || frameType === FRAME_H264_DELTA) {
+      this.decodeH264Packet(frameType === FRAME_H264_KEY, payload);
+      return;
+    }
+
+    if (frameType === FRAME_PNG || frameType === FRAME_JPEG) {
+      const mime = frameType === FRAME_JPEG ? 'image/jpeg' : 'image/png';
+      void this.decodeBitmapFrame(payload, mime);
+    }
+  }
+
+  private decodeH264Packet(isKey: boolean, payload: Uint8Array): void {
+    if (!this.decoder || this.decoder.state !== 'configured') return;
+    if (!isKey && !this.sawKeyframe) return;
+    if (isKey) this.sawKeyframe = true;
+
+    try {
+      const chunk = new EncodedVideoChunk({
+        type: isKey ? 'key' : 'delta',
+        timestamp: this.frameCounter++ * 33_333,
+        data: payload,
+      });
+      this.decoder.decode(chunk);
+    } catch {
+      this.fallbackToFramesMode();
+    }
+  }
+
+  private drawVideoFrame(frame: VideoFrame): void {
+    const now = performance.now();
+    const elapsed = now - this.lastPaintAt;
+    if (!this.hasRenderedFrame || elapsed >= this.targetPaintIntervalMs) {
+      this.clearPendingFrame();
+      this.lastPaintAt = now;
+      try {
+        this.drawToCanvas(frame, frame.displayWidth, frame.displayHeight);
+      } finally {
+        frame.close();
+      }
+      return;
+    }
+
+    // Coalesce high-rate H.264 frames to ~10 FPS canvas paints so hardware decoding stays
+    // in sync without burning browser CPU, while always painting the final resting frame.
+    if (this.pendingFrame) {
+      this.pendingFrame.close();
+    }
+    this.pendingFrame = frame;
+    if (this.paintTimer === null) {
+      const waitMs = Math.max(1, Math.round(this.targetPaintIntervalMs - elapsed));
+      this.paintTimer = globalThis.setTimeout(() => {
+        this.paintTimer = null;
+        const queued = this.pendingFrame;
+        this.pendingFrame = null;
+        if (!queued) return;
+        this.lastPaintAt = performance.now();
+        try {
+          if (!this.stopped) {
+            this.drawToCanvas(queued, queued.displayWidth, queued.displayHeight);
+          }
+        } finally {
+          queued.close();
+        }
+      }, waitMs);
+    }
+  }
+
+  private clearPendingFrame(): void {
+    if (this.paintTimer !== null) {
+      globalThis.clearTimeout(this.paintTimer);
+      this.paintTimer = null;
+    }
+    if (this.pendingFrame) {
+      try {
+        this.pendingFrame.close();
+      } catch {
+        // ignore close error
+      }
+      this.pendingFrame = null;
+    }
+  }
+
+  private async decodeBitmapFrame(payload: Uint8Array, mime: string): Promise<void> {
+    if (this.decodingBitmap || this.stopped) return;
+    this.decodingBitmap = true;
+    try {
+      const copy = new Uint8Array(payload.byteLength);
+      copy.set(payload);
+      const blob = new Blob([copy], { type: mime });
+      const bitmap = await createImageBitmap(blob);
+      try {
+        this.drawToCanvas(bitmap, bitmap.width, bitmap.height);
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      // ignore transient corrupt frame
+    } finally {
+      this.decodingBitmap = false;
+    }
+  }
+
+  private drawToCanvas(source: CanvasImageSource, width: number, height: number): void {
+    if (!this.ctx || width <= 0 || height <= 0) return;
+    const canvas = this.callbacks.canvas;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      this.callbacks.onDimensions(width, height);
+    }
+    this.ctx.drawImage(source, 0, 0, width, height);
+    this.framesThisSecond++;
+    if (!this.hasRenderedFrame) {
+      this.hasRenderedFrame = true;
+      this.callbacks.onFirstFrame();
+    }
+  }
+
+  private startFpsTicker(): void {
+    this.fpsTimer = globalThis.setInterval(() => {
+      if (this.stopped) return;
+      const fps = this.framesThisSecond;
+      this.framesThisSecond = 0;
+      if (this.hasRenderedFrame) {
+        const prefix = this.mode === 'h264' ? 'H.264' : 'Live';
+        this.callbacks.onBadge(fps > 0 ? `${prefix} · ${fps} fps` : `${prefix} · Live`);
+      }
+    }, 1000);
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer !== null) return;
+    this.reconnectTimer = globalThis.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.stopped) this.connect();
+    }, 1500);
+  }
+
+  private clearTimers(): void {
+    this.clearPendingFrame();
+    if (this.fpsTimer !== null) {
+      globalThis.clearInterval(this.fpsTimer);
+      this.fpsTimer = null;
+    }
+    if (this.reconnectTimer !== null) {
+      globalThis.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private closeSocket(): void {
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // ignore close error
+      }
+      this.ws = null;
+    }
+  }
+
+  private closeDecoder(): void {
+    this.clearPendingFrame();
+    if (this.decoder) {
+      try {
+        if (this.decoder.state !== 'closed') {
+          this.decoder.close();
+        }
+      } catch {
+        // ignore close error
+      }
+      this.decoder = null;
+    }
+  }
+}

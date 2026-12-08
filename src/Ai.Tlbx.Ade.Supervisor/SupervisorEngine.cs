@@ -11,16 +11,22 @@ public sealed record SupervisorOptions(
     string[] ForwardedArgs,
     TimeSpan RollbackWindow,
     TimeSpan CrashBackoffInitial,
-    TimeSpan CrashBackoffMax)
+    TimeSpan CrashBackoffMax,
+    bool IsServiceMode = false)
 {
-    public static SupervisorOptions CreateDefault(string installRoot, string settingsDirectory, string[] forwardedArgs) =>
+    public static SupervisorOptions CreateDefault(
+        string installRoot,
+        string settingsDirectory,
+        string[] forwardedArgs,
+        bool isServiceMode = false) =>
         new(
             InstallRoot: installRoot,
             SettingsDirectory: settingsDirectory,
             ForwardedArgs: forwardedArgs,
             RollbackWindow: TimeSpan.FromSeconds(15),
             CrashBackoffInitial: TimeSpan.FromSeconds(1),
-            CrashBackoffMax: TimeSpan.FromSeconds(15));
+            CrashBackoffMax: TimeSpan.FromSeconds(15),
+            IsServiceMode: isServiceMode);
 }
 
 public sealed class SupervisorEngine
@@ -280,6 +286,11 @@ public sealed class SupervisorEngine
 
         psi.Environment[TlbxRuntimeLayout.SupervisorPidEnvVar] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
         psi.Environment[TlbxRuntimeLayout.InstallRootEnvVar] = _options.InstallRoot;
+        psi.Environment["TLBX_SERVICE_NAME"] = Environment.GetEnvironmentVariable("TLBX_SERVICE_NAME") ?? SetupInstaller.DefaultServiceName;
+        if (_options.IsServiceMode)
+        {
+            psi.Environment["TLBX_SERVICE_MODE"] = "true";
+        }
         if (!string.IsNullOrWhiteSpace(activeVersion))
         {
             psi.Environment[TlbxRuntimeLayout.ManagedVersionEnvVar] = activeVersion;

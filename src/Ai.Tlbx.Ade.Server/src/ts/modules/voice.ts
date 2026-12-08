@@ -36,11 +36,25 @@ export async function refreshVoiceAvailability(): Promise<boolean> {
   try {
     const response = await fetch('/api/ai/settings');
     if (!response.ok) throw new Error('Could not read AI settings');
-    const data = (await response.json()) as { providers: { id: string; configured: boolean }[] };
-    const available = data.providers.some((p) => p.id === 'openai' && p.configured);
+    const data = (await response.json()) as {
+      providers: { id: string; configured: boolean }[];
+      workerModel?: string;
+      workerModels?: { id: string; provider: string }[];
+    };
+    const hasOpenAi = data.providers.some((p) => p.id === 'openai' && p.configured);
+    const workerProvider = data.workerModels?.find((m) => m.id === data.workerModel)?.provider;
+    const hasWorkerKey =
+      !workerProvider || data.providers.some((p) => p.id === workerProvider && p.configured);
+    const available = hasOpenAi && hasWorkerKey;
     $voiceAvailable.set(available);
     if (!ws)
-      setVoiceStatus(available ? 'Ready · GPT-Live 1' : 'Add an OpenAI key in AI & Voice settings');
+      setVoiceStatus(
+        available
+          ? 'Ready · GPT-Live 1.1'
+          : !hasOpenAi
+            ? 'Add an OpenAI key in AI & Voice settings'
+            : `Add a ${workerProvider} key in AI & Voice settings`,
+      );
     return available;
   } catch {
     $voiceAvailable.set(false);
@@ -193,7 +207,7 @@ async function beginCapture(socket: WebSocket): Promise<void> {
     if (!success) throw new Error('Microphone could not be started');
     starting = false;
     setToggleRecording(true);
-    setVoiceStatus('Listening · GPT-Live 1');
+    setVoiceStatus('Listening · GPT-Live 1.1');
     await populateMicDropdownPassive();
   } catch {
     await stopVoiceSession('Microphone could not be started');

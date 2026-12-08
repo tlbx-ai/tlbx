@@ -81,17 +81,22 @@ public sealed class AndroidAdbWireProtocolTests
     }
 
     [Fact]
-    public void SessionApproval_IsScopedPerSessionAndClearedOnClose()
+    public void DeviceApproval_PersistsAcrossSessionsAndRevokesCleanly()
     {
         var svc = new AndroidDeviceService(sessionManager: null);
 
         Assert.False(svc.IsApprovedForSession("sess-a", "emulator-5554"));
         svc.SetSessionApproval("sess-a", "emulator-5554", true);
         Assert.True(svc.IsApprovedForSession("sess-a", "emulator-5554"));
-        Assert.False(svc.IsApprovedForSession("sess-b", "emulator-5554"));
+        Assert.True(svc.IsApprovedForSession("sess-b", "emulator-5554"));
 
+        // Closing a session does not revoke a once-approved device.
         svc.ClearSessionApprovals("sess-a");
-        Assert.False(svc.IsApprovedForSession("sess-a", "emulator-5554"));
+        Assert.True(svc.IsApprovedForSession("sess-b", "emulator-5554"));
+
+        // Explicit revoke clears the device approval.
+        svc.SetSessionApproval("sess-b", "emulator-5554", false);
+        Assert.False(svc.IsApprovedForSession("sess-b", "emulator-5554"));
     }
 
     [Fact]
@@ -115,6 +120,142 @@ public sealed class AndroidAdbWireProtocolTests
         finally
         {
             Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AnnexBNalParser_ExtractsCodecAndEmitsKeyframeAndDelta()
+    {
+        var parser = new AnnexBNalParser();
+        // Delta before first keyframe should be ignored
+        byte[] preDelta = [0x00, 0x00, 0x00, 0x01, 0x41, 0xAA, 0xBB];
+        // SPS (profile=0x42, constraints=0xC0, level=0x28 -> avc1.42C028), PPS, IDR, Delta, trailing start code
+        byte[] stream =
+        [
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xC0, 0x28, 0x99,
+            0x00, 0x00, 0x00, 0x01, 0x68, 0xCE, 0x38, 0x80,
+            0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21,
+            0x00, 0x00, 0x00, 0x01, 0x41, 0x9A, 0x01, 0x02,
+            0x00, 0x00, 0x00, 0x01, 0x41, 0x9B
+        ];
+
+        Assert.Empty(parser.Push(preDelta));
+        var packets = parser.Push(stream);
+
+        Assert.Equal("avc1.42C028", parser.CodecString);
+        Assert.Equal(2, packets.Count);
+        Assert.True(packets[0].IsKeyFrame);
+        Assert.False(packets[1].IsKeyFrame);
+        Assert.True(packets[0].Payload.Length > 12);
+    }
+
+    [Fact]
+    public void TryParseWmSize_PrefersOverrideOverPhysical()
+    {
+        var (w1, h1) = AdbWireClient.TryParseWmSize("Physical size: 1080x2424\n");
+        Assert.Equal((1080, 2424), (w1, h1));
+
+        var (w2, h2) = AdbWireClient.TryParseWmSize("Physical size: 1080x2424\nOverride size: 720x1616\n");
+        Assert.Equal((720, 1616), (w2, h2));
+    }
+
+    [Fact]
+    public void IosMacDeviceService_ParsesSerialPrefixes()
+    {
+        Assert.True(IosMacDeviceService.IsIosSerial("ios-sim:1234-ABCD"));
+        Assert.True(IosMacDeviceService.IsSimulatorSerial("ios-sim:1234-ABCD"));
+        Assert.Equal("1234-ABCD", IosMacDeviceService.ExtractUdid("ios-sim:1234-ABCD"));
+
+        Assert.True(IosMacDeviceService.IsIosSerial("ios-dev:00008130-XYZ"));
+        Assert.False(IosMacDeviceService.IsSimulatorSerial("ios-dev:00008130-XYZ"));
+        Assert.Equal("00008130-XYZ", IosMacDeviceService.ExtractUdid("ios-dev:00008130-XYZ"));
+
+        Assert.False(IosMacDeviceService.IsIosSerial("55131JEBF09801"));
+    }
+
+    [Fact]
+    public void AnnexBNalParser_FlushEmitsTailKeyframeImmediately()
+    {
+        var parser = new AnnexBNalParser();
+        byte[] singleBurst =
+        [
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xC0, 0x28, 0x99,
+            0x00, 0x00, 0x00, 0x01, 0x68, 0xCE, 0x38, 0x80,
+            0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21
+        ];
+
+        // Push holds the final IDR tail until either next start code or Flush()
+        Assert.Empty(parser.Push(singleBurst));
+        var flushed = parser.Flush();
+        Assert.Single(flushed);
+        Assert.True(flushed[0].IsKeyFrame);
+    }
+
+    [Fact]
+    public void BuildScaledScreenrecordSizeArg_ScalesHighResTo540MultipleOf16()
+    {
+        Assert.Equal(string.Empty, AndroidDeviceService.BuildScaledScreenrecordSizeArg(540, 1200));
+        Assert.Equal("--size 528x1200 ", AndroidDeviceService.BuildScaledScreenrecordSizeArg(1080, 2424));
+        Assert.Equal("--size 528x1200 ", AndroidDeviceService.BuildScaledScreenrecordSizeArg(1080, 2400));
+    }
+
+    [Fact]
+    public void DeviceStreamWebSocketHandler_ClampsTargetFpsAndHashesStaticFrames()
+    {
+        Assert.Equal(DeviceStreamWebSocketHandler.DefaultTargetFps, DeviceStreamWebSocketHandler.ClampTargetFps(null));
+        Assert.Equal(DeviceStreamWebSocketHandler.DefaultTargetFps, DeviceStreamWebSocketHandler.ClampTargetFps("abc"));
+        Assert.Equal(10, DeviceStreamWebSocketHandler.ClampTargetFps("10"));
+        Assert.Equal(30, DeviceStreamWebSocketHandler.ClampTargetFps("120"));
+
+        byte[] frameA = [1, 2, 3, 4, 5, 6];
+        byte[] frameB = [1, 2, 3, 4, 5, 6];
+        byte[] frameC = [1, 2, 3, 4, 5, 7];
+        Assert.Equal(DeviceStreamWebSocketHandler.ComputeFrameHash(frameA), DeviceStreamWebSocketHandler.ComputeFrameHash(frameB));
+        Assert.NotEqual(DeviceStreamWebSocketHandler.ComputeFrameHash(frameA), DeviceStreamWebSocketHandler.ComputeFrameHash(frameC));
+
+        // Verify AOT-safe JSON serialization (no reflection-based JsonSerializer.Serialize)
+        var metaWithCodec = DeviceStreamWebSocketHandler.BuildMetaJson("h264", "android", 1080, 2400, "avc1.640020", 10);
+        Assert.Contains("\"codec\":\"avc1.640020\"", metaWithCodec, StringComparison.Ordinal);
+        Assert.Contains("\"targetFps\":10", metaWithCodec, StringComparison.Ordinal);
+
+        var metaNullCodec = DeviceStreamWebSocketHandler.BuildMetaJson("h264", "android", 1080, 2400, null, 10);
+        Assert.Contains("\"codec\":null", metaNullCodec, StringComparison.Ordinal);
+
+        var errJson = DeviceStreamWebSocketHandler.BuildErrorJson("ADB \"error\"\nline2");
+        Assert.Contains("\"type\":\"error\"", errJson, StringComparison.Ordinal);
+        Assert.Contains("\\u0022error\\u0022", errJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AndroidDeviceService_PersistsApprovedDevicesAcrossRestartsAndSessions()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"tlbx-android-approval-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var approvalFile = Path.Combine(tempDir, "approved-devices.json");
+        try
+        {
+            var first = new AndroidDeviceService(artifactDir: tempDir, approvedDevicesPath: approvalFile);
+            Assert.False(first.IsApprovedForSession("session-a", "18281JECB03533"));
+
+            first.SetSessionApproval("session-a", "18281JECB03533", true);
+            Assert.True(first.IsApprovedForSession("session-a", "18281JECB03533"));
+            Assert.True(first.IsApprovedForSession("session-b", "18281JECB03533"));
+            Assert.True(File.Exists(approvalFile));
+
+            // Simulate server restart + new session
+            var restarted = new AndroidDeviceService(artifactDir: tempDir, approvedDevicesPath: approvalFile);
+            Assert.True(restarted.IsApprovedForSession("session-c", "18281JECB03533"));
+
+            // Revoke removes persisted approval across restarts
+            restarted.SetSessionApproval("session-c", "18281JECB03533", false);
+            Assert.False(restarted.IsApprovedForSession("session-c", "18281JECB03533"));
+
+            var afterRevoke = new AndroidDeviceService(artifactDir: tempDir, approvedDevicesPath: approvalFile);
+            Assert.False(afterRevoke.IsApprovedForSession("session-d", "18281JECB03533"));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
 }

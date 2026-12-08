@@ -1,8 +1,12 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
+using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.Android;
 
@@ -21,8 +25,12 @@ public sealed partial class AndroidDeviceService
     private static readonly TimeSpan MaxArtifactAge = TimeSpan.FromHours(24);
 
     private readonly AdbWireClient _adb;
+    private readonly IosMacDeviceService? _iosService;
     private readonly SessionPathAllowlistService? _allowlistService;
     private readonly string _artifactDir;
+    private readonly string? _approvedDevicesPath;
+    private readonly Lock _approvalFileLock = new();
+    private readonly ConcurrentDictionary<string, byte> _persistedApprovedDevices = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _approvals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CachedScreenshot> _latestScreenshots = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ArtifactEntry> _artifacts = new(StringComparer.Ordinal);
@@ -34,14 +42,23 @@ public sealed partial class AndroidDeviceService
     public AndroidDeviceService(
         TtyHostSessionManager? sessionManager = null,
         SessionPathAllowlistService? allowlistService = null,
+        IosMacDeviceService? iosService = null,
         AdbWireClient? adb = null,
-        string? artifactDir = null)
+        string? artifactDir = null,
+        SettingsService? settingsService = null,
+        string? approvedDevicesPath = null)
     {
         _allowlistService = allowlistService;
+        _iosService = iosService;
         _adb = adb ?? new AdbWireClient();
         _artifactDir = artifactDir ?? Path.Combine(Path.GetTempPath(), "tlbx-android-artifacts");
+        _approvedDevicesPath = approvedDevicesPath
+            ?? (settingsService is not null
+                ? Path.Combine(settingsService.SettingsDirectory, "approved-devices.json")
+                : null);
         Directory.CreateDirectory(_artifactDir);
         PruneDiskArtifacts();
+        LoadPersistedApprovals();
         if (sessionManager is not null)
         {
             sessionManager.OnSessionClosed += ClearSessionApprovals;
@@ -50,7 +67,15 @@ public sealed partial class AndroidDeviceService
 
     public bool IsApprovedForSession(string? sessionId, string serial)
     {
-        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(serial))
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            return false;
+        }
+        if (_persistedApprovedDevices.ContainsKey(serial))
+        {
+            return true;
+        }
+        if (string.IsNullOrWhiteSpace(sessionId))
         {
             return false;
         }
@@ -64,13 +89,20 @@ public sealed partial class AndroidDeviceService
 
         if (approved)
         {
+            _persistedApprovedDevices[serial] = 1;
             var set = _approvals.GetOrAdd(sessionId, static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal));
             set[serial] = 1;
         }
-        else if (_approvals.TryGetValue(sessionId, out var set))
+        else
         {
-            set.TryRemove(serial, out _);
+            _persistedApprovedDevices.TryRemove(serial, out _);
+            foreach (var sessionSet in _approvals.Values)
+            {
+                sessionSet.TryRemove(serial, out _);
+            }
         }
+
+        SavePersistedApprovals();
 
         return new AndroidApprovalResponse
         {
@@ -78,6 +110,80 @@ public sealed partial class AndroidDeviceService
             Serial = serial,
             Approved = approved
         };
+    }
+
+    private void LoadPersistedApprovals()
+    {
+        if (string.IsNullOrWhiteSpace(_approvedDevicesPath) || !File.Exists(_approvedDevicesPath))
+        {
+            return;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(_approvedDevicesPath, Encoding.UTF8));
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+            var count = doc.RootElement.GetArrayLength();
+            for (var i = 0; i < count; i++)
+            {
+                var elem = doc.RootElement[i];
+                if (elem.ValueKind == JsonValueKind.String)
+                {
+                    var serial = elem.GetString();
+                    if (!string.IsNullOrWhiteSpace(serial))
+                    {
+                        _persistedApprovedDevices[serial.Trim()] = 1;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(() => $"[Android] Failed to load persisted device approvals from '{_approvedDevicesPath}': {ex.Message}");
+        }
+    }
+
+    private void SavePersistedApprovals()
+    {
+        if (string.IsNullOrWhiteSpace(_approvedDevicesPath))
+        {
+            return;
+        }
+
+        lock (_approvalFileLock)
+        {
+            try
+            {
+                var dir = Path.GetDirectoryName(_approvedDevicesPath);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                var serials = _persistedApprovedDevices.Keys.OrderBy(static s => s, StringComparer.Ordinal).ToArray();
+                using var ms = new MemoryStream();
+                using (var writer = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
+                {
+                    writer.WriteStartArray();
+                    foreach (var s in serials)
+                    {
+                        writer.WriteStringValue(s);
+                    }
+                    writer.WriteEndArray();
+                }
+
+                var tmpPath = _approvedDevicesPath + ".tmp";
+                File.WriteAllBytes(tmpPath, ms.ToArray());
+                File.Move(tmpPath, _approvedDevicesPath, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(() => $"[Android] Failed to persist device approvals to '{_approvedDevicesPath}': {ex.Message}");
+            }
+        }
     }
 
     public void ClearSessionApprovals(string sessionId)
@@ -90,37 +196,68 @@ public sealed partial class AndroidDeviceService
 
     public async Task<AndroidDevicesResponse> ListDevicesAsync(string? sessionId, CancellationToken ct)
     {
+        var list = new List<AndroidDeviceInfo>();
+        var adbAvailable = false;
+        string? adbError = null;
+
         try
         {
             var devices = await _adb.ListDevicesAsync(ct).ConfigureAwait(false);
-            var list = new List<AndroidDeviceInfo>(devices.Count);
+            adbAvailable = true;
             foreach (var d in devices)
             {
                 d.ApprovedForSession = IsApprovedForSession(sessionId, d.Serial);
                 list.Add(d);
             }
-            return new AndroidDevicesResponse
-            {
-                Available = true,
-                Endpoint = _adb.EndpointDisplay,
-                Devices = list
-            };
         }
         catch (AdbProtocolException ex)
         {
-            return new AndroidDevicesResponse
-            {
-                Available = false,
-                Endpoint = _adb.EndpointDisplay,
-                Error = ex.Message,
-                Devices = []
-            };
+            adbError = ex.Message;
         }
+
+        if (_iosService is not null)
+        {
+            var iosDevices = await _iosService.ListDevicesAsync(ct).ConfigureAwait(false);
+            foreach (var d in iosDevices)
+            {
+                d.ApprovedForSession = IsApprovedForSession(sessionId, d.Serial);
+                list.Add(d);
+            }
+        }
+
+        var available = adbAvailable || list.Count > 0;
+        return new AndroidDevicesResponse
+        {
+            Available = available,
+            Endpoint = _adb.EndpointDisplay,
+            Error = available ? null : adbError,
+            Devices = list
+        };
     }
 
     public async Task<string> ResolveAuthorizedSerialAsync(string? sessionId, string? requestedSerial, bool requireSessionApproval, CancellationToken ct)
     {
-        var devices = await _adb.ListDevicesAsync(ct).ConfigureAwait(false);
+        var devices = new List<AndroidDeviceInfo>();
+        string? adbError = null;
+        try
+        {
+            devices.AddRange(await _adb.ListDevicesAsync(ct).ConfigureAwait(false));
+        }
+        catch (AdbProtocolException ex)
+        {
+            adbError = ex.Message;
+        }
+
+        if (_iosService is not null)
+        {
+            devices.AddRange(await _iosService.ListDevicesAsync(ct).ConfigureAwait(false));
+        }
+
+        if (devices.Count == 0 && adbError is not null && !IosMacDeviceService.IsIosSerial(requestedSerial))
+        {
+            throw new AdbProtocolException(adbError);
+        }
+
         var online = devices.Where(d => string.Equals(d.State, "device", StringComparison.OrdinalIgnoreCase)).ToList();
 
         string serial;
@@ -129,11 +266,11 @@ public sealed partial class AndroidDeviceService
             var match = devices.FirstOrDefault(d => string.Equals(d.Serial, requestedSerial.Trim(), StringComparison.Ordinal));
             if (match is null)
             {
-                throw new AdbProtocolException($"Android device '{requestedSerial}' is not connected.");
+                throw new AdbProtocolException($"Device '{requestedSerial}' is not connected.");
             }
             if (!string.Equals(match.State, "device", StringComparison.OrdinalIgnoreCase))
             {
-                throw new AdbProtocolException($"Android device '{match.Serial}' is in state '{match.State}' (expected 'device'). Accept USB debugging on the device if unauthorized.");
+                throw new AdbProtocolException($"Device '{match.Serial}' is in state '{match.State}' (expected 'device'). Accept USB debugging on the device if unauthorized.");
             }
             serial = match.Serial;
         }
@@ -143,7 +280,7 @@ public sealed partial class AndroidDeviceService
         }
         else if (online.Count == 0)
         {
-            throw new AdbProtocolException("No online Android devices found. Connect a device/emulator and ensure 'adb start-server' is running.");
+            throw new AdbProtocolException("No online devices found. Connect an Android device/emulator (adb start-server) or boot an iOS Simulator on macOS.");
         }
         else
         {
@@ -154,7 +291,7 @@ public sealed partial class AndroidDeviceService
             }
             else
             {
-                throw new AdbProtocolException($"Multiple online Android devices found ({string.Join(", ", online.Select(d => d.Serial))}). Specify 'serial' explicitly.");
+                throw new AdbProtocolException($"Multiple online devices found ({string.Join(", ", online.Select(d => d.Serial))}). Specify 'serial' explicitly.");
             }
         }
 
@@ -172,7 +309,21 @@ public sealed partial class AndroidDeviceService
     public async Task<AndroidScreenshotInfo> CaptureScreenshotAsync(string? sessionId, string? requestedSerial, bool requireSessionApproval, CancellationToken ct)
     {
         var serial = await ResolveAuthorizedSerialAsync(sessionId, requestedSerial, requireSessionApproval, ct).ConfigureAwait(false);
-        var png = await _adb.ExecBytesAsync(serial, "screencap -p", ct).ConfigureAwait(false);
+        byte[] png;
+        if (IosMacDeviceService.IsIosSerial(serial))
+        {
+            if (_iosService is null)
+            {
+                throw new AdbProtocolException("iOS device provider is not available.");
+            }
+            var (iosBytes, _) = await _iosService.CaptureScreenshotBytesAsync(serial, preferJpeg: false, ct).ConfigureAwait(false);
+            png = iosBytes;
+        }
+        else
+        {
+            png = await _adb.ExecBytesAsync(serial, "screencap -p", ct).ConfigureAwait(false);
+        }
+
         var (width, height) = AdbWireClient.TryReadPngDimensions(png);
         if (width <= 0 || height <= 0)
         {
@@ -197,6 +348,65 @@ public sealed partial class AndroidDeviceService
         return info;
     }
 
+    public async Task<(int Width, int Height)> TryGetAndroidScreenSizeAsync(string serial, CancellationToken ct)
+    {
+        try
+        {
+            var output = await _adb.ShellAsync(serial, "wm size", ct).ConfigureAwait(false);
+            return AdbWireClient.TryParseWmSize(output);
+        }
+        catch
+        {
+            return (0, 0);
+        }
+    }
+
+    public Task StreamAndroidH264RawAsync(
+        string serial,
+        int screenWidth,
+        int screenHeight,
+        Func<ReadOnlyMemory<byte>, ValueTask> onChunk,
+        Func<ValueTask> onIdle,
+        CancellationToken ct)
+    {
+        var sizeArg = BuildScaledScreenrecordSizeArg(screenWidth, screenHeight);
+        var cmd = $"screenrecord --output-format=h264 {sizeArg}--bit-rate 1000000 --time-limit 180 -";
+        return _adb.StreamExecAsync(serial, cmd, onChunk, ct, onIdle);
+    }
+
+    public Task ExecuteDirectStepAsync(string serial, AndroidBatchStep step, CancellationToken ct) =>
+        ExecuteSingleStepAsync(serial, step, ct);
+
+    internal static string BuildScaledScreenrecordSizeArg(int width, int height)
+    {
+        if (width <= 0 || height <= 0) return string.Empty;
+        // 540p short-edge keeps UI text crisp for fast 10 FPS navigation while cutting
+        // encoder/decoder pixel load by ~44% vs 720p (~3% device CPU on mid-range hardware).
+        const int maxShortEdge = 540;
+        var shortEdge = Math.Min(width, height);
+        if (shortEdge <= maxShortEdge)
+        {
+            return string.Empty;
+        }
+        var scale = (double)maxShortEdge / shortEdge;
+        // H.264 MediaCodec encoders require dimensions divisible by 16.
+        var scaledW = Math.Max(160, ((int)Math.Round(width * scale) / 16) * 16);
+        var scaledH = Math.Max(160, ((int)Math.Round(height * scale) / 16) * 16);
+        return string.Create(CultureInfo.InvariantCulture, $"--size {scaledW}x{scaledH} ");
+    }
+
+    public Task<byte[]> CaptureAndroidRawPngAsync(string serial, CancellationToken ct) =>
+        _adb.ExecBytesAsync(serial, "screencap -p", ct);
+
+    public Task<(byte[] Bytes, string ContentType)> CaptureIosRawFrameAsync(string serial, bool preferJpeg, CancellationToken ct)
+    {
+        if (_iosService is null)
+        {
+            throw new AdbProtocolException("iOS device provider is not available.");
+        }
+        return _iosService.CaptureScreenshotBytesAsync(serial, preferJpeg, ct);
+    }
+
     public bool TryGetLatestScreenshot(string serial, out byte[] pngBytes, out AndroidScreenshotInfo info)
     {
         if (_latestScreenshots.TryGetValue(serial, out var cached))
@@ -215,7 +425,17 @@ public sealed partial class AndroidDeviceService
     public async Task<AndroidUiTreeResponse> DumpUiTreeAsync(string? sessionId, string? requestedSerial, bool requireSessionApproval, CancellationToken ct)
     {
         var serial = await ResolveAuthorizedSerialAsync(sessionId, requestedSerial, requireSessionApproval, ct).ConfigureAwait(false);
-        var xml = await _adb.ShellAsync(serial, "uiautomator dump /dev/tty", ct).ConfigureAwait(false);
+        if (IosMacDeviceService.IsIosSerial(serial))
+        {
+            throw new AdbProtocolException("UI hierarchy dump (uiautomator) is currently only supported on Android devices.");
+        }
+        // Non-PTY ADB shell sessions have no /dev/tty on Android 14+, so dumping to a temp
+        // file and streaming it back via cat works reliably across Android versions.
+        var remoteXml = $"/data/local/tmp/tlbx_ui_{Guid.NewGuid():N}.xml";
+        var xml = await _adb.ShellAsync(
+            serial,
+            $"uiautomator dump {remoteXml} >/dev/null 2>&1 && cat {remoteXml}; rm -f {remoteXml}",
+            ct).ConfigureAwait(false);
         var nodes = AdbWireClient.ParseUiHierarchy(xml);
         return new AndroidUiTreeResponse
         {
@@ -303,6 +523,16 @@ public sealed partial class AndroidDeviceService
 
     private async Task ExecuteSingleStepAsync(string serial, AndroidBatchStep step, CancellationToken ct)
     {
+        if (IosMacDeviceService.IsIosSerial(serial))
+        {
+            if (_iosService is null)
+            {
+                throw new AdbProtocolException("iOS device provider is not available.");
+            }
+            await _iosService.ExecuteStepAsync(serial, step, ct).ConfigureAwait(false);
+            return;
+        }
+
         var action = (step.Action ?? string.Empty).Trim().ToLowerInvariant();
         switch (action)
         {
@@ -364,8 +594,19 @@ public sealed partial class AndroidDeviceService
                 await _adb.ShellAsync(serial, $"am force-stop {step.Package}", ct).ConfigureAwait(false);
                 break;
             }
+            case "open_url":
+            {
+                if (string.IsNullOrWhiteSpace(step.Url) || !Uri.TryCreate(step.Url.Trim(), UriKind.Absolute, out var uri) ||
+                    (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                {
+                    throw new ArgumentException("open_url requires a valid http(s) URL.");
+                }
+                var safeUrl = uri.AbsoluteUri.Replace("'", string.Empty, StringComparison.Ordinal);
+                await _adb.ShellAsync(serial, $"am start -a android.intent.action.VIEW -d '{safeUrl}'", ct).ConfigureAwait(false);
+                break;
+            }
             default:
-                throw new ArgumentException($"Unsupported android_batch action '{step.Action}'. Supported: tap, swipe, text, key, wait, launch, force_stop.");
+                throw new ArgumentException($"Unsupported android_batch action '{step.Action}'. Supported: tap, swipe, text, key, wait, launch, force_stop, open_url.");
         }
     }
 

@@ -2,8 +2,8 @@
 <resources>
     <style name="LaunchTheme" parent="AppTheme">
         <item name="android:windowBackground">@drawable/launch_background</item>
-        <item name="android:windowSplashScreenBackground">@color/bg_dark</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">@color/bg_dark</item>
+        <item name="android:windowSplashScreenBackground">#05070B</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#05070B</item>
     </style>
 </resources>

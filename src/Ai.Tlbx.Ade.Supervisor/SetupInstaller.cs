@@ -24,7 +24,18 @@ public sealed record SetupRequest(
 public static class SetupInstaller
 {
     public const string DefaultServiceName = "tlbx";
-    private static readonly HttpClient SharedHealthClient = new() { Timeout = TimeSpan.FromSeconds(2) };
+    private static readonly HttpClient SharedHealthClient = CreateHealthClient();
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Owned by static singleton HttpClient for process lifetime.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "IDISP014:Use a single instance of HttpClient", Justification = "Factory invoked once to initialize static singleton SharedHealthClient.")]
+    private static HttpClient CreateHealthClient()
+    {
+        var handler = new HttpClientHandler
+        {
+            ServerCertificateCustomValidationCallback = static (_, _, _, _) => true
+        };
+        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(2) };
+    }
 
     public static bool IsElevated()
     {
@@ -95,12 +106,39 @@ public static class SetupInstaller
         var settingsDir = request.SettingsDirectoryOverride ?? GetDefaultSettingsDirectory(isSystemMode);
         var version = TlbxRuntimeLayout.IsValidVersionToken(request.Version) ? request.Version.Trim() : "0.0.0";
 
+        Directory.CreateDirectory(installRoot);
+        Directory.CreateDirectory(settingsDir);
+
+        var setupLogPath = Path.Combine(settingsDir, "setup.log");
+        void LogBoth(string message)
+        {
+            log(message);
+            AppendSetupLog(setupLogPath, message);
+        }
+
+        try
+        {
+            return await RunSetupCoreAsync(request, installRoot, settingsDir, version, isSystemMode, LogBoth).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LogBoth($"SETUP FAILED: {ex}");
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunSetupCoreAsync(
+        SetupRequest request,
+        string installRoot,
+        string settingsDir,
+        string version,
+        bool isSystemMode,
+        Action<string> log)
+    {
         log($"Installing tlbx {version} ({(isSystemMode ? "system service" : "user mode")})");
         log($"  Install root: {installRoot}");
         log($"  Settings dir: {settingsDir}");
-
-        Directory.CreateDirectory(installRoot);
-        Directory.CreateDirectory(settingsDir);
+        log($"  Source dir:   {request.SourceDirectory}");
 
         // 1. Migrate & clean legacy MidTerm installations safely before starting.
         if (request.MigrateLegacy)
@@ -113,12 +151,33 @@ public static class SetupInstaller
             }
         }
 
-        // 2. Stage versioned runtime binaries into <installRoot>/versions/<version>/
+        // 2. Stop any existing tlbx service/server processes rooted in installRoot before replacing files
+        if (OperatingSystem.IsWindows())
+        {
+            if (isSystemMode && RunQuiet("sc.exe", ["query", DefaultServiceName]) == 0)
+            {
+                log($"Stopping existing Windows service '{DefaultServiceName}' before updating binaries...");
+                RunQuiet("sc.exe", ["stop", DefaultServiceName]);
+                Thread.Sleep(1500);
+            }
+            StopRunningBinariesInRoot(installRoot, log);
+            if (isSystemMode)
+            {
+                var userRoot = GetDefaultInstallRoot(isSystemMode: false);
+                if (!PathsEqual(userRoot, installRoot) && Directory.Exists(userRoot))
+                {
+                    StopRunningBinariesInRoot(userRoot, log);
+                }
+            }
+        }
+
+        // 3. Stage versioned runtime binaries into <installRoot>/versions/<version>/
         var versionDir = TlbxRuntimeLayout.GetVersionDirectory(installRoot, version);
         var stagingDir = Path.Combine(TlbxRuntimeLayout.GetVersionsDirectory(installRoot), $".staging-{Guid.NewGuid():N}");
         Directory.CreateDirectory(stagingDir);
 
-        var sourceDir = Path.GetFullPath(request.SourceDirectory);
+        var sanitizedSource = request.SourceDirectory.Trim().Trim('"');
+        var sourceDir = Path.GetFullPath(sanitizedSource);
         CopyVersionFiles(sourceDir, stagingDir);
 
         if (Directory.Exists(versionDir))
@@ -133,7 +192,7 @@ public static class SetupInstaller
             Directory.Move(stagingDir, versionDir);
         }
 
-        // 3. Install/update the supervisor binary (<installRoot>/tlbx(.exe))
+        // 4. Install/update the supervisor binary (<installRoot>/tlbx(.exe))
         var targetSupervisor = Path.Combine(installRoot, TlbxRuntimeLayout.SupervisorBinaryName);
         var sourceSupervisor = Path.Combine(sourceDir, TlbxRuntimeLayout.SupervisorBinaryName);
         if (!File.Exists(sourceSupervisor))
@@ -165,14 +224,16 @@ public static class SetupInstaller
         DesktopIntegration.InstallDesktopIntegration(targetSupervisor, isSystemMode, log);
         RegisterAndStartRuntime(installRoot, targetSupervisor, settingsDir, isSystemMode, request.Port, log);
 
-        // 6. Wait briefly for HTTP readiness and open browser.
-        var url = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{request.Port}");
-        var ready = await WaitForHealthAsync(url, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
-        log(ready
+        // 6. Wait briefly for HTTP/HTTPS readiness and open browser.
+        var httpsUrl = string.Create(CultureInfo.InvariantCulture, $"https://127.0.0.1:{request.Port}");
+        var httpUrl = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{request.Port}");
+        var readyUrl = await WaitForHealthAsync([httpsUrl, httpUrl], TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+        var url = readyUrl ?? httpsUrl;
+        log(readyUrl is not null
             ? $"tlbx is running at {url}"
             : $"tlbx installed. Start or check status at {url}");
 
-        if (request.OpenBrowser && ready)
+        if (request.OpenBrowser && readyUrl is not null)
         {
             TryOpenBrowser(url);
         }
@@ -461,25 +522,64 @@ public static class SetupInstaller
         using var _ = Process.Start(psi);
     }
 
-    private static async Task<bool> WaitForHealthAsync(string baseUrl, TimeSpan timeout)
+    private static void StopRunningBinariesInRoot(string installRoot, Action<string> log)
     {
-        var deadline = DateTimeOffset.UtcNow + timeout;
-        while (DateTimeOffset.UtcNow < deadline)
+        var currentPid = Environment.ProcessId;
+        var rootPrefix = Path.GetFullPath(installRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        foreach (var procName in new[] { TlbxRuntimeLayout.SupervisorBaseName, TlbxRuntimeLayout.ServerBaseName })
         {
             try
             {
-                using var resp = await SharedHealthClient.GetAsync($"{baseUrl}/api/version").ConfigureAwait(false);
-                if (resp.IsSuccessStatusCode)
+                foreach (var proc in Process.GetProcessesByName(procName))
                 {
-                    return true;
+                    using (proc)
+                    {
+                        if (proc.Id == currentPid) continue;
+                        try
+                        {
+                            var path = proc.MainModule?.FileName;
+                            if (!string.IsNullOrWhiteSpace(path) &&
+                                path.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                            {
+                                log(string.Create(CultureInfo.InvariantCulture, $"Stopping existing {procName} process (PID {proc.Id}) before binary update..."));
+                                proc.Kill(entireProcessTree: false);
+                                proc.WaitForExit(3000);
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
                 }
             }
             catch
             {
             }
+        }
+    }
+
+    private static async Task<string?> WaitForHealthAsync(string[] baseUrls, TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            foreach (var baseUrl in baseUrls)
+            {
+                try
+                {
+                    using var resp = await SharedHealthClient.GetAsync($"{baseUrl}/api/version").ConfigureAwait(false);
+                    if (resp.IsSuccessStatusCode)
+                    {
+                        return baseUrl;
+                    }
+                }
+                catch
+                {
+                }
+            }
             await Task.Delay(400).ConfigureAwait(false);
         }
-        return false;
+        return null;
     }
 
     private static void TryOpenBrowser(string url)
@@ -501,6 +601,25 @@ public static class SetupInstaller
         }
         catch
         {
+        }
+    }
+
+    private static void AppendSetupLog(string logPath, string message)
+    {
+        var line = string.Create(CultureInfo.InvariantCulture, $"[{DateTimeOffset.UtcNow:O}] {message}{Environment.NewLine}");
+        try
+        {
+            File.AppendAllText(logPath, line, new UTF8Encoding(false));
+        }
+        catch
+        {
+            try
+            {
+                File.AppendAllText(Path.Combine(Path.GetTempPath(), "tlbx-setup.log"), line, new UTF8Encoding(false));
+            }
+            catch
+            {
+            }
         }
     }
 

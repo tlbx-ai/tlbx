@@ -72,7 +72,7 @@ public static class AuthMiddleware
             {
                 AuthService.MarkAuthenticationRequired(context.Response);
                 context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                await context.Response.WriteAsync("Set a password locally with mt --set-password before using tlbx.", context.RequestAborted);
+                await context.Response.WriteAsync("Set a password locally with 'tlbx --set-password' before using tlbx.", context.RequestAborted);
                 return;
             }
 

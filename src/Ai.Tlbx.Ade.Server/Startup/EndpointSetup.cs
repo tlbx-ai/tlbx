@@ -954,6 +954,13 @@ Start-Service -Name $serviceName -ErrorAction Stop
                 return;
             }
 
+            if (path == "/ws/device-stream")
+            {
+                var deviceStreamHandler = context.RequestServices.GetRequiredService<Services.Android.DeviceStreamWebSocketHandler>();
+                await deviceStreamHandler.HandleAsync(context);
+                return;
+            }
+
             context.Response.StatusCode = 404;
         });
     }

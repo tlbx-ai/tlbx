@@ -11,6 +11,8 @@ public sealed class AndroidDeviceInfo
     public string? Product { get; set; }
     public string? TransportId { get; set; }
     public bool IsEmulator { get; set; }
+    public string Platform { get; set; } = "android";
+    public bool SupportsTouchControl { get; set; } = true;
     public bool ApprovedForSession { get; set; }
 }
 
@@ -37,7 +39,7 @@ public sealed class AndroidApprovalResponse
 
 public sealed class AndroidBatchStep
 {
-    /// <summary>Action kind: tap, swipe, text, key, wait, launch, force_stop.</summary>
+    /// <summary>Action kind: tap, swipe, text, key, wait, launch, force_stop, open_url.</summary>
     public string Action { get; set; } = string.Empty;
     public int? X { get; set; }
     public int? Y { get; set; }
@@ -50,6 +52,7 @@ public sealed class AndroidBatchStep
     public string? Key { get; set; }
     public string? Package { get; set; }
     public string? Activity { get; set; }
+    public string? Url { get; set; }
     public int? DelayMs { get; set; }
 }
 

@@ -29,7 +29,9 @@ public static class LegacyMigration
         "layout.json",
         "spaces.json",
         "tlbx.pem",
-        "midterm.pem"
+        "midterm.pem",
+        "tlbx.dpapi",
+        "midterm.dpapi"
     ];
 
     private static readonly string[] PreservedDirectoryNames =
@@ -88,7 +90,9 @@ public static class LegacyMigration
 
                 var destName = string.Equals(fileName, TlbxProductIdentity.LegacyCertificateFileName, StringComparison.OrdinalIgnoreCase)
                     ? TlbxProductIdentity.CertificateFileName
-                    : fileName;
+                    : string.Equals(fileName, "midterm.dpapi", StringComparison.OrdinalIgnoreCase)
+                        ? "tlbx.dpapi"
+                        : fileName;
                 var dest = Path.Combine(targetSettingsDir, destName);
                 if (File.Exists(dest))
                 {
@@ -231,11 +235,12 @@ public static class LegacyMigration
                 {
                     log($"Stopping and removing legacy Windows service '{name}'...");
                     RunQuiet("sc.exe", ["stop", name]);
-                    Thread.Sleep(1500);
+                    Thread.Sleep(2000);
                     RunQuiet("sc.exe", ["delete", name]);
                     actions.Add($"removed legacy service: {name}");
                 }
             }
+            StopLegacyWindowsProcesses(actions, log);
         }
         else if (OperatingSystem.IsLinux())
         {
@@ -272,6 +277,41 @@ public static class LegacyMigration
         }
     }
 
+    private static void StopLegacyWindowsProcesses(List<string> actions, Action<string> log)
+    {
+        var legacyInstallPrefix = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), TlbxProductIdentity.LegacyProductName);
+        foreach (var procName in new[] { "mt", "mthost", "mtagenthost" })
+        {
+            try
+            {
+                foreach (var proc in Process.GetProcessesByName(procName))
+                {
+                    using (proc)
+                    {
+                        try
+                        {
+                            var path = proc.MainModule?.FileName;
+                            if (!string.IsNullOrWhiteSpace(path) &&
+                                path.StartsWith(legacyInstallPrefix, StringComparison.OrdinalIgnoreCase))
+                            {
+                                log(string.Create(CultureInfo.InvariantCulture, $"Stopping lingering legacy process {procName} (PID {proc.Id})..."));
+                                proc.Kill(entireProcessTree: true);
+                                proc.WaitForExit(3000);
+                                actions.Add(string.Create(CultureInfo.InvariantCulture, $"stopped legacy process: {procName} ({proc.Id})"));
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
     private static int CopyDirectoryMissingFiles(string sourceDir, string destDir)
     {
         var copied = 0;
@@ -279,6 +319,17 @@ public static class LegacyMigration
         foreach (var file in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
         {
             var rel = Path.GetRelativePath(sourceDir, file);
+            var fileName = Path.GetFileName(rel);
+            if (string.Equals(fileName, "midterm.dpapi", StringComparison.OrdinalIgnoreCase))
+            {
+                var relDir = Path.GetDirectoryName(rel);
+                rel = string.IsNullOrEmpty(relDir) ? "tlbx.dpapi" : Path.Combine(relDir, "tlbx.dpapi");
+            }
+            else if (string.Equals(fileName, "midterm.key.enc", StringComparison.OrdinalIgnoreCase))
+            {
+                var relDir = Path.GetDirectoryName(rel);
+                rel = string.IsNullOrEmpty(relDir) ? "tlbx.key.enc" : Path.Combine(relDir, "tlbx.key.enc");
+            }
             var dest = Path.Combine(destDir, rel);
             var parent = Path.GetDirectoryName(dest);
             if (!string.IsNullOrWhiteSpace(parent))

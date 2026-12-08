@@ -306,6 +306,7 @@ async function handle(command, isCancelled = () => false, signal) {
       if (configuration.mcpServers?.tlbx) {
         const deadline = Date.now() + 30_000;
         let connected = false;
+        let lastTlbx = null;
         while (Date.now() < deadline) {
           const servers = await runtime.mcpServerStatus();
           mcpServers = servers.map((server) => {
@@ -317,12 +318,17 @@ async function handle(command, isCancelled = () => false, signal) {
             return { name: server.name, address };
           });
           const tlbx = servers.find((server) => server.name === "tlbx");
+          if (tlbx) lastTlbx = tlbx;
           if (tlbx?.status === "connected") { connected = true; break; }
           if (tlbx && tlbx.status !== "pending") break;
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
-        if (!connected)
-          throw new Error("TLBX_MCP_PROVIDER_DISCOVERY: Claude did not connect its native tlbx MCP server; no model turn was started.");
+        if (!connected) {
+          const status = lastTlbx?.status ?? "missing";
+          const detail = lastTlbx?.error ? `: ${lastTlbx.error}` : "";
+          const cmd = configuration.mcpServers.tlbx?.command ? ` (cmd=${configuration.mcpServers.tlbx.command})` : "";
+          throw new Error(`TLBX_MCP_PROVIDER_DISCOVERY: Claude did not connect its native tlbx MCP server [status=${status}${detail}]${cmd}; no model turn was started.`);
+        }
       }
       emit({
         type: "bridge.ready",
