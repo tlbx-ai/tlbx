@@ -943,8 +943,23 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
         return await _hostRuntime.SteerTurnAsync(sessionId, request, ct).ConfigureAwait(false);
     }
 
+    public void MarkPendingForkSession(string sessionId) => _hostRuntime.MarkPendingForkSession(sessionId);
+
+    public void StagePendingHandoff(string sessionId, string envelope, IReadOnlyList<AppServerControlHistoryItem>? prefixItems = null)
+    {
+        _hostRuntime.StagePendingHandoff(sessionId, envelope);
+        if (prefixItems is { Count: > 0 })
+        {
+            _hostRuntime.SetHandoffHistoryPrefix(sessionId, prefixItems);
+        }
+    }
+
+    public AppServerControlHistoryWindowResponse? TryGetCachedHistoryWindow(string sessionId)
+        => _hostRuntime.TryGetCachedHistoryWindow(sessionId);
+
     public async Task<AppServerControlCommandAcceptedResponse> CompactThreadAsync(
         string sessionId,
+        string? instructions = null,
         CancellationToken ct = default)
     {
         if (!_hostRuntime.OwnsSession(sessionId))
@@ -952,7 +967,20 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
             throw new InvalidOperationException("App Server Controller runtime is not attached.");
         }
 
-        return await _hostRuntime.CompactThreadAsync(sessionId, ct).ConfigureAwait(false);
+        return await _hostRuntime.CompactThreadAsync(sessionId, instructions, ct).ConfigureAwait(false);
+    }
+
+    public async Task<AppServerControlCommandAcceptedResponse> RewindThreadAsync(
+        string sessionId,
+        AppServerControlRewindRequest? request = null,
+        CancellationToken ct = default)
+    {
+        if (!_hostRuntime.OwnsSession(sessionId))
+        {
+            throw new InvalidOperationException("App Server Controller runtime is not attached.");
+        }
+
+        return await _hostRuntime.RewindThreadAsync(sessionId, request, ct).ConfigureAwait(false);
     }
 
     public async Task<AppServerControlCommandAcceptedResponse> SetGoalAsync(

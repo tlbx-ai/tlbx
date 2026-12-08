@@ -1559,6 +1559,27 @@ public static partial class SessionApiEndpoints
             }
         });
 
+        var usageHistoryService = app.Services.GetRequiredService<UsageHistoryService>();
+        var sideQuestionService = app.Services.GetRequiredService<AgentSideQuestionService>();
+        app.Services.GetRequiredService<SessionAppServerControlHostRuntimeService>().UsageObserved +=
+            (sessionId, provider, threadId, model, cwd, usage) =>
+            {
+                var topic = sessionManager.GetSession(sessionId)?.Topic;
+                usageHistoryService.RecordUsage(sessionId, provider, threadId, model, cwd, topic, usage);
+            };
+
+        app.MapGet("/api/usage/history", (int? days) =>
+        {
+            var report = usageHistoryService.GetHistory(days ?? 30);
+            return Results.Json(report, AppJsonContext.Default.UsageHistoryResponse);
+        });
+
+        app.MapDelete("/api/usage/history", () =>
+        {
+            usageHistoryService.ClearHistory();
+            return Results.Ok();
+        });
+
         app.MapGet("/api/sessions/{id}/agent-control/usage", async (string id, CancellationToken ct) =>
         {
             if (sessionManager.GetSession(id) is null) return Results.NotFound();
@@ -1575,6 +1596,7 @@ public static partial class SessionApiEndpoints
 
         app.MapPost("/api/sessions/{id}/agent-control/compact", async (
             string id,
+            HttpContext httpContext,
             CancellationToken ct) =>
         {
             if (sessionManager.GetSession(id) is null)
@@ -1587,15 +1609,243 @@ public static partial class SessionApiEndpoints
                 return Results.Conflict("Agent Controller runtime is not attached.");
             }
 
+            string? instructions = null;
+            if (httpContext.Request.ContentLength is > 0 ||
+                httpContext.Request.Headers.TransferEncoding.Count > 0)
+            {
+                try
+                {
+                    var body = await JsonSerializer.DeserializeAsync(
+                        httpContext.Request.Body,
+                        AppJsonContext.Default.AppServerControlCompactRequest,
+                        ct).ConfigureAwait(false);
+                    instructions = body?.Instructions;
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest("Invalid compact request payload.");
+                }
+            }
+
             try
             {
-                var response = await appServerControlRuntime.CompactThreadAsync(id, ct).ConfigureAwait(false);
+                var response = await appServerControlRuntime.CompactThreadAsync(id, instructions, ct).ConfigureAwait(false);
                 return Results.Json(response, AppJsonContext.Default.AppServerControlCommandAcceptedResponse);
             }
             catch (InvalidOperationException ex)
             {
                 return Results.BadRequest(ex.Message);
             }
+        });
+
+        app.MapPost("/api/sessions/{id}/agent-control/rewind", async (
+            string id,
+            HttpContext httpContext,
+            CancellationToken ct) =>
+        {
+            if (sessionManager.GetSession(id) is null) return Results.NotFound();
+            if (!appServerControlRuntime.IsAttached(id))
+                return Results.Conflict("Agent Controller runtime is not attached.");
+
+            AppServerControlRewindRequest? rewindRequest = null;
+            if (httpContext.Request.ContentLength is > 0 ||
+                httpContext.Request.Headers.TransferEncoding.Count > 0)
+            {
+                try
+                {
+                    rewindRequest = await JsonSerializer.DeserializeAsync(
+                        httpContext.Request.Body,
+                        AppJsonContext.Default.AppServerControlRewindRequest,
+                        ct).ConfigureAwait(false);
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest("Invalid rewind request payload.");
+                }
+            }
+
+            try
+            {
+                var response = await appServerControlRuntime.RewindThreadAsync(id, rewindRequest, ct).ConfigureAwait(false);
+                return Results.Json(response, AppJsonContext.Default.AppServerControlCommandAcceptedResponse);
+            }
+            catch (InvalidOperationException ex) { return Results.BadRequest(ex.Message); }
+            catch (IOException) { return Results.Conflict("Agent Controller runtime disconnected while rewinding."); }
+        });
+
+        app.MapPost("/api/sessions/{id}/agent-control/btw", async (
+            string id,
+            AgentSideQuestionRequest request,
+            CancellationToken ct) =>
+        {
+            var session = sessionManager.GetSession(id);
+            if (session is null) return Results.NotFound();
+            if (string.IsNullOrWhiteSpace(request?.Question))
+                return Results.BadRequest("Question is required.");
+
+            try
+            {
+                var sessionDto = GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, id);
+                var providerHint = aiCliProfileService.NormalizeProfile(sessionDto.ProfileHint, sessionDto);
+                var result = await sideQuestionService.AskAsync(
+                    id,
+                    providerHint,
+                    session.CurrentDirectory,
+                    request.Question,
+                    ct).ConfigureAwait(false);
+                return Results.Json(result, AppJsonContext.Default.AgentSideQuestionResponse);
+            }
+            catch (ArgumentException ex) { return Results.BadRequest(ex.Message); }
+            catch (InvalidOperationException ex) { return Results.Conflict(ex.Message); }
+        });
+
+        app.MapPost("/api/sessions/{id}/agent-control/fork", async (
+            string id,
+            HttpContext httpContext,
+            CancellationToken ct) =>
+        {
+            var sourceSession = sessionManager.GetSession(id);
+            if (sourceSession is null) return Results.NotFound();
+            if (!appServerControlRuntime.IsAttached(id))
+                return Results.Conflict("Agent Controller runtime is not attached.");
+
+            AgentForkNewSessionRequest? forkRequest = null;
+            if (httpContext.Request.ContentLength is > 0 ||
+                httpContext.Request.Headers.TransferEncoding.Count > 0)
+            {
+                try
+                {
+                    forkRequest = await JsonSerializer.DeserializeAsync(
+                        httpContext.Request.Body,
+                        AppJsonContext.Default.AgentForkNewSessionRequest,
+                        ct).ConfigureAwait(false);
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest("Invalid fork request payload.");
+                }
+            }
+
+            var cachedWindow = appServerControlRuntime.TryGetCachedHistoryWindow(id);
+            var sourceDto = GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, id);
+            var profile = aiCliProfileService.NormalizeProfile(sourceDto.ProfileHint ?? cachedWindow?.Provider, sourceDto);
+            var cwd = sourceSession.CurrentDirectory;
+            var sourceThreadId = cachedWindow?.Thread?.ThreadId;
+            string? forkedNativeThreadId = null;
+            var useClaudeForkFlag = false;
+            var mode = "native";
+
+            if (string.Equals(profile, AiCliProfileService.ClaudeProfile, StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(sourceThreadId))
+            {
+                forkedNativeThreadId = sourceThreadId;
+                useClaudeForkFlag = true;
+            }
+            else
+            {
+                try
+                {
+                    var nativeFork = await appServerControlRuntime.ForkAgentSessionAsync(
+                        id,
+                        new AppServerControlSessionForkRequest
+                        {
+                            ProviderSessionId = sourceThreadId,
+                            TurnId = forkRequest?.TurnId,
+                            CursorId = forkRequest?.CursorId,
+                            Title = forkRequest?.Title,
+                            Cwd = cwd
+                        },
+                        ct).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(nativeFork.SessionId))
+                    {
+                        forkedNativeThreadId = nativeFork.SessionId;
+                    }
+                }
+                catch (InvalidOperationException)
+                {
+                    mode = "handoff";
+                }
+                catch (IOException)
+                {
+                    mode = "handoff";
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(forkedNativeThreadId))
+            {
+                mode = "handoff";
+            }
+
+            var createdSession = await sessionManager.CreateSessionAsync(
+                shellType: null,
+                cols: 120,
+                rows: 36,
+                workingDirectory: cwd,
+                ct: ct).ConfigureAwait(false);
+            var newSessionId = createdSession?.Id;
+            if (string.IsNullOrWhiteSpace(newSessionId))
+            {
+                return Results.Problem("Failed to create forked session.");
+            }
+
+            if (profile != AiCliProfileService.UnknownProfile)
+                sessionManager.SetProfileHint(newSessionId, profile);
+            sessionManager.SetAppServerControlOnly(newSessionId, true);
+
+            var baseName = !string.IsNullOrWhiteSpace(forkRequest?.Title)
+                ? forkRequest.Title.Trim()
+                : !string.IsNullOrWhiteSpace(sourceSession.Topic)
+                    ? $"{sourceSession.Topic.Trim()} (fork)"
+                    : $"{sourceSession.Name} (fork)";
+            sessionManager.SetSessionTopic(newSessionId, baseName);
+
+            if (mode == "native" && !string.IsNullOrWhiteSpace(forkedNativeThreadId))
+            {
+                if (useClaudeForkFlag)
+                {
+                    appServerControlRuntime.MarkPendingForkSession(newSessionId);
+                }
+                sessionManager.SetAppServerControlResumeThreadId(newSessionId, forkedNativeThreadId);
+            }
+            else
+            {
+                var sourceItems = cachedWindow?.History ?? [];
+                var handoff = HarnessHandoffBuilder.Build(new HarnessHandoffBuildInput(
+                    ConversationId: $"fork_{Guid.NewGuid():N}"[..16],
+                    FromProvider: profile,
+                    FromModel: cachedWindow?.QuickSettings?.Model,
+                    FromThreadId: sourceThreadId,
+                    ToProvider: profile,
+                    ToModel: cachedWindow?.QuickSettings?.Model,
+                    WorkingDirectory: cwd ?? string.Empty,
+                    TlbxTopic: sourceSession.Topic,
+                    AgentTopic: null,
+                    HandoffNote: "Forked conversation branch from parent session.",
+                    IsDelta: false,
+                    AfterOrder: null,
+                    HistoryItems: sourceItems));
+                appServerControlRuntime.StagePendingHandoff(newSessionId, handoff.Envelope, sourceItems);
+            }
+
+            var newSessionDto = GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, newSessionId);
+            var prewarmSession = newSessionDto;
+            var prewarmResume = mode == "native" ? forkedNativeThreadId : null;
+            _ = Task.Run(
+                () => appServerControlRuntime.EnsureAttachedAsync(
+                    newSessionId,
+                    prewarmSession,
+                    prewarmResume,
+                    CancellationToken.None),
+                CancellationToken.None);
+
+            return Results.Json(
+                new AgentForkNewSessionResponse
+                {
+                    Session = newSessionDto,
+                    Mode = mode,
+                    NativeThreadId = prewarmResume
+                },
+                AppJsonContext.Default.AgentForkNewSessionResponse);
         });
 
         app.MapGet("/api/sessions/{id}/buffer/text", async (string id, bool includeBase64 = false, CancellationToken ct = default) =>

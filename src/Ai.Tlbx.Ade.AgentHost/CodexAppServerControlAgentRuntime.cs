@@ -147,6 +147,8 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                 "turn.steer" => await SteerTurnAsync(command, ct).ConfigureAwait(false),
                 "turn.interrupt" => await InterruptTurnAsync(command, ct).ConfigureAwait(false),
                 "thread.compact" => await CompactThreadAsync(command, ct).ConfigureAwait(false),
+                "thread.rewind" => await RewindThreadAsync(command, ct).ConfigureAwait(false),
+                "session.fork" => await ForkSessionAsync(command, ct).ConfigureAwait(false),
                 "thread.goal.set" or "thread.goal.get" or "thread.goal.clear" => await ControlGoalAsync(command, ct).ConfigureAwait(false),
                 "request.resolve" => await ResolveRequestAsync(command, ct).ConfigureAwait(false),
                 "user-input.resolve" => await ResolveUserInputAsync(command, ct).ConfigureAwait(false),
@@ -311,6 +313,10 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             _quickSettings.PlanMode = GetString(openedCollaboration, "mode") == "plan"
                 ? AppServerControlQuickSettings.PlanModeOn
                 : AppServerControlQuickSettings.PlanModeOff;
+        if (threadResult.TryGetProperty("approvalsReviewer", out var openedReviewer) &&
+            openedReviewer.ValueKind == JsonValueKind.String)
+            _approvalsReviewer = openedReviewer.GetString() ?? _approvalsReviewer;
+        SyncCodexNativeConfigOptions();
         if (resumedExistingThread)
         {
             await ReadCodexThreadHistoryAsync(providerThreadId, ct).ConfigureAwait(false);
@@ -523,6 +529,76 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             "thread/compact/start",
             id => BuildCodexThreadCompactRequest(id, _providerThreadId!),
             ct).ConfigureAwait(false);
+        return Accepted(command.CommandId, command.SessionId);
+    }
+
+    private async Task<HostCommandOutcome> ForkSessionAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)
+    {
+        EnsureAttached();
+        var request = command.ForkSession ?? new AppServerControlSessionForkRequest();
+        var sourceThreadId = string.IsNullOrWhiteSpace(request.ProviderSessionId)
+            ? _providerThreadId!
+            : request.ProviderSessionId.Trim();
+        var result = await SendCodexRequestAsync(
+            "thread/fork",
+            id => BuildJsonString(writer =>
+            {
+                writer.WriteStartObject();
+                writer.WriteString("jsonrpc", "2.0");
+                writer.WriteString("id", id);
+                writer.WriteString("method", "thread/fork");
+                writer.WriteStartObject("params");
+                writer.WriteString("threadId", sourceThreadId);
+                writer.WriteBoolean("excludeTurns", true);
+                if (!string.IsNullOrWhiteSpace(request.Cwd))
+                    writer.WriteString("cwd", request.Cwd.Trim());
+                if (!string.IsNullOrWhiteSpace(request.TurnId))
+                    writer.WriteString("lastTurnId", request.TurnId.Trim());
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }),
+            ct).ConfigureAwait(false);
+        var forkedId = GetString(result, "thread", "id") ?? GetString(result, "threadId");
+        if (string.IsNullOrWhiteSpace(forkedId))
+            throw new InvalidOperationException("Codex thread/fork did not return a forked thread ID.");
+        return new HostCommandOutcome
+        {
+            Result = new AppServerControlHostCommandResultEnvelope
+            {
+                CommandId = command.CommandId,
+                SessionId = command.SessionId,
+                Status = "accepted",
+                ForkedSession = new AppServerControlSessionForkResponse { SessionId = forkedId }
+            }
+        };
+    }
+
+    private async Task<HostCommandOutcome> RewindThreadAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)
+    {
+        EnsureAttached();
+        if (!string.IsNullOrWhiteSpace(_activeTurnId))
+            throw new InvalidOperationException("Wait for the active Codex turn to finish before rewinding.");
+        var beforeTurnId = !string.IsNullOrWhiteSpace(command.Rewind?.TurnId)
+            ? command.Rewind.TurnId.Trim()
+            : _lastCompletedTurnId;
+        if (string.IsNullOrWhiteSpace(beforeTurnId))
+            throw new InvalidOperationException("No completed Codex turn is available to rewind.");
+        await SendCodexRequestAsync(
+            "thread/revert",
+            id => BuildJsonString(writer =>
+            {
+                writer.WriteStartObject();
+                writer.WriteString("jsonrpc", "2.0");
+                writer.WriteString("id", id);
+                writer.WriteString("method", "thread/revert");
+                writer.WriteStartObject("params");
+                writer.WriteString("threadId", _providerThreadId!);
+                writer.WriteString("beforeTurnId", beforeTurnId);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }),
+            ct).ConfigureAwait(false);
+        await ReadCodexThreadHistoryAsync(_providerThreadId!, ct).ConfigureAwait(false);
         return Accepted(command.CommandId, command.SessionId);
     }
 
@@ -1018,6 +1094,10 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                 var turnState = GetString(payload, "turn", "status") ?? "completed";
                 var errorMessage = GetString(payload, "turn", "error", "message");
                 var turnId = ResolveTurnId(payload);
+                if (!string.IsNullOrWhiteSpace(turnId))
+                {
+                    _lastCompletedTurnId = turnId;
+                }
                 DiscardCodexPendingRequests(turnId);
                 if (string.IsNullOrWhiteSpace(turnId) || string.Equals(_activeTurnId, turnId, StringComparison.Ordinal))
                 {
@@ -1049,6 +1129,10 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             case "turn/aborted":
             {
                 var turnId = ResolveTurnId(payload);
+                if (!string.IsNullOrWhiteSpace(turnId))
+                {
+                    _lastCompletedTurnId = turnId;
+                }
                 DiscardCodexPendingRequests(turnId);
                 if (string.IsNullOrWhiteSpace(turnId) || string.Equals(_activeTurnId, turnId, StringComparison.Ordinal))
                 {

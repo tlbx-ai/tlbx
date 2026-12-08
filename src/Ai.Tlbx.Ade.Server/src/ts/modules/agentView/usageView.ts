@@ -1,4 +1,8 @@
-import type { AppServerControlUsageLimit, AppServerControlUsageSummary } from '../../api/types';
+import type {
+  AppServerControlUsageLimit,
+  AppServerControlUsageSummary,
+  UsageHistoryResponse,
+} from '../../api/types';
 
 export interface UsageViewText {
   (key: string): string;
@@ -162,6 +166,48 @@ function createBucketRow(bucket: QuotaBucket, text: UsageViewText): HTMLElement 
   return row;
 }
 
+function appendContextBreakdown(
+  card: HTMLElement,
+  usage: AppServerControlUsageSummary,
+  text: UsageViewText,
+): void {
+  const input = Math.max(0, usage.inputTokens ?? 0);
+  const cached = Math.max(0, usage.cachedReadTokens ?? 0);
+  const reasoning = Math.max(0, usage.reasoningTokens ?? 0);
+  const output = Math.max(0, usage.outputTokens ?? 0);
+  const splitTotal = input + cached + reasoning + output;
+  if (splitTotal <= 0) return;
+
+  const segs = [
+    { key: 'input', label: text('input'), value: input },
+    { key: 'cached', label: text('cachedRead'), value: cached },
+    { key: 'reasoning', label: text('reasoning'), value: reasoning },
+    { key: 'output', label: text('output'), value: output },
+  ].filter((s) => s.value > 0);
+  if (segs.length <= 1) return;
+
+  const segTrack = document.createElement('div');
+  segTrack.className = 'agent-usage-breakdown-bar';
+  const legend = document.createElement('div');
+  legend.className = 'agent-usage-breakdown-legend';
+  for (const seg of segs) {
+    const share = Math.max(1, Math.round((seg.value / splitTotal) * 100));
+    const bar = document.createElement('span');
+    bar.className = `agent-usage-breakdown-seg is-${seg.key}`;
+    bar.style.width = `${share}%`;
+    bar.title = `${seg.label}: ${formatNumber(seg.value)} (${share}%)`;
+    segTrack.append(bar);
+
+    const item = document.createElement('span');
+    item.className = 'agent-usage-breakdown-item';
+    const dot = document.createElement('span');
+    dot.className = `agent-usage-breakdown-dot is-${seg.key}`;
+    item.append(dot, document.createTextNode(`${seg.label} ${share}%`));
+    legend.append(item);
+  }
+  card.append(segTrack, legend);
+}
+
 function createContextCard(
   usage: AppServerControlUsageSummary,
   text: UsageViewText,
@@ -195,6 +241,7 @@ function createContextCard(
   track.append(fill);
 
   card.append(head, track);
+  appendContextBreakdown(card, usage, text);
   return card;
 }
 
@@ -311,6 +358,183 @@ export function renderUsageView(
 
   const metricsGrid = createMetricsGrid(data, text);
   if (metricsGrid) fragment.append(metricsGrid);
+
+  container.replaceChildren(fragment);
+}
+
+function formatCompactTokens(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+  return String(value);
+}
+
+function formatUsd(cost: number, estimated?: boolean): string {
+  const prefix = estimated ? '~' : '';
+  if (cost <= 0) return '$0.00';
+  if (cost < 0.01) return `${prefix}$${cost.toFixed(4)}`;
+  return `${prefix}$${cost.toFixed(2)}`;
+}
+
+function createHistoryListCard(
+  heading: string,
+  rows: Array<{ label: string; title?: string; value: string }>,
+): HTMLElement | null {
+  if (rows.length === 0) return null;
+  const card = document.createElement('section');
+  card.className = 'agent-usage-card';
+  const title = document.createElement('span');
+  title.className = 'agent-usage-card-title';
+  title.textContent = heading;
+  card.append(title);
+  for (const row of rows) {
+    const line = document.createElement('div');
+    line.className = 'agent-usage-history-row';
+    const left = document.createElement('span');
+    left.className = 'agent-usage-history-name';
+    left.textContent = row.label;
+    if (row.title) left.title = row.title;
+    const right = document.createElement('span');
+    right.className = 'agent-usage-history-val';
+    right.textContent = row.value;
+    line.append(left, right);
+    card.append(line);
+  }
+  return card;
+}
+
+export function renderUsageHistoryView(
+  container: HTMLElement,
+  data: UsageHistoryResponse | null,
+  loading: boolean,
+  error: string,
+  days: number,
+  onChangeDays: (nextDays: number) => void,
+  text: UsageViewText,
+): void {
+  const fragment = document.createDocumentFragment();
+
+  const controls = document.createElement('div');
+  controls.className = 'agent-usage-history-controls';
+  for (const optionDays of [7, 30, 90]) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'agent-usage-period-btn';
+    btn.dataset.active = String(days === optionDays);
+    btn.textContent = `${optionDays}d`;
+    btn.addEventListener('click', () => {
+      onChangeDays(optionDays);
+    });
+    controls.append(btn);
+  }
+  fragment.append(controls);
+
+  if (loading && !data) {
+    fragment.append(createSkeletonCard());
+    container.replaceChildren(fragment);
+    return;
+  }
+
+  if (error) {
+    const err = document.createElement('section');
+    err.className = 'agent-usage-card agent-usage-empty';
+    err.textContent = error;
+    fragment.append(err);
+    container.replaceChildren(fragment);
+    return;
+  }
+
+  if (!data || data.period.recordCount === 0) {
+    const empty = document.createElement('section');
+    empty.className = 'agent-usage-card agent-usage-empty';
+    const title = document.createElement('span');
+    title.className = 'agent-usage-card-title';
+    title.textContent = text('historyEmptyTitle');
+    const body = document.createElement('span');
+    body.className = 'agent-usage-empty-text';
+    body.textContent = text('historyEmptyBody');
+    empty.append(title, body);
+    fragment.append(empty);
+    container.replaceChildren(fragment);
+    return;
+  }
+
+  const summaryGrid = document.createElement('div');
+  summaryGrid.className = 'agent-usage-metrics';
+  const summaryCards = [
+    { label: text('historyToday'), totals: data.today },
+    { label: text('history7d'), totals: data.last7Days },
+    { label: `${days}d`, totals: data.period },
+  ];
+  for (const item of summaryCards) {
+    const tile = document.createElement('div');
+    tile.className = 'agent-usage-metric-tile';
+    const label = document.createElement('span');
+    label.className = 'agent-usage-metric-label';
+    label.textContent = item.label;
+    const value = document.createElement('strong');
+    value.className = 'agent-usage-metric-value';
+    value.textContent = formatUsd(item.totals.costUsd, item.totals.hasEstimatedCost);
+    const sub = document.createElement('span');
+    sub.className = 'agent-usage-history-sub';
+    sub.textContent = `${formatCompactTokens(item.totals.totalTokens)} tok · ${item.totals.sessionCount}s`;
+    tile.append(label, value, sub);
+    summaryGrid.append(tile);
+  }
+  fragment.append(summaryGrid);
+
+  const recentDays = data.daily.slice(-Math.min(days, 30));
+  const maxTokens = Math.max(1, ...recentDays.map((d) => d.totalTokens));
+  const chartCard = document.createElement('section');
+  chartCard.className = 'agent-usage-card';
+  const chartTitle = document.createElement('span');
+  chartTitle.className = 'agent-usage-card-title';
+  chartTitle.textContent = text('historyDaily');
+  const chart = document.createElement('div');
+  chart.className = 'agent-usage-daily-chart';
+  for (const bucket of recentDays) {
+    const col = document.createElement('div');
+    col.className = 'agent-usage-daily-col';
+    col.title = `${bucket.date}: ${formatNumber(bucket.totalTokens)} tok · ${formatUsd(bucket.costUsd)}`;
+    const bar = document.createElement('div');
+    bar.className = 'agent-usage-daily-bar';
+    const heightPct =
+      bucket.totalTokens > 0 ? Math.max(8, Math.round((bucket.totalTokens / maxTokens) * 100)) : 2;
+    bar.style.height = `${heightPct}%`;
+    bar.dataset.empty = String(bucket.totalTokens === 0);
+    col.append(bar);
+    chart.append(col);
+  }
+  chartCard.append(chartTitle, chart);
+  fragment.append(chartCard);
+
+  const byHarnessCard = createHistoryListCard(
+    text('historyByHarness'),
+    data.byProvider.map((row) => ({
+      label: `${row.label} (${row.sessionCount})`,
+      value: `${formatCompactTokens(row.totalTokens)} · ${formatUsd(row.costUsd, row.hasEstimatedCost)}`,
+    })),
+  );
+  if (byHarnessCard) fragment.append(byHarnessCard);
+
+  const byModelCard = createHistoryListCard(
+    text('historyByModel'),
+    data.byModel.slice(0, 8).map((row) => ({
+      label: row.label,
+      title: row.provider ? `${row.provider} · ${row.label}` : row.label,
+      value: `${formatCompactTokens(row.totalTokens)} · ${formatUsd(row.costUsd, row.hasEstimatedCost)}`,
+    })),
+  );
+  if (byModelCard) fragment.append(byModelCard);
+
+  const sessionsCard = createHistoryListCard(
+    text('historySessions'),
+    data.topSessions.slice(0, 8).map((s) => ({
+      label: s.topic || s.model || s.provider,
+      title: [s.provider, s.model, s.workingDirectory].filter(Boolean).join(' · '),
+      value: `${formatCompactTokens(s.totalTokens)} · ${formatUsd(s.costUsd, s.costEstimated)}`,
+    })),
+  );
+  if (sessionsCard) fragment.append(sessionsCard);
 
   container.replaceChildren(fragment);
 }

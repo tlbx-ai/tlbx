@@ -196,6 +196,7 @@ export function syncAppServerControlQuickSettingsControls(args: {
       provider,
       draft.model,
       preferQuickSettingsOptions(draft, effective, 'modelOptions'),
+      draft.configOptions ?? effective.configOptions,
     ),
     locked: false,
     enabled: draft.fastMode === 'on',

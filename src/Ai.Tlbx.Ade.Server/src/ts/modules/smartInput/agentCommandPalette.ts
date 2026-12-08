@@ -30,7 +30,9 @@ export class AgentCommandPalette {
       (event) => {
         if (
           event.target instanceof Element &&
-          !event.target.closest('.agent-command-palette, .smart-input-rich-composer')
+          !event.target.closest(
+            '.agent-command-palette, .smart-input-rich-composer, .agent-tile-composer',
+          )
         )
           this.close();
       },

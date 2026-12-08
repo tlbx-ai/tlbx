@@ -285,7 +285,7 @@ async function startRuntime(command) {
       permissionMode: mode,
       allowDangerouslySkipPermissions: true,
       ...(configuration.resume
-        ? { resume: configuration.resume }
+        ? { resume: configuration.resume, ...(configuration.forkSession ? { forkSession: true } : {}) }
         : { sessionId: configuration.sessionId }),
       ...(command.model ? { model: command.model } : {}),
       ...(command.effort ? { effort: command.effort } : {}),

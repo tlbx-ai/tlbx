@@ -24,6 +24,9 @@ import type {
   AgentHarnessCatalogResponseDto,
   AgentHarnessHandoffRequest,
   AgentHarnessHandoffResponse,
+  AgentForkNewSessionResponse,
+  AgentSideQuestionResponse,
+  UsageHistoryResponse,
   GlobalHistoryResponseDto,
   ResumeGlobalConversationRequest,
   ResumeGlobalConversationResponse,
@@ -845,12 +848,89 @@ export async function getAppServerControlUsage(id: string): Promise<AppServerCon
 
 export async function compactAppServerControlSession(
   id: string,
+  instructions?: string | null,
 ): Promise<AppServerControlCommandAcceptedResponse> {
+  const trimmed = instructions?.trim();
+  const init: RequestInit = {
+    method: 'POST',
+    signal: AbortSignal.timeout(30000),
+  };
+  if (trimmed) {
+    init.headers = { 'Content-Type': 'application/json' };
+    init.body = JSON.stringify({ instructions: trimmed });
+  }
   return fetchAppServerControlJson(
     `/api/sessions/${encodeURIComponent(id)}/agent-control/compact`,
     'Compaction failed.',
-    { method: 'POST', signal: AbortSignal.timeout(30000) },
+    init,
   );
+}
+
+export async function rewindAppServerControlSession(
+  id: string,
+  options?: { turnId?: string | null; messageId?: string | null; unrevert?: boolean },
+): Promise<AppServerControlCommandAcceptedResponse> {
+  return fetchAppServerControlJson(
+    `/api/sessions/${encodeURIComponent(id)}/agent-control/rewind`,
+    'Rewind failed.',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options ?? {}),
+      signal: AbortSignal.timeout(30000),
+    },
+  );
+}
+
+export async function forkAppServerControlSession(
+  id: string,
+  options?: { title?: string | null; turnId?: string | null; cursorId?: string | null },
+): Promise<AgentForkNewSessionResponse> {
+  return fetchAppServerControlJson(
+    `/api/sessions/${encodeURIComponent(id)}/agent-control/fork`,
+    'Session fork failed.',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options ?? {}),
+      signal: AbortSignal.timeout(30000),
+    },
+  );
+}
+
+export async function askAgentSideQuestion(
+  id: string,
+  question: string,
+): Promise<AgentSideQuestionResponse> {
+  return fetchAppServerControlJson(
+    `/api/sessions/${encodeURIComponent(id)}/agent-control/btw`,
+    'Side question failed.',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question }),
+      signal: AbortSignal.timeout(65000),
+    },
+  );
+}
+
+export async function getUsageHistory(days = 30): Promise<UsageHistoryResponse> {
+  return fetchAppServerControlJson(
+    `/api/usage/history?days=${encodeURIComponent(String(days))}`,
+    'Usage history read failed.',
+    { signal: AbortSignal.timeout(15000) },
+  );
+}
+
+export async function clearUsageHistory(): Promise<void> {
+  const response = await fetch('/api/usage/history', {
+    method: 'DELETE',
+    credentials: 'same-origin',
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to clear usage history (${response.status})`);
+  }
 }
 
 export async function configureAppServerControlRuntime(

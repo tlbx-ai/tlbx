@@ -42,9 +42,11 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
     public event Action<string>? StateChanged;
     public event Action<TerminalNotificationMessage>? NotificationRequested;
     public event Action<string, string, string, AppServerControlHistoryWindowResponse>? HistoryWindowCached;
+    public event Action<string, string, string?, string?, string?, AppServerControlUsageSummary>? UsageObserved;
 
     private readonly ConcurrentDictionary<string, HostRuntimeState> _states = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _pendingHandoffEnvelopes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> _pendingForkSessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, List<AppServerControlHistoryItem>> _handoffHistoryPrefixes = new(StringComparer.Ordinal);
     private readonly SettingsService _settingsService;
     private readonly AcpAgentCatalogService _acpAgentCatalog;
@@ -275,6 +277,24 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             ct,
             prepareReplacement,
             targetPreferencesOverride);
+
+    public void MarkPendingForkSession(string sessionId)
+    {
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            _pendingForkSessions[sessionId] = true;
+        }
+    }
+
+    public AppServerControlHistoryWindowResponse? TryGetCachedHistoryWindow(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || !_states.TryGetValue(sessionId, out var state))
+            return null;
+        lock (state.HistoryCacheSync)
+        {
+            return state.CachedHistoryWindow is null ? null : CloneHistoryWindow(state.CachedHistoryWindow);
+        }
+    }
 
     public void StagePendingHandoff(string sessionId, string envelope)
     {
@@ -574,7 +594,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                         UserProfileDirectory = preferredProfileDirectory,
                         ResumeThreadId = prepareReplacement is not null
                             ? resumeThreadIdOverride
-                            : resumeThreadIdOverride ?? session.AppServerControlResumeThreadId ?? attachPoint?.PreferredThreadId
+                            : resumeThreadIdOverride ?? session.AppServerControlResumeThreadId ?? attachPoint?.PreferredThreadId,
+                        ForkSession = _pendingForkSessions.TryRemove(sessionId, out var isFork) && isFork
                     };
             AppServerControlHostCommandEnvelope AttachCommand(string commandId, AppServerControlAttachRuntimeRequest request) => new()
             {
@@ -1382,6 +1403,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
 
     public async Task<AppServerControlCommandAcceptedResponse> CompactThreadAsync(
         string sessionId,
+        string? instructions = null,
         CancellationToken ct = default)
     {
         var state = GetRequiredState(sessionId);
@@ -1394,7 +1416,41 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                 {
                     CommandId = commandId,
                     SessionId = sessionId,
-                    Type = "thread.compact"
+                    Type = "thread.compact",
+                    Compact = string.IsNullOrWhiteSpace(instructions)
+                        ? null
+                        : new AppServerControlCompactRequest { Instructions = instructions.Trim() }
+                },
+                ct).ConfigureAwait(false);
+            return result.Accepted ?? new AppServerControlCommandAcceptedResponse
+            {
+                SessionId = sessionId,
+                Status = result.Status
+            };
+        }
+        finally
+        {
+            state.Gate.Release();
+        }
+    }
+
+    public async Task<AppServerControlCommandAcceptedResponse> RewindThreadAsync(
+        string sessionId,
+        AppServerControlRewindRequest? request = null,
+        CancellationToken ct = default)
+    {
+        var state = GetRequiredState(sessionId);
+        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await SendCommandAsync(
+                state,
+                commandId => new AppServerControlHostCommandEnvelope
+                {
+                    CommandId = commandId,
+                    SessionId = sessionId,
+                    Type = "thread.rewind",
+                    Rewind = request ?? new AppServerControlRewindRequest()
                 },
                 ct).ConfigureAwait(false);
             return result.Accepted ?? new AppServerControlCommandAcceptedResponse
@@ -1864,7 +1920,11 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         try
         {
             var result = await ReadHostStateAsync(sessionId, "usage.read", null, ct).ConfigureAwait(false);
-            if (result.Usage is not null) return result.Usage;
+            if (result.Usage is not null)
+            {
+                EmitUsageFromRead(sessionId, result.Usage);
+                return result.Usage;
+            }
         }
         catch (InvalidOperationException ex) when (
             ex.Message.Contains("Unsupported ACP command", StringComparison.OrdinalIgnoreCase)
@@ -1904,6 +1964,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                         cachedSession.Usage = cached.Clone();
                     }
                 }
+                EmitUsageFromRead(sessionId, cached);
                 return cached;
             }
         }
@@ -1920,6 +1981,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                         cachedSession.Usage = cached.Clone();
                     }
                 }
+                EmitUsageFromRead(sessionId, cached);
                 return cached;
             }
         }
@@ -1927,6 +1989,26 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         cached.LimitsStatus ??= "unavailable";
         cached.LimitsCheckedAt ??= DateTimeOffset.UtcNow;
         return cached;
+    }
+
+    private void EmitUsageFromRead(string sessionId, AppServerControlUsageSummary usage)
+    {
+        if (!_states.TryGetValue(sessionId, out var state)) return;
+        string? profile;
+        string? threadId;
+        string? model;
+        string? cwd;
+        lock (state.HistoryCacheSync)
+        {
+            profile = state.Profile ?? state.CachedHistoryWindow?.Provider;
+            threadId = state.CachedHistoryWindow?.Thread?.ThreadId;
+            model = state.CachedHistoryWindow?.QuickSettings?.Model ?? state.CachedHistoryWindow?.CurrentTurn?.Model;
+            cwd = state.WorkingDirectory;
+        }
+        if (!string.IsNullOrWhiteSpace(profile))
+        {
+            UsageObserved?.Invoke(sessionId, profile, threadId, model, cwd, usage.Clone());
+        }
     }
 
     private async Task<AppServerControlHostCommandResultEnvelope> ReadHostStateAsync(
@@ -2509,6 +2591,16 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                 notifyActivity = true;
             }
             RefreshRuntimeStatusFromHistory(state);
+            if (state.CachedHistoryWindow?.Session.Usage is { } observedUsage && !string.IsNullOrWhiteSpace(state.Profile))
+            {
+                UsageObserved?.Invoke(
+                    state.SessionId,
+                    state.Profile,
+                    state.CachedHistoryWindow.Thread?.ThreadId,
+                    state.CachedHistoryWindow.QuickSettings?.Model ?? state.CachedHistoryWindow.CurrentTurn?.Model,
+                    state.WorkingDirectory,
+                    observedUsage.Clone());
+            }
         }
         if (notifyStateChanged)
         {
@@ -2575,6 +2667,16 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                 notificationToSend = BuildIdleNotification(state.SessionId, accepted);
             }
             RefreshRuntimeStatusFromHistory(state);
+            if (state.CachedHistoryWindow?.Session.Usage is { } observedUsage && !string.IsNullOrWhiteSpace(state.Profile))
+            {
+                UsageObserved?.Invoke(
+                    state.SessionId,
+                    state.Profile,
+                    state.CachedHistoryWindow.Thread?.ThreadId,
+                    state.CachedHistoryWindow.QuickSettings?.Model ?? state.CachedHistoryWindow.CurrentTurn?.Model,
+                    state.WorkingDirectory,
+                    observedUsage.Clone());
+            }
         }
         if (notifyStateChanged)
         {

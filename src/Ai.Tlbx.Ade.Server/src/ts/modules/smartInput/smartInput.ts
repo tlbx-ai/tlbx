@@ -23,7 +23,21 @@ import {
   setAgentSessionActionHandler,
   type SessionTool,
 } from '../agentView/sessionTools';
-import { compactAppServerControlSession } from '../../api/client';
+import {
+  askAgentSideQuestion,
+  bootstrapWorker,
+  compactAppServerControlSession,
+  forkAppServerControlSession,
+  rewindAppServerControlSession,
+  setSessionTopic,
+} from '../../api/client';
+import {
+  showBtwAnswer,
+  showBtwError,
+  showBtwLoading,
+  syncBtwCardVisibility,
+} from '../agentView/btwOverlay';
+import { supportsAppServerControlFastMode } from '../appServerControl/modelOptions';
 import {
   orderedRichAttachments,
   prepareSmartInputOutboundPrompt,
@@ -44,6 +58,8 @@ import {
   $layout,
   $settingsOpen,
   $voiceAvailable,
+  getSession,
+  setSession,
 } from '../../stores';
 import { GOAL_CHANGED_EVENT, openAppServerControlGoalEditor } from '../appServerControl/goals';
 import { t } from '../i18n';
@@ -804,45 +820,178 @@ function insertAgentCommand(sessionId: string, text: string): void {
   richComposer?.focus();
 }
 
-async function executeAgentSessionTool(sessionId: string, action: SessionTool): Promise<void> {
-  if ($activeSessionId.get() !== sessionId) return;
+async function runBtwCommand(sessionId: string, question: string): Promise<void> {
+  if (!question) throw new Error(sessionToolText('btwRequiresQuestion'));
+  showBtwLoading(sessionId, question);
+  try {
+    const response = await askAgentSideQuestion(sessionId, question);
+    showBtwAnswer(sessionId, question, response);
+  } catch (error) {
+    showBtwError(sessionId, question, error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function runForkCommand(sessionId: string, title: string): Promise<void> {
+  const result = await forkAppServerControlSession(sessionId, { title: title || null });
+  setSession(result.session);
+  window.dispatchEvent(
+    new CustomEvent('tlbx:activate-agent-session', { detail: { session: result.session } }),
+  );
+  const msg =
+    result.mode === 'native' ? sessionToolText('forkedNative') : sessionToolText('forkedHandoff');
+  showDropToast(msg);
+}
+
+async function runClearCommand(sessionId: string): Promise<void> {
+  const current = getSession(sessionId);
+  const provider =
+    getAppServerControlQuickSettingsProvider(sessionId) ??
+    getAppServerControlActiveProvider(sessionId) ??
+    current?.profileHint ??
+    'codex';
+  const { data } = await bootstrapWorker({
+    cols: 120,
+    rows: 36,
+    workingDirectory: current?.currentDirectory ?? null,
+    profile: provider,
+    appServerControlOnly: true,
+    agentControlled: false,
+    injectGuidance: false,
+    launchDelayMs: 0,
+    slashCommands: [],
+    slashCommandDelayMs: 0,
+  });
+  if (data?.session) {
+    setSession(data.session);
+    window.dispatchEvent(
+      new CustomEvent('tlbx:activate-agent-session', { detail: { session: data.session } }),
+    );
+  }
+}
+
+async function runSettingsSlashCommand(
+  sessionId: string,
+  action: 'model' | 'effort' | 'fast',
+  args: string,
+): Promise<void> {
+  if (action === 'model') {
+    if (args) await configureAppServerControlQuickSettings(sessionId, { model: args });
+    else {
+      appServerControlModelSelect?.focus();
+      appServerControlModelSelect?.click();
+    }
+    return;
+  }
+  if (action === 'effort') {
+    if (args)
+      await configureAppServerControlQuickSettings(sessionId, { effort: args.toLowerCase() });
+    else appServerControlEffortSelect?.focus();
+    return;
+  }
+  const draft = getAppServerControlQuickSettingsDraft(sessionId);
+  const lower = args.toLowerCase();
+  const next =
+    lower === 'on' ? 'on' : lower === 'off' ? 'off' : draft.fastMode === 'on' ? 'off' : 'on';
+  await configureAppServerControlQuickSettings(sessionId, { fastMode: next });
+}
+
+const SESSION_TOOL_HANDLERS: Record<
+  SessionTool,
+  (sessionId: string, args: string) => Promise<void> | void
+> = {
+  status: (sid) => {
+    openAgentSessionDetails(sid, 'status');
+  },
+  usage: (sid) => {
+    openAgentSessionDetails(sid, 'usage');
+  },
+  history: (sid) => {
+    openAgentSessionDetails(sid, 'history');
+  },
+  help: (sid) => {
+    openAgentSessionDetails(sid, 'help');
+  },
+  goal: (sid) => {
+    openAppServerControlGoalEditor(sid);
+  },
+  compact: async (sid, args) => {
+    await compactAppServerControlSession(sid, args || null);
+  },
+  rewind: async (sid, args) => {
+    const unrevert = args.toLowerCase() === 'redo';
+    await rewindAppServerControlSession(sid, { unrevert });
+    showDropToast(unrevert ? sessionToolText('rewindRedone') : sessionToolText('rewindDone'));
+  },
+  btw: runBtwCommand,
+  fork: runForkCommand,
+  rename: async (sid, args) => {
+    if (!args) throw new Error(sessionToolText('renameRequiresTitle'));
+    const updated = await setSessionTopic(sid, args);
+    setSession(updated);
+    showDropToast(sessionToolText('renamed'));
+  },
+  clear: runClearCommand,
+  model: (sid, args) => runSettingsSlashCommand(sid, 'model', args),
+  effort: (sid, args) => runSettingsSlashCommand(sid, 'effort', args),
+  fast: (sid, args) => runSettingsSlashCommand(sid, 'fast', args),
+  handoff: (sid) => {
+    appServerControlHandoffHandler?.(sid);
+  },
+  resume: async (sid) => {
+    const resumeArgs = getAppServerControlResumeArgs(sid);
+    if (resumeArgs && appServerControlResumeConversationHandler) {
+      await appServerControlResumeConversationHandler(resumeArgs);
+    }
+  },
+};
+
+async function executeAgentSessionTool(
+  sessionId: string,
+  action: SessionTool,
+  args = '',
+): Promise<void> {
   if (getAppServerControlStartupState(sessionId) === 'resuming') return;
-  if (action === 'status' || action === 'usage' || action === 'help') {
-    openAgentSessionDetails(sessionId, action);
-    return;
-  }
-  if (action === 'goal') {
-    openAppServerControlGoalEditor(sessionId);
-    return;
-  }
-  if (action === 'compact') {
-    await compactAppServerControlSession(sessionId);
-    return;
-  }
-  if (action === 'handoff') {
-    appServerControlHandoffHandler?.(sessionId);
-    return;
-  }
-  const args = getAppServerControlResumeArgs(sessionId);
-  if (args && appServerControlResumeConversationHandler)
-    await appServerControlResumeConversationHandler(args);
+  await SESSION_TOOL_HANDLERS[action](sessionId, args.trim());
+}
+
+export async function executeAgentSlashCommand(sessionId: string, text: string): Promise<boolean> {
+  const match = /^\/([a-z][\w:-]*)(?:\s+(.*))?$/is.exec(text.trim());
+  if (!match) return false;
+  const name = (match[1] ?? '').toLowerCase();
+  const rawArgs = match[2]?.trim() ?? '';
+  const command = getAgentSessionCommands(sessionId).find(
+    (entry) => entry.name.toLowerCase() === name,
+  );
+  if (!command) throw new Error(sessionToolText('unknownCommand'));
+  if (!command.local) return false;
+  if (rawArgs && !command.acceptsArgs) throw new Error(sessionToolText('noArguments'));
+  const tool: SessionTool = name === 'context' ? 'usage' : (name as SessionTool);
+  await executeAgentSessionTool(sessionId, tool, rawArgs);
+  return true;
 }
 
 function initializeRichComposer(textarea: HTMLTextAreaElement): void {
-  setAgentSessionActionHandler((sessionId, action) =>
-    executeAgentSessionTool(sessionId, action).catch((error: unknown) => {
+  setAgentSessionActionHandler((sessionId, action, args) =>
+    executeAgentSessionTool(sessionId, action, args).catch((error: unknown) => {
       showDropToast(String(error));
     }),
   );
+  $activeSessionId.subscribe((sessionId) => {
+    syncBtwCardVisibility(sessionId);
+  });
   agentCommandPalette = new AgentCommandPalette((sessionId, command) => {
-    if (command.local) {
+    if (command.local && !command.requiresArgs) {
       if (activeTextarea) clearSubmittedSmartInputState(sessionId, activeTextarea);
       void executeAgentSessionTool(sessionId, command.name as SessionTool).catch(
         (error: unknown) => {
           showDropToast(String(error));
         },
       );
-    } else insertAgentCommand(sessionId, `/${command.name}${command.inputHint ? ' ' : ''}`);
+    } else
+      insertAgentCommand(
+        sessionId,
+        `/${command.name}${command.inputHint || command.acceptsArgs ? ' ' : ''}`,
+      );
   });
   window.addEventListener('tlbx:insert-agent-command', (event) => {
     const detail = (event as CustomEvent<{ sessionId: string; text: string }>).detail;
@@ -1889,14 +2038,22 @@ function createDockedDOM(): void {
     },
     onAppServerControlFastToggle: () => {
       const sessionId = $activeSessionId.get();
+      if (!sessionId) {
+        return;
+      }
+      const provider = getAppServerControlQuickSettingsProvider(sessionId);
+      const draft = getAppServerControlQuickSettingsDraft(sessionId);
       if (
-        !sessionId ||
-        !['codex', 'claude'].includes(getAppServerControlQuickSettingsProvider(sessionId) ?? '')
+        !supportsAppServerControlFastMode(
+          provider,
+          draft.model,
+          draft.modelOptions,
+          draft.configOptions,
+        )
       ) {
         return;
       }
 
-      const draft = getAppServerControlQuickSettingsDraft(sessionId);
       void configureAppServerControlQuickSettings(sessionId, {
         fastMode: draft.fastMode === 'on' ? 'off' : 'on',
       });
@@ -3287,19 +3444,20 @@ async function handleAgentComposerCommand(
   const match = /^\/([a-z][\w:-]*)(?:\s+(.*))?$/is.exec(text.trim());
   if (!match) return false;
   const name = (match[1] ?? '').toLowerCase();
+  const rawArgs = match[2]?.trim() ?? '';
   const command = getAgentSessionCommands(sessionId).find(
     (entry) => entry.name.toLowerCase() === name,
   );
   if (!command) throw new Error(sessionToolText('unknownCommand'));
   if (!command.local) return false;
-  if (match[2]?.trim()) throw new Error(sessionToolText('noArguments'));
-  if (name === 'compact') {
-    await executeAgentSessionTool(sessionId, 'compact');
+  if (rawArgs && !command.acceptsArgs) throw new Error(sessionToolText('noArguments'));
+  if (name === 'compact' || name === 'rewind') {
+    await executeAgentSessionTool(sessionId, name, rawArgs);
     clearSubmittedSmartInputState(sessionId, ta);
   } else {
     clearSubmittedSmartInputState(sessionId, ta);
     const tool: SessionTool = name === 'context' ? 'usage' : (name as SessionTool);
-    await executeAgentSessionTool(sessionId, tool);
+    await executeAgentSessionTool(sessionId, tool, rawArgs);
   }
   return true;
 }

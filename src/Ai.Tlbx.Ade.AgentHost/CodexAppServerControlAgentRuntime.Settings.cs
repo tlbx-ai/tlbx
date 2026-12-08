@@ -7,6 +7,9 @@ internal sealed partial class CodexAppServerControlAgentRuntime
 {
     private TaskCompletionSource<JsonElement>? _settingsUpdated;
     private bool _hasConfiguredThreadDefaults;
+    private string? _lastCompletedTurnId;
+    private string _summary = "auto";
+    private string _approvalsReviewer = "user";
     private static readonly HashSet<string> LiveSettings = new(StringComparer.Ordinal)
         { "model", "effort", "summary", "serviceTier", "approvalsReviewer" };
     private static readonly HashSet<string> ThreadSettings = new(StringComparer.Ordinal)
@@ -211,6 +214,45 @@ internal sealed partial class CodexAppServerControlAgentRuntime
             actual.TryGetProperty("sandboxPolicy", out var sandbox))
             _quickSettings.PermissionMode = approval.ValueKind == JsonValueKind.String && approval.GetString() == "never" &&
                 GetString(sandbox, "type") == "dangerFullAccess" ? "auto" : "manual";
+        if (actual.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.String)
+            _summary = summary.GetString() ?? _summary;
+        if (actual.TryGetProperty("approvalsReviewer", out var reviewer) && reviewer.ValueKind == JsonValueKind.String)
+            _approvalsReviewer = reviewer.GetString() ?? _approvalsReviewer;
+        SyncCodexNativeConfigOptions();
+    }
+
+    private void SyncCodexNativeConfigOptions()
+    {
+        _quickSettings.ConfigOptions =
+        [
+            BuildCodexSelectConfigOption("summary", "Reasoning summary", _summary,
+                ("auto", "Auto"), ("concise", "Concise"), ("detailed", "Detailed"), ("none", "None")),
+            BuildCodexSelectConfigOption("approvalsReviewer", "Approvals reviewer", _approvalsReviewer,
+                ("user", "User"), ("auto_review", "Auto-review subagent"))
+        ];
+    }
+
+    private static JsonElement BuildCodexSelectConfigOption(
+        string id, string name, string currentValue, params (string Value, string Label)[] options)
+    {
+        return SettingsValue(writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id", id);
+            writer.WriteString("name", name);
+            writer.WriteString("type", "select");
+            writer.WriteString("currentValue", currentValue);
+            writer.WriteStartArray("options");
+            foreach (var (value, label) in options)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("value", value);
+                writer.WriteString("name", label);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        });
     }
 
     private static HostCommandOutcome Configured(AppServerControlHostCommandEnvelope command, AppServerControlConfigureResponse response)
