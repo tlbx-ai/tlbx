@@ -844,6 +844,7 @@ Start-Service -Name $serviceName -ErrorAction Stop
             terminalSizeControlService,
             sessionLayoutStateService,
             managerBarQueueService,
+            app.Services.GetRequiredService<SessionDraftSyncService>(),
             app.Services.GetRequiredService<TerminalNotificationDeliveryService>(),
             tmuxLayoutBridge,
             browserUiBridge);
