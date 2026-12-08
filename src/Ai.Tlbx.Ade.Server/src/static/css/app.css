@@ -3593,10 +3593,7 @@ body::before {
    Sidebar Collapse (Desktop only)
    ============================================================================ */
 .sidebar-collapse-btn {
-  display: flex;
-  background: none !important;
-  border: none !important;
-  color: var(--text-muted) !important;
+  display: inline-flex;
 }
 
 .collapsed-title-bar {
@@ -23121,20 +23118,286 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   }
 }
 
-/* Search stays quiet until explicitly opened. The dialog does not resize PTYs. */
-.command-search-trigger {
-  border: 0;
+/* Unified sidebar header icon toolbar (Health, Search, Collapse) */
+.sidebar-header-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
   background: transparent;
   color: var(--text-secondary);
-  width: 36px;
-  height: 36px;
-  font-size: 24px;
   cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
 }
-.command-search-trigger:hover,
-.command-search-trigger:focus-visible {
+
+.sidebar-header-icon-btn:hover,
+.sidebar-header-icon-btn:focus-visible {
   color: var(--text-primary);
   background: var(--bg-tertiary);
+  border-color: var(--border-color);
+  outline: none;
+}
+
+.system-health-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: none;
+}
+
+.system-health-dot[data-status='healthy'] {
+  background: #34d399;
+}
+
+.system-health-dot[data-status='warning'] {
+  background: #fbbf24;
+}
+
+.system-health-dot[data-status='error'] {
+  background: #f87171;
+  box-shadow: 0 0 0 2px rgb(248 113 113 / 28%);
+}
+
+/* Search stays quiet until explicitly opened. The dialog does not resize PTYs. */
+.command-search-trigger {
+  font-size: 0;
+}
+
+.system-health-dialog {
+  position: fixed;
+  inset: 10vh auto auto 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 0;
+  width: min(680px, calc(100vw - 24px));
+  max-height: 78vh;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 55%);
+  overflow: hidden;
+}
+
+.system-health-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+  backdrop-filter: blur(2px);
+}
+
+.system-health-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-sidebar);
+}
+
+.system-health-heading-wrap {
+  min-width: 0;
+}
+
+.system-health-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.system-health-meta {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.system-health-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.system-health-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.system-health-close-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+}
+
+.system-health-body {
+  padding: 12px 16px 16px;
+  max-height: calc(78vh - 64px);
+  overflow-y: auto;
+}
+
+.system-health-banner {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  border: 1px solid var(--border-color);
+}
+
+.system-health-banner.is-ok {
+  background: rgb(52 211 153 / 12%);
+  border-color: rgb(52 211 153 / 40%);
+  color: #6ee7b7;
+}
+
+.system-health-banner.is-error {
+  background: rgb(248 113 113 / 12%);
+  border-color: rgb(248 113 113 / 40%);
+  color: #fca5a5;
+}
+
+.system-health-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.system-health-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--bg-primary);
+}
+
+.system-health-row.is-uninstalled {
+  opacity: 0.68;
+}
+
+.system-health-row-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.system-health-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.system-health-name {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.system-health-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid transparent;
+}
+
+.system-health-pill.is-muted {
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+.system-health-pill.is-ok {
+  background: rgb(52 211 153 / 14%);
+  color: #6ee7b7;
+  border-color: rgb(52 211 153 / 30%);
+}
+
+.system-health-pill.is-warn {
+  background: rgb(251 191 36 / 14%);
+  color: #fcd34d;
+  border-color: rgb(251 191 36 / 32%);
+}
+
+.system-health-pill.is-error {
+  background: rgb(248 113 113 / 16%);
+  color: #fca5a5;
+  border-color: rgb(248 113 113 / 38%);
+}
+
+.system-health-row-detail {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.system-health-row-detail.is-error {
+  color: #fca5a5;
+}
+
+.system-health-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.system-health-action-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.system-health-action-btn:hover {
+  border-color: var(--accent-blue);
+}
+
+.system-health-action-btn.is-primary {
+  background: var(--accent-blue);
+  border-color: var(--accent-blue);
+  color: #fff;
+}
+
+.system-health-action-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.system-health-empty {
+  padding: 20px 8px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 13px;
 }
 #btn-command-search-compact {
   display: none;

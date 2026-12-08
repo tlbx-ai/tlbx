@@ -428,14 +428,19 @@ export function initShortcuts(deps: Dependencies): void {
   selectResultSession = deps.selectSession;
   buildPalette();
   buildSettings();
-  const trigger = button('⌕', () => {
+  const trigger = button('', () => {
     openPalette();
   });
   trigger.id = 'btn-command-search';
-  trigger.className = 'command-search-trigger';
+  trigger.className = 'sidebar-header-icon-btn command-search-trigger';
+  trigger.innerHTML =
+    '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>';
   trigger.setAttribute('aria-label', words('Search and commands', 'Suchen und Befehle'));
   trigger.title = words('Search and commands', 'Suchen und Befehle');
-  document.querySelector('.sidebar-header-buttons')?.prepend(trigger);
+  const headerButtons = document.querySelector('.sidebar-header-buttons');
+  const collapseBtn = headerButtons?.querySelector('#btn-collapse-sidebar');
+  if (collapseBtn) headerButtons?.insertBefore(trigger, collapseBtn);
+  else headerButtons?.prepend(trigger);
   // Also reachable when the sidebar is collapsed, without a permanent search field.
   const compact = trigger.cloneNode(true) as HTMLButtonElement;
   compact.id = 'btn-command-search-compact';

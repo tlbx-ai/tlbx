@@ -11,6 +11,7 @@ import { initMobileFullscreen } from './modules/fullscreen';
 
 import { initLoginPage } from './modules/login';
 import { initShortcuts } from './modules/shortcuts';
+import { initSystemHealth } from './modules/systemHealth';
 import { initTrustPage } from './modules/trust';
 import { initThemeFromBrowserCache } from './modules/theming';
 import { initAuthSessionLifetime } from './modules/auth/sessionLifetime';
@@ -496,6 +497,7 @@ async function init(): Promise<void> {
     bookmarkSession: pinSessionToHistory,
     toggleSidebar,
   });
+  initSystemHealth();
   initSmartInput();
   initDevSoftKeyboardSimulator();
   initManagerBar();
