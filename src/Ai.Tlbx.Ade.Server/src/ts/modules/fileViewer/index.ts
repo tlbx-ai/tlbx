@@ -57,6 +57,9 @@ import { getWebPreviewDockWidth } from '../web/webDock';
 import { createTextView, getDocumentViewMode } from './textView';
 import { createFileViewerFocus } from './modalFocus';
 import { pathDetailsButton } from './pathDetails';
+import { fetchCommitDetails } from '../git/gitApi';
+import { renderPatchFile } from '../git/gitDiffView';
+import { escapeHtml } from '../../utils';
 
 const log = createLogger('fileViewer');
 
@@ -645,6 +648,56 @@ export async function openFile(
   } else {
     await renderFile(load, info);
   }
+}
+
+/** Lazy-load and display a single Git commit diff in the File Viewer modal. */
+export async function openCommitDiff(
+  sessionId: string,
+  hash: string,
+  repoRoot?: string,
+): Promise<void> {
+  if (!modal) return;
+  const request = beginFileOpen(sessionId);
+  await commitActiveImageAnnotation();
+  if (!(await confirmCurrentFileNavigation()) || !isFileOpenCurrent(request)) return;
+
+  currentPath = null;
+  currentSessionId = sessionId;
+  navigationHistory.clear();
+  parentPath = null;
+  updateNavigationButtons();
+  resetEditState();
+
+  showModal();
+  const titleEl = modal.querySelector('.file-viewer-title');
+  const pathEl = modal.querySelector('.file-viewer-path');
+  const bodyEl = modal.querySelector<HTMLElement>('.file-viewer-body');
+  if (titleEl) titleEl.textContent = hash.slice(0, 12);
+  if (pathEl) pathEl.textContent = repoRoot ?? 'Git';
+  if (!bodyEl) return;
+
+  bodyEl.innerHTML = `<div class="file-viewer-loading">${t('git.loadingCommit')}</div>`;
+  const load = beginViewerLoad(hash, bodyEl);
+  const details = await fetchCommitDetails(sessionId, repoRoot, hash, 0);
+  if (!load.isActive()) return;
+  if (!details) {
+    bodyEl.innerHTML = `<div class="file-viewer-error">${t('git.commitUnavailable')}</div>`;
+    return;
+  }
+
+  if (titleEl) titleEl.textContent = `${details.shortHash} · ${details.subject}`;
+  const metaHtml = `<div class="preview-git-diff-summary">
+    <div class="git-inspector-title-row">
+      <span class="git-inspector-title">${escapeHtml(details.subject)}</span>
+      <span class="git-file-loc"><span class="git-loc-add">+${details.totalAdditions}</span> <span class="git-loc-del">-${details.totalDeletions}</span></span>
+    </div>
+    <div class="git-inspector-subtitle">${escapeHtml(details.author)} · ${escapeHtml(details.authoredDate.slice(0, 10))}</div>
+    ${details.body ? `<pre class="git-commit-body">${escapeHtml(details.body)}</pre>` : ''}
+  </div>`;
+  const patchesHtml = details.files
+    .map((file) => renderPatchFile(file, { historical: true }))
+    .join('');
+  bodyEl.innerHTML = `<div class="preview-git-diff-body">${metaHtml}${patchesHtml || `<div class="git-patch-empty">${t('git.noPatch')}</div>`}</div>`;
 }
 
 function viewerBodyForOpen(path: string): HTMLElement | null {

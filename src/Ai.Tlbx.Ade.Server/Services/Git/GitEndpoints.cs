@@ -205,7 +205,7 @@ public static class GitEndpoints
                     GitJsonContext.Default.GitRepoListResponse);
         });
 
-        app.MapGet("/api/git/status", async Task<IResult> (string? sessionId, string? repoRoot, CancellationToken ct) =>
+        app.MapGet("/api/git/status", async Task<IResult> (string? sessionId, string? repoRoot, int? maxFiles, bool? includeCommits, CancellationToken ct) =>
         {
             if (string.IsNullOrEmpty(sessionId))
             {
@@ -230,6 +230,10 @@ public static class GitEndpoints
             {
                 await gitWatcher.RefreshStatusAsync(resolvedRepoRoot).ConfigureAwait(false);
                 var status = gitWatcher.GetCachedStatus(sessionId, resolvedRepoRoot) ?? new GitStatusResponse { RepoRoot = resolvedRepoRoot, ReadState = "error", ErrorCode = "git_read_failed" };
+                if (maxFiles.HasValue || includeCommits == false)
+                {
+                    status = status.ToBounded(maxFiles ?? int.MaxValue, includeCommits ?? true);
+                }
                 return Results.Json(status, GitJsonContext.Default.GitStatusResponse);
             }).ConfigureAwait(false);
         });

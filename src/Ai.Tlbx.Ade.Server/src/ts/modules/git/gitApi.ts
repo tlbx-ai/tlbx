@@ -21,7 +21,9 @@ function appendRepoRoot(params: URLSearchParams, repoRoot?: string): void {
 
 export async function fetchGitRepos(sessionId: string): Promise<GitRepoListResponse | null> {
   try {
-    const res = await fetch(`/api/git/repos?sessionId=${encodeURIComponent(sessionId)}`);
+    const res = await fetch(
+      `/api/git/repos?sessionId=${encodeURIComponent(sessionId)}&details=false`,
+    );
     if (!res.ok) return null;
     return (await res.json()) as GitRepoListResponse;
   } catch {
@@ -52,7 +54,7 @@ export async function addGitRepo(
   label?: string,
 ): Promise<GitRepoListResponse | null> {
   try {
-    const res = await fetch('/api/git/repos', {
+    const res = await fetch('/api/git/repos?details=false', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId, path, role, label }),
@@ -83,7 +85,7 @@ export async function refreshGitRepo(
   repoRoot?: string,
 ): Promise<GitRepoListResponse | null> {
   try {
-    const res = await fetch('/api/git/repos/refresh', {
+    const res = await fetch('/api/git/repos/refresh?details=false', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId, repoRoot }),
@@ -98,41 +100,31 @@ export async function refreshGitRepo(
 export async function fetchGitStatus(
   sessionId: string,
   repoRoot?: string,
+  maxFiles = 200,
 ): Promise<GitStatusResponse | null> {
-  const result = await fetchGitStatusResult(sessionId, repoRoot);
+  const result = await fetchGitStatusResult(sessionId, repoRoot, maxFiles);
   return result.ok ? result.status : null;
 }
 
 export async function fetchGitStatusResult(
   sessionId: string,
   repoRoot?: string,
+  maxFiles = 200,
+  signal?: AbortSignal,
 ): Promise<GitStatusReadResult> {
   try {
-    const params = new URLSearchParams({ sessionId });
+    const params = new URLSearchParams({
+      sessionId,
+      maxFiles: String(maxFiles),
+      includeCommits: 'false',
+    });
     appendRepoRoot(params, repoRoot);
-    const res = await fetch(`/api/git/status?${params}`);
+    const res = await fetch(`/api/git/status?${params}`, { signal: signal ?? null });
     if (!res.ok)
       return { ok: false, httpStatus: res.status, detail: (await res.text()).slice(0, 2000) };
     return { ok: true, status: (await res.json()) as GitStatusResponse };
   } catch {
     return { ok: false, httpStatus: 0, detail: '' };
-  }
-}
-
-export async function fetchDiff(
-  sessionId: string,
-  repoRoot: string | undefined,
-  path: string,
-  staged: boolean,
-): Promise<string | null> {
-  try {
-    const params = new URLSearchParams({ sessionId, path, staged: String(staged) });
-    appendRepoRoot(params, repoRoot);
-    const res = await fetch(`/api/git/diff?${params}`);
-    if (!res.ok) return null;
-    return await res.text();
-  } catch {
-    return null;
   }
 }
 

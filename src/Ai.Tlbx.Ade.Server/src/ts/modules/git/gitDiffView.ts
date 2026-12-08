@@ -1,56 +1,43 @@
 import type { GitDiffFileView, GitDiffLine } from './types';
 import { escapeHtml } from '../../utils';
 import { t } from '../i18n';
-import type { GitDiffUi } from './gitDiffControls';
 
-interface GitDiffOptions {
-  ui?: GitDiffUi;
-  selectable?: boolean;
+export interface GitDiffOptions {
+  sideBySide?: boolean;
   staged?: boolean;
-  busy?: boolean;
   historical?: boolean;
-  tabStop?: string;
   hideFileHeader?: boolean;
 }
 
 function renderNewFileMetadata(file: GitDiffFileView): string {
   if (!file.isNewFile) return '';
   const size = file.sizeBytes == null ? '' : `${new Intl.NumberFormat().format(file.sizeBytes)} B`;
+  const detail = [size, file.mimeType, file.encoding].filter(Boolean).join(' · ');
   return `<div class="git-new-file-metadata">
     <p>${t('git.newFileHint')}</p>
-    <p>${escapeHtml([size, file.mimeType, file.encoding].filter(Boolean).join(' · '))}</p>
-    ${file.mimeType === 'inode/symlink' ? '' : `<button class="git-action-button" data-action="open-file-viewer" data-path="${escapeHtml(file.path)}" type="button">${t('git.openFilePreview')}</button>`}
+    ${detail ? `<p>${escapeHtml(detail)}</p>` : ''}
   </div>`;
 }
 
 export function renderPatchFile(file: GitDiffFileView, options: GitDiffOptions = {}): string {
-  const firstHunk = file.hunks.findIndex((hunk) =>
-    hunk.lines.some((line) => line.kind === 'add' || line.kind === 'del'),
-  );
-  const firstLine =
-    file.hunks[firstHunk]?.lines.findIndex((line) => line.kind === 'add' || line.kind === 'del') ??
-    -1;
-  options = { ...options, tabStop: options.ui?.anchor ?? `${firstHunk}:${firstLine}` };
   const body = file.isBinary
     ? `<div class="git-patch-empty">${t(file.isNewFile ? 'git.newFileBinary' : 'git.binaryChanged')}</div>`
     : file.hunks.length === 0
       ? `<div class="git-patch-empty">${t(file.isNewFile ? 'git.newFileEmpty' : 'git.noPatch')}</div>`
       : file.hunks
-          .map((hunk, hunkIndex) => {
-            const lines = options.ui?.sideBySide
-              ? renderSideRows(hunk.lines, hunkIndex, options)
-              : hunk.lines
-                  .map((line, lineIndex) => renderDiffLine(line, hunkIndex, lineIndex, options))
-                  .join('');
+          .map((hunk) => {
+            const lines = options.sideBySide
+              ? renderSideRows(hunk.lines)
+              : hunk.lines.map((line) => renderDiffLine(line)).join('');
             const lastLine = hunk.lines.reduce(
               (maximum, line) => Math.max(maximum, line.oldLine ?? 0, line.newLine ?? 0),
               0,
             );
             const gutterWidth = Math.max(3, String(lastLine).length + 1);
             return `<section class="git-diff-hunk-block" style="--git-diff-number-width:${gutterWidth}ch">
-          <div class="git-diff-hunk-header"><span>${escapeHtml(hunk.header)}</span>${renderHunkAction(hunkIndex, options)}</div>
+          <div class="git-diff-hunk-header"><span>${escapeHtml(hunk.header)}</span></div>
           ${renderSideLabels(options)}
-          <pre class="git-diff-lines" tabindex="0" role="region" aria-label="${escapeHtml(`${t('git.diffHunk')}: ${file.path} ${hunk.header}`)}"><code class="git-diff-table${options.ui?.sideBySide ? ' git-diff-table-side' : ''}"${options.selectable ? ` role="listbox" aria-multiselectable="true" aria-label="${t('git.selectChangedLines')}"` : ''}>${lines}</code></pre>
+          <pre class="git-diff-lines" tabindex="0" role="region" aria-label="${escapeHtml(`${t('git.diffHunk')}: ${file.path} ${hunk.header}`)}"><code class="git-diff-table${options.sideBySide ? ' git-diff-table-side' : ''}">${lines}</code></pre>
         </section>`;
           })
           .join('');
@@ -67,21 +54,13 @@ export function renderPatchFile(file: GitDiffFileView, options: GitDiffOptions =
   </section>`;
 }
 
-function renderDiffLine(
-  line: GitDiffLine,
-  hunk: number,
-  index: number,
-  options: GitDiffOptions,
-  side?: 'old' | 'new',
-): string {
-  const changeLine = ['add', 'del', 'context'].includes(line.kind);
+function renderDiffLine(line: GitDiffLine, side?: 'old' | 'new'): string {
+  const changeLine = line.kind === 'add' || line.kind === 'del' || line.kind === 'context';
   const code = renderCode(line, changeLine);
   const content = changeLine
     ? `${renderNumbers(line, side)}<span class="git-diff-sign">${escapeHtml(line.text.slice(0, 1))}</span><span class="git-diff-code">${code}</span>`
     : `<span class="git-diff-code">${code}</span>`;
-  const id = `${hunk}:${index}`;
-  const selected = options.ui?.selected.has(id) ?? false;
-  return `<span class="git-diff-line git-diff-line-${escapeHtml(line.kind)}${side ? ' git-diff-cell' : ''}${selected ? ' git-diff-line-selected' : ''}"${renderLineInteraction(line, id, options, selected)}>${content}</span>`;
+  return `<span class="git-diff-line git-diff-line-${escapeHtml(line.kind)}${side ? ' git-diff-cell' : ''}">${content}</span>`;
 }
 
 function renderCode(line: GitDiffLine, changeLine: boolean): string {
@@ -99,26 +78,8 @@ function renderNumbers(line: GitDiffLine, side?: 'old' | 'new'): string {
   return `${side === 'new' ? '' : `<span class="git-diff-number git-diff-number-old" aria-hidden="true">${line.oldLine ?? ''}</span>`}${side === 'old' ? '' : `<span class="git-diff-number git-diff-number-new" aria-hidden="true">${line.newLine ?? ''}</span>`}`;
 }
 
-function renderLineInteraction(
-  line: GitDiffLine,
-  id: string,
-  options: GitDiffOptions,
-  selected: boolean,
-): string {
-  const selectable = options.selectable && (line.kind === 'add' || line.kind === 'del');
-  return selectable
-    ? ` data-action="select-diff-line" data-diff-line="${id}" role="option" tabindex="${options.tabStop === id ? 0 : -1}" aria-selected="${selected}" aria-label="${escapeHtml(`${t(line.kind === 'add' ? 'git.fileStatus.added' : 'git.fileStatus.deleted')} ${line.newLine ?? line.oldLine ?? ''}: ${line.text.slice(1)}`)}"`
-    : '';
-}
-
-function renderHunkAction(index: number, options: GitDiffOptions): string {
-  if (!options.selectable) return '';
-  const label = t(options.staged ? 'git.unstageHunk' : 'git.stageHunk');
-  return `<button class="git-action-button git-diff-hunk-action" data-action="apply-diff-hunk" data-hunk="${index}" title="${label}" aria-label="${label}"${options.busy ? ' disabled' : ''} type="button">${options.staged ? '−' : '+'}</button>`;
-}
-
 function renderSideLabels(options: GitDiffOptions): string {
-  if (!options.ui?.sideBySide) return '';
+  if (!options.sideBySide) return '';
   const old = options.historical
     ? 'git.previousVersion'
     : options.staged
@@ -132,33 +93,33 @@ function renderSideLabels(options: GitDiffOptions): string {
   return `<div class="git-diff-sides-header"><span>${t(old)}</span><span>${t(current)}</span></div>`;
 }
 
-function renderSideRows(lines: GitDiffLine[], hunk: number, options: GitDiffOptions): string {
+function renderSideRows(lines: GitDiffLine[]): string {
   const rows = new Map<
     number,
     {
-      old?: { line: GitDiffLine; index: number };
-      current?: { line: GitDiffLine; index: number };
-      meta?: { line: GitDiffLine; index: number };
+      old?: GitDiffLine;
+      current?: GitDiffLine;
+      meta?: GitDiffLine;
     }
   >();
   for (const [index, line] of lines.entries()) {
     const position = line.visualRow ?? index;
     const row = rows.get(position) ?? {};
-    if (line.kind === 'del' || line.kind === 'context') row.old = { line, index };
-    if (line.kind === 'add' || line.kind === 'context') row.current = { line, index };
-    if (line.kind === 'meta') row.meta = { line, index };
+    if (line.kind === 'del' || line.kind === 'context') row.old = line;
+    if (line.kind === 'add' || line.kind === 'context') row.current = line;
+    if (line.kind === 'meta') row.meta = line;
     rows.set(position, row);
   }
   return [...rows.values()]
     .map((row) => {
       if (row.meta)
-        return `<span class="git-diff-pair git-diff-pair-meta">${renderDiffLine(row.meta.line, hunk, row.meta.index, options)}</span>`;
+        return `<span class="git-diff-pair git-diff-pair-meta">${renderDiffLine(row.meta)}</span>`;
       const old = !row.old
         ? '<span class="git-diff-cell-empty" aria-hidden="true"></span>'
-        : renderDiffLine(row.old.line, hunk, row.old.index, options, 'old');
+        : renderDiffLine(row.old, 'old');
       const current = !row.current
         ? '<span class="git-diff-cell-empty" aria-hidden="true"></span>'
-        : renderDiffLine(row.current.line, hunk, row.current.index, options, 'new');
+        : renderDiffLine(row.current, 'new');
       return `<span class="git-diff-pair">${old}${current}</span>`;
     })
     .join('');
