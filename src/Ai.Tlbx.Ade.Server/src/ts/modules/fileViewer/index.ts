@@ -58,6 +58,7 @@ import { createTextView, getDocumentViewMode } from './textView';
 import { createFileViewerFocus } from './modalFocus';
 import { pathDetailsButton } from './pathDetails';
 import { fetchCommitDetails } from '../git/gitApi';
+import { getCachedGitReposForSession } from '../git';
 import { renderPatchFile } from '../git/gitDiffView';
 import { escapeHtml } from '../../utils';
 
@@ -650,6 +651,26 @@ export async function openFile(
   }
 }
 
+async function resolveCommitDetails(
+  sessionId: string,
+  hash: string,
+  repoRoot: string | undefined,
+  load: FileViewLoad,
+): Promise<{ details: Awaited<ReturnType<typeof fetchCommitDetails>>; repoRoot?: string }> {
+  let details = await fetchCommitDetails(sessionId, repoRoot, hash, 0);
+  if (details || repoRoot || !load.isActive()) {
+    return { details, ...(repoRoot ? { repoRoot } : {}) };
+  }
+  for (const repo of getCachedGitReposForSession(sessionId)) {
+    if (repo.isPrimary) continue;
+    details = await fetchCommitDetails(sessionId, repo.repoRoot, hash, 0);
+    if (details || !load.isActive()) {
+      return { details, repoRoot: repo.repoRoot };
+    }
+  }
+  return { details: null };
+}
+
 /** Lazy-load and display a single Git commit diff in the File Viewer modal. */
 export async function openCommitDiff(
   sessionId: string,
@@ -678,13 +699,15 @@ export async function openCommitDiff(
 
   bodyEl.innerHTML = `<div class="file-viewer-loading">${t('git.loadingCommit')}</div>`;
   const load = beginViewerLoad(hash, bodyEl);
-  const details = await fetchCommitDetails(sessionId, repoRoot, hash, 0);
+  const resolved = await resolveCommitDetails(sessionId, hash, repoRoot, load);
   if (!load.isActive()) return;
+  const details = resolved.details;
   if (!details) {
     bodyEl.innerHTML = `<div class="file-viewer-error">${t('git.commitUnavailable')}</div>`;
     return;
   }
 
+  if (pathEl && resolved.repoRoot) pathEl.textContent = resolved.repoRoot;
   if (titleEl) titleEl.textContent = `${details.shortHash} · ${details.subject}`;
   const metaHtml = `<div class="preview-git-diff-summary">
     <div class="git-inspector-title-row">

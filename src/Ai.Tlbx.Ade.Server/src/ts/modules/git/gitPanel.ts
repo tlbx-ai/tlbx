@@ -14,7 +14,7 @@ import { fileStatusPresentation } from './fileStatus';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
 import { t } from '../i18n';
 import { repositoryFilePath } from '../fileViewer/pathDetails';
-import { openGitDiffInFileBrowser } from '../fileBrowser';
+import { openFolderInFileBrowser, openGitDiffInFileBrowser } from '../fileBrowser';
 
 type SectionId = 'conflicts' | 'staged' | 'changes' | 'untracked';
 type FileScope = 'worktree' | 'staged';
@@ -142,7 +142,7 @@ export function updateGitStatus(sessionId: string, status: GitStatusResponse): v
 export async function refreshGitPanel(sessionId: string, repoRoot?: string): Promise<void> {
   const state = panelStates.get(getPanelKey(sessionId, repoRoot));
   if (state && activePanels.get(state.container) === state) {
-    await refreshPanelRead(state);
+    await refreshPanelRead(state, true);
   }
 }
 
@@ -215,19 +215,22 @@ export function destroyGitPanel(sessionId: string): void {
   }
 }
 
-async function refreshPanelRead(state: GitPanelState): Promise<void> {
+async function refreshPanelRead(state: GitPanelState, forceRefresh = false): Promise<void> {
   const sequence = ++state.read.sequence;
   state.fetchController?.abort();
   const controller = new AbortController();
   state.fetchController = controller;
-  state.read.phase = 'loading';
-  renderPanel(state);
+  if (!state.status) {
+    state.read.phase = 'loading';
+    renderPanel(state);
+  }
 
   const result = await fetchGitStatusResult(
     state.sessionId,
     state.repoRoot,
     state.maxFilesRequested,
     controller.signal,
+    forceRefresh,
   );
   if (controller.signal.aborted || state.read.sequence !== sequence) return;
   if (activePanels.get(state.container) !== state) return;
@@ -732,6 +735,12 @@ function handleOpenFileDiff(state: GitPanelState, binding: RowBinding): void {
     void import('./gitDock').then(({ closeGitDock }) => {
       closeGitDock();
     });
+  }
+
+  if (binding.file.path.endsWith('/')) {
+    const dirPath = repositoryFilePath(binding.repoRoot, binding.file.path.slice(0, -1));
+    void openFolderInFileBrowser(state.sessionId, dirPath);
+    return;
   }
 
   void openGitDiffInFileBrowser(state.sessionId, {

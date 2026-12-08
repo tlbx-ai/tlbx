@@ -205,7 +205,7 @@ public static class GitEndpoints
                     GitJsonContext.Default.GitRepoListResponse);
         });
 
-        app.MapGet("/api/git/status", async Task<IResult> (string? sessionId, string? repoRoot, int? maxFiles, bool? includeCommits, CancellationToken ct) =>
+        app.MapGet("/api/git/status", async Task<IResult> (string? sessionId, string? repoRoot, int? maxFiles, bool? includeCommits, bool? refresh, CancellationToken ct) =>
         {
             if (string.IsNullOrEmpty(sessionId))
             {
@@ -224,6 +224,19 @@ public static class GitEndpoints
             {
                 if (!string.IsNullOrEmpty(repoRoot)) return Results.Json(new GitStatusResponse { ReadState = "error", ErrorCode = "repository_unbound" }, GitJsonContext.Default.GitStatusResponse, statusCode: 403);
                 return Results.Json(new GitStatusResponse { ReadState = "no-repo" }, GitJsonContext.Default.GitStatusResponse);
+            }
+
+            var cached = refresh == true ? null : gitWatcher.GetCachedStatus(sessionId, resolvedRepoRoot);
+            if (cached is not null && cached.ReadState == "ready")
+            {
+                if (cached.ReadAt is null || DateTimeOffset.UtcNow - cached.ReadAt.Value > TimeSpan.FromSeconds(2))
+                {
+                    _ = gitWatcher.RefreshStatusAsync(resolvedRepoRoot);
+                }
+                var projected = maxFiles.HasValue || includeCommits == false
+                    ? cached.ToBounded(maxFiles ?? int.MaxValue, includeCommits ?? true)
+                    : cached;
+                return Results.Json(projected, GitJsonContext.Default.GitStatusResponse);
             }
 
             return await RunForGitCallerAsync(sessionId, sessionManager, settings, async () =>

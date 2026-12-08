@@ -111,6 +111,7 @@ export async function fetchGitStatusResult(
   repoRoot?: string,
   maxFiles = 200,
   signal?: AbortSignal,
+  refresh = false,
 ): Promise<GitStatusReadResult> {
   try {
     const params = new URLSearchParams({
@@ -118,6 +119,7 @@ export async function fetchGitStatusResult(
       maxFiles: String(maxFiles),
       includeCommits: 'false',
     });
+    if (refresh) params.set('refresh', 'true');
     appendRepoRoot(params, repoRoot);
     const res = await fetch(`/api/git/status?${params}`, { signal: signal ?? null });
     if (!res.ok)

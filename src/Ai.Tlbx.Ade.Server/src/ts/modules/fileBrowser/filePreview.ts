@@ -246,6 +246,7 @@ export function renderPreview(
   entry: FileTreeEntry,
   sessionId: string,
 ): void {
+  delete container.dataset.previewMode;
   requestedEditors.delete(container);
   previewLoads.get(container)?.abort();
   const load = new FileViewLoad(entry.fullPath, sessionId, container);
@@ -496,6 +497,7 @@ function renderTextContent(
 }
 
 export function clearPreview(container: HTMLElement): void {
+  delete container.dataset.previewMode;
   requestedEditors.delete(container);
   previewLoads.get(container)?.abort();
   previewLoads.delete(container);
@@ -513,6 +515,7 @@ export function renderGitDiffPreview(
   sessionId: string,
   onSwitchToFile?: (editMode: boolean) => void,
 ): void {
+  container.dataset.previewMode = 'git-diff';
   requestedEditors.delete(container);
   previewLoads.get(container)?.abort();
   const fullPath = repositoryFilePath(target.repoRoot, target.path);
