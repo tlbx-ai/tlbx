@@ -82,7 +82,6 @@ public sealed class SystemHealthServiceTests : IDisposable
     [Theory]
     [InlineData("codex", null, "npm install -g @openai/codex@latest")]
     [InlineData("claude", @"C:\Users\johan\.local\bin\claude.exe", "claude update")]
-    [InlineData("gemini", null, "npm install -g @google/gemini-cli@latest")]
     [InlineData("copilot", @"C:\Users\johan\AppData\Local\Microsoft\WinGet\Links\copilot.exe", "winget upgrade --id GitHub.Copilot")]
     [InlineData("antigravity", @"C:\Users\johan\AppData\Local\agy\bin\agy.exe", "agy update")]
     [InlineData("grok", @"C:\Users\johan\.grok\bin\grok.exe", "grok update")]
@@ -92,6 +91,12 @@ public sealed class SystemHealthServiceTests : IDisposable
         var spec = SystemHealthService.ResolveHarnessUpdateSpec(profile, exePath);
         Assert.NotNull(spec);
         Assert.Equal(expectedDisplay, spec!.DisplayCommand);
+    }
+
+    [Fact]
+    public void DeprecatedGeminiCliHasNoUpdateSpec()
+    {
+        Assert.Null(SystemHealthService.ResolveHarnessUpdateSpec("gemini", null));
     }
 
     public void Dispose()

@@ -48,6 +48,7 @@ import {
   moveRichTableCell,
   pasteRichSlice,
   replaceBookmarkedRichAttachment,
+  richComposerAttachmentCaretAnchors,
   richComposerOwnsShortcut,
   restoreRichComposerSelection,
   richComposerTrailingParagraph,
@@ -258,6 +259,7 @@ export class RichComposer {
       }),
       keymap(baseKeymap),
       richComposerTrailingParagraph(),
+      richComposerAttachmentCaretAnchors(),
       tableEditing(),
     ];
   }

@@ -49,12 +49,25 @@ interface SystemHealthUpdateResponse {
   report?: SystemHealthReport | null;
 }
 
+interface ActiveAction {
+  profile: string;
+  kind: 'update' | 'repair';
+  label: string;
+}
+
 let dialogEl: HTMLDialogElement | null = null;
 let triggerBtn: HTMLButtonElement | null = null;
 let statusDotEl: HTMLSpanElement | null = null;
+let refreshBtnEl: HTMLButtonElement | null = null;
+let progressBarEl: HTMLDivElement | null = null;
 let lastReport: SystemHealthReport | null = null;
 let loading = false;
+let activeAction: ActiveAction | null = null;
 let bannerMessage: { tone: 'ok' | 'error'; text: string } | null = null;
+
+function isBusy(): boolean {
+  return loading || activeAction !== null;
+}
 
 function getActiveWorkspace(): string | null {
   const activeId = $activeSessionId.get();
@@ -74,6 +87,17 @@ function updateTriggerDot(status: string): void {
         : 'System Health: all systems healthy';
   triggerBtn.title = label;
   triggerBtn.setAttribute('aria-label', label);
+}
+
+function updateHeaderBusyState(): void {
+  const busy = isBusy();
+  if (progressBarEl) {
+    progressBarEl.classList.toggle('is-active', busy);
+  }
+  if (refreshBtnEl) {
+    refreshBtnEl.disabled = busy;
+    refreshBtnEl.textContent = loading ? 'Checking…' : 'Refresh';
+  }
 }
 
 async function fetchHealth(refresh: boolean): Promise<SystemHealthReport | null> {
@@ -96,9 +120,15 @@ async function fetchHealth(refresh: boolean): Promise<SystemHealthReport | null>
   }
 }
 
-async function repairHarnessMcp(profile: string): Promise<void> {
+async function repairHarnessMcp(harness: HarnessHealth): Promise<void> {
+  if (isBusy()) return;
   const ws = lastReport?.workspace ?? getActiveWorkspace();
   bannerMessage = null;
+  activeAction = {
+    profile: harness.profile,
+    kind: 'repair',
+    label: `Repairing MCP for ${harness.name} and re-evaluating…`,
+  };
   renderDialogBody();
 
   try {
@@ -106,7 +136,7 @@ async function repairHarnessMcp(profile: string): Promise<void> {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profile, workspace: ws }),
+      body: JSON.stringify({ profile: harness.profile, workspace: ws }),
     });
     const data = (await res.json()) as SystemHealthRepairResponse;
     bannerMessage = {
@@ -117,20 +147,29 @@ async function repairHarnessMcp(profile: string): Promise<void> {
       lastReport = data.report;
       updateTriggerDot(data.report.overallStatus);
     } else {
-      await fetchHealth(false);
+      await fetchHealth(true);
     }
   } catch (err) {
     bannerMessage = {
       tone: 'error',
       text: err instanceof Error ? err.message : 'Repair request failed.',
     };
+  } finally {
+    activeAction = null;
+    renderDialogBody();
   }
-  renderDialogBody();
 }
 
-async function updateHarness(profile: string): Promise<void> {
+async function updateHarness(harness: HarnessHealth): Promise<void> {
+  if (isBusy()) return;
   const ws = lastReport?.workspace ?? getActiveWorkspace();
   bannerMessage = null;
+  const cmdHint = harness.updateCommand ? ` (${harness.updateCommand})` : '';
+  activeAction = {
+    profile: harness.profile,
+    kind: 'update',
+    label: `Updating ${harness.name}${cmdHint} and re-evaluating…`,
+  };
   renderDialogBody();
 
   try {
@@ -138,7 +177,7 @@ async function updateHarness(profile: string): Promise<void> {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profile, workspace: ws }),
+      body: JSON.stringify({ profile: harness.profile, workspace: ws }),
     });
     const data = (await res.json()) as SystemHealthUpdateResponse;
     const outputHint = !data.success && data.output ? ` — ${data.output.slice(-240)}` : '';
@@ -157,11 +196,13 @@ async function updateHarness(profile: string): Promise<void> {
       tone: 'error',
       text: err instanceof Error ? err.message : 'Update request failed.',
     };
+  } finally {
+    activeAction = null;
+    renderDialogBody();
   }
-  renderDialogBody();
 }
 
-function formatMcpBadge(status: string): { text: string; tone: string } {
+function formatMcpStatus(status: string): { text: string; tone: string } {
   switch (status) {
     case 'ok':
       return { text: 'MCP OK', tone: 'ok' };
@@ -174,49 +215,86 @@ function formatMcpBadge(status: string): { text: string; tone: string } {
     case 'broken':
       return { text: 'MCP Broken', tone: 'error' };
     case 'not_configured':
-      return { text: 'MCP Not Set', tone: 'muted' };
+      return { text: 'MCP Not Set', tone: 'warn' };
     default:
-      return { text: 'N/A', tone: 'muted' };
+      return { text: 'MCP N/A', tone: 'muted' };
   }
+}
+
+function createSpinnerEl(): HTMLSpanElement {
+  const spin = document.createElement('span');
+  spin.className = 'system-health-spinner';
+  spin.setAttribute('aria-hidden', 'true');
+  return spin;
+}
+
+function createActionButton(
+  label: string,
+  className: string,
+  spinning: boolean,
+  disabled: boolean,
+  onClick: () => void,
+  title?: string,
+): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = className;
+  btn.disabled = disabled;
+  if (title) btn.title = title;
+  if (spinning) {
+    btn.append(createSpinnerEl());
+  }
+  const text = document.createElement('span');
+  text.textContent = label;
+  btn.append(text);
+  btn.addEventListener('click', onClick);
+  return btn;
 }
 
 function createHarnessActions(harness: HarnessHealth): HTMLElement {
   const actions = document.createElement('div');
   actions.className = 'system-health-row-actions';
+  const busy = isBusy();
 
-  if (harness.mcp.canRepair && harness.mcp.status !== 'ok') {
-    const repairBtn = document.createElement('button');
-    repairBtn.type = 'button';
-    repairBtn.className = 'system-health-action-btn is-primary';
-    repairBtn.textContent =
-      harness.mcp.status === 'broken' || harness.mcp.status === 'outdated'
-        ? 'Repair MCP'
-        : 'Wire MCP';
-    repairBtn.addEventListener('click', () => {
-      repairBtn.disabled = true;
-      repairBtn.textContent = 'Repairing…';
-      void repairHarnessMcp(harness.profile);
-    });
-    actions.append(repairBtn);
+  if (harness.mcp.canRepair && harness.mcp.status !== 'ok' && harness.mcp.status !== 'auto') {
+    const isRepairing = activeAction?.profile === harness.profile && activeAction.kind === 'repair';
+    const label = isRepairing
+      ? 'Repairing…'
+      : harness.mcp.status === 'not_configured'
+        ? 'Setup MCP'
+        : 'Repair MCP';
+    actions.append(
+      createActionButton(
+        label,
+        'system-health-action-btn is-primary',
+        isRepairing,
+        busy,
+        () => {
+          void repairHarnessMcp(harness);
+        },
+        harness.mcp.configPath ?? undefined,
+      ),
+    );
   }
 
   if (harness.installed && harness.updateCommand) {
-    const updateBtn = document.createElement('button');
-    updateBtn.type = 'button';
-    updateBtn.className = harness.updateAvailable
-      ? 'system-health-action-btn is-warn'
+    const isUpdating = activeAction?.profile === harness.profile && activeAction.kind === 'update';
+    const label = isUpdating ? 'Updating…' : 'Update';
+    const cls = harness.updateAvailable
+      ? 'system-health-action-btn is-accent'
       : 'system-health-action-btn';
-    updateBtn.textContent =
-      harness.updateAvailable && harness.latestVersion
-        ? `Update → v${harness.latestVersion}`
-        : 'Update';
-    updateBtn.title = harness.updateCommand;
-    updateBtn.addEventListener('click', () => {
-      updateBtn.disabled = true;
-      updateBtn.textContent = 'Updating…';
-      void updateHarness(harness.profile);
-    });
-    actions.append(updateBtn);
+    actions.append(
+      createActionButton(
+        label,
+        cls,
+        isUpdating,
+        busy,
+        () => {
+          void updateHarness(harness);
+        },
+        harness.updateCommand,
+      ),
+    );
   }
 
   return actions;
@@ -226,6 +304,7 @@ function createHarnessRow(harness: HarnessHealth): HTMLElement {
   const row = document.createElement('div');
   row.className = 'system-health-row';
   if (!harness.installed) row.classList.add('is-uninstalled');
+  if (activeAction?.profile === harness.profile) row.classList.add('is-busy');
 
   const main = document.createElement('div');
   main.className = 'system-health-row-main';
@@ -239,33 +318,31 @@ function createHarnessRow(harness: HarnessHealth): HTMLElement {
   titleLine.append(nameEl);
 
   const protoEl = document.createElement('span');
-  protoEl.className = 'system-health-pill is-muted';
+  protoEl.className = 'system-health-proto';
   protoEl.textContent = harness.protocol;
   titleLine.append(protoEl);
 
-  if (harness.installed) {
-    const verEl = document.createElement('span');
-    verEl.className = 'system-health-pill is-ok';
-    verEl.textContent = harness.installedVersion ? `v${harness.installedVersion}` : 'Installed';
-    titleLine.append(verEl);
-
-    if (harness.updateAvailable && harness.latestVersion) {
-      const updEl = document.createElement('span');
-      updEl.className = 'system-health-pill is-warn';
-      updEl.textContent = `Update → v${harness.latestVersion}`;
-      titleLine.append(updEl);
-    }
+  const verEl = document.createElement('span');
+  verEl.className = 'system-health-version';
+  if (!harness.installed) {
+    verEl.textContent = 'Not installed';
+  } else if (harness.updateAvailable && harness.latestVersion) {
+    verEl.classList.add('has-update');
+    const cur = harness.installedVersion ? `v${harness.installedVersion}` : 'Installed';
+    verEl.textContent = `${cur} → v${harness.latestVersion}`;
   } else {
-    const missingEl = document.createElement('span');
-    missingEl.className = 'system-health-pill is-muted';
-    missingEl.textContent = 'Not installed';
-    titleLine.append(missingEl);
+    verEl.textContent = harness.installedVersion ? `v${harness.installedVersion}` : 'Installed';
   }
+  titleLine.append(verEl);
 
-  const mcpBadge = formatMcpBadge(harness.mcp.status);
+  const mcpStatus = formatMcpStatus(harness.mcp.status);
   const mcpEl = document.createElement('span');
-  mcpEl.className = `system-health-pill is-${mcpBadge.tone}`;
-  mcpEl.textContent = mcpBadge.text;
+  mcpEl.className = `system-health-status is-${mcpStatus.tone}`;
+  const dot = document.createElement('span');
+  dot.className = 'system-health-status-dot';
+  const mcpLabel = document.createElement('span');
+  mcpLabel.textContent = mcpStatus.text;
+  mcpEl.append(dot, mcpLabel);
   titleLine.append(mcpEl);
 
   main.append(titleLine);
@@ -288,7 +365,34 @@ function createHarnessRow(harness: HarnessHealth): HTMLElement {
   return row;
 }
 
+function formatCheckedTime(iso: string): string | null {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function renderStatusBanner(body: HTMLElement): void {
+  if (activeAction) {
+    const banner = document.createElement('div');
+    banner.className = 'system-health-banner is-progress';
+    banner.append(createSpinnerEl());
+    const text = document.createElement('span');
+    text.textContent = activeAction.label;
+    banner.append(text);
+    body.append(banner);
+    return;
+  }
+
+  if (bannerMessage) {
+    const banner = document.createElement('div');
+    banner.className = `system-health-banner is-${bannerMessage.tone}`;
+    banner.textContent = bannerMessage.text;
+    body.append(banner);
+  }
+}
+
 function renderDialogBody(): void {
+  updateHeaderBusyState();
   if (!dialogEl) return;
   const body = dialogEl.querySelector<HTMLElement>('.system-health-body');
   const meta = dialogEl.querySelector<HTMLElement>('.system-health-meta');
@@ -300,7 +404,10 @@ function renderDialogBody(): void {
     meta.textContent = 'Checking harnesses & MCP wiring…';
     const spinner = document.createElement('div');
     spinner.className = 'system-health-empty';
-    spinner.textContent = 'Inspecting installed harnesses and MCP configuration…';
+    spinner.append(createSpinnerEl());
+    const text = document.createElement('span');
+    text.textContent = 'Inspecting installed harnesses and MCP configuration…';
+    spinner.append(text);
     body.append(spinner);
     return;
   }
@@ -316,19 +423,18 @@ function renderDialogBody(): void {
 
   const parts = [`tlbx v${lastReport.tlbxVersion}`];
   if (lastReport.tlbxUpdateAvailable && lastReport.tlbxLatestVersion) {
-    parts.push(`Update available: v${lastReport.tlbxLatestVersion}`);
+    parts.push(`Update: v${lastReport.tlbxLatestVersion}`);
   }
   if (lastReport.workspace) {
-    parts.push(`Workspace: ${lastReport.workspace}`);
+    parts.push(lastReport.workspace);
+  }
+  const checkedAt = formatCheckedTime(lastReport.checkedAtUtc);
+  if (checkedAt) {
+    parts.push(`Checked ${checkedAt}`);
   }
   meta.textContent = parts.join(' · ');
 
-  if (bannerMessage) {
-    const banner = document.createElement('div');
-    banner.className = `system-health-banner is-${bannerMessage.tone}`;
-    banner.textContent = bannerMessage.text;
-    body.append(banner);
-  }
+  renderStatusBanner(body);
 
   const list = document.createElement('div');
   list.className = 'system-health-list';
@@ -366,8 +472,11 @@ function ensureDialog(): HTMLDialogElement {
   refreshBtn.className = 'system-health-action-btn';
   refreshBtn.textContent = 'Refresh';
   refreshBtn.addEventListener('click', () => {
-    void refreshDialog(true);
+    if (!isBusy()) {
+      void refreshDialog(true);
+    }
   });
+  refreshBtnEl = refreshBtn;
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
@@ -381,10 +490,14 @@ function ensureDialog(): HTMLDialogElement {
   headerActions.append(refreshBtn, closeBtn);
   header.append(headingWrap, headerActions);
 
+  const progress = document.createElement('div');
+  progress.className = 'system-health-progress';
+  progressBarEl = progress;
+
   const body = document.createElement('div');
   body.className = 'system-health-body';
 
-  dialog.append(header, body);
+  dialog.append(header, progress, body);
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) dialog.close();
   });
