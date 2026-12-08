@@ -61,6 +61,7 @@ import { checkVersionAndReload } from '../../utils/versionCheck';
 import type { MobileDeviceAction } from '../web/mobileDeviceBridge';
 import type { MobileDeviceCommandResult } from '../web/mobileDeviceController';
 import { getOrCreateTabId } from '../../utils/cookies';
+import { handlePromptDraftWsMessage, type PromptDraftWsMessage } from '../smartInput/draftSync';
 import type { TerminalNotificationSignal } from '../terminal/terminalNotifications';
 
 interface TmuxDockMessage {
@@ -141,16 +142,16 @@ interface TerminalTextActivityMessage {
   textActivityAgeMs: number | null;
 }
 type DirectStateMessage =
-  BrowserUiMessage | TerminalNotificationMessage | TerminalTextActivityMessage;
-
+  | BrowserUiMessage
+  | TerminalNotificationMessage
+  | TerminalTextActivityMessage
+  | PromptDraftWsMessage;
 type StateWsMessage =
   | TmuxDockMessage
   | TmuxFocusMessage
   | TmuxSwapMessage
   | MainBrowserStatusMessage
-  | BrowserUiMessage
-  | TerminalNotificationMessage
-  | TerminalTextActivityMessage
+  | DirectStateMessage
   | StateUpdateMessage
   | CommandResponseMessage;
 
@@ -340,6 +341,10 @@ function handleDirectStateMessage(data: StateWsMessage): data is DirectStateMess
     return true;
   }
 
+  if (data.type === 'prompt-drafts-snapshot' || data.type === 'prompt-draft-updated') {
+    handlePromptDraftWsMessage(data);
+    return true;
+  }
   return false;
 }
 
