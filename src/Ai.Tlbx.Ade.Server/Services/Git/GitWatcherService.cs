@@ -649,23 +649,38 @@ public sealed class GitWatcherService : IDisposable
     {
         try
         {
+            var previousStatus = _watchers.TryGetValue(repoRoot, out var previousWatcher)
+                ? previousWatcher.CachedStatus
+                : null;
+
             var statusTask = GitCommandRunner.GetStatusAsync(repoRoot);
-            var recentCommitsTask = GitCommandRunner.GetLogAsync(repoRoot);
             var stashCountTask = GitCommandRunner.GetStashCountAsync(repoRoot);
             var workingStatTask = GitCommandRunner.GetNumStatAsync(repoRoot, staged: false);
             var stagedStatTask = GitCommandRunner.GetNumStatAsync(repoRoot, staged: true);
 
-            await Task.WhenAll(statusTask, recentCommitsTask, stashCountTask, workingStatTask, stagedStatTask).ConfigureAwait(false);
+            await Task.WhenAll(statusTask, stashCountTask, workingStatTask, stagedStatTask).ConfigureAwait(false);
 
             var status = await statusTask.ConfigureAwait(false);
             if (status.ReadState != "ready")
             {
-                if (_watchers.TryGetValue(repoRoot, out var previous) && previous.CachedStatus is { } cached)
-                    status = cached.WithReadFailure(status);
+                if (previousStatus is not null)
+                    status = previousStatus.WithReadFailure(status);
                 PublishStatus(repoRoot, status);
                 return;
             }
-            status.RecentCommits = await recentCommitsTask.ConfigureAwait(false);
+
+            if (previousStatus is not null
+                && !string.IsNullOrEmpty(status.HeadHash)
+                && string.Equals(previousStatus.HeadHash, status.HeadHash, StringComparison.Ordinal)
+                && previousStatus.RecentCommits.Length > 0)
+            {
+                status.RecentCommits = previousStatus.RecentCommits;
+            }
+            else
+            {
+                status.RecentCommits = await GitCommandRunner.GetLogAsync(repoRoot).ConfigureAwait(false);
+            }
+
             status.StashCount = await stashCountTask.ConfigureAwait(false);
             MergeNumStat(status, await workingStatTask.ConfigureAwait(false), await stagedStatTask.ConfigureAwait(false));
 

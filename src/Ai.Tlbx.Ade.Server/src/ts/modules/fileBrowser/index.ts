@@ -64,6 +64,16 @@ export async function openFileInEditor(sessionId: string, path: string): Promise
   return true;
 }
 
+/** Open a directory in the session's existing Files tab. */
+export async function openFolderInFileBrowser(sessionId: string, path: string): Promise<boolean> {
+  ensureSessionWrapper(sessionId);
+  const panel = getTabPanel(sessionId, 'files');
+  if (!panel) return false;
+  ensureFileBrowserForSession(sessionId, panel);
+  switchTab(sessionId, 'files', { forceHidden: true });
+  return (await navigators.get(sessionId)?.navigate(path)) ?? false;
+}
+
 /**
  * Open the session's Files tab and show a lazy-loaded Git diff for the selected
  * file without preloading or retaining diffs in the Git sidebar.
@@ -84,6 +94,10 @@ export async function openGitDiffInFileBrowser(
   const browser = panel.querySelector<HTMLElement>('.file-browser');
   preview.dataset.selectedPath = fullPath;
   if (browser) browser.dataset.filePane = 'detail';
+  const layout = panel.querySelector<HTMLElement>('.file-browser-layout');
+  if (layout && layout.clientWidth > 768) {
+    paneResizers.get(sessionId)?.setWidth(Math.max(220, Math.round(layout.clientWidth * 0.4)));
+  }
   renderGitDiffPreview(preview, target, sessionId, (editMode) => {
     if (editMode) {
       void openFileInEditor(sessionId, fullPath);
@@ -244,6 +258,9 @@ function ensureFileBrowserForSession(sessionId: string, panel: HTMLDivElement): 
         },
         apply: (path, data) => {
           applyTreeRoot(sessionId, path, data);
+          if (previewContainer.dataset.previewMode === 'git-diff') {
+            return;
+          }
           clearPreview(previewContainer);
           delete previewContainer.dataset.selectedPath;
           const selected = getTreeSelection(sessionId);
@@ -333,8 +350,8 @@ function setupTreeResize(panel: HTMLElement, tree: HTMLElement, sessionId: strin
       responsiveDefault: () => Math.round(layout.clientWidth * 0.44),
       direction: 1,
       bounds: () => ({
-        min: 320,
-        max: Math.max(320, Math.min(900, layout.clientWidth - 420)),
+        min: 220,
+        max: Math.max(220, Math.min(900, layout.clientWidth - 420)),
         enabled: layout.clientWidth > 768,
       }),
       observe: [layout, tree],
