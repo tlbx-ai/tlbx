@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { setupFileDrop } from '../terminal/fileDrop';
 import { normalizeAppServerControlProvider } from './activationHelpers';
 import { mountAgentChatAppearance } from '../settings/agentChatAppearance';
 import type { AppServerControlDebugScenarioName } from './debugScenario';
@@ -31,6 +32,7 @@ export function ensureAgentViewSkeleton(
   onEscape: (sessionId: string) => void,
 ): void {
   syncAgentViewPresentation(panel);
+  setupFileDrop(panel, sessionId);
   if (panel.dataset.agentViewReady !== 'true') {
     panel.dataset.agentViewReady = 'true';
     panel.classList.add('agent-view-panel');

@@ -383,9 +383,9 @@ internal sealed partial class AcpAppServerControlAgentRuntime
         _foregroundState = state;
         if (state == "idle")
         {
-            if (!wasForeground) return;
             if (_activeTurnId is not { } activeTurnId) return;
             var reason = GetString(update, "stopReason");
+            if (!wasForeground && string.IsNullOrWhiteSpace(reason)) return;
             var error = Traverse(update, "error");
             var (status, label) = reason switch
             {

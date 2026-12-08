@@ -82,7 +82,12 @@ import {
 import { shouldShowManagerBar } from '../managerBar/visibility';
 import { getActiveTab, onTabActivated } from '../sessionTabs';
 import { onDevModeChanged } from '../sidebar/voiceSection';
-import { showDropToast, uploadFile } from '../terminal';
+import {
+  registerComposerFileDropHandler,
+  setupFileDrop,
+  showDropToast,
+  uploadFile,
+} from '../terminal';
 import { shouldShowTouchController } from '../touchController/detection';
 import { closePopup as closeTouchControllerPopup } from '../touchController/popups';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
@@ -1323,6 +1328,7 @@ export function isBothMode(): boolean {
  * touch controls, and dev-only voice affordances.
  */
 export function initSmartInput(): void {
+  registerComposerFileDropHandler(handleDroppedSessionFiles);
   ensureFooterHosts();
 
   $activeSessionId.subscribe((sessionId) => {
@@ -1747,6 +1753,7 @@ function ensureFooterHosts(): void {
   footerStatusHost ??= document.getElementById('adaptive-footer-status') as HTMLDivElement | null;
   if (footerDock && !('composerBackdropClickBound' in footerDock.dataset)) {
     footerDock.dataset.composerBackdropClickBound = 'true';
+    setupFileDrop(footerDock);
     footerDock.addEventListener('click', (event) => {
       if (event.target === footerDock && isComposerExpanded($activeSessionId.get())) {
         setActiveSessionComposerExpanded(false);
@@ -3173,6 +3180,40 @@ function handleSmartInputCut(event: ClipboardEvent, textarea: HTMLTextAreaElemen
   );
   updateSessionDraftAndTextarea(sessionId, deleteResult.draft, textarea, deleteResult.selection);
   removeAttachmentsByIds(sessionId, deleteResult.removedReferenceIds);
+}
+
+async function handleDroppedSessionFiles(
+  sessionId: string,
+  files: readonly File[],
+): Promise<boolean> {
+  if (!sessionId || files.length === 0) {
+    return false;
+  }
+
+  if (Boolean($layout.get().root) && !isMobileViewport() && tiledComposerHooks) {
+    const handled = await tiledComposerHooks.onFilesSelected(sessionId, files);
+    if (handled) {
+      closeTiledToolsPopover();
+      return true;
+    }
+  }
+
+  const isAppServerControl = isAppServerControlActiveSession(sessionId);
+  const inputMode = $currentSettings.get()?.inputMode;
+  const composerAvailable =
+    isAppServerControl || inputMode === 'smartinput' || inputMode === 'both';
+  if (!composerAvailable) {
+    return false;
+  }
+
+  await addAppServerControlComposerFiles(
+    sessionId,
+    files,
+    $activeSessionId.get() === sessionId && activeTextarea
+      ? getSmartInputComposerSelection(activeTextarea)
+      : null,
+  );
+  return true;
 }
 
 async function handleSmartInputSelectedFiles(files: FileList): Promise<void> {
