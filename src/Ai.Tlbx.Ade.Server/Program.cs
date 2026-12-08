@@ -459,6 +459,9 @@ public class Program
         EndpointSetup.MapBootstrapEndpoints(app, sessionManager, updateService, settingsService, version);
         EndpointSetup.MapSystemEndpoints(app, sessionManager, updateService, settingsService, version);
         AgentControllerInstallationEndpoints.MapAgentControllerInstallationEndpoints(app, agentControllerInstallations);
+        var systemHealthService = app.Services.GetRequiredService<SystemHealthService>();
+        systemHealthService.ConfigureRuntime(port, version);
+        SystemHealthEndpoints.MapSystemHealthEndpoints(app, systemHealthService);
         ShareEndpoints.MapShareEndpoints(app, shareGrantService, sessionManager, settingsService);
         var clipboardService = app.Services.GetRequiredService<ClipboardService>();
         var appServerControlRuntime = app.Services.GetRequiredService<SessionAppServerControlRuntimeService>();
