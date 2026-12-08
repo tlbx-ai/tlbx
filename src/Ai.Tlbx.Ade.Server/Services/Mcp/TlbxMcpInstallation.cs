@@ -19,7 +19,8 @@ internal static partial class TlbxMcpInstallation
         if (client is not ("codex" or "claude" or "generic"))
             throw new ArgumentException("TLBX_MCP_INSTALL: Use mt mcp bootstrap for any client, or mt mcp install codex|claude for direct project setup.");
         var options = McpStdioOptions.Parse(["--stdio"]);
-        var command = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the tlbx MCP adapter.");
+        var processPath = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the tlbx MCP adapter.");
+        var command = ResolveStableLauncherCommand(processPath);
         string[] prefix = string.Equals(Path.GetFileNameWithoutExtension(command), "dotnet", StringComparison.OrdinalIgnoreCase)
             ? [Path.GetFullPath(Environment.GetCommandLineArgs()[0])] : [];
         var storage = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "tlbx", "mcp");
@@ -33,6 +34,28 @@ internal static partial class TlbxMcpInstallation
         Console.WriteLine("Start a new agent session or resume this conversation after restarting the client. Trust the project / approve its MCP server if prompted.");
         Console.WriteLine("Then discover native context_get and call it. Configuration alone does not prove tools are exposed; a shell MCP probe is not model tool access.");
         return 0;
+    }
+
+    internal static string ResolveStableLauncherCommand(string processPath)
+    {
+        if (string.IsNullOrWhiteSpace(processPath)) return processPath;
+        var fullPath = Path.GetFullPath(processPath);
+        var fileName = Path.GetFileName(fullPath);
+        var isServerBinary = OperatingSystem.IsWindows()
+            ? string.Equals(fileName, "tlbx-server.exe", StringComparison.OrdinalIgnoreCase)
+            : string.Equals(fileName, "tlbx-server", StringComparison.Ordinal);
+        if (!isServerBinary) return fullPath;
+
+        var versionDir = Path.GetDirectoryName(fullPath);
+        var versionsDir = versionDir is null ? null : Path.GetDirectoryName(versionDir);
+        if (versionsDir is null || !string.Equals(Path.GetFileName(versionsDir), "versions", StringComparison.OrdinalIgnoreCase))
+            return fullPath;
+
+        var installRoot = Path.GetDirectoryName(versionsDir);
+        if (string.IsNullOrEmpty(installRoot)) return fullPath;
+
+        var launcherPath = Path.Combine(installRoot, OperatingSystem.IsWindows() ? "tlbx.exe" : "tlbx");
+        return File.Exists(launcherPath) ? launcherPath : fullPath;
     }
 
     internal static string Install(string client, string workspace, string storage, McpStdioOptions options, string command, string[] prefix)

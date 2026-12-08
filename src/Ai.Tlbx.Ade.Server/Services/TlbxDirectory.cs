@@ -215,8 +215,9 @@ public static class TlbxDirectory
 
     private static void WriteMcpSetupScripts(string directory, int port, string token, string? fingerprint)
     {
-        var command = Environment.ProcessPath;
-        if (command is null) return;
+        var processPath = Environment.ProcessPath;
+        if (processPath is null) return;
+        var command = Mcp.TlbxMcpInstallation.ResolveStableLauncherCommand(processPath);
         string[] prefix = string.Equals(Path.GetFileNameWithoutExtension(command), "dotnet", StringComparison.OrdinalIgnoreCase)
             ? [Path.GetFullPath(Environment.GetCommandLineArgs()[0])] : [];
         Mcp.TlbxMcpInstallation.WriteSetupScripts(directory, port, token, fingerprint, command, prefix);
