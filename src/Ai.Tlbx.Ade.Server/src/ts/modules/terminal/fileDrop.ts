@@ -428,17 +428,35 @@ export async function pasteClipboardImageAsPath(
   }
 }
 
+type ComposerFileDropHandler = (sessionId: string, files: readonly File[]) => Promise<boolean>;
+
+let composerFileDropHandler: ComposerFileDropHandler | null = null;
+
 /**
- * Handle file drop - routes to appropriate handler based on file type:
- * - Image files: upload and paste path
- * - Rejected files (pdf, exe, etc.): show error toast
- * - Text files: read content and paste (with 40KB limit)
+ * Registers the composer-backed file drop handler so dropped files trigger the
+ * unified upload workflow and appear as attachment chips.
  */
-export async function handleFileDrop(files: FileList): Promise<void> {
-  const activeId = $activeSessionId.get();
+export function registerComposerFileDropHandler(handler: ComposerFileDropHandler | null): void {
+  composerFileDropHandler = handler;
+}
+
+/**
+ * Handle file drop - routes to the composer upload workflow when available (ACP
+ * sessions and TUI sessions with Smart Input), otherwise uploads/pastes directly
+ * into the terminal.
+ */
+export async function handleFileDrop(files: FileList, targetSessionId?: string): Promise<void> {
+  const activeId = targetSessionId || $activeSessionId.get();
   if (!activeId || files.length === 0) return;
 
   const fileList = Array.from(files);
+  if (composerFileDropHandler) {
+    const handled = await composerFileDropHandler(activeId, fileList);
+    if (handled) {
+      return;
+    }
+  }
+
   const appServerControlActive = isAppServerControlActiveSession(activeId);
   const needsUpload = fileList.some((file) => isImageFile(file.name) || isRejectedFile(file.name));
   const needsLongTextTransfer = fileList.some(
@@ -590,47 +608,74 @@ async function flushTerminalDropUploads(
   await pasteToTerminal(sessionId, joined, true, 'uploadPath');
 }
 
+function isFileDragEvent(e: DragEvent): boolean {
+  if (isSessionDragActive()) return false;
+  const types = e.dataTransfer?.types;
+  return Boolean(types && Array.from(types).includes('Files'));
+}
+
 /**
- * Set up drag-and-drop handlers for a terminal container
+ * Set up full-area drag-and-drop file upload handlers for a session container
+ * (works for both terminal TUI containers and ACP agent view panels).
  */
-export function setupFileDrop(container: HTMLElement): void {
+export function setupFileDrop(container: HTMLElement, targetSessionId?: string): void {
+  container.classList.add('session-file-dropzone');
   container.dataset.dropText = t('fileDrop.dropToUpload');
+  if (targetSessionId) {
+    container.dataset.sessionId = targetSessionId;
+  }
+  if (container.dataset.fileDropBound === 'true') {
+    return;
+  }
+  container.dataset.fileDropBound = 'true';
 
-  // Prevent default drag behaviors - but only show indicator for file drags
+  let dragDepth = 0;
+
+  const clearDragState = (): void => {
+    dragDepth = 0;
+    container.classList.remove('drag-over');
+  };
+
+  container.addEventListener('dragenter', (e) => {
+    if (!isFileDragEvent(e)) return;
+    e.preventDefault();
+    dragDepth += 1;
+    container.dataset.dropText = t('fileDrop.dropToUpload');
+    container.classList.add('drag-over');
+  });
+
   container.addEventListener('dragover', (e) => {
-    // Don't show file drop indicator during session docking
-    if (isSessionDragActive()) return;
-
+    if (!isFileDragEvent(e)) return;
     e.preventDefault();
     e.stopPropagation();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
     container.classList.add('drag-over');
   });
 
   container.addEventListener('dragleave', (e) => {
-    if (isSessionDragActive()) return;
-
-    e.preventDefault();
-    e.stopPropagation();
-    container.classList.remove('drag-over');
+    if (!isFileDragEvent(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      container.classList.remove('drag-over');
+    }
   });
 
-  container.addEventListener('dragend', () => {
-    container.classList.remove('drag-over');
-  });
+  container.addEventListener('dragend', clearDragState);
 
   // Handle drop - only process actual file drops, not session docking
   container.addEventListener('drop', (e) => {
-    // Session docking is handled by sessionDrag.ts global handler
+    clearDragState();
     if (isSessionDragActive()) return;
+
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
 
     e.preventDefault();
     e.stopPropagation();
-    container.classList.remove('drag-over');
-
-    const files = e.dataTransfer?.files;
-    if (files && files.length > 0) {
-      void handleFileDrop(files);
-    }
+    const sessionId = container.dataset.sessionId || $activeSessionId.get() || undefined;
+    void handleFileDrop(files, sessionId);
   });
 }
 

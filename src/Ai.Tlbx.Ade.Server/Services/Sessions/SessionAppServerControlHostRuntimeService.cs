@@ -2493,6 +2493,12 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                 {
                     notificationToSend = BuildIdleNotification(state.SessionId, updatedHistory);
                 }
+                else if (!wasBusy && !isBusy && !hasOpenRequest &&
+                         HasNewlyCompletedBackgroundReply(previousHistory, patch))
+                {
+                    notifyStateChanged = true;
+                    notificationToSend = BuildIdleNotification(state.SessionId, updatedHistory);
+                }
             }
 
             if (patch.Session.LastActivityAt is { } activityAt &&
@@ -2517,15 +2523,68 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         FanOutHistoryPatch(state, patch);
     }
 
-    private static void UpdateCachedHistoryWindow(HostRuntimeState state, AppServerControlHistoryWindowResponse historyWindow, long? expectedGeneration = null)
+    private static bool HasNewlyCompletedBackgroundReply(
+        AppServerControlHistoryWindowResponse? previousHistory,
+        AppServerControlHistoryPatch patch)
     {
+        if (patch.HistoryUpserts.Count == 0) return false;
+        foreach (var entry in patch.HistoryUpserts)
+        {
+            if (!string.Equals(entry.Kind, "assistant", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(entry.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(entry.TurnId) ||
+                !entry.TurnId.StartsWith("acp-background:", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var wasCompleted = previousHistory?.History.Any(prev =>
+                string.Equals(prev.EntryId, entry.EntryId, StringComparison.Ordinal) &&
+                string.Equals(prev.Status, "completed", StringComparison.OrdinalIgnoreCase)) == true;
+            if (!wasCompleted)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void UpdateCachedHistoryWindow(HostRuntimeState state, AppServerControlHistoryWindowResponse historyWindow, long? expectedGeneration = null)
+    {
+        var notifyStateChanged = false;
+        TerminalNotificationMessage? notificationToSend = null;
+        AppServerControlHistoryWindowResponse? updatedWindow = null;
         lock (state.HistoryCacheSync)
         {
             if (expectedGeneration is { } generation && state.ConversationGeneration != generation)
                 throw new InvalidOperationException("The conversation changed while loading history.");
-            state.CachedHistoryWindow = AcceptCachedHistoryWindow(state.CachedHistoryWindow, historyWindow);
+            var previousHistory = state.CachedHistoryWindow;
+            var wasBusy = IsHistoryBusy(previousHistory);
+            var hadOpenRequest = HasOpenRequest(previousHistory);
+            var accepted = AcceptCachedHistoryWindow(previousHistory, historyWindow);
+            state.CachedHistoryWindow = accepted;
+            var isBusy = IsHistoryBusy(accepted);
+            var hasOpenRequest = HasOpenRequest(accepted);
+            if (wasBusy != isBusy || hadOpenRequest != hasOpenRequest)
+            {
+                notifyStateChanged = true;
+                updatedWindow = accepted;
+            }
+            if (state.ProviderReady && wasBusy && !isBusy && !hasOpenRequest)
+            {
+                notificationToSend = BuildIdleNotification(state.SessionId, accepted);
+            }
             RefreshRuntimeStatusFromHistory(state);
         }
+        if (notifyStateChanged)
+        {
+            StateChanged?.Invoke(state.SessionId);
+            if (updatedWindow is not null && !string.IsNullOrWhiteSpace(state.Profile))
+            {
+                HistoryWindowCached?.Invoke(state.SessionId, state.Profile, state.WorkingDirectory ?? string.Empty, updatedWindow);
+            }
+        }
+        if (notificationToSend is not null) NotificationRequested?.Invoke(notificationToSend);
     }
 
     internal static AppServerControlHistoryWindowResponse AcceptCachedHistoryWindow(

@@ -797,6 +797,28 @@ function findCommittedOptimisticUser(
     : entries.find((entry) => turn.turnId !== null && entry.id === `user:${turn.turnId}`);
 }
 
+function isOptimisticAssistantCommitted(
+  snapshot: AppServerControlHistorySnapshot | null,
+  optimisticEntries: readonly AppServerControlHistoryEntry[],
+  turn: PendingAppServerControlTurn,
+): boolean {
+  const turnId = turn.turnId;
+  if (turnId === null) return false;
+  if (snapshot?.currentTurn.turnId === turnId) {
+    const turnState = (snapshot.currentTurn.state || '').toLowerCase();
+    const settled =
+      Boolean(snapshot.currentTurn.completedAt) ||
+      (turnState.length > 0 &&
+        !['running', 'in_progress', 'starting', 'submitted'].includes(turnState));
+    if (settled || snapshot.streams.assistantText.trim()) return true;
+  }
+  return optimisticEntries.some(
+    (entry) =>
+      entry.kind === 'assistant' &&
+      (entry.id === `assistant:${turnId}` || entry.sourceTurnId === turnId),
+  );
+}
+
 export function applyOptimisticAppServerControlTurns(
   snapshot: AppServerControlHistorySnapshot | null,
   entries: readonly AppServerControlHistoryEntry[],
@@ -821,12 +843,7 @@ export function applyOptimisticAppServerControlTurns(
       // Its matching native turn also supplies the normal busy/assistant presentation.
       continue;
     }
-    const assistantCommitted =
-      (turn.turnId !== null &&
-        optimisticEntries.some((entry) => entry.id === `assistant:${turn.turnId}`)) ||
-      (turn.turnId !== null &&
-        snapshot?.currentTurn.turnId === turn.turnId &&
-        Boolean(snapshot.streams.assistantText.trim()));
+    const assistantCommitted = isOptimisticAssistantCommitted(snapshot, optimisticEntries, turn);
 
     optimisticEntries.push({
       id: `optimistic-user:${turn.optimisticId}`,
