@@ -99,6 +99,7 @@ public sealed class AppServerControlMcpConfigurationTests
                 Assert.Equal(identity.User, rule.IdentityReference);
                 Assert.Equal(AccessControlType.Allow, rule.AccessControlType);
             }
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(path)!, "startup-error.txt"), "simulated error");
         }
         Assert.False(File.Exists(path));
         Assert.False(Directory.Exists(Path.GetDirectoryName(path)));
