@@ -25508,12 +25508,99 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   z-index: 2;
 }
 
+.android-device-pulldown-handle {
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  height: 10px;
+  min-height: 10px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+  background: var(--bg-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 16;
+}
+
+.android-device-pulldown-handle:hover {
+  background: var(--bg-hover, var(--bg-secondary));
+}
+
+.android-device-pulldown-bar {
+  width: 34px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--text-muted);
+  opacity: 0.65;
+  transition: background-color 140ms ease, opacity 140ms ease, width 140ms ease;
+}
+
+.android-device-pulldown-handle:hover .android-device-pulldown-bar,
+.android-device-pulldown-handle.is-open .android-device-pulldown-bar {
+  opacity: 1;
+  width: 44px;
+}
+
+.android-device-pulldown-handle.needs-approval .android-device-pulldown-bar {
+  background: var(--accent-orange, #f59e0b);
+  opacity: 0.9;
+}
+
+.android-device-pulldown-handle.is-approved .android-device-pulldown-bar {
+  background: var(--accent-green, #22c55e);
+  opacity: 0.75;
+}
+
+.android-device-close-overlay {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  z-index: 20;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 85%, transparent);
+  background: color-mix(in srgb, var(--bg-secondary) 84%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.android-device-close-overlay:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover, var(--bg-secondary));
+}
+
+.android-device-drawer {
+  position: absolute;
+  top: 10px;
+  left: 0;
+  right: 0;
+  z-index: 15;
+  background: var(--bg-elevated-opaque, var(--bg-secondary));
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: 0 12px 28px color-mix(in srgb, black 55%, transparent);
+}
+
+.android-device-drawer.hidden {
+  display: none;
+}
+
 .android-device-dock-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 6px 36px 6px 10px;
   border-bottom: 1px solid var(--border-color);
   background: var(--bg-secondary);
 }
@@ -25647,7 +25734,7 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 8px;
+  padding: 2px 4px 4px;
   overflow: hidden;
   background: color-mix(in srgb, black 32%, var(--bg-primary));
 }
@@ -25723,19 +25810,12 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 }
 
 .android-device-controls-popover {
-  position: absolute;
-  top: 40px;
-  right: 8px;
-  left: 8px;
-  z-index: 6;
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border-top: 1px solid var(--border-color);
   background: var(--bg-elevated-opaque, var(--bg-secondary));
-  box-shadow: 0 10px 28px color-mix(in srgb, black 55%, transparent);
 }
 
 .android-device-controls-popover.hidden {

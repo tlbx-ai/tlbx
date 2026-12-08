@@ -65,6 +65,7 @@ interface PointerStartState {
 }
 
 let isOpen = false;
+let drawerOpen = false;
 let controlsPopoverOpen = false;
 let selectedSerial: string | null = null;
 let devices: AndroidDeviceInfo[] = [];
@@ -223,6 +224,18 @@ function renderDeviceSelect(): void {
   updateApprovalButton();
 }
 
+function setDrawerOpen(open: boolean): void {
+  drawerOpen = open;
+  const drawer = getEl('android-device-drawer');
+  const handle = getButtonEl('android-device-pulldown-handle');
+  drawer?.classList.toggle('hidden', !open);
+  handle?.classList.toggle('is-open', open);
+  handle?.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (!open) {
+    setControlsPopoverOpen(false);
+  }
+}
+
 function setControlsPopoverOpen(open: boolean): void {
   controlsPopoverOpen = open;
   const popover = getEl('android-device-controls-popover');
@@ -234,22 +247,27 @@ function setControlsPopoverOpen(open: boolean): void {
 
 function updateApprovalButton(): void {
   const btn = getButtonEl('android-device-approve-btn');
-  if (!btn) return;
+  const handle = getButtonEl('android-device-pulldown-handle');
   const dev = getSelectedDevice();
-  const sessionId = $activeSessionId.get();
-  if (!dev || !sessionId) {
-    btn.disabled = true;
-    btn.classList.remove('is-approved');
-    btn.textContent = t('androidDevice.approve');
+  if (!dev) {
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.remove('is-approved');
+      btn.textContent = t('androidDevice.approve');
+    }
+    handle?.classList.remove('is-approved', 'needs-approval');
     return;
   }
 
-  btn.disabled = dev.state !== 'device';
-  btn.classList.toggle('is-approved', dev.approvedForSession);
-  btn.textContent = dev.approvedForSession
-    ? t('androidDevice.approved')
-    : t('androidDevice.approve');
-  btn.title = dev.approvedForSession ? t('androidDevice.revoke') : t('androidDevice.approve');
+  const approved = dev.approvedForSession;
+  if (btn) {
+    btn.disabled = dev.state !== 'device';
+    btn.classList.toggle('is-approved', approved);
+    btn.textContent = approved ? t('androidDevice.approved') : t('androidDevice.approve');
+    btn.title = approved ? t('androidDevice.revoke') : t('androidDevice.approve');
+  }
+  handle?.classList.toggle('is-approved', approved);
+  handle?.classList.toggle('needs-approval', !approved && dev.state === 'device');
 }
 
 function applyActiveDeviceState(startStreamIfOnline: boolean): void {
@@ -296,9 +314,9 @@ async function refreshDevices(startStreamIfOnline = false): Promise<void> {
 }
 
 async function toggleSessionApproval(): Promise<void> {
-  const sessionId = $activeSessionId.get();
+  const sessionId = $activeSessionId.get() || 'global';
   const dev = getSelectedDevice();
-  if (!sessionId || !dev) return;
+  if (!dev) return;
 
   const nextApproved = !dev.approvedForSession;
   try {
@@ -312,9 +330,11 @@ async function toggleSessionApproval(): Promise<void> {
       setStatusMessage(`Approval failed (${res.status})`, true);
       return;
     }
-    dev.approvedForSession = nextApproved;
+    const payload = (await res.json()) as { approved?: boolean };
+    dev.approvedForSession = payload.approved ?? nextApproved;
     renderDeviceSelect();
-    if (nextApproved && !videoStream?.isActive()) {
+    updateApprovalButton();
+    if (dev.approvedForSession && !videoStream?.isActive()) {
       syncLiveStream();
     }
   } catch (error) {
@@ -657,7 +677,7 @@ export function openAndroidDeviceDock(): void {
 export function closeAndroidDeviceDock(): void {
   const dock = getEl('android-device-dock');
   isOpen = false;
-  setControlsPopoverOpen(false);
+  setDrawerOpen(false);
   videoStream?.stop();
   dock?.classList.add('hidden');
   setActionButtonActive('device', false);
@@ -744,21 +764,25 @@ export function initAndroidDeviceDock(): void {
   getButtonEl('android-device-approve-btn')?.addEventListener('click', () => {
     void toggleSessionApproval();
   });
+  getButtonEl('android-device-pulldown-handle')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setDrawerOpen(!drawerOpen);
+  });
   getButtonEl('android-device-controls-toggle')?.addEventListener('click', (event) => {
     event.stopPropagation();
     setControlsPopoverOpen(!controlsPopoverOpen);
   });
   document.addEventListener('pointerdown', (event) => {
-    if (!controlsPopoverOpen) return;
+    if (!drawerOpen) return;
     const target = event.target as Node | null;
-    const popover = getEl('android-device-controls-popover');
-    const toggleBtn = getButtonEl('android-device-controls-toggle');
-    if (target && (popover?.contains(target) || toggleBtn?.contains(target))) return;
-    setControlsPopoverOpen(false);
+    const drawer = getEl('android-device-drawer');
+    const handle = getButtonEl('android-device-pulldown-handle');
+    if (target && (drawer?.contains(target) || handle?.contains(target))) return;
+    setDrawerOpen(false);
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && controlsPopoverOpen) {
-      setControlsPopoverOpen(false);
+    if (event.key === 'Escape' && drawerOpen) {
+      setDrawerOpen(false);
     }
   });
   bindSurfaceInteraction(getCanvasEl('android-device-canvas'));
