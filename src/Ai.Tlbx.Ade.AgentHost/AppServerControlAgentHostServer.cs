@@ -402,9 +402,12 @@ internal sealed class AppServerControlAgentHostServer : IAsyncDisposable
             return outcome;
         }
 
+        var compactText = string.IsNullOrWhiteSpace(command.Compact?.Instructions)
+            ? "/compact"
+            : $"/compact {command.Compact.Instructions.Trim()}";
         var request = command.StartTurn ?? (command.SteerTurn is { } steer
             ? new AppServerControlTurnRequest { Text = steer.Text, Attachments = steer.Attachments }
-            : compactAsTurn ? new AppServerControlTurnRequest { Text = "/compact" } : null);
+            : compactAsTurn ? new AppServerControlTurnRequest { Text = compactText } : null);
         var turnStarted = outcome.Result.TurnStarted;
         var activeSteer = string.Equals(command.Type, "turn.steer", StringComparison.Ordinal) && turnStarted is null;
         var turnId = turnStarted?.TurnId ?? outcome.Result.Accepted?.TurnId;
@@ -514,6 +517,7 @@ internal sealed class AppServerControlAgentHostServer : IAsyncDisposable
                     "providers.disable",
                     "mcp.message",
                     "thread.compact",
+                    "thread.rewind",
                     "thread.goal.set",
                     "thread.goal.get",
                     "thread.goal.clear",

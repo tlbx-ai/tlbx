@@ -19,6 +19,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
         settings.PermissionMode = mode switch
         {
             "auto" => AppServerControlQuickSettings.PermissionModeAuto,
+            "accept-edits" => AppServerControlQuickSettings.PermissionModeAcceptEdits,
             "default" when _antigravityFullAccess => AppServerControlQuickSettings.PermissionModeFullAccess,
             _ => AppServerControlQuickSettings.PermissionModeManual
         };
@@ -29,6 +30,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
         var requestedMode = planMode == "on" ? "plan" : permissionMode switch
         {
             "auto" => "auto",
+            AppServerControlQuickSettings.PermissionModeAcceptEdits => "accept-edits",
             "manual" or AppServerControlQuickSettings.PermissionModeFullAccess => "default",
             null when planMode == "off" && _currentModeId == "plan" => _antigravityModeBeforePlan,
             _ => null
@@ -98,7 +100,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                             _emit(CreateQuickSettingsUpdatedEvent(_quickSettings, "acp", "session/set_model", null));
                         break;
                     case "permissionMode" when UsesAntigravityModes &&
-                        setting is "manual" or "auto" or AppServerControlQuickSettings.PermissionModeFullAccess:
+                        setting is "manual" or "auto" or AppServerControlQuickSettings.PermissionModeAcceptEdits or AppServerControlQuickSettings.PermissionModeFullAccess:
                         await ApplyAntigravityModeAsync(null, setting, ct).ConfigureAwait(false);
                         break;
                     case "permissionMode" when setting is "manual" or "auto" or AppServerControlQuickSettings.PermissionModeFullAccess:

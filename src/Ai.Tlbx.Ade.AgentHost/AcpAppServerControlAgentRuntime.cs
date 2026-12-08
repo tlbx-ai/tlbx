@@ -142,6 +142,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                 "providers.disable" => await DisableProviderAsync(command, ct).ConfigureAwait(false),
                 "mcp.message" => await SendMcpMessageAsync(command, ct).ConfigureAwait(false),
                 "thread.compact" => await CompactViaNativeCommandAsync(command, ct).ConfigureAwait(false),
+                "thread.rewind" => await RewindViaNativeCommandAsync(command, ct).ConfigureAwait(false),
                 "request.resolve" => await ResolvePermissionRequestAsync(command, ct).ConfigureAwait(false),
                 "user-input.resolve" => await ResolveUserInputAsync(command, ct).ConfigureAwait(false),
                 _ => throw new InvalidOperationException($"Unsupported ACP command '{command.Type}' for {_agentName}.")
@@ -509,10 +510,27 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
     {
         if (!_availableCommands.Any(native => native.Name.TrimStart('/').Equals("compact", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException($"{_agentName} does not advertise a native /compact command.");
+        var instructions = command.Compact?.Instructions?.Trim();
+        var text = string.IsNullOrWhiteSpace(instructions) ? "/compact" : $"/compact {instructions}";
         return StartTurnAsync(new AppServerControlHostCommandEnvelope
         {
             CommandId = command.CommandId, SessionId = command.SessionId, Type = "turn.start",
-            StartTurn = new AppServerControlTurnRequest { Text = "/compact" }
+            StartTurn = new AppServerControlTurnRequest { Text = text }
+        }, ct);
+    }
+
+    private Task<HostCommandOutcome> RewindViaNativeCommandAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)
+    {
+        var rewindCmd = _availableCommands.FirstOrDefault(native =>
+            native.Name.TrimStart('/').Equals("rewind", StringComparison.OrdinalIgnoreCase) ||
+            native.Name.TrimStart('/').Equals("undo", StringComparison.OrdinalIgnoreCase));
+        if (rewindCmd is null)
+            throw new InvalidOperationException($"{_agentName} does not advertise a native /rewind command.");
+        var cmdName = rewindCmd.Name.TrimStart('/');
+        return StartTurnAsync(new AppServerControlHostCommandEnvelope
+        {
+            CommandId = command.CommandId, SessionId = command.SessionId, Type = "turn.start",
+            StartTurn = new AppServerControlTurnRequest { Text = "/" + cmdName }
         }, ct);
     }
 

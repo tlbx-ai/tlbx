@@ -842,6 +842,12 @@ const {
 });
 setAppServerControlResumeConversationHandler(resumeAppServerControlConversationFromCommandBay);
 setAppServerControlHandoffHandler(handoffSessionContext);
+window.addEventListener('tlbx:activate-agent-session', (event) => {
+  const detail = (
+    event as CustomEvent<{ session?: Parameters<typeof activateNewAppServerControlSession>[0] }>
+  ).detail;
+  if (detail.session) activateNewAppServerControlSession(detail.session);
+});
 
 function handoffSessionContext(sessionId: string): void {
   const source = getSession(sessionId);

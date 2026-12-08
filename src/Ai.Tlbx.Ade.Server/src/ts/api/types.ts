@@ -852,3 +852,89 @@ export type CursorInactiveStyle = CursorInactiveStyleSetting;
 export type BellStyle = BellStyleSetting;
 export type ClipboardShortcuts = ClipboardShortcutsSetting;
 export type TabTitleMode = TabTitleModeSetting;
+
+export interface AgentSideQuestionResponse {
+  answer: string;
+  model: string;
+  provider: string;
+  durationMs: number;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+}
+
+export interface AgentForkNewSessionResponse {
+  session: SessionInfoDto;
+  mode: string;
+  nativeThreadId?: string | null;
+}
+
+export interface UsageHistoryTotalsDto {
+  inputTokens: number;
+  outputTokens: number;
+  cachedReadTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  hasEstimatedCost: boolean;
+  sessionCount: number;
+  recordCount: number;
+}
+
+export interface UsageHistoryDailyBucketDto {
+  date: string;
+  inputTokens: number;
+  outputTokens: number;
+  cachedReadTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  sessionCount: number;
+}
+
+export interface UsageHistoryBreakdownDto {
+  key: string;
+  label: string;
+  provider?: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cachedReadTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  hasEstimatedCost: boolean;
+  sessionCount: number;
+}
+
+export interface UsageHistorySessionDto {
+  sessionId: string;
+  provider: string;
+  model?: string | null;
+  topic?: string | null;
+  workingDirectory?: string | null;
+  lastActiveUtc: string;
+  totalTokens: number;
+  costUsd: number;
+  costEstimated: boolean;
+}
+
+export interface UsageHistoryQuotaSnapshotDto {
+  recordedAtUtc: string;
+  provider: string;
+  limitId: string;
+  label: string;
+  usedPercent: number;
+  resetsAt?: string | null;
+}
+
+export interface UsageHistoryResponse {
+  days: number;
+  generatedAtUtc: string;
+  today: UsageHistoryTotalsDto;
+  last7Days: UsageHistoryTotalsDto;
+  period: UsageHistoryTotalsDto;
+  daily: UsageHistoryDailyBucketDto[];
+  byProvider: UsageHistoryBreakdownDto[];
+  byModel: UsageHistoryBreakdownDto[];
+  topSessions: UsageHistorySessionDto[];
+  recentQuotas: UsageHistoryQuotaSnapshotDto[];
+}

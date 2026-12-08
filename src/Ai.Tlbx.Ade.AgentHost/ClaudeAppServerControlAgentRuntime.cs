@@ -36,6 +36,7 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime : IAppServerCon
     private string? _userProfileDirectory;
     private string? _providerThreadId;
     private string? _newProviderSessionId;
+    private bool _forkSession;
     private string? _activeTurnId;
     private string? _activeTurnModel;
     private string? _activeTurnEffort;
@@ -87,6 +88,7 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime : IAppServerCon
                 "turn.steer" => await SteerTurnAsync(command, ct).ConfigureAwait(false),
                 "turn.interrupt" => await InterruptTurnAsync(command, ct).ConfigureAwait(false),
                 "thread.compact" => await CompactViaNativeCommandAsync(command, ct).ConfigureAwait(false),
+                "thread.rewind" => await RewindViaNativeCommandAsync(command, ct).ConfigureAwait(false),
                 "request.resolve" => await ResolvePermissionRequestAsync(command, ct).ConfigureAwait(false),
                 "user-input.resolve" => await ResolveUserInputAsync(command, ct).ConfigureAwait(false),
                 _ => throw new InvalidOperationException($"Unsupported Claude command '{command.Type}'.")
@@ -139,6 +141,7 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime : IAppServerCon
         _newProviderSessionId = Guid.NewGuid().ToString();
         _quickSettings = CreateDefaultQuickSettings();
         _providerThreadId = AppServerControlQuickSettings.NormalizeOptionalValue(attach.ResumeThreadId);
+        _forkSession = attach.ForkSession && !string.IsNullOrWhiteSpace(_providerThreadId);
         _nativeModels.Clear();
         _nativeCommands = [];
         _terminalCommands.Clear();
@@ -284,10 +287,23 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime : IAppServerCon
     {
         if (!_nativeCommands.Any(native => native.Name.TrimStart('/').Equals("compact", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Claude does not advertise a native /compact command.");
+        var instructions = command.Compact?.Instructions?.Trim();
+        var text = string.IsNullOrWhiteSpace(instructions) ? "/compact" : $"/compact {instructions}";
         return StartTurnAsync(new AppServerControlHostCommandEnvelope
         {
             CommandId = command.CommandId, SessionId = command.SessionId, Type = "turn.start",
-            StartTurn = new AppServerControlTurnRequest { Text = "/compact" }
+            StartTurn = new AppServerControlTurnRequest { Text = text }
+        }, ct);
+    }
+
+    private Task<HostCommandOutcome> RewindViaNativeCommandAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)
+    {
+        if (!_nativeCommands.Any(native => native.Name.TrimStart('/').Equals("rewind", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Claude does not advertise a native /rewind command.");
+        return StartTurnAsync(new AppServerControlHostCommandEnvelope
+        {
+            CommandId = command.CommandId, SessionId = command.SessionId, Type = "turn.start",
+            StartTurn = new AppServerControlTurnRequest { Text = "/rewind" }
         }, ct);
     }
 
@@ -1297,6 +1313,10 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime : IAppServerCon
             if (!string.IsNullOrWhiteSpace(_providerThreadId))
             {
                 writer.WriteString("resume", _providerThreadId);
+                if (_forkSession)
+                {
+                    writer.WriteBoolean("forkSession", true);
+                }
             }
             writer.WriteEndObject();
         }, ct).ConfigureAwait(false);
