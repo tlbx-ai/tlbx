@@ -11,10 +11,22 @@ android {
         applicationId = "ai.tlbx.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
 
         androidResources.localeFilters += "en"
+    }
+
+    buildFeatures {
+        buildConfig = false
+        resValues = false
+        aidl = false
+        shaders = false
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     signingConfigs {
@@ -33,8 +45,14 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            isDebuggable = false
+            vcsInfo.include = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (System.getenv("KEYSTORE_PATH") != null) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -43,12 +61,21 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-
     packaging {
+        dex {
+            // Uncompressed, page-aligned DEX lets ART mmap classes.dex directly at cold start.
+            useLegacyPackaging = false
+        }
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
-            excludes += "DebugProbesKt.bin"
-            excludes += "kotlin-tooling-metadata.json"
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/*.version",
+                "/META-INF/*.kotlin_module",
+                "/META-INF/com/android/build/gradle/**",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+                "kotlin/**"
+            )
         }
     }
 }
@@ -58,7 +85,8 @@ kotlin {
         freeCompilerArgs.addAll(
             "-Xno-param-assertions",
             "-Xno-call-assertions",
-            "-Xno-receiver-assertions"
+            "-Xno-receiver-assertions",
+            "-Xstring-concat=indy-with-constants"
         )
     }
 }
