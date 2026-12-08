@@ -50,3 +50,18 @@ public sealed class SystemHealthRepairResponseDto
     public string? BackupPath { get; set; }
     public SystemHealthReportDto? Report { get; set; }
 }
+
+public sealed class SystemHealthUpdateRequestDto
+{
+    public string Profile { get; set; } = string.Empty;
+    public string? Workspace { get; set; }
+}
+
+public sealed class SystemHealthUpdateResponseDto
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public string? Command { get; set; }
+    public string? Output { get; set; }
+    public SystemHealthReportDto? Report { get; set; }
+}

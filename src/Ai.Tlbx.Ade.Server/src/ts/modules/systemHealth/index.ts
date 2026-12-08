@@ -41,6 +41,14 @@ interface SystemHealthRepairResponse {
   report?: SystemHealthReport | null;
 }
 
+interface SystemHealthUpdateResponse {
+  success: boolean;
+  message: string;
+  command?: string | null;
+  output?: string | null;
+  report?: SystemHealthReport | null;
+}
+
 let dialogEl: HTMLDialogElement | null = null;
 let triggerBtn: HTMLButtonElement | null = null;
 let statusDotEl: HTMLSpanElement | null = null;
@@ -120,6 +128,39 @@ async function repairHarnessMcp(profile: string): Promise<void> {
   renderDialogBody();
 }
 
+async function updateHarness(profile: string): Promise<void> {
+  const ws = lastReport?.workspace ?? getActiveWorkspace();
+  bannerMessage = null;
+  renderDialogBody();
+
+  try {
+    const res = await fetch('/api/system-health/update-harness', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile, workspace: ws }),
+    });
+    const data = (await res.json()) as SystemHealthUpdateResponse;
+    const outputHint = !data.success && data.output ? ` — ${data.output.slice(-240)}` : '';
+    bannerMessage = {
+      tone: data.success ? 'ok' : 'error',
+      text: `${data.message || (data.success ? 'Harness updated.' : 'Update failed.')}${outputHint}`,
+    };
+    if (data.report) {
+      lastReport = data.report;
+      updateTriggerDot(data.report.overallStatus);
+    } else {
+      await fetchHealth(true);
+    }
+  } catch (err) {
+    bannerMessage = {
+      tone: 'error',
+      text: err instanceof Error ? err.message : 'Update request failed.',
+    };
+  }
+  renderDialogBody();
+}
+
 function formatMcpBadge(status: string): { text: string; tone: string } {
   switch (status) {
     case 'ok':
@@ -159,21 +200,23 @@ function createHarnessActions(harness: HarnessHealth): HTMLElement {
     actions.append(repairBtn);
   }
 
-  if (harness.installed && harness.updateAvailable && harness.updateCommand) {
-    const cmd = harness.updateCommand;
-    const copyBtn = document.createElement('button');
-    copyBtn.type = 'button';
-    copyBtn.className = 'system-health-action-btn';
-    copyBtn.textContent = 'Copy update cmd';
-    copyBtn.title = cmd;
-    copyBtn.addEventListener('click', () => {
-      void navigator.clipboard.writeText(cmd);
-      copyBtn.textContent = 'Copied!';
-      setTimeout(() => {
-        copyBtn.textContent = 'Copy update cmd';
-      }, 1500);
+  if (harness.installed && harness.updateCommand) {
+    const updateBtn = document.createElement('button');
+    updateBtn.type = 'button';
+    updateBtn.className = harness.updateAvailable
+      ? 'system-health-action-btn is-warn'
+      : 'system-health-action-btn';
+    updateBtn.textContent =
+      harness.updateAvailable && harness.latestVersion
+        ? `Update → v${harness.latestVersion}`
+        : 'Update';
+    updateBtn.title = harness.updateCommand;
+    updateBtn.addEventListener('click', () => {
+      updateBtn.disabled = true;
+      updateBtn.textContent = 'Updating…';
+      void updateHarness(harness.profile);
     });
-    actions.append(copyBtn);
+    actions.append(updateBtn);
   }
 
   return actions;

@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -18,15 +20,17 @@ public sealed partial class SystemHealthService : IDisposable
 {
     private static readonly TimeSpan VersionProbeCacheTtl = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan RegistryCacheTtl = TimeSpan.FromMinutes(30);
-    private static readonly TimeSpan ProcessProbeTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan ProcessProbeTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan UpdateProcessTimeout = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan RegistryHttpTimeout = TimeSpan.FromSeconds(3);
 
-    private static readonly Dictionary<string, (string PackageName, string UpdateCommand)> NpmPackages = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, string> NpmRegistryPackages = new(StringComparer.OrdinalIgnoreCase)
     {
-        [AiCliProfileService.CodexProfile] = ("@openai/codex", "npm install -g @openai/codex@latest"),
-        [AiCliProfileService.ClaudeProfile] = ("@anthropic-ai/claude-code", "claude update"),
-        ["gemini"] = ("@google/gemini-cli", "npm install -g @google/gemini-cli@latest"),
-        ["copilot"] = ("@github/copilot", "npm install -g @github/copilot@latest"),
+        [AiCliProfileService.CodexProfile] = "@openai/codex",
+        [AiCliProfileService.ClaudeProfile] = "@anthropic-ai/claude-code",
+        ["gemini"] = "@google/gemini-cli",
+        ["copilot"] = "@github/copilot",
+        ["opencode"] = "opencode-ai",
     };
 
     private readonly SettingsService _settingsService;
@@ -194,6 +198,7 @@ public sealed partial class SystemHealthService : IDisposable
 
             var storage = ResolveMcpStorageDirectory();
             var writtenPath = TlbxMcpInstallation.Install(profile, workspace, storage, options, command, prefix);
+            EnsureInteractiveUserCredentialsAcl(storage, workspace, baseUrl);
             var report = await GetHealthAsync(workspace, refresh: false, ct).ConfigureAwait(false);
             return new SystemHealthRepairResponseDto
             {
@@ -257,13 +262,14 @@ public sealed partial class SystemHealthService : IDisposable
 
         string? installedVersion = null;
         string? latestVersion = null;
-        string? updateCommand = NpmPackages.TryGetValue(spec.Profile, out var pkgInfo) ? pkgInfo.UpdateCommand : null;
+        var updateSpec = ResolveHarnessUpdateSpec(spec.Profile, exePath);
+        string? updateCommand = updateSpec?.DisplayCommand;
 
         if (installed && exePath is not null)
         {
-            var versionTask = ProbeExecutableVersionAsync(exePath, ct);
-            var latestTask = pkgInfo.PackageName is not null
-                ? FetchNpmLatestVersionAsync(pkgInfo.PackageName, ct)
+            var versionTask = ProbeExecutableVersionAsync(exePath, userProfileDir, ct);
+            var latestTask = NpmRegistryPackages.TryGetValue(spec.Profile, out var pkgName)
+                ? FetchNpmLatestVersionAsync(pkgName, ct)
                 : Task.FromResult<string?>(null);
 
             await Task.WhenAll(versionTask, latestTask).ConfigureAwait(false);
@@ -499,7 +505,8 @@ public sealed partial class SystemHealthService : IDisposable
 
         if (!string.IsNullOrWhiteSpace(credentialsFile))
         {
-            if (!File.Exists(credentialsFile))
+            var credCheck = CheckCredentialsFileExistsAndReadable(credentialsFile);
+            if (credCheck == CredentialsFileCheck.Missing)
             {
                 return new HarnessMcpWiringDto
                 {
@@ -511,20 +518,27 @@ public sealed partial class SystemHealthService : IDisposable
                 };
             }
 
-            try
+            if (credCheck == CredentialsFileCheck.Readable)
             {
-                _ = McpStdioOptions.ReadCredentialsFile(credentialsFile);
-            }
-            catch (Exception ex)
-            {
-                return new HarnessMcpWiringDto
+                try
                 {
-                    Status = "broken",
-                    ConfigPath = configPath,
-                    CommandPath = command,
-                    CanRepair = canRepair,
-                    Detail = $"Credentials file invalid: {ex.Message}"
-                };
+                    _ = McpStdioOptions.ReadCredentialsFile(credentialsFile);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // Running as LocalSystem service while file is owner-only for the interactive user.
+                }
+                catch (Exception ex)
+                {
+                    return new HarnessMcpWiringDto
+                    {
+                        Status = "broken",
+                        ConfigPath = configPath,
+                        CommandPath = command,
+                        CanRepair = canRepair,
+                        Detail = $"Credentials file invalid: {ex.Message}"
+                    };
+                }
             }
         }
 
@@ -666,7 +680,7 @@ public sealed partial class SystemHealthService : IDisposable
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "tlbx", "mcp");
     }
 
-    private async Task<string?> ProbeExecutableVersionAsync(string exePath, CancellationToken ct)
+    private async Task<string?> ProbeExecutableVersionAsync(string exePath, string? userProfileDir, CancellationToken ct)
     {
         if (_versionCache.TryGetValue(exePath, out var cached) && cached.ExpiresAt > DateTimeOffset.UtcNow)
         {
@@ -678,16 +692,7 @@ public sealed partial class SystemHealthService : IDisposable
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(ProcessProbeTimeout);
-            var psi = new ProcessStartInfo
-            {
-                FileName = exePath,
-                Arguments = "--version",
-                UseShellExecute = false,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
+            var psi = CreateProcessStartInfo(exePath, ["--version"], userProfileDir);
 
             using var process = Process.Start(psi);
             if (process is not null)
@@ -717,6 +722,234 @@ public sealed partial class SystemHealthService : IDisposable
 
         _versionCache[exePath] = (version, DateTimeOffset.UtcNow.Add(VersionProbeCacheTtl));
         return version;
+    }
+
+    internal sealed record HarnessUpdateSpec(string Executable, string[] Arguments, string DisplayCommand);
+
+    internal static HarnessUpdateSpec? ResolveHarnessUpdateSpec(string profile, string? exePath)
+    {
+        var normalized = profile.Trim().ToLowerInvariant();
+        return normalized switch
+        {
+            AiCliProfileService.CodexProfile => new("npm", ["install", "-g", "@openai/codex@latest"], "npm install -g @openai/codex@latest"),
+            AiCliProfileService.ClaudeProfile => exePath is not null && exePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                ? new(exePath, ["update"], "claude update")
+                : new("npm", ["install", "-g", "@anthropic-ai/claude-code@latest"], "npm install -g @anthropic-ai/claude-code@latest"),
+            "gemini" => new("npm", ["install", "-g", "@google/gemini-cli@latest"], "npm install -g @google/gemini-cli@latest"),
+            "copilot" => exePath is not null && exePath.Contains("WinGet", StringComparison.OrdinalIgnoreCase)
+                ? new("winget", ["upgrade", "--id", "GitHub.Copilot", "--accept-source-agreements", "--accept-package-agreements"], "winget upgrade --id GitHub.Copilot")
+                : new("npm", ["install", "-g", "@github/copilot@latest"], "npm install -g @github/copilot@latest"),
+            "antigravity" => new(exePath ?? "agy", ["update"], "agy update"),
+            "grok" => new(exePath ?? "grok", ["update"], "grok update"),
+            "opencode" => exePath is not null && exePath.Contains("chocolatey", StringComparison.OrdinalIgnoreCase)
+                ? new("choco", ["upgrade", "opencode", "-y"], "choco upgrade opencode -y")
+                : new("npm", ["install", "-g", "opencode-ai@latest"], "npm install -g opencode-ai@latest"),
+            _ => null
+        };
+    }
+
+    public async Task<SystemHealthUpdateResponseDto> UpdateHarnessAsync(SystemHealthUpdateRequestDto request, CancellationToken ct)
+    {
+        var profile = request.Profile?.Trim().ToLowerInvariant() ?? string.Empty;
+        var settings = _settingsService.Load();
+        var userProfileDir = AppServerControlHostEnvironmentResolver.ResolveWindowsProfileDirectory(
+            settings.RunAsUser,
+            settings.RunAsUserSid);
+
+        var specs = BuildHarnessSpecs();
+        var harnessSpec = specs.FirstOrDefault(s => string.Equals(s.Profile, profile, StringComparison.OrdinalIgnoreCase));
+        if (harnessSpec is null)
+        {
+            return new SystemHealthUpdateResponseDto
+            {
+                Success = false,
+                Message = $"Unknown or unsupported harness profile '{profile}'."
+            };
+        }
+
+        var exePath = AiCliCommandLocator.FindExecutableInPath(harnessSpec.CommandName, userProfileDir);
+        var updateSpec = ResolveHarnessUpdateSpec(profile, exePath);
+        if (updateSpec is null)
+        {
+            return new SystemHealthUpdateResponseDto
+            {
+                Success = false,
+                Message = $"No automatic updater is configured for {harnessSpec.Name}."
+            };
+        }
+
+        var toolExe = Path.IsPathFullyQualified(updateSpec.Executable)
+            ? updateSpec.Executable
+            : AiCliCommandLocator.FindExecutableInPath(updateSpec.Executable, userProfileDir) ?? updateSpec.Executable;
+
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(UpdateProcessTimeout);
+            var psi = CreateProcessStartInfo(toolExe, updateSpec.Arguments, userProfileDir);
+            using var process = Process.Start(psi);
+            if (process is null)
+            {
+                return new SystemHealthUpdateResponseDto
+                {
+                    Success = false,
+                    Command = updateSpec.DisplayCommand,
+                    Message = $"Could not start updater '{updateSpec.DisplayCommand}'."
+                };
+            }
+
+            process.StandardInput.Close();
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(cts.Token);
+            var stderrTask = process.StandardError.ReadToEndAsync(cts.Token);
+            try
+            {
+                await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { /* best effort */ }
+                return new SystemHealthUpdateResponseDto
+                {
+                    Success = false,
+                    Command = updateSpec.DisplayCommand,
+                    Message = string.Create(CultureInfo.InvariantCulture, $"Update timed out after {(int)UpdateProcessTimeout.TotalSeconds}s.")
+                };
+            }
+
+            var combined = ((await stdoutTask.ConfigureAwait(false)) + "\n" + (await stderrTask.ConfigureAwait(false))).Trim();
+            if (combined.Length > 1500) combined = combined[^1500..];
+
+            _versionCache.Clear();
+            var workspace = ResolveWorkspaceDirectory(request.Workspace);
+            var report = await GetHealthAsync(workspace, refresh: false, ct).ConfigureAwait(false);
+            var ok = process.ExitCode == 0;
+            return new SystemHealthUpdateResponseDto
+            {
+                Success = ok,
+                Command = updateSpec.DisplayCommand,
+                Output = combined,
+                Message = ok
+                    ? $"Updated {harnessSpec.Name} cleanly ({updateSpec.DisplayCommand})."
+                    : string.Create(CultureInfo.InvariantCulture, $"Updater exited with code {process.ExitCode} ({updateSpec.DisplayCommand})."),
+                Report = report
+            };
+        }
+        catch (Exception ex)
+        {
+            return new SystemHealthUpdateResponseDto
+            {
+                Success = false,
+                Command = updateSpec.DisplayCommand,
+                Message = $"Update failed safely: {ex.Message}"
+            };
+        }
+    }
+
+    private static ProcessStartInfo CreateProcessStartInfo(string exePath, string[] arguments, string? userProfileDir)
+    {
+        var psi = new ProcessStartInfo
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+
+        if (OperatingSystem.IsWindows() &&
+            (exePath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
+             exePath.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
+        {
+            psi.FileName = "cmd.exe";
+            psi.ArgumentList.Add("/d");
+            psi.ArgumentList.Add("/s");
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add(exePath);
+            foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+        }
+        else
+        {
+            psi.FileName = exePath;
+            foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+        }
+
+        if (!string.IsNullOrWhiteSpace(userProfileDir) && Directory.Exists(userProfileDir))
+        {
+            psi.WorkingDirectory = userProfileDir;
+            if (OperatingSystem.IsWindows())
+            {
+                psi.Environment["USERPROFILE"] = userProfileDir;
+                psi.Environment["HOME"] = userProfileDir;
+                psi.Environment["APPDATA"] = Path.Combine(userProfileDir, "AppData", "Roaming");
+                psi.Environment["LOCALAPPDATA"] = Path.Combine(userProfileDir, "AppData", "Local");
+            }
+        }
+
+        return psi;
+    }
+
+    private enum CredentialsFileCheck { Missing, Readable, OwnerProtected }
+
+    private static CredentialsFileCheck CheckCredentialsFileExistsAndReadable(string path)
+    {
+        if (File.Exists(path)) return CredentialsFileCheck.Readable;
+        try
+        {
+            _ = File.GetAttributes(path);
+            return CredentialsFileCheck.Readable;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return CredentialsFileCheck.OwnerProtected;
+        }
+        catch
+        {
+            return CredentialsFileCheck.Missing;
+        }
+    }
+
+    private void EnsureInteractiveUserCredentialsAcl(string storage, string workspace, string baseUrl)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var settings = _settingsService.Load();
+        if (string.IsNullOrWhiteSpace(settings.RunAsUserSid)) return;
+
+        try
+        {
+            var identity = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(workspace) + "\n" + baseUrl)));
+            var dirPath = Path.Combine(storage, identity);
+            var filePath = Path.Combine(dirPath, "credentials.json");
+            if (!File.Exists(filePath)) return;
+
+            var userSid = new SecurityIdentifier(settings.RunAsUserSid);
+            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+
+            var dirInfo = new DirectoryInfo(dirPath);
+            var dirSec = new DirectorySecurity();
+            dirSec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            dirSec.SetOwner(userSid);
+            dirSec.AddAccessRule(new FileSystemAccessRule(userSid, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            dirSec.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            dirSec.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            dirInfo.SetAccessControl(dirSec);
+
+            var fileInfo = new FileInfo(filePath);
+            var fileSec = new FileSecurity();
+            fileSec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            fileSec.SetOwner(userSid);
+            fileSec.AddAccessRule(new FileSystemAccessRule(userSid, FileSystemRights.FullControl, AccessControlType.Allow));
+            fileSec.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, AccessControlType.Allow));
+            fileSec.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl, AccessControlType.Allow));
+            fileInfo.SetAccessControl(fileSec);
+        }
+        catch
+        {
+            // Best effort; non-service installs already own the file as the interactive user.
+        }
     }
 
     private async Task<string?> FetchNpmLatestVersionAsync(string packageName, CancellationToken ct)
