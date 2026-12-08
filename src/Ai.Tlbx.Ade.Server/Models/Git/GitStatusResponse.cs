@@ -53,6 +53,28 @@ public sealed class GitStatusResponse
         return copy;
     }
 
+    internal GitStatusResponse ToBounded(int maxFiles, bool includeCommits)
+    {
+        if (FilesOmitted)
+        {
+            return this;
+        }
+
+        var limit = Math.Max(0, maxFiles);
+        var copy = (GitStatusResponse)MemberwiseClone();
+        copy.StagedCount = Staged.Length;
+        copy.ModifiedCount = Modified.Length;
+        copy.UntrackedCount = Untracked.Length;
+        copy.ConflictedCount = Conflicted.Length;
+        copy.RecentCommitsCount = RecentCommits.Length;
+        if (Staged.Length > limit) copy.Staged = Staged[..limit];
+        if (Modified.Length > limit) copy.Modified = Modified[..limit];
+        if (Untracked.Length > limit) copy.Untracked = Untracked[..limit];
+        if (Conflicted.Length > limit) copy.Conflicted = Conflicted[..limit];
+        if (!includeCommits) copy.RecentCommits = [];
+        return copy;
+    }
+
     internal GitStatusResponse WithReadFailure(GitStatusResponse failure)
     {
         var copy = (GitStatusResponse)MemberwiseClone();
