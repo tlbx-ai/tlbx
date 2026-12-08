@@ -883,7 +883,12 @@ export class RichComposer {
       : null;
   }
 
-  private pasteSlice(sessionId: string, slice: Slice, selection: Selection): void {
+  private pasteSlice(
+    sessionId: string,
+    slice: Slice,
+    selection: Selection,
+    insertedReferenceIds: readonly string[] = [],
+  ): void {
     const saved = this.editors.get(sessionId);
     if (!saved) throw new Error(t('smartInput.richTargetChanged'));
     pasteRichSlice(
@@ -899,6 +904,37 @@ export class RichComposer {
       selection,
       slice,
     );
+    this.scrollInsertedIntoView(sessionId, insertedReferenceIds);
+  }
+
+  private scrollInsertedIntoView(sessionId: string, insertedReferenceIds: readonly string[]): void {
+    if (this.sessionId !== sessionId || !this.view) return;
+    const lastRefId = insertedReferenceIds[insertedReferenceIds.length - 1];
+    const scrollTarget = (): void => {
+      if (this.sessionId !== sessionId || !this.view) return;
+      const chip = lastRefId
+        ? this.mount.querySelector<HTMLElement>(`[data-staging-ref="${CSS.escape(lastRefId)}"]`)
+        : null;
+      if (chip) {
+        chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const img = chip.querySelector('img');
+        if (img && !img.complete) {
+          img.addEventListener(
+            'load',
+            () => {
+              chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            },
+            { once: true },
+          );
+        }
+        return;
+      }
+      const domPos = this.view.domAtPos(this.view.state.selection.head);
+      const node = domPos.node;
+      const el = node instanceof HTMLElement ? node : node.parentElement;
+      el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    requestAnimationFrame(scrollTarget);
   }
 
   private handlePaste(event: ClipboardEvent): boolean {
@@ -965,10 +1001,20 @@ export class RichComposer {
       resolvedData ??= largeText
         ? { html: '', text: '', files: [] }
         : materializeRichClipboardImages(data);
-      for (const file of resolvedData.files) {
+      const uniqueFiles = Array.from(new Set(resolvedData.files)).filter(
+        (file) => !uploaded.has(file),
+      );
+      if (uniqueFiles.length > 0) {
         assertTarget();
-        if (!uploaded.has(file))
-          uploaded.set(file, await this.callbacks.stageFile(sessionId, file, undefined, signal));
+        const stagedAttachments = await Promise.all(
+          uniqueFiles.map((file) => this.callbacks.stageFile(sessionId, file, undefined, signal)),
+        );
+        assertTarget();
+        for (let i = 0; i < uniqueFiles.length; i++) {
+          const f = uniqueFiles[i];
+          const att = stagedAttachments[i];
+          if (f && att) uploaded.set(f, att);
+        }
       }
       return {
         data: resolvedData,
@@ -990,7 +1036,7 @@ export class RichComposer {
         );
         const slice = richClipboardSlice(staged.data, staged.ids, valid);
         const selection = pending.bookmark.resolve(current.state.doc);
-        this.pasteSlice(sessionId, slice, selection);
+        this.pasteSlice(sessionId, slice, selection, staged.ids);
         this.failures.delete(pending);
         this.bookmarks.delete(pending);
         this.renderError();

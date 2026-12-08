@@ -24412,16 +24412,22 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 .smart-input-rich-composer .ProseMirror th { background: var(--bg-hover); }
 .smart-input-rich-composer .ProseMirror .selectedCell::after { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--accent-blue) 18%, transparent); pointer-events: none; }
 .rich-composer-attachment { display: inline-flex; align-items: center; max-width: 100%; vertical-align: middle; border: 1px solid var(--border-subtle); border-radius: 5px; margin: 2px; }
-.rich-composer-attachment[data-attachment-kind='image'] { display: flex; width: fit-content; margin: 4px 0; }
+.rich-composer-attachment[data-attachment-kind='image'] { position: relative; display: inline-flex; width: fit-content; margin: 3px 6px 3px 0; padding: 0; overflow: hidden; border-radius: 7px; }
 .rich-composer-attachment-preview { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; max-width: 100%; }
-.rich-composer-attachment img { display: block; max-width: min(480px, 76vw); max-height: 120px; min-height: 28px; width: auto; height: auto; object-fit: contain; }
+.rich-composer-attachment[data-attachment-kind='image'] .rich-composer-attachment-preview { position: relative; padding: 0; gap: 0; min-width: 0; min-height: 0; border-radius: 0; }
+.rich-composer-attachment img { display: block; max-width: min(260px, 68vw); max-height: 112px; min-height: 28px; width: auto; height: auto; object-fit: contain; border-radius: 6px; }
 .rich-composer-attachment img[hidden] { display: none; }
+.rich-composer-attachment[data-attachment-kind='image'] > button:not(.rich-composer-attachment-preview) { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; min-width: 20px; min-height: 20px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: rgb(0 0 0 / 74%); color: #fff; font-size: 13px; line-height: 1; backdrop-filter: blur(4px); z-index: 2; }
+.rich-composer-attachment[data-attachment-kind='image'] > button:not(.rich-composer-attachment-preview):hover { background: rgb(220 38 38 / 90%); }
+.rich-composer-attachment-preview span { font-size: 0.75em; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+.rich-composer-attachment[data-attachment-kind='image'] .rich-composer-attachment-preview span { position: absolute; bottom: 4px; left: 4px; max-width: calc(100% - 28px); padding: 1px 6px; border-radius: 4px; background: rgb(0 0 0 / 70%); color: #fff; font-size: 10px; line-height: 1.35; pointer-events: none; backdrop-filter: blur(4px); }
 @media (max-width: 640px), (pointer: coarse) {
   .rich-composer-menu button { min-height: 44px; }
   .rich-composer-tools button,
   .rich-composer-attachment button { min-width: 44px; min-height: 44px; }
+  .rich-composer-attachment[data-attachment-kind='image'] .rich-composer-attachment-preview { min-width: 0; min-height: 0; }
+  .rich-composer-attachment[data-attachment-kind='image'] > button:not(.rich-composer-attachment-preview) { width: 26px; height: 26px; min-width: 26px; min-height: 26px; }
 }
-.rich-composer-attachment-preview span { font-size: 0.75em; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
 .smart-input-rich-composer .ProseMirror-selectednode { outline: 2px solid var(--accent-blue); }
 .rich-composer-error { color: var(--text-danger, var(--text-primary)); font: inherit; font-size: 0.8em; }
 .rich-composer-error:empty { display: none; }
