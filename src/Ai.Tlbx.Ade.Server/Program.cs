@@ -279,6 +279,7 @@ public class Program
         var muxManager = app.Services.GetRequiredService<TtyHostMuxConnectionManager>();
         var sessionTelemetry = app.Services.GetRequiredService<SessionTelemetryService>();
         var managerBarQueueService = app.Services.GetRequiredService<ManagerBarQueueService>();
+        var sessionDraftSyncService = app.Services.GetRequiredService<SessionDraftSyncService>();
         var agentFeed = app.Services.GetRequiredService<SessionAgentFeedService>();
         var sessionSupervisor = app.Services.GetRequiredService<SessionSupervisorService>();
         var aiCliProfileService = app.Services.GetRequiredService<AiCliProfileService>();
@@ -395,6 +396,7 @@ public class Program
             shareGrantService.RevokeBySession(sessionId);
             sessionTelemetry.ClearSession(sessionId);
             managerBarQueueService.RemoveSession(sessionId);
+            sessionDraftSyncService.RemoveSession(sessionId);
             workerSessionRegistry.Forget(sessionId);
             agentFeed.Forget(sessionId);
             webPreviewService.ClearSession(sessionId);
@@ -462,6 +464,7 @@ public class Program
         var systemHealthService = app.Services.GetRequiredService<SystemHealthService>();
         systemHealthService.ConfigureRuntime(port, version);
         SystemHealthEndpoints.MapSystemHealthEndpoints(app, systemHealthService);
+        SessionDraftEndpoints.MapSessionDraftEndpoints(app, sessionDraftSyncService, sessionManager);
         ShareEndpoints.MapShareEndpoints(app, shareGrantService, sessionManager, settingsService);
         var clipboardService = app.Services.GetRequiredService<ClipboardService>();
         var appServerControlRuntime = app.Services.GetRequiredService<SessionAppServerControlRuntimeService>();

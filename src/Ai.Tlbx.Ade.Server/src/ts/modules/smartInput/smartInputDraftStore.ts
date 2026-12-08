@@ -243,7 +243,7 @@ function tryParseComposerPart(value: unknown): SmartInputComposerPart | null {
   return null;
 }
 
-function tryParseComposerDraft(value: unknown): SmartInputComposerDraft | null {
+export function tryParseComposerDraft(value: unknown): SmartInputComposerDraft | null {
   if (!value || typeof value !== 'object') {
     return null;
   }

@@ -36,6 +36,7 @@ public sealed class StateWebSocketHandler
     private readonly TerminalSizeControlService _terminalSizeControlService;
     private readonly SessionLayoutStateService _sessionLayoutStateService;
     private readonly ManagerBarQueueService _managerBarQueueService;
+    private readonly SessionDraftSyncService _sessionDraftSyncService;
     private readonly TerminalNotificationDeliveryService _terminalNotificationDeliveryService;
     private readonly TmuxLayoutBridge? _tmuxLayoutBridge;
     private readonly BrowserUiBridge? _browserUiBridge;
@@ -55,6 +56,7 @@ public sealed class StateWebSocketHandler
         TerminalSizeControlService terminalSizeControlService,
         SessionLayoutStateService sessionLayoutStateService,
         ManagerBarQueueService managerBarQueueService,
+        SessionDraftSyncService sessionDraftSyncService,
         TerminalNotificationDeliveryService terminalNotificationDeliveryService,
         TmuxLayoutBridge? tmuxLayoutBridge = null,
         BrowserUiBridge? browserUiBridge = null)
@@ -73,6 +75,7 @@ public sealed class StateWebSocketHandler
         _terminalSizeControlService = terminalSizeControlService;
         _sessionLayoutStateService = sessionLayoutStateService;
         _managerBarQueueService = managerBarQueueService;
+        _sessionDraftSyncService = sessionDraftSyncService;
         _terminalNotificationDeliveryService = terminalNotificationDeliveryService;
         _tmuxLayoutBridge = tmuxLayoutBridge;
         _browserUiBridge = browserUiBridge;
@@ -477,6 +480,18 @@ public sealed class StateWebSocketHandler
         _terminalNotificationDeliveryService.NotificationReady += OnTerminalNotification;
         var browserUiListenerId = Guid.NewGuid().ToString("N");
 
+        void OnPromptDraftChanged(SessionPromptDraftDto draft)
+        {
+            if (shareAccess is not null || isSizeControlOnly) return;
+            var msg = new PromptDraftUpdatedMessage { Draft = draft };
+            _ = SendJsonAsync(msg, AppJsonContext.Default.PromptDraftUpdatedMessage);
+        }
+
+        if (shareAccess is null && !isSizeControlOnly)
+        {
+            _sessionDraftSyncService.OnDraftChanged += OnPromptDraftChanged;
+        }
+
         void OnDockRequested(string newSessionId, string relativeToSessionId, string position)
         {
             var instruction = new TmuxDockInstruction
@@ -669,6 +684,12 @@ public sealed class StateWebSocketHandler
                     _mainBrowserService.OnMainBrowserChanged += OnMainBrowserChanged;
                     _mainBrowserService.Register(browserId, connectionToken);
                     await SendMainBrowserStatusAsync();
+                    var validIds = _sessionManager.GetAllSessions().Select(static s => s.Id);
+                    var draftSnapshot = new PromptDraftSnapshotMessage
+                    {
+                        Drafts = _sessionDraftSyncService.GetSnapshot(validIds).ToList()
+                    };
+                    await SendJsonAsync(draftSnapshot, AppJsonContext.Default.PromptDraftSnapshotMessage);
                 }
             }
 
@@ -749,6 +770,10 @@ public sealed class StateWebSocketHandler
             _updateService.RemoveUpdateListener(updateListenerId);
             _sessionLayoutStateService.OnChanged -= OnLayoutChanged;
             _managerBarQueueService.OnChanged -= OnManagerBarQueueChanged;
+            if (shareAccess is null && !isSizeControlOnly)
+            {
+                _sessionDraftSyncService.OnDraftChanged -= OnPromptDraftChanged;
+            }
             _terminalNotificationDeliveryService.NotificationReady -= OnTerminalNotification;
             if (shareAccess is null)
             {

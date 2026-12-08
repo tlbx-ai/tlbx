@@ -14,6 +14,12 @@ import {
 } from './questionAnswer';
 import { uploadRichComposerFile } from './richComposerUpload';
 import { RichComposer } from './richComposer';
+import {
+  forgetPromptDraftSyncSession,
+  registerRemotePromptDraftListener,
+  schedulePromptDraftSync,
+  type SyncedPromptDraft,
+} from './draftSync';
 import { AgentCommandPalette } from './agentCommandPalette';
 import {
   createAgentSessionInfoButton,
@@ -102,6 +108,7 @@ import {
   MAX_APP_SERVER_CONTROL_IMAGE_BYTES,
   cloneAppServerControlComposerDraftAttachments,
   createAppServerControlComposerDraftAttachment,
+  hydrateAppServerControlComposerDraftAttachment,
   isAppServerControlComposerImageFile,
   releaseAppServerControlComposerDraftAttachmentPreviews,
 } from './appServerControlAttachments';
@@ -135,6 +142,7 @@ import {
   getSmartInputPromptHistoryForSession,
   loadSmartInputCurrentDraft,
   persistSmartInputCurrentDraft,
+  tryParseComposerDraft,
   loadAppServerControlDraftAttachmentsForSession,
   loadSmartInputPromptHistoryForSession,
   pushSmartInputPromptHistoryEntryForSession,
@@ -249,6 +257,7 @@ let tiledComposerHooks: {
 
 const AUTO_SEND_LONG_PRESS_MS = 520;
 const sessionDrafts = new Map<string, SmartInputComposerDraft>();
+let suppressOutgoingDraftSync = false;
 const appServerControlAttachmentDrafts = new Map<
   string,
   AppServerControlComposerDraftAttachment[]
@@ -536,6 +545,9 @@ function setAppServerControlDraftAttachments(
     sessionId,
     attachments,
   );
+  if (!suppressOutgoingDraftSync) {
+    schedulePromptDraftSync(sessionId, sessionDrafts.get(sessionId) ?? null, attachments, true);
+  }
 }
 
 function clearAppServerControlDraftAttachments(sessionId: string, revokePreviews = true): void {
@@ -544,6 +556,9 @@ function clearAppServerControlDraftAttachments(sessionId: string, revokePreviews
     sessionId,
     revokePreviews,
   );
+  if (!suppressOutgoingDraftSync) {
+    schedulePromptDraftSync(sessionId, sessionDrafts.get(sessionId) ?? null, [], true);
+  }
 }
 
 function getSessionPromptHistory(sessionId: string | null): SmartInputPromptHistoryEntry[] {
@@ -934,11 +949,27 @@ function setSessionDraft(sessionId: string, draft: SmartInputComposerDraft): voi
   ) {
     sessionDrafts.delete(sessionId);
     persistSmartInputCurrentDraft(sessionId, null);
+    if (!suppressOutgoingDraftSync) {
+      schedulePromptDraftSync(
+        sessionId,
+        null,
+        getAppServerControlDraftAttachments(sessionId),
+        false,
+      );
+    }
     return;
   }
 
   sessionDrafts.set(sessionId, normalizedDraft);
   persistSmartInputCurrentDraft(sessionId, normalizedDraft);
+  if (!suppressOutgoingDraftSync) {
+    schedulePromptDraftSync(
+      sessionId,
+      normalizedDraft,
+      getAppServerControlDraftAttachments(sessionId),
+      false,
+    );
+  }
 }
 
 export function setSmartInputHandoffDraft(sessionId: string, path: string): void {
@@ -1327,8 +1358,57 @@ export function isBothMode(): boolean {
  * Keeps the footer dock aligned with session changes, AppServerControl activation, mobile
  * touch controls, and dev-only voice affordances.
  */
+function applyRemotePromptDraft(remote: SyncedPromptDraft): void {
+  const { sessionId } = remote;
+  const hydratedAttachments = remote.attachments.map((attachment) =>
+    hydrateAppServerControlComposerDraftAttachment(sessionId, attachment),
+  );
+  let parsedDraft: SmartInputComposerDraft | null = null;
+  if (remote.composerDraftJson) {
+    try {
+      parsedDraft = tryParseComposerDraft(JSON.parse(remote.composerDraftJson) as unknown);
+    } catch {
+      parsedDraft = null;
+    }
+  }
+
+  suppressOutgoingDraftSync = true;
+  try {
+    if (hydratedAttachments.length > 0) {
+      setAppServerControlDraftAttachmentsForSession(
+        appServerControlAttachmentDrafts,
+        sessionId,
+        hydratedAttachments,
+      );
+    } else {
+      clearAppServerControlDraftAttachmentsForSession(
+        appServerControlAttachmentDrafts,
+        sessionId,
+        true,
+      );
+    }
+
+    if (parsedDraft) {
+      sessionDrafts.set(sessionId, parsedDraft);
+      persistSmartInputCurrentDraft(sessionId, parsedDraft);
+    } else {
+      sessionDrafts.delete(sessionId);
+      persistSmartInputCurrentDraft(sessionId, null);
+    }
+
+    richComposer?.forget(sessionId);
+    if ($activeSessionId.get() === sessionId) {
+      syncDraftForActiveSession();
+      renderAppServerControlAttachmentDrafts(sessionId);
+    }
+  } finally {
+    suppressOutgoingDraftSync = false;
+  }
+}
+
 export function initSmartInput(): void {
   registerComposerFileDropHandler(handleDroppedSessionFiles);
+  registerRemotePromptDraftListener(applyRemotePromptDraft);
   ensureFooterHosts();
 
   $activeSessionId.subscribe((sessionId) => {
@@ -3513,7 +3593,12 @@ export function removeSmartInputSessionState(sessionId: string): void {
   persistSmartInputCurrentDraft(sessionId, null);
   richComposer?.forget(sessionId);
   sessionComposerPendingOperations.delete(sessionId);
-  clearAppServerControlDraftAttachments(sessionId);
+  clearAppServerControlDraftAttachmentsForSession(
+    appServerControlAttachmentDrafts,
+    sessionId,
+    true,
+  );
+  forgetPromptDraftSyncSession(sessionId);
   sessionPromptHistories.delete(sessionId);
   resetPromptHistoryNavigation(sessionId);
   sessionPinnedTools.delete(sessionId);
