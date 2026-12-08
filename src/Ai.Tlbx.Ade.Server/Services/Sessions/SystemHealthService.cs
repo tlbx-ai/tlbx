@@ -28,9 +28,13 @@ public sealed partial class SystemHealthService : IDisposable
     {
         [AiCliProfileService.CodexProfile] = "@openai/codex",
         [AiCliProfileService.ClaudeProfile] = "@anthropic-ai/claude-code",
-        ["gemini"] = "@google/gemini-cli",
         ["copilot"] = "@github/copilot",
         ["opencode"] = "opencode-ai",
+    };
+
+    private static readonly HashSet<string> DeprecatedHealthProfiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "gemini"
     };
 
     private readonly SettingsService _settingsService;
@@ -199,7 +203,7 @@ public sealed partial class SystemHealthService : IDisposable
             var storage = ResolveMcpStorageDirectory();
             var writtenPath = TlbxMcpInstallation.Install(profile, workspace, storage, options, command, prefix);
             EnsureInteractiveUserCredentialsAcl(storage, workspace, baseUrl);
-            var report = await GetHealthAsync(workspace, refresh: false, ct).ConfigureAwait(false);
+            var report = await GetHealthAsync(workspace, refresh: true, ct).ConfigureAwait(false);
             return new SystemHealthRepairResponseDto
             {
                 Success = true,
@@ -238,6 +242,8 @@ public sealed partial class SystemHealthService : IDisposable
         };
         foreach (var def in _acpAgentCatalog.GetDefinitions())
         {
+            if (DeprecatedHealthProfiles.Contains(def.Profile))
+                continue;
             if (specs.Any(s => string.Equals(s.Profile, def.Profile, StringComparison.OrdinalIgnoreCase)))
                 continue;
             specs.Add(new(def.Profile, def.Name, "ACP", def.CommandName, RequiresNode: false));
@@ -425,8 +431,8 @@ public sealed partial class SystemHealthService : IDisposable
             {
                 Status = "auto",
                 ConfigPath = configPath,
-                CanRepair = true,
-                Detail = "Agent Controller injects MCP automatically. Click Repair/Install to also configure terminal .mcp.json."
+                CanRepair = false,
+                Detail = "Native MCP injected automatically by tlbx."
             };
         }
 
@@ -440,8 +446,8 @@ public sealed partial class SystemHealthService : IDisposable
                 {
                     Status = "auto",
                     ConfigPath = configPath,
-                    CanRepair = true,
-                    Detail = "Agent Controller injects MCP automatically; no tlbx entry in .mcp.json."
+                    CanRepair = false,
+                    Detail = "Native MCP injected automatically by tlbx."
                 };
             }
 
@@ -735,7 +741,6 @@ public sealed partial class SystemHealthService : IDisposable
             AiCliProfileService.ClaudeProfile => exePath is not null && exePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
                 ? new(exePath, ["update"], "claude update")
                 : new("npm", ["install", "-g", "@anthropic-ai/claude-code@latest"], "npm install -g @anthropic-ai/claude-code@latest"),
-            "gemini" => new("npm", ["install", "-g", "@google/gemini-cli@latest"], "npm install -g @google/gemini-cli@latest"),
             "copilot" => exePath is not null && exePath.Contains("WinGet", StringComparison.OrdinalIgnoreCase)
                 ? new("winget", ["upgrade", "--id", "GitHub.Copilot", "--accept-source-agreements", "--accept-package-agreements"], "winget upgrade --id GitHub.Copilot")
                 : new("npm", ["install", "-g", "@github/copilot@latest"], "npm install -g @github/copilot@latest"),
@@ -768,6 +773,9 @@ public sealed partial class SystemHealthService : IDisposable
         }
 
         var exePath = AiCliCommandLocator.FindExecutableInPath(harnessSpec.CommandName, userProfileDir);
+        var beforeVersion = !string.IsNullOrWhiteSpace(exePath)
+            ? await ProbeExecutableVersionAsync(exePath, userProfileDir, ct).ConfigureAwait(false)
+            : null;
         var updateSpec = ResolveHarnessUpdateSpec(profile, exePath);
         if (updateSpec is null)
         {
@@ -819,18 +827,38 @@ public sealed partial class SystemHealthService : IDisposable
             var combined = ((await stdoutTask.ConfigureAwait(false)) + "\n" + (await stderrTask.ConfigureAwait(false))).Trim();
             if (combined.Length > 1500) combined = combined[^1500..];
 
-            _versionCache.Clear();
             var workspace = ResolveWorkspaceDirectory(request.Workspace);
-            var report = await GetHealthAsync(workspace, refresh: false, ct).ConfigureAwait(false);
+            var report = await GetHealthAsync(workspace, refresh: true, ct).ConfigureAwait(false);
+            var afterVersion = report.Harnesses
+                .FirstOrDefault(h => string.Equals(h.Profile, profile, StringComparison.OrdinalIgnoreCase))
+                ?.InstalledVersion;
             var ok = process.ExitCode == 0;
+            string message;
+            if (!ok)
+            {
+                message = string.Create(CultureInfo.InvariantCulture, $"Updater exited with code {process.ExitCode} ({updateSpec.DisplayCommand}).");
+            }
+            else if (!string.IsNullOrWhiteSpace(beforeVersion) &&
+                     !string.IsNullOrWhiteSpace(afterVersion) &&
+                     !string.Equals(beforeVersion, afterVersion, StringComparison.OrdinalIgnoreCase))
+            {
+                message = $"Updated {harnessSpec.Name}: v{beforeVersion} → v{afterVersion}.";
+            }
+            else if (!string.IsNullOrWhiteSpace(afterVersion))
+            {
+                message = $"{harnessSpec.Name} is up to date (v{afterVersion}).";
+            }
+            else
+            {
+                message = $"Updated {harnessSpec.Name} cleanly ({updateSpec.DisplayCommand}).";
+            }
+
             return new SystemHealthUpdateResponseDto
             {
                 Success = ok,
                 Command = updateSpec.DisplayCommand,
                 Output = combined,
-                Message = ok
-                    ? $"Updated {harnessSpec.Name} cleanly ({updateSpec.DisplayCommand})."
-                    : string.Create(CultureInfo.InvariantCulture, $"Updater exited with code {process.ExitCode} ({updateSpec.DisplayCommand})."),
+                Message = message,
                 Report = report
             };
         }
