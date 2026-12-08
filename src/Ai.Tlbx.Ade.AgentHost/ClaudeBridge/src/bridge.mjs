@@ -5,6 +5,7 @@ import { configureRuntime } from "./runtimeSettings.mjs";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { loadNativeHistory } from "./history.mjs";
 import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 
@@ -43,6 +44,31 @@ const prompts = new AsyncMessageQueue();
 const pendingPermissions = new Map();
 const pendingUserInputs = new Map();
 const settledDecisions = new SettledDecisions();
+const recentStderr = [];
+
+function recordStderr(data) {
+  const text = String(data ?? "").trim();
+  if (!text) return;
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    recentStderr.push(trimmed);
+    if (recentStderr.length > 8) recentStderr.shift();
+  }
+}
+
+async function readMcpStartupError(tlbxConfig) {
+  const args = Array.isArray(tlbxConfig?.args) ? tlbxConfig.args : [];
+  const idx = args.indexOf("--credentials-file");
+  if (idx < 0 || idx + 1 >= args.length || typeof args[idx + 1] !== "string") return "";
+  try {
+    const raw = await readFile(join(dirname(args[idx + 1]), "startup-error.txt"), "utf8");
+    const clean = raw.replace(/\s+/g, " ").trim();
+    return clean.length > 400 ? clean.slice(0, 400) : clean;
+  } catch {
+    return "";
+  }
+}
 let configuration;
 let runtime;
 let runtimeTask;
@@ -267,7 +293,10 @@ async function startRuntime(command) {
       command.additionalDirectories.length
         ? { additionalDirectories: command.additionalDirectories }
         : {}),
-      stderr: (data) => emit({ type: "bridge.stderr", message: data }),
+      stderr: (data) => {
+        recordStderr(data);
+        emit({ type: "bridge.stderr", message: data });
+      },
     },
   });
   runtimeTask = (async () => {
@@ -327,7 +356,16 @@ async function handle(command, isCancelled = () => false, signal) {
           const status = lastTlbx?.status ?? "missing";
           const detail = lastTlbx?.error ? `: ${lastTlbx.error}` : "";
           const cmd = configuration.mcpServers.tlbx?.command ? ` (cmd=${configuration.mcpServers.tlbx.command})` : "";
-          throw new Error(`TLBX_MCP_PROVIDER_DISCOVERY: Claude did not connect its native tlbx MCP server [status=${status}${detail}]${cmd}; no model turn was started.`);
+          const adapterError = await readMcpStartupError(configuration.mcpServers.tlbx);
+          const stderrSummary = !adapterError && recentStderr.length > 0
+            ? recentStderr.slice(-3).join(" | ").slice(0, 300)
+            : "";
+          const cause = adapterError
+            ? ` [adapter=${adapterError}]`
+            : stderrSummary
+              ? ` [stderr=${stderrSummary}]`
+              : "";
+          throw new Error(`TLBX_MCP_PROVIDER_DISCOVERY: Claude did not connect its native tlbx MCP server [status=${status}${detail}]${cmd}${cause}; no model turn was started.`);
         }
       }
       emit({

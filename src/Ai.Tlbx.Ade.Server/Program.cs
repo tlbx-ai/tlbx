@@ -81,13 +81,15 @@ public class Program
     public static async Task Main(string[] args)
     {
         var isPreflightStartup = args.Any(static a => string.Equals(a, "--preflight-startup", StringComparison.OrdinalIgnoreCase));
+        var isCliSubcommand = args.Length > 0 && args[0] is "mcp" or "mcp-process-worker" or "connect-worker" or "board" or "boards";
+        var skipEventLog = isPreflightStartup || isCliSubcommand;
         try
         {
-            if (!isPreflightStartup)
+            if (!skipEventLog)
             {
                 WriteEventLog("Main: Starting");
             }
-            await MainCore(args, isPreflightStartup);
+            await MainCore(args, isPreflightStartup, skipEventLog);
         }
         catch (Exception ex)
         {
@@ -98,14 +100,17 @@ public class Program
                 Environment.Exit(1);
                 return;
             }
-            WriteEventLog($"Main: FATAL ERROR - {ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}", DiagLogLevel.Error);
+            if (!isCliSubcommand)
+            {
+                WriteEventLog($"Main: FATAL ERROR - {ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}", DiagLogLevel.Error);
+            }
             throw;
         }
     }
 
-    private static async Task MainCore(string[] args, bool isPreflightStartup = false)
+    private static async Task MainCore(string[] args, bool isPreflightStartup = false, bool skipEventLog = false)
     {
-        if (!isPreflightStartup)
+        if (!skipEventLog)
         {
             WriteEventLog("MainCore: Checking special commands");
         }
