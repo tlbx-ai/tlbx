@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Server.Services.Browser;
 using Ai.Tlbx.Ade.Server.Services.Hosting;
@@ -451,7 +452,7 @@ public sealed class ConnectV3Service : BackgroundService
             .Replace("http://", "ws://", StringComparison.OrdinalIgnoreCase) + "/ws/v3/node";
         await ws.ConnectAsync(new Uri(wsUrl), ct);
 
-        await SendSocketJsonAsync(ws, new { type = "auth", scopeId = cfg.ScopeId, nodeId = cfg.NodeId, nodeToken = cfg.NodeToken }, ct);
+        await SendSocketJsonAsync(ws, new ConnectV3WsAuthMessage("auth", cfg.ScopeId, cfg.NodeId, cfg.NodeToken), ConnectV3JsonContext.Default.ConnectV3WsAuthMessage, ct);
 
         lock (_gate)
         {
@@ -522,7 +523,7 @@ public sealed class ConnectV3Service : BackgroundService
                     {
                         lastPayloadHash = hash;
                         var encrypted = ConnectV3Crypto.EncryptOpaque(metaKey, $"tlbx-link/v3/presence|{cfg.ServerUrl}|{cfg.ScopeId}|{cfg.NodeId}", json);
-                        await SendSocketJsonAsync(ws, new { type = "presence", payload = encrypted }, ct);
+                        await SendSocketJsonAsync(ws, new ConnectV3WsPresenceMessage("presence", encrypted), ConnectV3JsonContext.Default.ConnectV3WsPresenceMessage, ct);
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -778,7 +779,7 @@ public sealed class ConnectV3Service : BackgroundService
             || peer.Revoked
             || IsNodeRevoked(peerNodeId))
         {
-            await SendSocketJsonAsync(ws, new { type = "close", connectionId = connId }, ct);
+            await SendSocketJsonAsync(ws, new ConnectV3WsCloseMessage("close", connId), ConnectV3JsonContext.Default.ConnectV3WsCloseMessage, ct);
             return;
         }
 
@@ -810,16 +811,14 @@ public sealed class ConnectV3Service : BackgroundService
                 onSignal: async sig =>
                 {
                     if (sig.Type == "answer" && !string.IsNullOrEmpty(sig.Sdp)) auth.SetAnswer(sig.Sdp);
-                    await SendSocketJsonAsync(ws, new
-                    {
-                        type = sig.Type,
-                        connectionId = connId,
-                        sdp = sig.Sdp,
-                        candidate = sig.Candidate,
-                        sdpMid = sig.SdpMid,
-                        sdpMLineIndex = sig.SdpMLineIndex,
-                        state = sig.State
-                    }, ct);
+                    await SendSocketJsonAsync(ws, new ConnectV3WsSignalMessage(
+                        sig.Type,
+                        connId,
+                        sig.Sdp,
+                        sig.Candidate,
+                        sig.SdpMid,
+                        sig.SdpMLineIndex,
+                        sig.State), ConnectV3JsonContext.Default.ConnectV3WsSignalMessage, ct);
                 },
                 onFrame: frame => tunnel is not null ? tunnel.ReceiveFrameAsync(frame) : Task.CompletedTask,
                 onOpen: () => tunnel is not null ? tunnel.BeginAuthenticationAsync() : Task.CompletedTask,
@@ -849,7 +848,7 @@ public sealed class ConnectV3Service : BackgroundService
             if (transport is not null) await transport.DisposeAsync();
             auth.Dispose();
             identity.Dispose();
-            await SendSocketJsonAsync(ws, new { type = "close", connectionId = connId }, ct);
+            await SendSocketJsonAsync(ws, new ConnectV3WsCloseMessage("close", connId), ConnectV3JsonContext.Default.ConnectV3WsCloseMessage, ct);
         }
     }
 
@@ -898,9 +897,9 @@ public sealed class ConnectV3Service : BackgroundService
         lock (_gate) return _config?.RevokedNodeIds?.Contains(nodeId, StringComparer.Ordinal) == true;
     }
 
-    private async Task SendSocketJsonAsync(ClientWebSocket ws, object payload, CancellationToken ct)
+    private async Task SendSocketJsonAsync<T>(ClientWebSocket ws, T payload, JsonTypeInfo<T> typeInfo, CancellationToken ct)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, typeInfo);
         await _signalWriter.WaitAsync(ct);
         try
         {

@@ -35,7 +35,7 @@ public static class ConnectEndpoints
             try
             {
                 var request = await ReadAsync(context, ConnectV3JsonContext.Default.ConnectV3CreateScopeRequest);
-                if (!gate.Consume(context, request.UnlockToken)) return Results.Problem("Confirm your installation password again.", statusCode: 403);
+                if (!gate.IsUnlocked(context, request.UnlockToken)) return Results.Problem("Unlock Link configuration with your local tlbx password first.", statusCode: 403);
                 var result = await v3.CreateScopeAsync(request, context.RequestAborted);
                 return Results.Json(result, ConnectV3JsonContext.Default.ConnectV3CreateScopeResponse);
             }
@@ -51,7 +51,7 @@ public static class ConnectEndpoints
             try
             {
                 var request = await ReadAsync(context, ConnectV3JsonContext.Default.ConnectV3JoinScopeRequest);
-                if (!gate.Consume(context, request.UnlockToken)) return Results.Problem("Confirm your installation password again.", statusCode: 403);
+                if (!gate.IsUnlocked(context, request.UnlockToken)) return Results.Problem("Unlock Link configuration with your local tlbx password first.", statusCode: 403);
                 var result = await v3.JoinScopeAsync(request, context.RequestAborted);
                 return Results.Json(result, ConnectV3JsonContext.Default.ConnectV3JoinScopeResponse);
             }
@@ -62,11 +62,12 @@ public static class ConnectEndpoints
             }
         });
 
-        app.MapPost("/api/connect/v3/policy", async (HttpContext context, ConnectV3Service v3) =>
+        app.MapPost("/api/connect/v3/policy", async (HttpContext context, ConnectV3Service v3, ConnectProvisioningGate gate) =>
         {
             try
             {
                 var request = await ReadAsync(context, ConnectV3JsonContext.Default.ConnectV3PolicyRequest);
+                if (!gate.IsUnlocked(context, request.UnlockToken)) return Results.Problem("Unlock Link configuration with your local tlbx password first.", statusCode: 403);
                 v3.SetPeerMcpPolicy(request.PeerMcpPolicy);
                 return Results.Json(v3.GetSwarmDiagnostics(), ConnectV3JsonContext.Default.SwarmDiagnosticsSnapshot);
             }
@@ -81,7 +82,7 @@ public static class ConnectEndpoints
             try
             {
                 var request = await ReadAsync(context, ConnectJsonContext.Default.ConnectDisconnectRequest);
-                if (!gate.Consume(context, request.UnlockToken)) return Results.Problem("Confirm your installation password again.", statusCode: 403);
+                if (!gate.IsUnlocked(context, request.UnlockToken)) return Results.Problem("Unlock Link configuration with your local tlbx password first.", statusCode: 403);
                 await v3.DisconnectScopeAsync(context.RequestAborted);
                 return Results.NoContent();
             }
