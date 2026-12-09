@@ -11779,31 +11779,41 @@ body.shared-session-mode .session-tab-bar {
   max-height: 85vh;
   width: 95%;
   background: var(--bg-dialog, var(--bg-elevated-opaque));
-  border-radius: 12px;
-  box-shadow: 0 18px 48px rgb(0 0 0 / 42%);
+  border-radius: 10px;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 48%);
 }
 
 .file-viewer-navigation {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
   flex: 0 0 auto;
-  gap: 6px;
-  padding: 3px 10px;
-  border-bottom: 1px solid var(--border-color);
+  gap: 2px;
+  padding-right: 8px;
+  margin-right: 2px;
+  border-right: 1px solid var(--border-color);
 }
 
 .file-viewer-navigation button {
-  min-height: 26px;
-  padding: 2px 8px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: transparent;
-  color: var(--text-primary);
-  font-size: var(--fs-xs);
+  color: var(--text-secondary);
   cursor: pointer;
 }
 
+.file-viewer-navigation button:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
 .file-viewer-navigation button:disabled {
-  opacity: 0.45;
+  opacity: 0.35;
   cursor: default;
 }
 
@@ -11921,9 +11931,12 @@ body.shared-session-mode .session-tab-bar {
 }
 
 .file-viewer-modal-content .modal-header {
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
   padding: 8px 12px;
+  min-height: 46px;
+  background: var(--bg-dialog-chrome, var(--bg-elevated-opaque));
 }
 
 .file-viewer-header-info {
@@ -11933,7 +11946,9 @@ body.shared-session-mode .session-tab-bar {
 
 .file-viewer-title {
   margin: 0;
-  font-size: var(--fs-md);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -11941,7 +11956,8 @@ body.shared-session-mode .session-tab-bar {
 }
 
 .file-viewer-path {
-  font-size: var(--fs-xs);
+  font-size: 11px;
+  line-height: 1.25;
   color: var(--text-secondary);
   display: block;
   overflow: hidden;
@@ -11953,7 +11969,23 @@ body.shared-session-mode .session-tab-bar {
 .file-viewer-header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.file-viewer-modal-content .modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.file-viewer-modal-content .modal-close:hover {
+  background: var(--bg-tertiary);
 }
 
 .file-viewer-body {
@@ -12687,19 +12719,21 @@ body.shared-session-mode .session-tab-bar {
 .file-viewer-dock-actions .btn-icon,
 .file-viewer-header-actions .btn-icon {
   background: none;
-  border: none;
+  border: 1px solid transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  padding: 4px;
-  display: flex;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .file-viewer-dock-actions .btn-icon:hover,
 .file-viewer-header-actions .btn-icon:hover {
-  background-color: var(--bg-hover);
+  background-color: var(--bg-tertiary);
   color: var(--text-primary);
 }
 

@@ -233,25 +233,31 @@ function setupFileDockResize(panel: HTMLElement): void {
   });
 }
 
+const NAV_ICONS: ReadonlyArray<readonly ['back' | 'forward' | 'up', string]> = [
+  ['back', '<path d="M10.5 3.5L6 8l4.5 4.5" />'],
+  ['forward', '<path d="M5.5 3.5L10 8l-4.5 4.5" />'],
+  ['up', '<path d="M3.5 10.5L8 6l4.5 4.5" />'],
+];
+
 function initViewerNavigation(viewer: HTMLElement): void {
   navigationBar = document.createElement('nav');
   navigationBar.className = 'file-viewer-navigation';
   navigationBar.setAttribute('aria-label', t('fileViewer.navigation'));
-  for (const [action, symbol] of [
-    ['back', '←'],
-    ['forward', '→'],
-    ['up', '↑'],
-  ] as const) {
+  for (const [action, iconPath] of NAV_ICONS) {
     const button = document.createElement('button');
+    const label = t(`fileViewer.${action}`);
     button.type = 'button';
+    button.className = 'btn-icon file-viewer-nav-btn';
     button.dataset.fileNavigation = action;
-    button.textContent = `${symbol} ${t(`fileViewer.${action}`)}`;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPath}</svg>`;
     button.addEventListener('click', () => {
       void navigateHistory(action);
     });
     navigationBar.appendChild(button);
   }
-  viewer.querySelector('.modal-header')?.insertAdjacentElement('afterend', navigationBar);
+  viewer.querySelector('.modal-header')?.prepend(navigationBar);
   updateNavigationButtons();
 }
 
@@ -376,10 +382,7 @@ function dockViewer(): void {
   terminalPage?.classList.add('file-viewer-docked');
 
   updateDockHeader(currentPath);
-  if (navigationBar)
-    dockPanel
-      .querySelector('.file-viewer-dock-header')
-      ?.insertAdjacentElement('afterend', navigationBar);
+  if (navigationBar) dockPanel.querySelector('.file-viewer-dock-header')?.prepend(navigationBar);
   transferViewerBody(source, target);
   hideModal(false);
   registerDockBackLayer();
@@ -444,10 +447,7 @@ async function restoreFileViewerDock(path: string, state?: FileNavigationSnapsho
   const dockPanel = document.getElementById('file-viewer-dock');
   const terminalPage = document.getElementById('app');
   if (dockPanel) dockPanel.classList.remove('hidden');
-  if (navigationBar)
-    dockPanel
-      ?.querySelector('.file-viewer-dock-header')
-      ?.insertAdjacentElement('afterend', navigationBar);
+  if (navigationBar) dockPanel?.querySelector('.file-viewer-dock-header')?.prepend(navigationBar);
   terminalPage?.classList.add('file-viewer-docked');
   hideModal(false);
 
@@ -566,8 +566,7 @@ function hideModal(restoreFocus = true): void {
 function showModal(): void {
   const opening = modal?.classList.contains('hidden');
   if (opening) modalFocus?.remember($fileViewerDocked.get());
-  if (navigationBar)
-    modal?.querySelector('.modal-header')?.insertAdjacentElement('afterend', navigationBar);
+  if (navigationBar) modal?.querySelector('.modal-header')?.prepend(navigationBar);
   if (!releaseBackButtonLayer) {
     releaseBackButtonLayer = registerBackButtonLayer(() => {
       if (isViewerMaximized()) setViewerMaximized(false);
