@@ -133,7 +133,23 @@ public sealed record SwarmDiagnosticsSnapshot(
     SwarmPeerDiagnostic[] Peers,
     SwarmIssue[] Issues);
 
+internal sealed record ConnectV3WsAuthMessage(string Type, string ScopeId, string NodeId, string NodeToken);
+internal sealed record ConnectV3WsPresenceMessage(string Type, string Payload);
+internal sealed record ConnectV3WsCloseMessage(string Type, string ConnectionId);
+internal sealed record ConnectV3WsSignalMessage(
+    string Type,
+    string ConnectionId,
+    string? Sdp = null,
+    string? Candidate = null,
+    string? SdpMid = null,
+    int? SdpMLineIndex = null,
+    string? State = null);
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(ConnectV3WsAuthMessage))]
+[JsonSerializable(typeof(ConnectV3WsPresenceMessage))]
+[JsonSerializable(typeof(ConnectV3WsCloseMessage))]
+[JsonSerializable(typeof(ConnectV3WsSignalMessage))]
 [JsonSerializable(typeof(ConnectV3ScopeConfiguration))]
 [JsonSerializable(typeof(ConnectV3InviteTokenPayload))]
 [JsonSerializable(typeof(ConnectV3RecoveryKeyPayload))]
