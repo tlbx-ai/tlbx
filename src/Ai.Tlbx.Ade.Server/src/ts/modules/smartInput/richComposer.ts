@@ -66,6 +66,14 @@ export interface RichComposerCallbacks {
     original?: AppServerControlComposerDraftAttachment,
     signal?: AbortSignal,
   ) => Promise<AppServerControlComposerDraftAttachment>;
+  stageFileOptimistic?: (
+    sessionId: string,
+    file: File,
+    signal?: AbortSignal,
+  ) => {
+    attachment: AppServerControlComposerDraftAttachment;
+    done: Promise<AppServerControlComposerDraftAttachment>;
+  };
   stageText: (
     sessionId: string,
     text: string,
@@ -771,7 +779,7 @@ export class RichComposer {
   }
   private open(id: string, position?: number): void {
     const attachment = this.resolve(id);
-    if (!attachment || !this.sessionId) return;
+    if (!attachment || !this.sessionId || !attachment.uploadedPath) return;
     const annotation =
       attachment.kind === 'image' && position !== undefined
         ? this.createImageAnnotationBinding(position, id, attachment)
@@ -783,6 +791,34 @@ export class RichComposer {
     if (!view || String(view.state.doc.nodeAt(position)?.attrs.referenceId) !== id) return;
     view.dispatch(closeHistory(view.state.tr).delete(position, position + 1));
     view.focus();
+  }
+  private removeAttachmentById(sessionId: string, id: string): void {
+    const saved = this.editors.get(sessionId);
+    if (!saved) return;
+    const positions: number[] = [];
+    saved.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'attachment' && String(node.attrs.referenceId) === id) {
+        positions.push(pos);
+      }
+    });
+    if (positions.length === 0) return;
+    const tr = closeHistory(saved.state.tr);
+    for (let i = positions.length - 1; i >= 0; i--) {
+      const pos = positions[i];
+      if (pos !== undefined) tr.delete(pos, pos + 1);
+    }
+    if (this.sessionId === sessionId && this.view) {
+      this.view.dispatch(tr);
+    } else {
+      const state = saved.state.apply(tr);
+      const draft = draftFromRichDocument(
+        saved.draft,
+        state.doc,
+        state.selection.toJSON() as Record<string, unknown>,
+      );
+      this.editors.set(sessionId, { state, draft, generation: saved.generation });
+      this.callbacks.changed(sessionId, draft, tr.docChanged);
+    }
   }
   private createImageAnnotationBinding(
     position: number,
@@ -972,6 +1008,12 @@ export class RichComposer {
     if (!data.html && !data.text && !data.files.length) return;
     const saved = this.editors.get(sessionId);
     if (!saved) return;
+    const largeText =
+      !data.html && !data.files.length && shouldConvertPastedTextToSmartInputReference(data.text);
+    if (!largeText && this.callbacks.stageFileOptimistic) {
+      this.insertClipboardOptimistic(sessionId, data, selection);
+      return;
+    }
     const pending = {
       sessionId,
       bookmark: (selection ?? saved.state.selection).getBookmark(),
@@ -1061,5 +1103,66 @@ export class RichComposer {
       }
     };
     void this.callbacks.pending(sessionId, action);
+  }
+
+  private insertClipboardOptimistic(
+    sessionId: string,
+    data: RichClipboardData,
+    selection?: Selection,
+  ): void {
+    const stageOptimistic = this.callbacks.stageFileOptimistic;
+    const saved = this.editors.get(sessionId);
+    const signal = this.lifetimes.get(sessionId)?.signal;
+    if (!stageOptimistic || !saved || !signal || signal.aborted) return;
+
+    const resolvedData = materializeRichClipboardImages(data);
+    const uniqueFiles = Array.from(new Set(resolvedData.files));
+    const stagedMap = new Map<File, AppServerControlComposerDraftAttachment>();
+    const backgroundUploads: Array<{
+      id: string;
+      done: Promise<AppServerControlComposerDraftAttachment>;
+    }> = [];
+    for (const file of uniqueFiles) {
+      const staged = stageOptimistic(sessionId, file, signal);
+      stagedMap.set(file, staged.attachment);
+      backgroundUploads.push({ id: staged.attachment.id, done: staged.done });
+    }
+
+    const ids = richClipboardReferenceIds(resolvedData, (file) => stagedMap.get(file)?.id ?? '');
+    const valid = new Set(this.callbacks.attachments(sessionId).map((a) => a.id));
+    const slice = richClipboardSlice(resolvedData, ids, valid);
+    const targetSelection = selection ?? saved.state.selection;
+    this.pasteSlice(sessionId, slice, targetSelection, ids);
+
+    if (backgroundUploads.length === 0) return;
+    const generation = saved.generation;
+    void this.callbacks.pending(sessionId, async () => {
+      const settled = await Promise.allSettled(
+        backgroundUploads.map(async ({ id, done }) => {
+          try {
+            await done;
+          } catch (error) {
+            if (!signal.aborted && this.editors.get(sessionId)?.generation === generation) {
+              this.removeAttachmentById(sessionId, id);
+            }
+            throw error;
+          } finally {
+            if (!signal.aborted && this.editors.get(sessionId)?.generation === generation) {
+              for (const refresh of this.refreshers) refresh();
+            }
+          }
+        }),
+      );
+      const firstError = settled.find(
+        (result): result is PromiseRejectedResult => result.status === 'rejected',
+      );
+      if (firstError && !signal.aborted && this.editors.get(sessionId)?.generation === generation) {
+        const message =
+          firstError.reason instanceof Error
+            ? firstError.reason.message
+            : t('smartInput.attachmentUploadFailed');
+        this.callbacks.notice(message);
+      }
+    });
   }
 }

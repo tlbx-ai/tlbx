@@ -49,6 +49,7 @@ export function richAttachmentView(
     const src = attachment?.previewUrl ?? '';
     const displayName = attachment?.displayName ?? '';
     dom.dataset.attachmentKind = kind;
+    dom.dataset.uploading = attachment && !attachment.uploadedPath ? 'true' : 'false';
     label.textContent = attachment?.referenceLabel ?? (displayName || t('smartInput.fileBadge'));
     preview.title = displayName;
     image.hidden = !src;

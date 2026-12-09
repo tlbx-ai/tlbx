@@ -732,6 +732,57 @@ function handleRichComposerKeydown(event: KeyboardEvent): boolean {
   return false;
 }
 
+function stageOptimisticRichComposerFile(
+  sessionId: string,
+  file: File,
+  signal?: AbortSignal,
+): {
+  attachment: AppServerControlComposerDraftAttachment;
+  done: Promise<AppServerControlComposerDraftAttachment>;
+} {
+  const attachment = isAppServerControlComposerImageFile(file)
+    ? createImageDraftAttachmentWithReference(sessionId, file, null)
+    : createAppServerControlComposerDraftAttachment(sessionId, file, null, file);
+  if (attachment.kind === 'file') {
+    attachment.referenceKind = 'file';
+    attachment.referenceOrdinal = allocateSessionReferenceOrdinal(sessionId, 'file');
+    attachment.referenceLabel = formatSmartInputReferenceLabel('file', attachment.referenceOrdinal);
+  }
+  setAppServerControlDraftAttachments(sessionId, [
+    ...getAppServerControlDraftAttachments(sessionId),
+    attachment,
+  ]);
+  const done = uploadRichComposerFile({
+    sessionId,
+    file,
+    uploadFile,
+    ...(signal ? { signal } : {}),
+    tooLarge: t('smartInput.imageTooLarge'),
+    failed: t('smartInput.attachmentUploadFailed'),
+  }).then(
+    (path) => {
+      attachment.uploadedPath = path;
+      attachment.file = null;
+      const current = getAppServerControlDraftAttachments(sessionId);
+      if (current.some((item) => item.id === attachment.id)) {
+        setAppServerControlDraftAttachments(sessionId, [...current]);
+      }
+      return attachment;
+    },
+    (error: unknown) => {
+      const current = getAppServerControlDraftAttachments(sessionId);
+      if (current.some((item) => item.id === attachment.id)) {
+        setAppServerControlDraftAttachments(
+          sessionId,
+          current.filter((item) => item.id !== attachment.id),
+        );
+      }
+      throw error;
+    },
+  );
+  return { attachment, done };
+}
+
 async function stageRichComposerFile(
   sessionId: string,
   file: File,
@@ -1045,6 +1096,7 @@ function initializeRichComposer(textarea: HTMLTextAreaElement): void {
       });
     },
     stageFile: stageRichComposerFile,
+    stageFileOptimistic: stageOptimisticRichComposerFile,
     stageText: stageRichComposerText,
     attachments: getAppServerControlDraftAttachments,
     open: (sessionId, attachment, imageAnnotation) => {
@@ -1389,10 +1441,15 @@ function syncTextareaSelectionToComposerBoundaries(textarea: HTMLTextAreaElement
 function createImageDraftAttachmentWithReference(
   sessionId: string,
   file: File,
-  uploadedPath: string,
+  uploadedPath: string | null,
   referenceOrdinal: number = allocateSessionReferenceOrdinal(sessionId, 'image'),
 ): AppServerControlComposerDraftAttachment {
-  const attachment = createAppServerControlComposerDraftAttachment(sessionId, file, uploadedPath);
+  const attachment = createAppServerControlComposerDraftAttachment(
+    sessionId,
+    file,
+    uploadedPath,
+    uploadedPath ? null : file,
+  );
   attachment.referenceKind = 'image';
   attachment.referenceOrdinal = referenceOrdinal;
   attachment.referenceLabel = formatSmartInputReferenceLabel('image', referenceOrdinal);

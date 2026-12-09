@@ -648,10 +648,21 @@ function normalizeHtmlPasteText(text: string): string {
 export function createAppServerControlComposerDraftAttachment(
   sessionId: string,
   file: Pick<File, 'name' | 'size' | 'type'>,
-  uploadedPath: string,
+  uploadedPath: string | null,
   localFile: File | null = null,
 ): AppServerControlComposerDraftAttachment {
   const image = isAppServerControlComposerImageFile(file);
+  let previewUrl: string | null = null;
+  if (image) {
+    if (uploadedPath) {
+      previewUrl = buildAppServerControlComposerAttachmentFileUrl(sessionId, uploadedPath);
+    } else {
+      const blob = localFile ?? (file instanceof Blob ? file : null);
+      if (blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        previewUrl = URL.createObjectURL(blob);
+      }
+    }
+  }
   return {
     id: createDraftAttachmentId(),
     kind: image ? 'image' : 'file',
@@ -665,9 +676,7 @@ export function createAppServerControlComposerDraftAttachment(
     referenceLineCount: null,
     referenceOrdinal: null,
     sizeBytes: file.size,
-    previewUrl: image
-      ? buildAppServerControlComposerAttachmentFileUrl(sessionId, uploadedPath)
-      : null,
+    previewUrl,
   };
 }
 
