@@ -1005,16 +1005,27 @@
               <nav class="settings-tabs" role="tablist">
                 <button
                   class="settings-tab active"
-                  data-tab="updates"
+                  data-tab="appearance"
                   role="tab"
                   aria-selected="true"
-                  data-i18n-title="settings.updatesAbout.tooltip"
-                  title="Versions, updates, trust status, install details, and open-source notices."
+                  data-i18n-title="settings.generalAppearance.tooltip"
+                  title="Theme, language, wallpaper, navigation, and keyboard shortcuts."
                 >
-                  <span class="icon">&#xea0c;</span>
-                  <span class="tab-label" data-i18n="settings.updatesAbout">
-                    Updates &amp; About
+                  <span class="icon">&#xe90d;</span>
+                  <span class="tab-label" data-i18n="settings.generalAppearance">
+                    General &amp; Appearance
                   </span>
+                </button>
+                <button
+                  class="settings-tab"
+                  data-tab="ai-voice"
+                  role="tab"
+                  aria-selected="false"
+                  data-i18n-title="settings.aiVoice.tooltip"
+                  title="AI provider keys, voice orchestration, agent chat appearance, and Codex defaults."
+                >
+                  <span class="icon">&#xea15;</span>
+                  <span class="tab-label" data-i18n="settings.aiVoice">AI &amp; Voice</span>
                 </button>
                 <button
                   class="settings-tab"
@@ -1044,59 +1055,15 @@
                 </button>
                 <button
                   class="settings-tab"
-                  data-tab="ai-agents"
-                  role="tab"
-                  aria-selected="false"
-                  data-i18n-title="settings.aiAgents.tooltip"
-                  title="Defaults for non-terminal AI sessions and how agent history is shown."
-                >
-                  <span class="icon">&#xe925;</span>
-                  <span class="tab-label" data-i18n="settings.aiAgents">AI Agents</span>
-                </button>
-                <button
-                  class="settings-tab"
-                  data-tab="ai-voice"
-                  role="tab"
-                  aria-selected="false"
-                  title="Provider keys and voice orchestration"
-                >
-                  <span class="icon">&#xea15;</span><span class="tab-label">AI &amp; Voice</span>
-                </button>
-                <button
-                  class="settings-tab"
-                  data-tab="workflow"
-                  role="tab"
-                  aria-selected="false"
-                  data-i18n-title="settings.workflowGit.tooltip"
-                  title="Command Bay input, Automation Bar, file linking, bookmarks, tab naming, and Git/worktree workflow."
-                >
-                  <span class="icon">&#xe993;</span>
-                  <span class="tab-label" data-i18n="settings.workflowGit"
-                    >Command Bay &amp; Workflow</span
-                  >
-                </button>
-                <button
-                  class="settings-tab"
-                  data-tab="appearance"
-                  role="tab"
-                  aria-selected="false"
-                  data-i18n-title="settings.appearance.tooltip"
-                  title="Theme, language, wallpaper, and global UI atmosphere."
-                >
-                  <span class="icon">&#xe90d;</span>
-                  <span class="tab-label" data-i18n="settings.appearance">Appearance</span>
-                </button>
-                <button
-                  class="settings-tab"
                   data-tab="sessions"
                   role="tab"
                   aria-selected="false"
-                  data-i18n-title="settings.sessionsStartup.tooltip"
-                  title="Defaults for new terminals, session resume, runtime behavior, and browser-size ownership."
+                  data-i18n-title="settings.sessionsWorkflow.tooltip"
+                  title="New session defaults, resume behavior, Command Bay, Git worktrees, and CLI integrations."
                 >
-                  <span class="icon">&#xea0c;</span>
-                  <span class="tab-label" data-i18n="settings.sessionsStartup">
-                    Sessions &amp; Startup
+                  <span class="icon">&#xe993;</span>
+                  <span class="tab-label" data-i18n="settings.sessionsWorkflow">
+                    Sessions &amp; Workflow
                   </span>
                 </button>
                 <button
@@ -1104,25 +1071,25 @@
                   data-tab="security"
                   role="tab"
                   aria-selected="false"
-                  data-i18n-title="settings.securityAccess.tooltip"
-                  title="Passwords, API keys, certificates, firewall, and terminal process identity."
+                  data-i18n-title="settings.securityRemote.tooltip"
+                  title="tlbx Link, passwords, API keys, connected hosts, certificates, and firewall."
                 >
                   <span class="icon">&#xe908;</span>
-                  <span class="tab-label" data-i18n="settings.securityAccess">
-                    Security &amp; Access
+                  <span class="tab-label" data-i18n="settings.securityRemote">
+                    Security &amp; Remote
                   </span>
                 </button>
                 <button
                   class="settings-tab"
-                  data-tab="connected-hosts"
+                  data-tab="updates"
                   role="tab"
                   aria-selected="false"
-                  data-i18n-title="settings.connectedHosts.tooltip"
-                  title="Remote tlbx hosts, shared trust, and host-oriented integrations."
+                  data-i18n-title="settings.updatesAbout.tooltip"
+                  title="Versions, updates, trust status, install details, and open-source notices."
                 >
-                  <span class="icon">&#xe925;</span>
-                  <span class="tab-label" data-i18n="settings.connectedHosts">
-                    Connected Hosts
+                  <span class="icon">&#xea0c;</span>
+                  <span class="tab-label" data-i18n="settings.updatesAbout">
+                    Updates &amp; About
                   </span>
                 </button>
                 <button
@@ -1143,111 +1110,282 @@
               <!-- Right: Content Area -->
               <div class="settings-content" role="tabpanel">
                 <section class="settings-panel hidden" data-panel="ai-voice">
-                  <h2>AI &amp; Voice</h2>
-                  <p>
-                    Talk to GPT-Live 1 to inspect and steer your terminal and Agent Controller
-                    sessions. The orchestration worker uses the model selected below.
-                  </p>
-                  <p>
-                    Keys are saved in this tlbx installation's protected secret storage. Only masked
-                    previews are returned to the browser. OpenAI is required for voice; the worker
-                    needs its provider's key.
-                  </p>
-                  <div class="setting-row ai-provider-row">
-                    <div class="setting-label">
-                      <label for="ai-key-openai">OpenAI</label
-                      ><span class="setting-description" id="ai-key-status-openai">Loading…</span>
+                  <h2 data-i18n="settings.aiVoice">AI &amp; Voice</h2>
+                  <div class="settings-section">
+                    <h3 data-i18n="settings.aiVoice.providersModels">Providers &amp; Models</h3>
+                    <p class="setting-hint" data-i18n="settings.aiVoice.intro">
+                      Talk to GPT-Live 1 to inspect and steer your terminal and Agent Controller
+                      sessions. The orchestration worker uses the model selected below.
+                    </p>
+                    <p class="setting-hint" data-i18n="settings.aiVoice.keysHint">
+                      Keys are saved in this tlbx installation's protected secret storage. Only masked
+                      previews are returned to the browser. OpenAI is required for voice; the worker
+                      needs its provider's key.
+                    </p>
+                    <div class="setting-row ai-provider-row">
+                      <div class="setting-label">
+                        <label for="ai-key-openai">OpenAI</label
+                        ><span class="setting-description" id="ai-key-status-openai">Loading…</span>
+                      </div>
+                      <div class="setting-control ai-provider-controls">
+                        <input
+                          id="ai-key-openai"
+                          type="password"
+                          autocomplete="off"
+                          spellcheck="false"
+                          placeholder="Paste API key"
+                          aria-label="OpenAI API key"
+                        />
+                        <button id="ai-key-save-openai" type="button" class="btn-secondary">
+                          Save
+                        </button>
+                        <button id="ai-key-remove-openai" type="button" class="btn-secondary">
+                          Remove
+                        </button>
+                      </div>
                     </div>
-                    <div class="setting-control ai-provider-controls">
-                      <input
-                        id="ai-key-openai"
-                        type="password"
-                        autocomplete="off"
-                        spellcheck="false"
-                        placeholder="Paste API key"
-                        aria-label="OpenAI API key"
-                      />
-                      <button id="ai-key-save-openai" type="button" class="btn-secondary">
-                        Save
-                      </button>
-                      <button id="ai-key-remove-openai" type="button" class="btn-secondary">
-                        Remove
-                      </button>
+                    <div class="setting-row ai-provider-row">
+                      <div class="setting-label">
+                        <label for="ai-key-google">Google</label
+                        ><span class="setting-description" id="ai-key-status-google">Loading…</span>
+                      </div>
+                      <div class="setting-control ai-provider-controls">
+                        <input
+                          id="ai-key-google"
+                          type="password"
+                          autocomplete="off"
+                          spellcheck="false"
+                          placeholder="Paste API key"
+                          aria-label="Google API key"
+                        />
+                        <button id="ai-key-save-google" type="button" class="btn-secondary">
+                          Save
+                        </button>
+                        <button id="ai-key-remove-google" type="button" class="btn-secondary">
+                          Remove
+                        </button>
+                      </div>
                     </div>
+                    <div class="setting-row ai-provider-row">
+                      <div class="setting-label">
+                        <label for="ai-key-anthropic">Anthropic</label
+                        ><span class="setting-description" id="ai-key-status-anthropic"
+                          >Loading…</span
+                        >
+                      </div>
+                      <div class="setting-control ai-provider-controls">
+                        <input
+                          id="ai-key-anthropic"
+                          type="password"
+                          autocomplete="off"
+                          spellcheck="false"
+                          placeholder="Paste API key"
+                          aria-label="Anthropic API key"
+                        />
+                        <button id="ai-key-save-anthropic" type="button" class="btn-secondary">
+                          Save
+                        </button>
+                        <button id="ai-key-remove-anthropic" type="button" class="btn-secondary">
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                    <div class="setting-row ai-provider-row">
+                      <div class="setting-label">
+                        <label for="ai-key-xai">xAI</label
+                        ><span class="setting-description" id="ai-key-status-xai">Loading…</span>
+                      </div>
+                      <div class="setting-control ai-provider-controls">
+                        <input
+                          id="ai-key-xai"
+                          type="password"
+                          autocomplete="off"
+                          spellcheck="false"
+                          placeholder="Paste API key"
+                          aria-label="xAI API key"
+                        />
+                        <button id="ai-key-save-xai" type="button" class="btn-secondary">Save</button>
+                        <button id="ai-key-remove-xai" type="button" class="btn-secondary">
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                    <div class="setting-row">
+                      <label for="ai-worker-model" data-i18n="settings.aiVoice.workerModel"
+                        >Orchestration worker</label
+                      ><select id="ai-worker-model"></select>
+                    </div>
+                    <p id="ai-settings-status" role="status"></p>
                   </div>
-                  <div class="setting-row ai-provider-row">
-                    <div class="setting-label">
-                      <label for="ai-key-google">Google</label
-                      ><span class="setting-description" id="ai-key-status-google">Loading…</span>
-                    </div>
-                    <div class="setting-control ai-provider-controls">
-                      <input
-                        id="ai-key-google"
-                        type="password"
-                        autocomplete="off"
-                        spellcheck="false"
-                        placeholder="Paste API key"
-                        aria-label="Google API key"
-                      />
-                      <button id="ai-key-save-google" type="button" class="btn-secondary">
-                        Save
-                      </button>
-                      <button id="ai-key-remove-google" type="button" class="btn-secondary">
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                  <div class="setting-row ai-provider-row">
-                    <div class="setting-label">
-                      <label for="ai-key-anthropic">Anthropic</label
-                      ><span class="setting-description" id="ai-key-status-anthropic"
-                        >Loading…</span
+
+                  <div class="settings-section">
+                    <h3 data-i18n="settings.aiAgents.conversationView">Conversation View</h3>
+                    <div class="setting-row">
+                      <label
+                        for="setting-agent-message-font-family"
+                        data-i18n="settings.agentUi.messageFont"
+                        >Message Font</label
                       >
+                      <select id="setting-agent-message-font-family">
+                        <option
+                          value="default"
+                          data-i18n="settings.options.agentMessageFontDefault"
+                        >
+                          Default
+                        </option>
+                        <option value="sans" data-i18n="settings.options.agentMessageFontSans">
+                          Sans
+                        </option>
+                        <option value="serif" data-i18n="settings.options.agentMessageFontSerif">
+                          Serif
+                        </option>
+                        <option value="Segoe UI">Segoe UI</option>
+                        <option value="Helvetica Neue">Helvetica Neue</option>
+                        <option value="Arial">Arial</option>
+                        <option value="Verdana">Verdana</option>
+                        <option value="Tahoma">Tahoma</option>
+                        <option value="Trebuchet MS">Trebuchet MS</option>
+                        <option value="Cascadia Code">Cascadia Code</option>
+                        <option value="Cascadia Code SemiBold">Cascadia Code SemiBold</option>
+                        <option value="JetBrains Mono">JetBrains Mono</option>
+                        <option value="OpenMono">OpenMono</option>
+                        <option value="Terminus">Terminus</option>
+                      </select>
                     </div>
-                    <div class="setting-control ai-provider-controls">
-                      <input
-                        id="ai-key-anthropic"
-                        type="password"
-                        autocomplete="off"
+                    <div class="setting-row">
+                      <label
+                        for="setting-agent-code-font-family"
+                        data-i18n="settings.agentUi.codeFontFamily"
+                        >Code &amp; Tool Font</label
+                      >
+                      <select id="setting-agent-code-font-family">
+                        <option
+                          value="terminal"
+                          data-i18n="settings.options.agentCodeFontTerminal"
+                        >
+                          Follow Terminal Font
+                        </option>
+                        <option value="Cascadia Code">Cascadia Code</option>
+                        <option value="Cascadia Code SemiBold">Cascadia Code SemiBold</option>
+                        <option value="JetBrains Mono">JetBrains Mono</option>
+                        <option value="OpenMono">OpenMono</option>
+                        <option value="Terminus">Terminus</option>
+                      </select>
+                    </div>
+                    <div id="settings-agent-chat-appearance"></div>
+                    <div class="setting-row">
+                      <label
+                        for="setting-show-agent-message-timestamps"
+                        data-i18n="settings.agentUi.showMessageTimestamps"
+                        >Show Timestamps On Agent Messages</label
+                      >
+                      <input type="checkbox" id="setting-show-agent-message-timestamps" />
+                    </div>
+                    <div class="setting-row">
+                      <label
+                        for="setting-show-agent-technical-details"
+                        data-i18n="settings.agentUi.showAgentTechnicalDetails"
+                        >Show technical details</label
+                      >
+                      <input type="checkbox" id="setting-show-agent-technical-details" />
+                    </div>
+                    <div class="setting-row">
+                      <label
+                        for="setting-agent-warm-pool-enabled"
+                        data-i18n="settings.agentUi.warmPoolEnabled"
+                        data-i18n-title="settings.agentUi.warmPoolHint"
+                        >Pre-warm used ACP agents</label
+                      >
+                      <input type="checkbox" id="setting-agent-warm-pool-enabled" checked />
+                    </div>
+                    <div class="setting-row">
+                      <label
+                        for="setting-tool-call-output-lines"
+                        data-i18n="settings.agentUi.toolCallOutputLines"
+                        >Tool call output lines</label
+                      >
+                      <div
+                        class="text-input-wrapper"
+                        data-setting="toolCallOutputLines"
+                        data-type="number"
+                      >
+                        <input
+                          type="number"
+                          id="setting-tool-call-output-lines"
+                          min="0"
+                          max="20"
+                          value="5"
+                        />
+                        <button type="button" class="inline-save-btn" title="Save">
+                          <span class="icon">&#xe90f;</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="setting-row">
+                      <label
+                        for="setting-agent-image-preview-width"
+                        data-i18n="settings.agentUi.agentImagePreviewWidth"
+                        >Maximum image preview width (px)</label
+                      >
+                      <div
+                        class="text-input-wrapper"
+                        data-setting="agentImagePreviewWidth"
+                        data-type="number"
+                      >
+                        <input
+                          type="number"
+                          id="setting-agent-image-preview-width"
+                          min="120"
+                          max="1000"
+                          value="520"
+                        />
+                        <button type="button" class="inline-save-btn" title="Save">
+                          <span class="icon">&#xe90f;</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="settings-section">
+                    <h3 data-i18n="settings.aiAgents.codexDefaults">Codex Defaults</h3>
+                    <div class="setting-row">
+                      <label
+                        for="setting-codex-yolo-default"
+                        data-i18n="settings.agentUi.codexYoloDefault"
+                        >Enable Codex --yolo by default</label
+                      >
+                      <input type="checkbox" id="setting-codex-yolo-default" />
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-label">
+                        <label for="setting-voice-autosend" data-i18n="settings.aiVoice.voiceAutoSend"
+                          >Auto-send voice dictation</label
+                        >
+                        <span class="setting-scope-badge" data-i18n="settings.scopeBrowser"
+                          >This browser</span
+                        >
+                      </div>
+                      <input type="checkbox" id="setting-voice-autosend" />
+                    </div>
+                    <p class="setting-hint" data-i18n="settings.aiVoice.voiceAutoSendHint">
+                      Automatically sends transcribed voice input in the composer. Can also be toggled by long-pressing the Send button.
+                    </p>
+                    <div class="setting-row setting-row-stack">
+                      <label for="setting-codex-env" data-i18n="settings.agentUi.codexEnv"
+                        >Codex Environment Variables</label
+                      >
+                      <textarea
+                        id="setting-codex-env"
+                        class="settings-textarea"
+                        rows="5"
                         spellcheck="false"
-                        placeholder="Paste API key"
-                        aria-label="Anthropic API key"
-                      />
-                      <button id="ai-key-save-anthropic" type="button" class="btn-secondary">
-                        Save
-                      </button>
-                      <button id="ai-key-remove-anthropic" type="button" class="btn-secondary">
-                        Remove
-                      </button>
+                        data-i18n-placeholder="settings.agentUi.agentEnvHint"
+                        placeholder="KEY=value"
+                      ></textarea>
                     </div>
                   </div>
-                  <div class="setting-row ai-provider-row">
-                    <div class="setting-label">
-                      <label for="ai-key-xai">xAI</label
-                      ><span class="setting-description" id="ai-key-status-xai">Loading…</span>
-                    </div>
-                    <div class="setting-control ai-provider-controls">
-                      <input
-                        id="ai-key-xai"
-                        type="password"
-                        autocomplete="off"
-                        spellcheck="false"
-                        placeholder="Paste API key"
-                        aria-label="xAI API key"
-                      />
-                      <button id="ai-key-save-xai" type="button" class="btn-secondary">Save</button>
-                      <button id="ai-key-remove-xai" type="button" class="btn-secondary">
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                  <div class="setting-row">
-                    <label for="ai-worker-model">Orchestration worker</label
-                    ><select id="ai-worker-model"></select>
-                  </div>
-                  <p id="ai-settings-status" role="status"></p>
                 </section>
-                <section class="settings-panel" data-panel="updates">
+                <section class="settings-panel hidden" data-panel="updates">
                   <h2 data-i18n="settings.updatesAbout.title">Updates &amp; About</h2>
 
                   <div class="settings-section">
@@ -2087,304 +2225,25 @@
                       Keeps fullscreen terminal apps in charge of cursor show/hide sequences.
                       Disable only if simple shells visibly flicker during heavy output.
                     </p>
-                  </div>
-                </section>
-
-                <section class="settings-panel hidden" data-panel="ai-agents">
-                  <h2 data-i18n="settings.aiAgents.title">AI Agents</h2>
-
-                  <div class="settings-section">
-                    <h3 data-i18n="settings.aiAgents.conversationView">Conversation View</h3>
                     <div class="setting-row">
-                      <label
-                        for="setting-agent-message-font-family"
-                        data-i18n="settings.agentUi.messageFont"
-                        >Message Font</label
-                      >
-                      <select id="setting-agent-message-font-family">
-                        <option
-                          value="default"
-                          data-i18n="settings.options.agentMessageFontDefault"
+                      <div class="setting-label">
+                        <label for="terminal-link-confirmation" data-i18n="terminalLinks.settingLabel"
+                          >Confirm before opening terminal links</label
                         >
-                          Default
-                        </option>
-                        <option value="sans" data-i18n="settings.options.agentMessageFontSans">
-                          Sans
-                        </option>
-                        <option value="serif" data-i18n="settings.options.agentMessageFontSerif">
-                          Serif
-                        </option>
-                        <option value="Segoe UI">Segoe UI</option>
-                        <option value="Helvetica Neue">Helvetica Neue</option>
-                        <option value="Arial">Arial</option>
-                        <option value="Verdana">Verdana</option>
-                        <option value="Tahoma">Tahoma</option>
-                        <option value="Trebuchet MS">Trebuchet MS</option>
-                        <option value="Cascadia Code">Cascadia Code</option>
-                        <option value="Cascadia Code SemiBold">Cascadia Code SemiBold</option>
-                        <option value="JetBrains Mono">JetBrains Mono</option>
-                        <option value="OpenMono">OpenMono</option>
-                        <option value="Terminus">Terminus</option>
-                      </select>
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-agent-code-font-family"
-                        data-i18n="settings.agentUi.codeFontFamily"
-                        >Code &amp; Tool Font</label
-                      >
-                      <select id="setting-agent-code-font-family">
-                        <option
-                          value="terminal"
-                          data-i18n="settings.options.agentCodeFontTerminal"
+                        <span class="setting-scope-badge" data-i18n="settings.scopeBrowser"
+                          >This browser</span
                         >
-                          Follow Terminal Font
-                        </option>
-                        <option value="Cascadia Code">Cascadia Code</option>
-                        <option value="Cascadia Code SemiBold">Cascadia Code SemiBold</option>
-                        <option value="JetBrains Mono">JetBrains Mono</option>
-                        <option value="OpenMono">OpenMono</option>
-                        <option value="Terminus">Terminus</option>
-                      </select>
-                    </div>
-                    <div id="settings-agent-chat-appearance"></div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-show-agent-message-timestamps"
-                        data-i18n="settings.agentUi.showMessageTimestamps"
-                        >Show Timestamps On Agent Messages</label
-                      >
-                      <input type="checkbox" id="setting-show-agent-message-timestamps" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-show-agent-technical-details"
-                        data-i18n="settings.agentUi.showAgentTechnicalDetails"
-                        >Show technical details</label
-                      >
-                      <input type="checkbox" id="setting-show-agent-technical-details" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-agent-warm-pool-enabled"
-                        data-i18n="settings.agentUi.warmPoolEnabled"
-                        data-i18n-title="settings.agentUi.warmPoolHint"
-                        >Pre-warm used ACP agents</label
-                      >
-                      <input type="checkbox" id="setting-agent-warm-pool-enabled" checked />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-tool-call-output-lines"
-                        data-i18n="settings.agentUi.toolCallOutputLines"
-                        >Tool call output lines</label
-                      >
-                      <div
-                        class="text-input-wrapper"
-                        data-setting="toolCallOutputLines"
-                        data-type="number"
-                      >
-                        <input
-                          type="number"
-                          id="setting-tool-call-output-lines"
-                          min="0"
-                          max="20"
-                          value="5"
-                        />
-                        <button type="button" class="inline-save-btn" title="Save">
-                          <span class="icon">&#xe90f;</span>
-                        </button>
                       </div>
+                      <input id="terminal-link-confirmation" type="checkbox" />
                     </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-agent-image-preview-width"
-                        data-i18n="settings.agentUi.agentImagePreviewWidth"
-                        >Maximum image preview width (px)</label
-                      >
-                      <div
-                        class="text-input-wrapper"
-                        data-setting="agentImagePreviewWidth"
-                        data-type="number"
-                      >
-                        <input
-                          type="number"
-                          id="setting-agent-image-preview-width"
-                          min="120"
-                          max="1000"
-                          value="520"
-                        />
-                        <button type="button" class="inline-save-btn" title="Save">
-                          <span class="icon">&#xe90f;</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="settings-section">
-                    <h3 data-i18n="settings.aiAgents.codexDefaults">Codex Defaults</h3>
-                    <div class="setting-row">
-                      <label
-                        for="setting-codex-yolo-default"
-                        data-i18n="settings.agentUi.codexYoloDefault"
-                        >Enable Codex --yolo by default</label
-                      >
-                      <input type="checkbox" id="setting-codex-yolo-default" />
-                    </div>
-                    <div class="setting-row setting-row-stack">
-                      <label for="setting-codex-env" data-i18n="settings.agentUi.codexEnv"
-                        >Codex Environment Variables</label
-                      >
-                      <textarea
-                        id="setting-codex-env"
-                        class="settings-textarea"
-                        rows="5"
-                        spellcheck="false"
-                        data-i18n-placeholder="settings.agentUi.agentEnvHint"
-                        placeholder="KEY=value"
-                      ></textarea>
-                    </div>
-                  </div>
-                </section>
-
-                <section class="settings-panel hidden" data-panel="workflow">
-                  <h2 data-i18n="settings.workflowGit.title">Command Bay &amp; Workflow</h2>
-
-                  <div class="settings-section">
-                    <h3 data-i18n="settings.workflowGit.workflowControls">
-                      Command Bay &amp; Automation
-                    </h3>
-                    <div class="setting-row">
-                      <label for="setting-input-mode" data-i18n="settings.behavior.inputMode"
-                        >Input Mode</label
-                      >
-                      <select id="setting-input-mode">
-                        <option value="keyboard" data-i18n="settings.options.inputKeyboard">
-                          Keyboard
-                        </option>
-                        <option value="smartinput" data-i18n="settings.options.inputSmartInput">
-                          Smart Input
-                        </option>
-                        <option value="both" data-i18n="settings.options.inputBoth">Both</option>
-                      </select>
-                    </div>
-                    <p class="setting-hint" data-i18n="settings.behavior.inputModeHint">
-                      Smart Input uses a text box instead of direct keyboard input. Both mode docks
-                      the input bar below the terminal.
+                    <p class="setting-description" data-i18n="terminalLinks.settingHint">
+                      Applies to this browser. Links always open in a new tab.
                     </p>
-                    <div class="setting-row">
-                      <label for="setting-manager-bar" data-i18n="settings.behavior.managerBar"
-                        >Automation Bar</label
-                      >
-                      <input type="checkbox" id="setting-manager-bar" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-command-bay-ligatures-enabled"
-                        data-i18n="settings.commandBay.enableLigatures"
-                        >Command Bay Ligatures</label
-                      >
-                      <input type="checkbox" id="setting-command-bay-ligatures-enabled" />
-                    </div>
-                  </div>
-
-                  <div class="settings-section">
-                    <h3 data-i18n="settings.workflowGit.gitWorktrees">Git &amp; Worktrees</h3>
-                    <div class="setting-row">
-                      <label
-                        for="setting-worktree-root-dir"
-                        data-i18n="settings.behavior.worktreeRootDirectory"
-                        >Worktree Root Directory</label
-                      >
-                      <div class="text-input-wrapper" data-setting="worktreeRootDirectory">
-                        <input
-                          type="text"
-                          id="setting-worktree-root-dir"
-                          data-i18n-placeholder="settings.behavior.worktreeRootDirectoryHint"
-                          placeholder="Leave empty to use tlbx's default worktree folder"
-                        />
-                        <button type="button" class="inline-save-btn" title="Save">
-                          <span class="icon">&#xe90f;</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="settings-section">
-                    <h3 data-i18n="settings.workflowGit.navigationDiscovery">
-                      Navigation &amp; Discovery
-                    </h3>
-                    <div class="setting-row">
-                      <label for="setting-tab-title" data-i18n="settings.appearance.browserTabTitle"
-                        >Browser Tab Title</label
-                      >
-                      <select id="setting-tab-title">
-                        <option value="hostname" data-i18n="settings.options.tabHostname">
-                          Hostname
-                        </option>
-                        <option value="static" data-i18n="settings.options.tabStatic">
-                          Just tlbx
-                        </option>
-                        <option value="sessionName" data-i18n="settings.options.tabSessionName">
-                          Session Name
-                        </option>
-                        <option value="terminalTitle" data-i18n="settings.options.tabTerminalTitle">
-                          Terminal Title
-                        </option>
-                        <option
-                          value="foregroundProcess"
-                          data-i18n="settings.options.tabForegroundProcess"
-                        >
-                          Foreground Process
-                        </option>
-                      </select>
-                    </div>
-                    <div class="setting-row">
-                      <label for="setting-show-spaces" data-i18n="settings.behavior.showSpaces">Show Spaces</label>
-                      <input type="checkbox" id="setting-show-spaces" />
-                    </div>
-                    <div class="setting-row">
-                      <label for="setting-show-boards" data-i18n="settings.behavior.showBoards">Show Boards</label>
-                      <input type="checkbox" id="setting-show-boards" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-show-bookmarks"
-                        data-i18n="settings.behavior.showBookmarks"
-                        >Show Bookmarks</label
-                      >
-                      <input type="checkbox" id="setting-show-bookmarks" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-allow-adhoc-session-bookmarks"
-                        data-i18n="settings.behavior.adHocSessionBookmarks"
-                        >Ad-hoc Session Bookmarks</label
-                      >
-                      <input type="checkbox" id="setting-allow-adhoc-session-bookmarks" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-show-sidebar-session-filter"
-                        data-i18n="settings.behavior.sidebarTerminalFilter"
-                        >Sidebar Terminal Filter</label
-                      >
-                      <input type="checkbox" id="setting-show-sidebar-session-filter" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-file-radar"
-                        title="Detects file paths in terminal output and makes them clickable. Click to view files remotely."
-                        data-i18n="settings.behavior.fileRadar"
-                        >File Radar</label
-                      >
-                      <input type="checkbox" id="setting-file-radar" />
-                    </div>
                   </div>
                 </section>
 
-                <section class="settings-panel hidden" data-panel="appearance">
-                  <h2 data-i18n="settings.appearance.title">Appearance</h2>
+                <section class="settings-panel" data-panel="appearance">
+                  <h2 data-i18n="settings.generalAppearance">General &amp; Appearance</h2>
 
                   <div class="settings-section">
                     <h3 data-i18n="settings.appearance.themeLanguage">Theme &amp; Language</h3>
@@ -2579,10 +2438,84 @@
                       File and Git reading panes limit transparency to keep text readable.
                     </p>
                   </div>
+
+                  <div class="settings-section">
+                    <h3 data-i18n="settings.workflowGit.navigationDiscovery">
+                      Navigation &amp; Discovery
+                    </h3>
+                    <div class="setting-row">
+                      <label for="setting-tab-title" data-i18n="settings.appearance.browserTabTitle"
+                        >Browser Tab Title</label
+                      >
+                      <select id="setting-tab-title">
+                        <option value="hostname" data-i18n="settings.options.tabHostname">
+                          Hostname
+                        </option>
+                        <option value="static" data-i18n="settings.options.tabStatic">
+                          Just tlbx
+                        </option>
+                        <option value="sessionName" data-i18n="settings.options.tabSessionName">
+                          Session Name
+                        </option>
+                        <option value="terminalTitle" data-i18n="settings.options.tabTerminalTitle">
+                          Terminal Title
+                        </option>
+                        <option
+                          value="foregroundProcess"
+                          data-i18n="settings.options.tabForegroundProcess"
+                        >
+                          Foreground Process
+                        </option>
+                      </select>
+                    </div>
+                    <div class="setting-row">
+                      <label for="setting-show-spaces" data-i18n="settings.behavior.showSpaces">Show Spaces</label>
+                      <input type="checkbox" id="setting-show-spaces" />
+                    </div>
+                    <div class="setting-row">
+                      <label for="setting-show-boards" data-i18n="settings.behavior.showBoards">Show Boards</label>
+                      <input type="checkbox" id="setting-show-boards" />
+                    </div>
+                    <div class="setting-row">
+                      <label
+                        for="setting-show-bookmarks"
+                        data-i18n="settings.behavior.showBookmarks"
+                        >Show Bookmarks</label
+                      >
+                      <input type="checkbox" id="setting-show-bookmarks" />
+                    </div>
+                    <div class="setting-row">
+                      <label
+                        for="setting-allow-adhoc-session-bookmarks"
+                        data-i18n="settings.behavior.adHocSessionBookmarks"
+                        >Ad-hoc Session Bookmarks</label
+                      >
+                      <input type="checkbox" id="setting-allow-adhoc-session-bookmarks" />
+                    </div>
+                    <div class="setting-row">
+                      <label
+                        for="setting-show-sidebar-session-filter"
+                        data-i18n="settings.behavior.sidebarTerminalFilter"
+                        >Sidebar Terminal Filter</label
+                      >
+                      <input type="checkbox" id="setting-show-sidebar-session-filter" />
+                    </div>
+                    <div class="setting-row">
+                      <label
+                        for="setting-file-radar"
+                        title="Detects file paths in terminal output and makes them clickable. Click to view files remotely."
+                        data-i18n="settings.behavior.fileRadar"
+                        >File Radar</label
+                      >
+                      <input type="checkbox" id="setting-file-radar" />
+                    </div>
+                  </div>
+
+                  <div id="settings-hotkeys-section" class="settings-section"></div>
                 </section>
 
                 <section class="settings-panel hidden" data-panel="sessions">
-                  <h2 data-i18n="settings.sessionsStartup.title">Sessions &amp; Startup</h2>
+                  <h2 data-i18n="settings.sessionsWorkflow">Sessions &amp; Workflow</h2>
 
                   <div class="settings-section">
                     <h3 data-i18n="workspace.title">Save sessions for a restart</h3>
@@ -2794,25 +2727,72 @@
                       use the general default working directory.
                     </p>
                   </div>
+
+                  <div class="settings-section">
+                    <h3 data-i18n="settings.workflowGit.workflowControls">
+                      Command Bay &amp; Automation
+                    </h3>
+                    <div class="setting-row">
+                      <label for="setting-input-mode" data-i18n="settings.behavior.inputMode"
+                        >Input Mode</label
+                      >
+                      <select id="setting-input-mode">
+                        <option value="keyboard" data-i18n="settings.options.inputKeyboard">
+                          Keyboard
+                        </option>
+                        <option value="smartinput" data-i18n="settings.options.inputSmartInput">
+                          Smart Input
+                        </option>
+                        <option value="both" data-i18n="settings.options.inputBoth">Both</option>
+                      </select>
+                    </div>
+                    <p class="setting-hint" data-i18n="settings.behavior.inputModeHint">
+                      Smart Input uses a text box instead of direct keyboard input. Both mode docks
+                      the input bar below the terminal.
+                    </p>
+                    <div class="setting-row">
+                      <label for="setting-manager-bar" data-i18n="settings.behavior.managerBar"
+                        >Automation Bar</label
+                      >
+                      <input type="checkbox" id="setting-manager-bar" />
+                    </div>
+                    <div class="setting-row">
+                      <label
+                        for="setting-command-bay-ligatures-enabled"
+                        data-i18n="settings.commandBay.enableLigatures"
+                        >Command Bay Ligatures</label
+                      >
+                      <input type="checkbox" id="setting-command-bay-ligatures-enabled" />
+                    </div>
+                  </div>
+
+                  <div class="settings-section">
+                    <h3 data-i18n="settings.workflowGit.gitWorktrees">Git &amp; Worktrees</h3>
+                    <div class="setting-row">
+                      <label
+                        for="setting-worktree-root-dir"
+                        data-i18n="settings.behavior.worktreeRootDirectory"
+                        >Worktree Root Directory</label
+                      >
+                      <div class="text-input-wrapper" data-setting="worktreeRootDirectory">
+                        <input
+                          type="text"
+                          id="setting-worktree-root-dir"
+                          data-i18n-placeholder="settings.behavior.worktreeRootDirectoryHint"
+                          placeholder="Leave empty to use tlbx's default worktree folder"
+                        />
+                        <button type="button" class="inline-save-btn" title="Save">
+                          <span class="icon">&#xe90f;</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 </section>
 
                 <section class="settings-panel hidden" data-panel="security" id="security-section">
-                  <h2 data-i18n="settings.securityAccess.title">Security &amp; Access</h2>
+                  <h2 data-i18n="settings.securityRemote">Security &amp; Remote</h2>
 
                   <div id="connect-settings" hidden></div>
-
-                  <div class="settings-section">
-                    <h3 data-i18n="terminalLinks.settingsTitle">Terminal links</h3>
-                    <div class="setting-row">
-                      <label for="terminal-link-confirmation" data-i18n="terminalLinks.settingLabel"
-                        >Confirm before opening terminal links</label
-                      >
-                      <input id="terminal-link-confirmation" type="checkbox" />
-                    </div>
-                    <p class="setting-description" data-i18n="terminalLinks.settingHint">
-                      Applies to this browser. Links always open in a new tab.
-                    </p>
-                  </div>
 
                   <div class="settings-section">
                     <h3 data-i18n="settings.security.authentication">Authentication</h3>
@@ -2994,11 +2974,6 @@
                       HTTPS port.
                     </p>
                   </div>
-                </section>
-
-                <section class="settings-panel hidden" data-panel="connected-hosts">
-                  <h2 data-i18n="settings.connectedHosts.title">Connected Hosts</h2>
-
                   <div class="settings-section">
                     <h3 data-i18n="settings.hub.title">tlbx Hub</h3>
                     <p class="setting-hint" data-i18n="settings.hub.description">
@@ -3219,17 +3194,27 @@
                       <input type="checkbox" id="setting-codex-local-echo-enabled" />
                     </div>
                     <div class="setting-row">
-                      <label for="diag-overlay-toggle" data-i18n="settings.diagnostics.showOverlay"
-                        >Show overlay on terminal</label
-                      >
+                      <div class="setting-label">
+                        <label for="diag-overlay-toggle" data-i18n="settings.diagnostics.showOverlay"
+                          >Show overlay on terminal</label
+                        >
+                        <span class="setting-scope-badge" data-i18n="settings.scopeBrowser"
+                          >This browser</span
+                        >
+                      </div>
                       <input type="checkbox" id="diag-overlay-toggle" />
                     </div>
                     <div class="setting-row">
-                      <label
-                        for="diag-git-overlay-toggle"
-                        data-i18n="settings.diagnostics.showGitDebugOverlay"
-                        >Show git debug overlay</label
-                      >
+                      <div class="setting-label">
+                        <label
+                          for="diag-git-overlay-toggle"
+                          data-i18n="settings.diagnostics.showGitDebugOverlay"
+                          >Show git debug overlay</label
+                        >
+                        <span class="setting-scope-badge" data-i18n="settings.scopeBrowser"
+                          >This browser</span
+                        >
+                      </div>
                       <input type="checkbox" id="diag-git-overlay-toggle" />
                     </div>
                     <div class="setting-row">
@@ -3384,11 +3369,16 @@
                       visible.
                     </p>
                     <div class="setting-row">
-                      <label
-                        for="diag-terminal-key-log-toggle"
-                        data-i18n="settings.diagnostics.terminalKeyLogEnabled"
-                        >Enable terminal key log</label
-                      >
+                      <div class="setting-label">
+                        <label
+                          for="diag-terminal-key-log-toggle"
+                          data-i18n="settings.diagnostics.terminalKeyLogEnabled"
+                          >Enable terminal key log</label
+                        >
+                        <span class="setting-scope-badge" data-i18n="settings.scopeBrowser"
+                          >This browser</span
+                        >
+                      </div>
                       <input type="checkbox" id="diag-terminal-key-log-toggle" />
                     </div>
                     <div class="diag-log-actions">

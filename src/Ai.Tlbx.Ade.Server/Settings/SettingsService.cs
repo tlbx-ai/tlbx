@@ -437,6 +437,31 @@ public sealed class SettingsService
             settings.ShowBookmarks = true;
         }
 
+        if (!json.Contains("\"showSpaces\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.ShowSpaces = true;
+        }
+
+        if (!json.Contains("\"agentWarmPoolEnabled\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.AgentWarmPoolEnabled = true;
+        }
+
+        if (!json.Contains("\"hideBackgroundImageOnMobile\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.HideBackgroundImageOnMobile = true;
+        }
+
+        if (!json.Contains("\"mobileKineticTerminalScroll\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.MobileKineticTerminalScroll = true;
+        }
+
+        if (!json.Contains("\"preserveTerminalCursorControl\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.PreserveTerminalCursorControl = true;
+        }
+
         if (!json.Contains("\"allowAdHocSessionBookmarks\"", StringComparison.OrdinalIgnoreCase))
         {
             settings.AllowAdHocSessionBookmarks = true;

@@ -445,6 +445,8 @@ function flushPendingSettingsChanges(): void {
 /**
  * Populate version info in the about section
  */
+let lastKnownCodeSigned: boolean | undefined;
+
 export function populateVersionInfo(
   serverVersion: string | null,
   hostVersion: string | null,
@@ -452,6 +454,10 @@ export function populateVersionInfo(
   devMode?: boolean,
   codeSigned?: boolean,
 ): void {
+  if (codeSigned !== undefined) {
+    lastKnownCodeSigned = codeSigned;
+  }
+  const effectiveCodeSigned = codeSigned ?? lastKnownCodeSigned;
   // Strip git hash suffix but preserve [LOCAL] indicator
   const formatVersion = (v: string) => 'v' + v.replace(/[+-][a-f0-9]+$/i, '');
 
@@ -482,8 +488,8 @@ export function populateVersionInfo(
   }
 
   const sigEl = document.getElementById('code-signing-value');
-  if (sigEl) {
-    if (codeSigned) {
+  if (sigEl && effectiveCodeSigned !== undefined) {
+    if (effectiveCodeSigned) {
       sigEl.textContent = t('settings.general.signed');
       sigEl.className = 'version-value signed-badge';
     } else {
@@ -598,6 +604,7 @@ export async function fetchSettings(): Promise<void> {
       $currentSettings.set(settingsData);
       populateSettingsForm(settingsData);
       bindSettingsAutoSave();
+      bindVoiceAutoSendSetting();
     }
 
     const [usersRes, versionRes, healthRes] = await Promise.all([
@@ -1367,7 +1374,6 @@ function validateAgentEnvironmentInputs(): boolean {
   const textareas = [
     document.getElementById('setting-terminal-env') as HTMLTextAreaElement | null,
     document.getElementById('setting-codex-env') as HTMLTextAreaElement | null,
-    document.getElementById('setting-claude-env') as HTMLTextAreaElement | null,
   ];
 
   for (const textarea of textareas) {
@@ -1477,6 +1483,25 @@ async function handleBackgroundImageDelete(): Promise<void> {
     log.error(() => `Background image delete failed: ${String(e)}`);
     await showAlert(getErrorMessage(e), { title: t('settings.appearance.backgroundTitle') });
   }
+}
+
+let voiceAutoSendBound = false;
+
+function bindVoiceAutoSendSetting(): void {
+  const checkbox = document.getElementById('setting-voice-autosend') as HTMLInputElement | null;
+  if (!checkbox) return;
+  try {
+    checkbox.checked = localStorage.getItem('smartinput-autosend') === 'true';
+  } catch {
+    checkbox.checked = false;
+  }
+  if (voiceAutoSendBound) return;
+  voiceAutoSendBound = true;
+  checkbox.addEventListener('change', () => {
+    window.dispatchEvent(
+      new CustomEvent('tlbx-voice-autosend-changed', { detail: checkbox.checked }),
+    );
+  });
 }
 
 /**
