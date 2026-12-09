@@ -790,10 +790,14 @@ public sealed class ConnectV3Service : BackgroundService
         var nodePrivD = ConnectLinkCrypto.Decode(cfg.NodePrivD, 64);
         var nodePub = ConnectLinkCrypto.Decode(cfg.NodePub, 128);
         var peerPub = ConnectLinkCrypto.Decode(peer.PublicKey, 128);
+        var metaKey = ConnectLinkCrypto.Decode(cfg.MetaKey, 64);
+        var scopePqPsk = ConnectV3Crypto.DeriveScopePqPsk(metaKey, cfg.ServerUrl, cfg.ScopeId);
+        CryptographicOperations.ZeroMemory(metaKey);
         var identity = ConnectV3Crypto.ImportP256Private(nodePrivD, nodePub);
         CryptographicOperations.ZeroMemory(nodePrivD);
 
-        var auth = new ConnectV3PeerAuthentication(cfg.ScopeId, connId, cfg.NodeId, peerNodeId, peerPub, identity, isInitiator: false);
+        var auth = new ConnectV3PeerAuthentication(cfg.ScopeId, connId, cfg.NodeId, peerNodeId, peerPub, scopePqPsk, identity, isInitiator: false);
+        CryptographicOperations.ZeroMemory(scopePqPsk);
         var signalCfg = new ConnectSignal { Type = "connect", ConnectionId = connId, IceServers = iceServers, RelayOnly = relayOnly };
 
         ConnectWebRtcTransport? transport = null;
