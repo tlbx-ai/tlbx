@@ -228,7 +228,7 @@ function createUserInputRequestForm(args: {
     if (submit) {
       submit.disabled =
         state.requestBusyIds.has(request.requestId) ||
-        !hasDraftAnswerForQuestion(ensureRequestDraftAnswers(state, request), activeQuestion);
+        !canAdvanceQuestion(ensureRequestDraftAnswers(state, request), activeQuestion);
     }
   };
   form.addEventListener('input', syncSubmit);
@@ -279,7 +279,7 @@ function createUserInputControls(
   const submit = document.createElement('button');
   submit.type = 'submit';
   submit.className = 'agent-view-btn agent-view-btn-primary';
-  submit.disabled = busy || !hasDraftAnswerForQuestion(draftAnswers, activeQuestion);
+  submit.disabled = busy || !canAdvanceQuestion(draftAnswers, activeQuestion);
   submit.textContent =
     activeQuestionIndex < request.questions.length - 1
       ? appServerControlText('appServerControl.request.continue', 'Continue')
@@ -626,13 +626,22 @@ function createQuestionField(args: {
   const wrapper = document.createElement('section');
   wrapper.className = 'agent-request-field';
 
-  if (question.header && question.header.trim()) {
+  const hasHeader = Boolean(question.header && question.header.trim());
+  if (hasHeader || totalQuestions > 1) {
     const header = document.createElement('div');
     header.className = 'agent-request-field-header';
-    const fieldHeader = document.createElement('span');
-    fieldHeader.className = 'agent-request-field-label';
-    fieldHeader.textContent = question.header;
-    header.appendChild(fieldHeader);
+    if (hasHeader) {
+      const fieldHeader = document.createElement('span');
+      fieldHeader.className = 'agent-request-field-label';
+      fieldHeader.textContent = question.header;
+      header.appendChild(fieldHeader);
+    }
+    if (totalQuestions > 1) {
+      const progress = document.createElement('span');
+      progress.className = 'agent-request-field-label';
+      progress.textContent = `${index + 1} / ${totalQuestions}`;
+      header.appendChild(progress);
+    }
     wrapper.appendChild(header);
   }
 
@@ -902,7 +911,7 @@ function createPromptAnswerButton(args: {
           false,
         );
         const unanswered = request.questions.findIndex(
-          (item) => !hasDraftAnswerForQuestion(draft, item),
+          (item) => !item.optional && !hasDraftAnswerForQuestion(draft, item),
         );
         if (unanswered >= 0) {
           setActiveRequestQuestionIndex(deps, sessionId, request.requestId, unanswered);
@@ -1007,6 +1016,13 @@ function hasDraftAnswerForQuestion(
   question: AppServerControlHistoryRequestSummary['questions'][number],
 ): boolean {
   return (draftAnswers[question.id] ?? []).some((answer) => answer.trim().length > 0);
+}
+
+function canAdvanceQuestion(
+  draftAnswers: Record<string, string[]>,
+  question: AppServerControlHistoryRequestSummary['questions'][number],
+): boolean {
+  return Boolean(question.optional) || hasDraftAnswerForQuestion(draftAnswers, question);
 }
 
 async function handleResolveUserInput(

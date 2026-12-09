@@ -256,6 +256,7 @@ public static class AppServerControlProviderEventCompaction
             MultiSelect = source.MultiSelect,
             AllowCustomAnswer = source.AllowCustomAnswer,
             IsSecret = source.IsSecret,
+            Optional = source.Optional,
             Options = source.Options.Select(static option => new AppServerControlQuestionOption
             {
                 Label = option.Label,

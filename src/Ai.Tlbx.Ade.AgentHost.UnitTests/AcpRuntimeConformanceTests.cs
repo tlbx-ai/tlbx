@@ -1192,4 +1192,196 @@ rl.on('line', (line) => {
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public async Task AcpElicitationPairsOtherFieldsAndReadsArrayItemOptions()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "tlbx-acp-elicit-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var scriptPath = Path.Combine(tempDir, "fake-acp-elicit.mjs");
+        var logPath = Path.Combine(tempDir, "rpc.jsonl");
+
+        var fakeServerJs = """
+import readline from 'node:readline';
+import fs from 'node:fs';
+
+const logPath = process.argv[2];
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  fs.appendFileSync(logPath, line + '\n');
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: 'antigravity-fake', version: '2.0.0' },
+        agentCapabilities: { loadSession: true }
+      }
+    });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'ses-elicit-1' } });
+  } else if (msg.method === 'session/prompt') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { messageId: 'user-e-1' } });
+    send({
+      jsonrpc: '2.0',
+      id: 'elicit-ask-1',
+      method: 'elicitation/create',
+      params: {
+        sessionId: 'ses-elicit-1',
+        mode: 'form',
+        message: 'The agent has 3 questions.',
+        requestedSchema: {
+          type: 'object',
+          properties: {
+            q1: {
+              type: 'string',
+              title: 'Platform scope?',
+              oneOf: [
+                { const: '1', title: 'Windows-first' },
+                { const: '2', title: 'All OS' }
+              ]
+            },
+            q1_other: {
+              type: 'string',
+              title: 'Other',
+              description: 'Optional free-form answer to: Platform scope?'
+            },
+            q2: {
+              type: 'array',
+              title: 'Enabled backends?',
+              items: {
+                type: 'string',
+                oneOf: [
+                  { const: 'a', title: 'Win32' },
+                  { const: 'b', title: 'UIA' }
+                ]
+              }
+            },
+            q2_other: {
+              type: 'string',
+              title: 'Other',
+              description: 'Optional free-form answer to: Enabled backends?'
+            },
+            q3: {
+              type: 'string',
+              title: 'Extra notes'
+            }
+          }
+        }
+      }
+    });
+  } else if (msg.id === 'elicit-ask-1') {
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-elicit-1', update: { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' } } });
+  }
+});
+""";
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = cts.Token;
+        await File.WriteAllTextAsync(scriptPath, fakeServerJs, Encoding.UTF8, ct);
+        var node = ResolveNodeExecutable();
+        try
+        {
+            var events = new ConcurrentQueue<AppServerControlProviderEvent>();
+            await using (var runtime = new AcpAppServerControlAgentRuntime(
+                "antigravity",
+                "Antigravity",
+                [scriptPath, logPath],
+                events.Enqueue))
+            {
+                await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
+                {
+                    CommandId = "e-attach",
+                    SessionId = "s-elicit",
+                    Type = "runtime.attach",
+                    AttachRuntime = new AppServerControlAttachRuntimeRequest
+                    {
+                        SessionId = "s-elicit",
+                        Provider = "antigravity",
+                        RuntimeKind = "acp-v1",
+                        WorkingDirectory = tempDir,
+                        ExecutablePath = node,
+                        ExecutableArguments = [scriptPath, logPath]
+                    }
+                }, ct);
+
+                await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
+                {
+                    CommandId = "e-turn",
+                    SessionId = "s-elicit",
+                    Type = "turn.start",
+                    StartTurn = new AppServerControlTurnRequest { Text = "Ask me" }
+                }, ct);
+
+                await WaitUntilAsync(() => events.Any(e => e.UserInputRequested is not null), ct);
+                var req = events.First(e => e.UserInputRequested is not null);
+                var qs = req.UserInputRequested!.Questions;
+
+                Assert.Equal(3, qs.Count);
+                Assert.Equal("q1", qs[0].Id);
+                Assert.Equal("Platform scope?", qs[0].Question);
+                Assert.True(qs[0].AllowCustomAnswer);
+                Assert.True(qs[0].Optional);
+                Assert.Equal(2, qs[0].Options.Count);
+
+                Assert.Equal("q2", qs[1].Id);
+                Assert.Equal("Enabled backends?", qs[1].Question);
+                Assert.True(qs[1].MultiSelect);
+                Assert.True(qs[1].AllowCustomAnswer);
+                Assert.Equal(2, qs[1].Options.Count);
+                Assert.Equal("a", qs[1].Options[0].Value);
+                Assert.Equal("Win32", qs[1].Options[0].Label);
+
+                Assert.Equal("q3", qs[2].Id);
+                Assert.True(qs[2].Optional);
+                Assert.True(qs[2].AllowCustomAnswer);
+
+                await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
+                {
+                    CommandId = "e-resolve",
+                    SessionId = "s-elicit",
+                    Type = "user-input.resolve",
+                    ResolveUserInput = new AppServerControlUserInputResolutionCommand
+                    {
+                        RequestId = req.RequestId!,
+                        Answers =
+                        [
+                            new AppServerControlAnsweredQuestion { QuestionId = "q1", Answers = ["1"] },
+                            new AppServerControlAnsweredQuestion { QuestionId = "q2", Answers = ["a", "Custom backend"] }
+                        ]
+                    }
+                }, ct);
+
+                await WaitUntilAsync(() => events.Any(e => e.Type == "turn.completed"), ct);
+            }
+
+            var rpcLines = (await File.ReadAllLinesAsync(logPath, ct)).Select(l => JsonDocument.Parse(l)).ToList();
+            try
+            {
+                var reply = rpcLines.First(d => d.RootElement.TryGetProperty("id", out var id) && id.GetString() == "elicit-ask-1").RootElement;
+                var result = reply.GetProperty("result");
+                Assert.Equal("accept", result.GetProperty("action").GetString());
+                var content = result.GetProperty("content");
+                Assert.Equal("1", content.GetProperty("q1").GetString());
+                Assert.False(content.TryGetProperty("q1_other", out _));
+                Assert.Equal(JsonValueKind.Array, content.GetProperty("q2").ValueKind);
+                Assert.Equal("a", content.GetProperty("q2")[0].GetString());
+                Assert.Equal("Custom backend", content.GetProperty("q2_other").GetString());
+                Assert.False(content.TryGetProperty("q3", out _));
+            }
+            finally
+            {
+                foreach (var d in rpcLines) d.Dispose();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 }

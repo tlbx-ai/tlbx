@@ -2101,6 +2101,7 @@ public sealed partial class SessionAppServerControlHistoryService
             MultiSelect = source.MultiSelect,
             AllowCustomAnswer = source.AllowCustomAnswer,
             IsSecret = source.IsSecret,
+            Optional = source.Optional,
             Options = source.Options.Select(option => new AppServerControlQuestionOption
             {
                 Label = option.Label,

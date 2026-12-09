@@ -59,31 +59,109 @@ internal sealed partial class AcpAppServerControlAgentRuntime
 
             if (Traverse(requestedSchema, "properties") is { ValueKind: JsonValueKind.Object } props)
             {
+                var parsedProps = new List<ParsedElicitationProperty>();
+                var propsByName = new Dictionary<string, ParsedElicitationProperty>(StringComparer.Ordinal);
                 using var propEnum = props.EnumerateObject();
                 while (propEnum.MoveNext())
                 {
                     var prop = propEnum.Current;
                     var schema = prop.Value;
                     var schemaType = GetString(schema, "type") ?? "string";
-                    var title = GetString(schema, "title") ?? prop.Name;
+                    var rawTitle = GetString(schema, "title");
+                    var title = rawTitle ?? prop.Name;
                     var description = GetString(schema, "description");
                     var format = GetString(schema, "format");
                     var isRequired = requiredSet.Contains(prop.Name);
                     var options = ReadElicitationOptions(schema);
                     var multiSelect = string.Equals(schemaType, "array", StringComparison.Ordinal);
 
+                    var parsed = new ParsedElicitationProperty(
+                        prop.Name,
+                        schemaType,
+                        rawTitle,
+                        title,
+                        description,
+                        format,
+                        isRequired,
+                        options,
+                        multiSelect);
+                    parsedProps.Add(parsed);
+                    propsByName[prop.Name] = parsed;
+                }
+
+                // Pair optional "<id>_other" free-form companion fields with their parent choice question
+                // (e.g., Antigravity ask_question emits q1 + q1_other) so they render as one question
+                // with custom-answer support instead of doubling the wizard into unskippable steps.
+                var mergedOtherNames = new HashSet<string>(StringComparer.Ordinal);
+                var companionOtherByField = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var parsed in parsedProps)
+                {
+                    if (parsed.Options.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var otherName = parsed.Name + "_other";
+                    if (propsByName.TryGetValue(otherName, out var otherProp) &&
+                        string.Equals(otherProp.SchemaType, "string", StringComparison.Ordinal) &&
+                        otherProp.Options.Count == 0 &&
+                        !otherProp.IsRequired)
+                    {
+                        mergedOtherNames.Add(otherName);
+                        companionOtherByField[parsed.Name] = otherName;
+                    }
+                }
+
+                foreach (var parsed in parsedProps)
+                {
+                    if (mergedOtherNames.Contains(parsed.Name))
+                    {
+                        continue;
+                    }
+
+                    companionOtherByField.TryGetValue(parsed.Name, out var otherFieldName);
+                    var hasExplicitTitle = !string.IsNullOrWhiteSpace(parsed.RawTitle) &&
+                        !string.Equals(parsed.RawTitle, parsed.Name, StringComparison.Ordinal);
+                    string questionHeader;
+                    string questionPrompt;
+                    if (!string.IsNullOrWhiteSpace(parsed.Description))
+                    {
+                        questionHeader = parsed.Title;
+                        questionPrompt = parsed.Description;
+                    }
+                    else if (hasExplicitTitle)
+                    {
+                        questionHeader = string.Empty;
+                        questionPrompt = parsed.RawTitle!;
+                    }
+                    else
+                    {
+                        questionHeader = parsed.Title;
+                        questionPrompt = message;
+                    }
+
                     var question = new AppServerControlQuestion
                     {
-                        Id = prop.Name,
-                        Header = title,
-                        Question = string.IsNullOrWhiteSpace(description) ? message : $"{title}: {description}",
-                        MultiSelect = multiSelect,
-                        AllowCustomAnswer = options.Count == 0,
-                        IsSecret = string.Equals(format, "password", StringComparison.OrdinalIgnoreCase),
-                        Options = options
+                        Id = parsed.Name,
+                        Header = questionHeader,
+                        Question = questionPrompt,
+                        MultiSelect = parsed.MultiSelect,
+                        AllowCustomAnswer = parsed.Options.Count == 0 || otherFieldName is not null,
+                        IsSecret = string.Equals(parsed.Format, "password", StringComparison.OrdinalIgnoreCase),
+                        Optional = !parsed.IsRequired,
+                        Options = parsed.Options
                     };
                     questions.Add(question);
-                    fields[prop.Name] = new ElicitationFieldMeta(prop.Name, schemaType, isRequired);
+                    var optionValues = parsed.Options
+                        .Select(static option => option.Value ?? option.Label)
+                        .Where(static value => !string.IsNullOrWhiteSpace(value))
+                        .ToHashSet(StringComparer.Ordinal);
+                    fields[parsed.Name] = new ElicitationFieldMeta(
+                        parsed.Name,
+                        parsed.SchemaType,
+                        parsed.IsRequired,
+                        otherFieldName,
+                        optionValues);
                 }
             }
 
@@ -94,9 +172,10 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                     Id = "response",
                     Header = "Input",
                     Question = message,
-                    AllowCustomAnswer = true
+                    AllowCustomAnswer = true,
+                    Optional = true
                 });
-                fields["response"] = new ElicitationFieldMeta("response", "string", Required: false);
+                fields["response"] = new ElicitationFieldMeta("response", "string", Required: false, OtherFieldName: null, OptionValues: null);
             }
         }
         else if (string.Equals(mode, "url", StringComparison.Ordinal))
@@ -204,7 +283,54 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                 content = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
                 foreach (var (fieldName, meta) in pending.Fields)
                 {
-                    if (!answersById.TryGetValue(fieldName, out var values) || values.Count == 0)
+                    answersById.TryGetValue(fieldName, out var rawValues);
+                    var values = rawValues?.Where(static v => !string.IsNullOrWhiteSpace(v)).ToList() ?? [];
+
+                    if (meta.OtherFieldName is { } otherFieldName)
+                    {
+                        var optionValues = new List<string>();
+                        var customValues = new List<string>();
+                        foreach (var value in values)
+                        {
+                            if (meta.OptionValues is not null && meta.OptionValues.Contains(value))
+                            {
+                                optionValues.Add(value);
+                            }
+                            else
+                            {
+                                customValues.Add(value);
+                            }
+                        }
+
+                        if (answersById.TryGetValue(otherFieldName, out var directOtherValues))
+                        {
+                            foreach (var value in directOtherValues.Where(static v => !string.IsNullOrWhiteSpace(v)))
+                            {
+                                customValues.Add(value);
+                            }
+                        }
+
+                        if (optionValues.Count > 0)
+                        {
+                            content[fieldName] = ConvertElicitationFieldValue(meta.SchemaType, optionValues);
+                        }
+
+                        if (customValues.Count > 0)
+                        {
+                            content[otherFieldName] = JsonSerializer.SerializeToElement(
+                                string.Join("\n", customValues),
+                                AppServerControlHostJsonContext.Default.String);
+                        }
+
+                        if (optionValues.Count == 0 && customValues.Count == 0 && meta.Required)
+                        {
+                            throw new InvalidOperationException($"ACP elicitation field '{fieldName}' is required.");
+                        }
+
+                        continue;
+                    }
+
+                    if (values.Count == 0)
                     {
                         if (meta.Required)
                         {
@@ -293,21 +419,9 @@ internal sealed partial class AcpAppServerControlAgentRuntime
     private static List<AppServerControlQuestionOption> ReadElicitationOptions(JsonElement schema)
     {
         var result = new List<AppServerControlQuestionOption>();
-        if (schema.TryGetProperty("oneOf", out var oneOf) && oneOf.ValueKind == JsonValueKind.Array)
+        if (TryReadConstOptionList(schema, "oneOf", result) ||
+            TryReadConstOptionList(schema, "anyOf", result))
         {
-            using var enumerator = oneOf.EnumerateArray();
-            while (enumerator.MoveNext())
-            {
-                var item = enumerator.Current;
-                var val = GetString(item, "const");
-                if (val is null) continue;
-                result.Add(new AppServerControlQuestionOption
-                {
-                    Value = val,
-                    Label = GetString(item, "title") ?? val,
-                    Description = GetString(item, "description") ?? string.Empty
-                });
-            }
             return result;
         }
 
@@ -336,6 +450,13 @@ internal sealed partial class AcpAppServerControlAgentRuntime
             return result;
         }
 
+        if (string.Equals(GetString(schema, "type"), "array", StringComparison.Ordinal) &&
+            schema.TryGetProperty("items", out var items) &&
+            items.ValueKind == JsonValueKind.Object)
+        {
+            return ReadElicitationOptions(items);
+        }
+
         if (string.Equals(GetString(schema, "type"), "boolean", StringComparison.Ordinal))
         {
             result.Add(new AppServerControlQuestionOption { Value = "true", Label = "Yes", Description = string.Empty });
@@ -343,6 +464,37 @@ internal sealed partial class AcpAppServerControlAgentRuntime
         }
 
         return result;
+    }
+
+    private static bool TryReadConstOptionList(
+        JsonElement schema,
+        string propertyName,
+        List<AppServerControlQuestionOption> target)
+    {
+        if (!schema.TryGetProperty(propertyName, out var array) || array.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        using var enumerator = array.EnumerateArray();
+        while (enumerator.MoveNext())
+        {
+            var item = enumerator.Current;
+            var val = GetString(item, "const");
+            if (val is null)
+            {
+                continue;
+            }
+
+            target.Add(new AppServerControlQuestionOption
+            {
+                Value = val,
+                Label = GetString(item, "title") ?? val,
+                Description = GetString(item, "description") ?? string.Empty
+            });
+        }
+
+        return target.Count > 0;
     }
 
     private static JsonElement ConvertElicitationFieldValue(string schemaType, IReadOnlyList<string> values)
@@ -383,7 +535,23 @@ internal sealed partial class AcpAppServerControlAgentRuntime
         return JsonSerializer.SerializeToElement(raw, AppServerControlHostJsonContext.Default.String);
     }
 
-    private sealed record ElicitationFieldMeta(string Name, string SchemaType, bool Required);
+    private sealed record ParsedElicitationProperty(
+        string Name,
+        string SchemaType,
+        string? RawTitle,
+        string Title,
+        string? Description,
+        string? Format,
+        bool IsRequired,
+        List<AppServerControlQuestionOption> Options,
+        bool MultiSelect);
+
+    private sealed record ElicitationFieldMeta(
+        string Name,
+        string SchemaType,
+        bool Required,
+        string? OtherFieldName,
+        HashSet<string>? OptionValues);
 
     private sealed record PendingElicitationRequest(
         JsonElement RpcId,

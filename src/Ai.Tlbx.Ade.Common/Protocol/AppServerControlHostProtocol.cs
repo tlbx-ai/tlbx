@@ -41,6 +41,7 @@ public sealed class AppServerControlQuestion
     public bool MultiSelect { get; set; }
     public bool AllowCustomAnswer { get; set; }
     public bool IsSecret { get; set; }
+    public bool Optional { get; set; }
     public List<AppServerControlQuestionOption> Options { get; set; } = [];
 }
 
