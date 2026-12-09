@@ -1,4 +1,5 @@
-// Localhost Link v3 Swarm Diagnostics & Scope Enrollment panel.
+// Localhost Link v3 Swarm Diagnostics & password-gated configuration panel.
+import { openSettings } from '../settings';
 
 interface SwarmIssue {
   code: string;
@@ -41,6 +42,9 @@ interface SwarmDiagnosticsSnapshot {
 }
 
 let bound = false;
+let unlockedToken: string | null = null;
+let unlockedUntil = 0;
+let lastSnapshot: SwarmDiagnosticsSnapshot | null = null;
 
 function byId(id: string): HTMLElement | null {
   return document.getElementById(id);
@@ -66,24 +70,34 @@ function setActionStatus(message: string, isError = false): void {
   node.style.color = isError ? 'var(--color-danger, #ef4444)' : '';
 }
 
-async function unlockLocal(): Promise<string> {
-  const password = (document.getElementById('swarm-unlock-password') as HTMLInputElement | null)
-    ?.value;
-  if (!password) {
-    throw new Error('Enter your local tlbx password to authorize this Link v3 change.');
+function isUnlocked(): boolean {
+  if (!unlockedToken) return false;
+  if (Date.now() >= unlockedUntil) {
+    unlockedToken = null;
+    unlockedUntil = 0;
+    return false;
   }
-  const resp = await fetch('/api/connect/unlock', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'same-origin',
-    body: JSON.stringify({ password }),
-  });
-  if (!resp.ok) {
-    throw new Error('Local password confirmation failed.');
+  return true;
+}
+
+function updateLockUi(enrolled: boolean): void {
+  const unlocked = isUnlocked();
+  byId('swarm-lock-gate')?.classList.toggle('hidden', unlocked);
+  byId('swarm-unlocked-config')?.classList.toggle('hidden', !unlocked);
+  byId('swarm-join-form')?.classList.toggle('hidden', !unlocked || enrolled);
+  byId('swarm-enrolled-controls')?.classList.toggle('hidden', !unlocked || !enrolled);
+}
+
+function updateHeaderDot(snap: SwarmDiagnosticsSnapshot): void {
+  const dot = byId('link-swarm-dot');
+  if (!dot) return;
+  if (!snap.enrolled) {
+    dot.dataset.status = 'unknown';
+  } else if (snap.signalingConnected) {
+    dot.dataset.status = 'ok';
+  } else {
+    dot.dataset.status = 'error';
   }
-  const data = (await resp.json()) as { unlockToken?: string };
-  if (!data.unlockToken) throw new Error('Missing unlock token.');
-  return data.unlockToken;
 }
 
 function renderIssueItem(issue: SwarmIssue): string {
@@ -103,9 +117,6 @@ function renderPeerCard(peer: SwarmPeerDiagnostic): string {
   const osSuffix = peer.os ? ` · ${escapeHtml(peer.os)}` : '';
   const certClass = peer.certVerified ? '' : 'hub-machine-pill-danger';
   const certLabel = peer.certVerified ? 'Verified' : 'Invalid';
-  const revokedBadge = peer.revoked
-    ? '<span class="hub-machine-pill hub-machine-pill-danger">Revoked</span>'
-    : '';
   return `<article class="hub-machine-row ${statusClass}">
     <div class="hub-machine-main">
       <span class="hub-machine-indicator" aria-hidden="true"></span>
@@ -117,12 +128,16 @@ function renderPeerCard(peer: SwarmPeerDiagnostic): string {
     <div class="hub-machine-meta">
       <span class="hub-machine-pill"><strong>Sessions</strong> ${peer.sessionCount}</span>
       <span class="hub-machine-pill ${certClass}"><strong>Cert</strong> ${certLabel}</span>
-      ${revokedBadge}
     </div>
   </article>`;
 }
 
-function renderSummaryFields(snap: SwarmDiagnosticsSnapshot): void {
+function renderSummary(snap: SwarmDiagnosticsSnapshot): void {
+  const boxInput = document.getElementById('swarm-box-name') as HTMLInputElement | null;
+  if (boxInput && !boxInput.value) {
+    boxInput.value = snap.boxName ?? snap.machineName;
+  }
+
   const identity = byId('swarm-diag-identity');
   if (identity) {
     const scopeLabel = snap.scopeName ?? snap.scopeId?.slice(0, 8) ?? '';
@@ -134,46 +149,36 @@ function renderSummaryFields(snap: SwarmDiagnosticsSnapshot): void {
 
   const conn = byId('swarm-diag-connectivity');
   if (conn) {
-    const state = snap.signalingConnected ? 'Connected' : 'Offline';
+    const state = snap.signalingConnected ? 'Online' : 'Offline';
     conn.textContent = snap.enrolled
-      ? `${state} (${snap.serverUrl ?? ''}) · In: ${snap.activeIncomingTunnels} · Out: ${snap.activeOutgoingTunnels}`
+      ? `${state} · Tunnels: ${snap.activeIncomingTunnels} · Epoch ${snap.epoch}`
       : '-';
   }
-
-  const epoch = byId('swarm-diag-epoch');
-  if (epoch) {
-    epoch.textContent = snap.enrolled ? `Epoch ${snap.epoch} · Revoked: ${snap.revokedCount}` : '-';
-  }
-}
-
-function renderPeersList(snap: SwarmDiagnosticsSnapshot): void {
-  const peersEl = byId('swarm-diag-peers');
-  if (!peersEl) return;
-  if (!snap.enrolled) {
-    peersEl.innerHTML = '';
-    return;
-  }
-  peersEl.innerHTML =
-    snap.peers.length === 0
-      ? '<div class="hub-machine-empty">No other peers enrolled in this scope yet.</div>'
-      : snap.peers.map(renderPeerCard).join('');
 }
 
 function renderDiagnostics(snap: SwarmDiagnosticsSnapshot): void {
-  renderSummaryFields(snap);
+  lastSnapshot = snap;
+  updateHeaderDot(snap);
+  updateLockUi(snap.enrolled);
+  renderSummary(snap);
 
   const policy = document.getElementById('swarm-peer-mcp-policy') as HTMLSelectElement | null;
   if (policy) {
     policy.value = snap.peerMcpPolicy === 'allow_scope' ? 'allow_scope' : 'off';
-    policy.disabled = !snap.enrolled;
   }
 
   const issuesEl = byId('swarm-diag-issues');
   if (issuesEl) {
-    issuesEl.innerHTML = snap.issues.map(renderIssueItem).join('');
+    issuesEl.innerHTML = snap.issues
+      .filter((i) => i.code !== 'not_enrolled')
+      .map(renderIssueItem)
+      .join('');
   }
 
-  renderPeersList(snap);
+  const peersEl = byId('swarm-diag-peers');
+  if (peersEl) {
+    peersEl.innerHTML = snap.enrolled ? snap.peers.map(renderPeerCard).join('') : '';
+  }
 }
 
 export async function refreshSwarmDiagnostics(): Promise<void> {
@@ -189,13 +194,38 @@ export async function refreshSwarmDiagnostics(): Promise<void> {
   }
 }
 
+async function handleUnlock(): Promise<void> {
+  try {
+    const pwEl = document.getElementById('swarm-unlock-password') as HTMLInputElement | null;
+    const password = pwEl?.value ?? '';
+    if (!password) throw new Error('Enter your local tlbx password.');
+    const resp = await fetch('/api/connect/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ password }),
+    });
+    if (!resp.ok) throw new Error('Password confirmation failed.');
+    const data = (await resp.json()) as { unlockToken?: string; expiresIn?: number };
+    if (!data.unlockToken) throw new Error('Missing unlock token.');
+    unlockedToken = data.unlockToken;
+    unlockedUntil = Date.now() + (data.expiresIn ?? 600) * 1000;
+    if (pwEl) pwEl.value = '';
+    setActionStatus('');
+    updateLockUi(lastSnapshot?.enrolled ?? false);
+  } catch (err) {
+    setActionStatus(err instanceof Error ? err.message : 'Unlock failed.', true);
+  }
+}
+
 async function handlePolicyChange(value: string): Promise<void> {
   try {
+    if (!isUnlocked()) throw new Error('Unlock Link configuration first.');
     const resp = await fetch('/api/connect/v3/policy', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ peerMcpPolicy: value }),
+      body: JSON.stringify({ peerMcpPolicy: value, unlockToken: unlockedToken }),
     });
     if (!resp.ok) throw new Error('Failed to update policy.');
     renderDiagnostics((await resp.json()) as SwarmDiagnosticsSnapshot);
@@ -207,19 +237,23 @@ async function handlePolicyChange(value: string): Promise<void> {
 
 async function handleJoinScope(): Promise<void> {
   try {
+    if (!isUnlocked()) throw new Error('Unlock Link configuration first.');
     setActionStatus('Joining scope...');
-    const unlockToken = await unlockLocal();
     const inviteToken = inputValue('swarm-join-invite');
     const boxName = inputValue('swarm-box-name');
     const resp = await fetch('/api/connect/v3/join', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ inviteToken, boxName: boxName || undefined, unlockToken }),
+      body: JSON.stringify({
+        inviteToken,
+        boxName: boxName || undefined,
+        unlockToken: unlockedToken,
+      }),
     });
     if (!resp.ok) throw new Error(await resp.text());
     const res = (await resp.json()) as { scopeName: string; nodeId: string };
-    setActionStatus(`Enrolled in scope "${res.scopeName}" as node ${res.nodeId.slice(0, 8)}.`);
+    setActionStatus(`Enrolled in "${res.scopeName}" (${res.nodeId.slice(0, 8)}).`);
     const invInput = document.getElementById('swarm-join-invite') as HTMLInputElement | null;
     if (invInput) invInput.value = '';
     await refreshSwarmDiagnostics();
@@ -228,48 +262,18 @@ async function handleJoinScope(): Promise<void> {
   }
 }
 
-async function handleCreateScope(): Promise<void> {
-  try {
-    setActionStatus('Creating scope...');
-    const unlockToken = await unlockLocal();
-    const serverUrl = inputValue('swarm-create-server') || 'https://lnk.tlbx.ai';
-    const scopeName = inputValue('swarm-create-scope-name') || 'Default';
-    const boxName = inputValue('swarm-box-name') || undefined;
-    const resp = await fetch('/api/connect/v3/create-scope', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ serverUrl, scopeName, boxName, unlockToken }),
-    });
-    if (!resp.ok) throw new Error(await resp.text());
-    const res = (await resp.json()) as { scopeName: string; recoveryKey: string };
-    setActionStatus(
-      `Scope "${res.scopeName}" created. Save this one-time Recovery Key in your password manager:`,
-    );
-    const box = byId('swarm-recovery-key-box');
-    if (box) {
-      box.textContent = res.recoveryKey;
-      box.classList.remove('hidden');
-    }
-    await refreshSwarmDiagnostics();
-  } catch (err) {
-    setActionStatus(err instanceof Error ? err.message : 'Scope creation failed.', true);
-  }
-}
-
 async function handleLeaveScope(): Promise<void> {
   try {
+    if (!isUnlocked()) throw new Error('Unlock Link configuration first.');
     setActionStatus('Leaving scope...');
-    const unlockToken = await unlockLocal();
     const resp = await fetch('/api/connect/v3/disconnect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ unlockToken }),
+      body: JSON.stringify({ unlockToken: unlockedToken }),
     });
     if (!resp.ok) throw new Error(await resp.text());
     setActionStatus('Box removed from scope.');
-    byId('swarm-recovery-key-box')?.classList.add('hidden');
     await refreshSwarmDiagnostics();
   } catch (err) {
     setActionStatus(err instanceof Error ? err.message : 'Leave failed.', true);
@@ -280,8 +284,31 @@ export function bindHubSettings(): void {
   if (bound) return;
   bound = true;
 
+  byId('btn-link-swarm')?.addEventListener('click', () => {
+    openSettings();
+    window.setTimeout(() => {
+      document.querySelector<HTMLButtonElement>('.settings-tab[data-tab="security"]')?.click();
+      void refreshSwarmDiagnostics();
+      byId('swarm-diagnostics-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  });
+
   byId('btn-swarm-refresh')?.addEventListener('click', () => {
     void refreshSwarmDiagnostics();
+  });
+
+  byId('btn-swarm-unlock')?.addEventListener('click', () => {
+    void handleUnlock();
+  });
+
+  byId('swarm-unlock-password')?.addEventListener('keydown', (evt) => {
+    if (evt.key === 'Enter') void handleUnlock();
+  });
+
+  byId('btn-swarm-lock')?.addEventListener('click', () => {
+    unlockedToken = null;
+    unlockedUntil = 0;
+    updateLockUi(lastSnapshot?.enrolled ?? false);
   });
 
   byId('swarm-peer-mcp-policy')?.addEventListener('change', (evt) => {
@@ -293,13 +320,14 @@ export function bindHubSettings(): void {
     void handleJoinScope();
   });
 
-  byId('btn-swarm-create')?.addEventListener('click', () => {
-    void handleCreateScope();
-  });
-
   byId('btn-swarm-leave')?.addEventListener('click', () => {
     void handleLeaveScope();
   });
+
+  void refreshSwarmDiagnostics();
+  window.setInterval(() => {
+    void refreshSwarmDiagnostics();
+  }, 15000);
 }
 
 export function renderHubSettings(): void {
