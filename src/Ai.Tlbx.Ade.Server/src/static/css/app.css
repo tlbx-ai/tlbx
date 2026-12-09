@@ -18798,17 +18798,43 @@ button.agent-history-attachment-image {
 .preview-git-diff-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px;
+  flex: 1;
   min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  gap: 0;
+  padding: 0;
+  scrollbar-width: thin;
 }
 
 .preview-git-diff-summary {
   display: flex;
   flex-direction: column;
+  flex: 0 0 auto;
   gap: 4px;
-  padding-bottom: 8px;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--border-color);
+}
+
+.preview-git-diff-body .git-inspector-patch {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  gap: 0;
+}
+
+.preview-git-diff-body .git-diff-hunk-block {
+  border: 0;
+  border-bottom: 1px solid var(--border-color);
+  border-radius: 0;
+}
+
+.preview-git-diff-body .git-diff-hunk-block:last-child {
+  border-bottom: 0;
+}
+
+.preview-git-diff-body .git-diff-lines {
+  padding: 6px 8px;
 }
 
 .git-diff-toggle-btn {
@@ -24559,6 +24585,9 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 .smart-input-rich-composer .ProseMirror .selectedCell::after { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--accent-blue) 18%, transparent); pointer-events: none; }
 .rich-composer-attachment { display: inline-flex; align-items: center; max-width: 100%; vertical-align: middle; border: 1px solid var(--border-subtle); border-radius: 5px; margin: 2px; }
 .rich-composer-attachment[data-attachment-kind='image'] { position: relative; display: inline-flex; vertical-align: bottom; width: fit-content; margin: 3px 6px 3px 0; padding: 0; overflow: hidden; border-radius: 7px; }
+.rich-composer-attachment[data-uploading='true'] img { opacity: 0.78; transition: opacity 0.15s ease; }
+.rich-composer-attachment[data-uploading='true']::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--accent-blue), transparent); background-size: 200% 100%; animation: rich-composer-upload-bar 1s linear infinite; z-index: 3; pointer-events: none; }
+@keyframes rich-composer-upload-bar { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
 .rich-composer-caret-anchor { display: inline; font-size: inherit; line-height: inherit; vertical-align: baseline; }
 .rich-composer-attachment-preview { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; max-width: 100%; }
 .rich-composer-attachment[data-attachment-kind='image'] .rich-composer-attachment-preview { position: relative; padding: 0; gap: 0; min-width: 0; min-height: 0; border-radius: 0; }
