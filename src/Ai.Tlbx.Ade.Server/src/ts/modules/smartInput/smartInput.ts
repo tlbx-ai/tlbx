@@ -30,19 +30,13 @@ import {
   type SessionTool,
 } from '../agentView/sessionTools';
 import {
-  askAgentSideQuestion,
   bootstrapWorker,
   compactAppServerControlSession,
   forkAppServerControlSession,
   rewindAppServerControlSession,
   setSessionTopic,
 } from '../../api/client';
-import {
-  showBtwAnswer,
-  showBtwError,
-  showBtwLoading,
-  syncBtwCardVisibility,
-} from '../agentView/btwOverlay';
+import { openBtwSideChat, syncBtwCardVisibility } from '../agentView/btwOverlay';
 import { supportsAppServerControlFastMode } from '../appServerControl/modelOptions';
 import {
   orderedRichAttachments,
@@ -886,15 +880,9 @@ function insertAgentCommand(sessionId: string, text: string): void {
   richComposer?.focus();
 }
 
-async function runBtwCommand(sessionId: string, question: string): Promise<void> {
-  if (!question) throw new Error(sessionToolText('btwRequiresQuestion'));
-  showBtwLoading(sessionId, question);
-  try {
-    const response = await askAgentSideQuestion(sessionId, question);
-    showBtwAnswer(sessionId, question, response);
-  } catch (error) {
-    showBtwError(sessionId, question, error instanceof Error ? error.message : String(error));
-  }
+function runBtwCommand(sessionId: string, question: string): Promise<void> {
+  openBtwSideChat(sessionId, question);
+  return Promise.resolve();
 }
 
 async function runForkCommand(sessionId: string, title: string): Promise<void> {
