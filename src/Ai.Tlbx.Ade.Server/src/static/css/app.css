@@ -26512,91 +26512,301 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
    Ephemeral /btw Side-Question Card & Usage History / Context Breakdown
    ============================================================================ */
 
-.agent-btw-card {
+.agent-btw-float {
+  position: fixed;
+  right: 24px;
+  bottom: 112px;
+  z-index: 950;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0 0 8px;
-  padding: 10px 12px;
+  width: min(420px, calc(100vw - 24px));
+  max-height: min(62vh, 520px);
   border-radius: 10px;
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
-  background: var(--bg-dropdown-opaque, var(--bg-secondary, #1a1b1e));
-  color: var(--text-primary, #e4e4e7);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
-  font-size: 0.85rem;
+  border: 1px solid var(--border-color);
+  background: var(--bg-dialog, var(--bg-elevated-opaque));
+  color: var(--text-primary);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 54%);
+  overflow: hidden;
+  font-size: 13px;
+}
+
+.agent-btw-float[hidden] {
+  display: none;
+}
+
+.agent-btw-float.is-minimized {
+  width: auto;
+  min-width: 190px;
+  max-height: none;
+}
+
+.agent-btw-float.is-dragging {
+  user-select: none;
+  box-shadow: 0 22px 56px rgb(0 0 0 / 64%);
 }
 
 .agent-btw-header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 7px;
+  padding: 7px 10px;
+  background: var(--bg-dialog-chrome, var(--bg-elevated-opaque));
+  border-bottom: 1px solid var(--border-color);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+.agent-btw-float.is-minimized .agent-btw-header {
+  border-bottom: none;
+}
+
+.agent-btw-float.is-dragging .agent-btw-header {
+  cursor: grabbing;
+}
+
+.agent-btw-grip {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .agent-btw-badge {
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 5px;
-  font-family: var(--font-mono, monospace);
-  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  font-size: 11px;
   font-weight: 600;
-  background: rgba(59, 130, 246, 0.18);
-  color: var(--accent, #60a5fa);
+  background: rgb(59 130 246 / 16%);
+  color: var(--accent-blue);
 }
 
-.agent-btw-question {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.agent-btw-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
   white-space: nowrap;
-  font-weight: 500;
+}
+
+.agent-btw-count {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-family: var(--font-mono);
 }
 
 .agent-btw-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  margin-left: auto;
   flex-shrink: 0;
 }
 
-.agent-btw-btn,
-.agent-btw-close {
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
-  border-radius: 6px;
+.agent-btw-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
   background: transparent;
-  color: var(--text-secondary, #a1a1aa);
+  color: var(--text-secondary);
   cursor: pointer;
-  font-size: 0.75rem;
-  padding: 2px 7px;
 }
 
-.agent-btw-btn:hover,
-.agent-btw-close:hover {
-  color: var(--text-primary, #f4f4f5);
-  border-color: var(--border-strong, rgba(255, 255, 255, 0.28));
+.agent-btw-icon-btn:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
 }
 
-.agent-btw-body {
+.agent-btw-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  scrollbar-width: thin;
+}
+
+.agent-btw-empty {
+  padding: 10px 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.agent-btw-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-btw-turn-q {
+  align-self: flex-end;
+  max-width: 90%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-dialog-muted, var(--bg-tertiary));
+  border: 1px solid color-mix(in srgb, var(--border-color) 80%, transparent);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.4;
   white-space: pre-wrap;
   word-break: break-word;
-  line-height: 1.45;
-  max-height: 220px;
-  overflow-y: auto;
 }
 
-.agent-btw-body.is-loading {
-  color: var(--text-secondary, #a1a1aa);
-  font-style: italic;
+.agent-btw-turn-a {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  word-break: break-word;
 }
 
-.agent-btw-body.is-error {
-  color: var(--danger, #f87171);
+.agent-btw-turn-a.is-loading {
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
-.agent-btw-meta {
-  font-size: 0.72rem;
-  color: var(--text-muted, #71717a);
+.agent-btw-turn-a.is-error {
+  color: #fca5a5;
+  font-size: 12px;
+}
+
+.agent-btw-markdown p {
+  margin: 0 0 6px;
+}
+
+.agent-btw-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.agent-btw-markdown pre {
+  margin: 6px 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg-dialog-chrome, #0d0e14);
+  overflow-x: auto;
+  font-size: 11.5px;
+}
+
+.agent-btw-markdown code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.agent-btw-turn-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.agent-btw-copy-btn {
+  padding: 1px 7px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.agent-btw-copy-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+}
+
+.agent-btw-spinner {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentcolor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: agent-btw-spin 0.7s linear infinite;
+}
+
+@keyframes agent-btw-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.agent-btw-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-dialog-chrome, var(--bg-elevated-opaque));
+  flex-shrink: 0;
+}
+
+.agent-btw-input {
+  flex: 1;
+  min-width: 0;
+  max-height: 108px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-dialog-muted, var(--bg-tertiary));
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+  resize: none;
+  outline: none;
+}
+
+.agent-btw-input:focus {
+  border-color: var(--accent-blue);
+}
+
+.agent-btw-input::placeholder {
+  color: var(--text-muted);
+}
+
+.agent-btw-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--accent-blue);
+  border-radius: 6px;
+  background: var(--accent-blue);
+  color: #fff;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.agent-btw-send-btn:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.agent-btw-send-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .agent-usage-breakdown-bar {
