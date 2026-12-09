@@ -12,6 +12,7 @@ import {
   endQuestionAnswer,
   initializeQuestionAnswerBox,
 } from './questionAnswer';
+import { initializeComputerUseBar } from './computerUseBar';
 import { uploadRichComposerFile } from './richComposerUpload';
 import { RichComposer } from './richComposer';
 import {
@@ -218,6 +219,7 @@ let touchControllerEl: HTMLElement | null = null;
 let richComposer: RichComposer | null = null;
 let activeTextarea: HTMLTextAreaElement | null = null;
 let syncQuestionAnswerBox: (() => void) | null = null;
+let syncComputerUseBar: (() => void) | null = null;
 let composerExpandBtn: HTMLButtonElement | null = null;
 let sendBtn: HTMLButtonElement | null = null;
 let toolsToggleBtn: HTMLButtonElement | null = null;
@@ -2447,6 +2449,10 @@ function createDockedDOM(): void {
     activeSession: () => $activeSessionId.get(),
     focus: focusSmartInput,
   });
+  syncComputerUseBar = initializeComputerUseBar({
+    host: dockedBar,
+    activeSession: () => $activeSessionId.get(),
+  });
   sendBtn = dom.sendBtn;
   toolsToggleBtn = dom.toolsToggleBtn;
   inlineToolHost = dom.inlineToolHost;
@@ -3821,6 +3827,7 @@ function applyDraftToTextarea(
 }
 function syncDraftForActiveSession(): void {
   syncQuestionAnswerBox?.();
+  syncComputerUseBar?.();
   const sessionId = $activeSessionId.get();
   applyDraftToTextarea(activeTextarea, sessionId);
   renderAppServerControlAttachmentDrafts(sessionId);

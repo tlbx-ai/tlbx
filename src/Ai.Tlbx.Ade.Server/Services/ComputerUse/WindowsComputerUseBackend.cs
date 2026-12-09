@@ -1,0 +1,260 @@
+#if WINDOWS
+using System.Globalization;
+using System.Runtime.Versioning;
+using System.Text.Json;
+using Ai.Tlbx.Ade.Server.Services.Sessions;
+using Ai.Tlbx.Ade.Server.Settings;
+
+namespace Ai.Tlbx.Ade.Server.Services.ComputerUse;
+
+[SupportedOSPlatform("windows")]
+internal sealed class WindowsComputerUseBackend(SettingsService settingsService) : IComputerUseBackend
+{
+    public string PlatformName => "windows";
+
+    public async Task<List<ComputerMonitorInfo>> GetMonitorsAsync(CancellationToken ct)
+    {
+        if (!settingsService.IsRunningAsService)
+        {
+            return WindowsComputerUseNative.GetMonitors();
+        }
+
+        var res = await InvokeHelperAsync(new ComputerHelperRequest { Command = "monitors" }, ct).ConfigureAwait(false);
+        return res.Monitors ?? [];
+    }
+
+    public async Task<ComputerWindowsResponse> ListWindowsAsync(string? titleContains, string? processName, bool includeMinimized, CancellationToken ct)
+    {
+        if (!settingsService.IsRunningAsService)
+        {
+            return WindowsComputerUseNative.ListWindows(titleContains, processName, includeMinimized);
+        }
+
+        var res = await InvokeHelperAsync(new ComputerHelperRequest
+        {
+            Command = "windows",
+            TitleContains = titleContains,
+            ProcessName = processName,
+            IncludeMinimized = includeMinimized
+        }, ct).ConfigureAwait(false);
+
+        return new ComputerWindowsResponse
+        {
+            Platform = "windows",
+            FocusedWindowId = res.FocusedWindowId,
+            Windows = res.Windows ?? []
+        };
+    }
+
+    public async Task<ComputerWindowInfo?> ActivateWindowAsync(string windowId, bool restore, bool maximize, ComputerRect? bounds, CancellationToken ct)
+    {
+        if (!settingsService.IsRunningAsService)
+        {
+            return WindowsComputerUseNative.ActivateWindow(windowId, restore, maximize, bounds);
+        }
+
+        var res = await InvokeHelperAsync(new ComputerHelperRequest
+        {
+            Command = "activate",
+            WindowId = windowId,
+            Restore = restore,
+            Maximize = maximize,
+            Bounds = bounds
+        }, ct).ConfigureAwait(false);
+        return res.Windows?.FirstOrDefault();
+    }
+
+    public async Task<RawScreenCapture> CaptureAsync(int? monitorIndex, string? windowId, bool activateFirst, ComputerRect? region, CancellationToken ct)
+    {
+        if (!settingsService.IsRunningAsService)
+        {
+            return WindowsComputerUseNative.Capture(monitorIndex, windowId, activateFirst, region);
+        }
+
+        var tempPng = Path.Combine(Path.GetTempPath(), $"tlbx-cu-cap-{Guid.NewGuid():N}.png");
+        try
+        {
+            var res = await InvokeHelperAsync(new ComputerHelperRequest
+            {
+                Command = "capture",
+                MonitorIndex = monitorIndex,
+                WindowId = windowId,
+                ActivateWindow = activateFirst,
+                Region = region,
+                OutputPngPath = tempPng
+            }, ct).ConfigureAwait(false);
+
+            var pngBytes = await File.ReadAllBytesAsync(tempPng, ct).ConfigureAwait(false);
+            var (rgba, w, h) = ComputerUseImageProcessor.DecodeImageToRgba(pngBytes);
+            return new RawScreenCapture(rgba, w, h, res.CaptureBounds ?? new ComputerRect { Width = w, Height = h }, res.WindowId, res.WindowTitle);
+        }
+        finally
+        {
+            try { File.Delete(tempPng); } catch { }
+        }
+    }
+
+    public async Task ExecuteInputStepAsync(ComputerActionStep step, int? screenX, int? screenY, int? toScreenX, int? toScreenY, CancellationToken ct)
+    {
+        if (!settingsService.IsRunningAsService)
+        {
+            WindowsComputerUseNative.ExecuteInputStep(step, screenX, screenY, toScreenX, toScreenY, ct);
+            return;
+        }
+
+        await InvokeHelperAsync(new ComputerHelperRequest
+        {
+            Command = "input",
+            Step = step,
+            ScreenX = screenX,
+            ScreenY = screenY,
+            ToScreenX = toScreenX,
+            ToScreenY = toScreenY
+        }, ct).ConfigureAwait(false);
+    }
+
+    public void ReleaseAllInput()
+    {
+        if (!settingsService.IsRunningAsService)
+        {
+            WindowsComputerUseNative.ReleaseAllInput();
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await InvokeHelperAsync(new ComputerHelperRequest { Command = "release" }, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch { }
+        });
+    }
+
+    private async Task<ComputerHelperResponse> InvokeHelperAsync(ComputerHelperRequest req, CancellationToken ct)
+    {
+        var serverExe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(serverExe) || !File.Exists(serverExe))
+        {
+            throw new InvalidOperationException("Cannot locate tlbx-server executable for Windows interactive session helper.");
+        }
+
+        var id = Guid.NewGuid().ToString("N");
+        var reqPath = Path.Combine(Path.GetTempPath(), $"tlbx-cu-req-{id}.json");
+        var resPath = Path.Combine(Path.GetTempPath(), $"tlbx-cu-res-{id}.json");
+        try
+        {
+            var reqJson = JsonSerializer.Serialize(req, AppJsonContext.Default.ComputerHelperRequest);
+            await File.WriteAllTextAsync(reqPath, reqJson, ct).ConfigureAwait(false);
+
+            var runAsUser = settingsService.Load().RunAsUser;
+            var result = await TtyHostSpawner.RunCommandAsUserAsync(
+                serverExe,
+                ["computer-use-helper", reqPath, resPath],
+                Path.GetTempPath(),
+                runAsUser,
+                ct).ConfigureAwait(false);
+
+            if (!File.Exists(resPath))
+            {
+                var detail = string.IsNullOrWhiteSpace(result.Stderr) ? result.Stdout.Trim() : result.Stderr.Trim();
+                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Interactive desktop helper failed (exit {result.ExitCode}): {detail}"));
+            }
+
+            var resJson = await File.ReadAllTextAsync(resPath, ct).ConfigureAwait(false);
+            var response = JsonSerializer.Deserialize(resJson, AppJsonContext.Default.ComputerHelperResponse)
+                ?? throw new InvalidOperationException("Interactive desktop helper returned empty response.");
+
+            if (!response.Success)
+            {
+                throw new InvalidOperationException(response.Error ?? "Interactive desktop helper reported failure.");
+            }
+
+            return response;
+        }
+        finally
+        {
+            try { File.Delete(reqPath); } catch { }
+            try { File.Delete(resPath); } catch { }
+        }
+    }
+
+    /// <summary>Invoked in the interactive user desktop session via `tlbx-server computer-use-helper req.json res.json`.</summary>
+    internal static int RunHelperCli(string[] args)
+    {
+        if (args.Length < 2)
+        {
+            Console.Error.WriteLine("Usage: computer-use-helper <requestJsonPath> <responseJsonPath>");
+            return 1;
+        }
+
+        var reqPath = args[0];
+        var resPath = args[1];
+        ComputerHelperResponse response;
+        try
+        {
+            var reqJson = File.ReadAllText(reqPath);
+            var req = JsonSerializer.Deserialize(reqJson, AppJsonContext.Default.ComputerHelperRequest)
+                ?? throw new InvalidOperationException("Invalid helper request JSON.");
+
+            response = req.Command switch
+            {
+                "monitors" => new ComputerHelperResponse { Success = true, Monitors = WindowsComputerUseNative.GetMonitors() },
+                "windows" => ExecuteWindowsHelper(req),
+                "activate" => ExecuteActivateHelper(req),
+                "capture" => ExecuteCaptureHelper(req),
+                "input" => ExecuteInputHelper(req),
+                "release" => ExecuteReleaseHelper(),
+                _ => new ComputerHelperResponse { Success = false, Error = $"Unknown helper command '{req.Command}'." }
+            };
+        }
+        catch (Exception ex)
+        {
+            response = new ComputerHelperResponse { Success = false, Error = ex.Message };
+        }
+
+        File.WriteAllText(resPath, JsonSerializer.Serialize(response, AppJsonContext.Default.ComputerHelperResponse));
+        return response.Success ? 0 : 1;
+    }
+
+    private static ComputerHelperResponse ExecuteWindowsHelper(ComputerHelperRequest req)
+    {
+        var w = WindowsComputerUseNative.ListWindows(req.TitleContains, req.ProcessName, req.IncludeMinimized);
+        return new ComputerHelperResponse { Success = true, FocusedWindowId = w.FocusedWindowId, Windows = w.Windows };
+    }
+
+    private static ComputerHelperResponse ExecuteActivateHelper(ComputerHelperRequest req)
+    {
+        var win = WindowsComputerUseNative.ActivateWindow(req.WindowId ?? string.Empty, req.Restore, req.Maximize, req.Bounds);
+        return new ComputerHelperResponse { Success = true, Windows = win is not null ? [win] : [] };
+    }
+
+    private static ComputerHelperResponse ExecuteCaptureHelper(ComputerHelperRequest req)
+    {
+        var cap = WindowsComputerUseNative.Capture(req.MonitorIndex, req.WindowId, req.ActivateWindow, req.Region);
+        var png = ComputerUseImageProcessor.EncodePng(cap.Rgba, cap.Width, cap.Height);
+        File.WriteAllBytes(req.OutputPngPath!, png);
+        return new ComputerHelperResponse
+        {
+            Success = true,
+            Width = cap.Width,
+            Height = cap.Height,
+            CaptureBounds = cap.ScreenBounds,
+            WindowId = cap.WindowId,
+            WindowTitle = cap.WindowTitle
+        };
+    }
+
+    private static ComputerHelperResponse ExecuteInputHelper(ComputerHelperRequest req)
+    {
+        WindowsComputerUseNative.ExecuteInputStep(req.Step!, req.ScreenX, req.ScreenY, req.ToScreenX, req.ToScreenY, CancellationToken.None);
+        return new ComputerHelperResponse { Success = true };
+    }
+
+    private static ComputerHelperResponse ExecuteReleaseHelper()
+    {
+        WindowsComputerUseNative.ReleaseAllInput();
+        return new ComputerHelperResponse { Success = true };
+    }
+}
+#endif

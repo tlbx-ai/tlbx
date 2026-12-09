@@ -204,6 +204,9 @@ public sealed class MidTermSettings
     // Without this, runtime detection of IsSystem can fail for non-LocalSystem services.
     public bool IsServiceInstall { get; set; } = false;
 
+    // Computer Use MCP framework (global opt-in, default false; still requires per-session approval)
+    public bool ComputerUseEnabled { get; set; } = false;
+
     // Update channel: "stable" (default) or "dev" (prereleases)
     public string UpdateChannel { get; set; } = "stable";
 
