@@ -8,15 +8,12 @@ public static class ConnectEndpoints
     public static void MapConnectEndpoints(WebApplication app)
     {
         app.MapGet("/connect.html", () => Results.Redirect("/?connect-setup=1"));
-        app.MapGet("/connect-setup.html", () => Results.Content(ConnectSetupPage.Html, "text/html; charset=utf-8"));
-        app.MapGet("/connect-setup.js", () => Results.Content(ConnectSetupPage.JavaScript, "text/javascript; charset=utf-8"));
         app.MapGet("/connect-licenses.txt", () =>
         {
             var notices = ConnectNativeLoader.ReadNotices();
             if (notices is null) return Results.NotFound();
             return (IResult)Results.Content(notices, "text/plain; charset=utf-8");
         });
-        app.MapGet("/api/connect/status", (ConnectService connect) => Results.Json(connect.GetStatus(), ConnectJsonContext.Default.ConnectStatus));
         app.MapPost("/api/connect/unlock", async (HttpContext context, ConnectProvisioningGate gate) =>
         {
             try
@@ -28,41 +25,64 @@ public static class ConnectEndpoints
             }
             catch (Exception ex) when (ex is JsonException or InvalidDataException) { return Results.BadRequest(); }
         });
-        app.MapPost("/api/connect/generate", async (HttpContext context, ConnectService connect, ConnectProvisioningGate gate) =>
+
+        // Link v3 Scope & Swarm Diagnostics endpoints
+        app.MapGet("/api/connect/v3/diagnostics", (ConnectV3Service v3) =>
+            Results.Json(v3.GetSwarmDiagnostics(), ConnectV3JsonContext.Default.SwarmDiagnosticsSnapshot));
+
+        app.MapPost("/api/connect/v3/create-scope", async (HttpContext context, ConnectV3Service v3, ConnectProvisioningGate gate) =>
         {
             try
             {
-                var request = await ReadAsync(context, ConnectJsonContext.Default.ConnectGenerateRequest);
-                // Generating reveals nothing and stores nothing, so the grant stays valid for activation.
-                if (!gate.IsUnlocked(context, request.UnlockToken)) return Results.Problem("Confirm your installation password again.", statusCode: 403);
-                return Results.Json(connect.GenerateKey(), ConnectJsonContext.Default.ConnectGenerateResponse);
-            }
-            catch (InvalidOperationException ex) { return Results.Problem(ex.Message, statusCode: 400); }
-            catch (Exception ex) when (ex is JsonException or InvalidDataException) { return Results.BadRequest(); }
-        });
-        app.MapPost("/api/connect/activate", async (HttpContext context, ConnectService connect, ConnectProvisioningGate gate) =>
-        {
-            try
-            {
-                var request = await ReadAsync(context, ConnectJsonContext.Default.ConnectActivateRequest);
+                var request = await ReadAsync(context, ConnectV3JsonContext.Default.ConnectV3CreateScopeRequest);
                 if (!gate.Consume(context, request.UnlockToken)) return Results.Problem("Confirm your installation password again.", statusCode: 403);
-                await connect.ActivateAsync(request, context.RequestAborted);
-                return Results.NoContent();
+                var result = await v3.CreateScopeAsync(request, context.RequestAborted);
+                return Results.Json(result, ConnectV3JsonContext.Default.ConnectV3CreateScopeResponse);
             }
             catch (ConnectActivationException ex) { return Results.Problem(ex.Message, statusCode: ex.StatusCode); }
-            catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException or InvalidDataException)
+            catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidDataException)
             {
-                return Results.Problem(ex is InvalidOperationException ? ex.Message
-                    : "The setup request is invalid. Use an HTTPS Link server origin and a computer name of 1-100 characters.", statusCode: 400);
+                return Results.Problem(ex.Message, statusCode: 400);
             }
         });
-        app.MapPost("/api/connect/disconnect", async (HttpContext context, ConnectService connect, ConnectProvisioningGate gate) =>
+
+        app.MapPost("/api/connect/v3/join", async (HttpContext context, ConnectV3Service v3, ConnectProvisioningGate gate) =>
+        {
+            try
+            {
+                var request = await ReadAsync(context, ConnectV3JsonContext.Default.ConnectV3JoinScopeRequest);
+                if (!gate.Consume(context, request.UnlockToken)) return Results.Problem("Confirm your installation password again.", statusCode: 403);
+                var result = await v3.JoinScopeAsync(request, context.RequestAborted);
+                return Results.Json(result, ConnectV3JsonContext.Default.ConnectV3JoinScopeResponse);
+            }
+            catch (ConnectActivationException ex) { return Results.Problem(ex.Message, statusCode: ex.StatusCode); }
+            catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidDataException)
+            {
+                return Results.Problem(ex.Message, statusCode: 400);
+            }
+        });
+
+        app.MapPost("/api/connect/v3/policy", async (HttpContext context, ConnectV3Service v3) =>
+        {
+            try
+            {
+                var request = await ReadAsync(context, ConnectV3JsonContext.Default.ConnectV3PolicyRequest);
+                v3.SetPeerMcpPolicy(request.PeerMcpPolicy);
+                return Results.Json(v3.GetSwarmDiagnostics(), ConnectV3JsonContext.Default.SwarmDiagnosticsSnapshot);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or InvalidDataException)
+            {
+                return Results.Problem(ex.Message, statusCode: 400);
+            }
+        });
+
+        app.MapPost("/api/connect/v3/disconnect", async (HttpContext context, ConnectV3Service v3, ConnectProvisioningGate gate) =>
         {
             try
             {
                 var request = await ReadAsync(context, ConnectJsonContext.Default.ConnectDisconnectRequest);
                 if (!gate.Consume(context, request.UnlockToken)) return Results.Problem("Confirm your installation password again.", statusCode: 403);
-                await connect.DisconnectAsync(context.RequestAborted);
+                await v3.DisconnectScopeAsync(context.RequestAborted);
                 return Results.NoContent();
             }
             catch (Exception ex) when (ex is JsonException or InvalidDataException) { return Results.BadRequest(); }

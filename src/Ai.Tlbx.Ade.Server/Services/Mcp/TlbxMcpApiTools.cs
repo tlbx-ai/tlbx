@@ -82,12 +82,13 @@ internal static partial class TlbxMcpApiTools
         }));
         yield return notification;
 
-        yield return Remote("control_plane_get", "/api/control-plane", "/api/hub/machines/{id}/control-plane", "Read explicitly published work, status and checkpoints locally or on a registered Hub machine.")
+        yield return D("control_plane_get", "GET", "/api/control-plane", "Read explicitly published work, status and checkpoints.")
             .With(Q("workLimit", "integer", "100"), Q("checkpointLimit", "integer", "30"));
-        yield return Remote("agent_capabilities", "/api/control-plane/capabilities", "/api/hub/machines/{id}/control-plane/capabilities", "Read exact product, installed Agent Controller providers, and per-session agent capabilities locally or on a registered Hub machine. Optionally filter sessions with targetSessionId.")
+        yield return D("agent_capabilities", "GET", "/api/control-plane/capabilities", "Read exact product, installed Agent Controller providers, and per-session agent capabilities. Optionally filter sessions with targetSessionId.")
             .With(SessionQuery(defaultSelf: false));
-        yield return Remote("control_events", "/api/control-plane/events", "/api/hub/machines/{id}/control-plane/events", "Read exact mutation events after a sequence, locally or on a registered Hub machine.")
+        yield return D("control_events", "GET", "/api/control-plane/events", "Read exact mutation events after a sequence.")
             .With(Q("after", "integer", "0"), Q("limit", "integer", "100"));
+        yield return D("swarm_diagnostics", "GET", "/api/connect/v3/diagnostics", "Read this box's Link v3 scope membership, signaling health, peer list within the same scope, peer MCP policy, and current swarm connectivity issues.");
         yield return Body("agent_dispatch", "POST", "/api/control-plane/dispatch", "Explicit deterministic fan-out to one to 32 sessionIds. The complete structured turn supports attachments and provider options; no PTY meaning is inferred.", AppJsonContext.Default.ControlPlaneDispatchRequest);
         yield return D("work_list", "GET", "/api/control-plane/work-items", "List published work with optional state/kind/session/project filters.")
             .With(Q("state"), Q("kind"), SessionQuery(defaultSelf: false), Q("project"), Q("limit", "integer", "100"));

@@ -31,7 +31,7 @@ public sealed class ConnectRequestQueueTests
             var replies = new ConcurrentQueue<ConnectEnvelope>();
             var receive = new ConnectFrames();
             var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            using var peer = ConnectKeySecurityTests.CreateAuthenticatedPeer();
+            using var peer = ConnectV3ProtocolTests.CreateAuthenticatedPeer();
             await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"),
                 new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), auth, http,
                 (signal, _) =>

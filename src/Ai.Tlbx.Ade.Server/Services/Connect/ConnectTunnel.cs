@@ -23,7 +23,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
     private readonly BrowserPreviewRegistry _previewRegistry;
     private string? _cookie;
     private readonly string _browserClientId = Guid.NewGuid().ToString("D");
-    private readonly ConnectPeerAuthentication _peer;
+    private readonly ConnectV3PeerAuthentication _peer;
     private readonly HttpClient _http;
     private readonly AuthService _auth;
     private readonly CancellationTokenSource _lifetime;
@@ -42,7 +42,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
 
     public ConnectTunnel(ServerBindingInfo binding, BrowserPreviewOriginService previewOrigin, BrowserPreviewRegistry previewRegistry,
         AuthService auth, HttpClient http,
-        Func<ReadOnlyMemory<byte>, CancellationToken, Task> send, ConnectPeerAuthentication peer, CancellationToken ct,
+        Func<ReadOnlyMemory<byte>, CancellationToken, Task> send, ConnectV3PeerAuthentication peer, CancellationToken ct,
         Func<ReadOnlyMemory<byte>, CancellationToken, Task>? sendBulk = null, Func<bool>? bulkOpen = null)
     {
         var host = binding.BindAddress is "0.0.0.0" or "*" or "+" ? "127.0.0.1"

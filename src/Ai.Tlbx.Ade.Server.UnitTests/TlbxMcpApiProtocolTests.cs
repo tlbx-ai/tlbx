@@ -210,13 +210,11 @@ public sealed class TlbxMcpApiProtocolTests
     }
 
     [Fact]
-    public void HubAndSchedulingArgumentsUseExistingRoutesAndNativeMilliseconds()
+    public void ControlEventsAndSchedulingArgumentsUseExistingRoutesAndNativeMilliseconds()
     {
-        var remote = Operation("control_events").Bind(Args("{\"machineId\":\"host / ü\",\"after\":123,\"limit\":7}"), null);
-        Assert.Equal("/api/hub/machines/{id}/control-plane/events", remote.Pattern);
-        Assert.Equal("host / ü", remote.Routes["id"]);
-        Assert.Contains("host%20%2F%20%C3%BC", remote.Path, StringComparison.Ordinal);
-        Assert.Equal("?after=123&limit=7", remote.Query.Value);
+        var events = Operation("control_events").Bind(Args("{\"after\":123,\"limit\":7}"), null);
+        Assert.Equal("/api/control-plane/events", events.Pattern);
+        Assert.Equal("?after=123&limit=7", events.Query.Value);
         var scheduled = JsonNode.Parse(Operation("queue_schedule").Bind(Args("{\"delay\":\"2h\",\"interval\":\"1.5s\"}"), "self").Body!)!;
         Assert.Equal(7200000, scheduled["delayMs"]!.GetValue<int>());
         Assert.Equal(1500, scheduled["repeatEveryMs"]!.GetValue<int>());

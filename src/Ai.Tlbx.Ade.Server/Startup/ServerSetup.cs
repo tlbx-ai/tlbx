@@ -22,7 +22,6 @@ using Ai.Tlbx.Ade.Server.Services.Hosting;
 using Ai.Tlbx.Ade.Server.Services.Share;
 using Ai.Tlbx.Ade.Server.Services.Security;
 using Ai.Tlbx.Ade.Server.Services.Power;
-using Ai.Tlbx.Ade.Server.Services.Hub;
 using Ai.Tlbx.Ade.Server.Services.Spaces;
 using Microsoft.AspNetCore.ResponseCompression;
 
@@ -213,12 +212,9 @@ public static class ServerSetup
         builder.Services.AddSingleton<SessionCloseCleanupService>();
         builder.Services.AddSingleton<CommandService>();
         builder.Services.AddSingleton<ShutdownService>();
-        builder.Services.AddSingleton<HubService>();
-        builder.Services.AddSingleton<Services.Connect.ConnectService>();
+        builder.Services.AddSingleton<Services.Connect.ConnectV3Service>();
         builder.Services.AddSingleton<Services.Connect.ConnectProvisioningGate>();
-        builder.Services.AddHostedService(static services => services.GetRequiredService<Services.Connect.ConnectService>());
-        builder.Services.AddSingleton<HubMuxWebSocketHandler>();
-        builder.Services.AddSingleton<HubStateWebSocketHandler>();
+        builder.Services.AddHostedService(static services => services.GetRequiredService<Services.Connect.ConnectV3Service>());
         builder.Services.AddSingleton(sp =>
         {
             return BrowserPreviewOriginService.Create(runtimeOptions.Port);

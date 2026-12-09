@@ -2974,117 +2974,63 @@
                       HTTPS port.
                     </p>
                   </div>
-                  <div class="settings-section">
-                    <h3 data-i18n="settings.hub.title">tlbx Hub</h3>
-                    <p class="setting-hint" data-i18n="settings.hub.description">
-                      Connect your other tlbx hosts here so you can manage agents across your Mac,
-                      Linux PC, Raspberry Pi, or server from one frontend. Add each host URL and its
-                      credentials to get started.
-                    </p>
+                  <div class="settings-section" id="swarm-diagnostics-section">
                     <div class="hub-toolbar">
                       <div>
-                        <h3 data-i18n="settings.hub.configuredMachines">Configured Machines</h3>
-                        <p class="setting-hint hub-setting-status" id="hub-settings-status"></p>
+                        <h3>Link v3 Swarm &amp; Scope Diagnostics</h3>
+                        <p class="setting-hint" id="swarm-diag-summary">
+                          Localhost shows this machine only plus live Link v3 scope health and connectivity issues. Use lnk.tlbx.ai for multi-box and multi-scope workspaces.
+                        </p>
                       </div>
                       <div class="hub-toolbar-actions">
-                        <button
-                          id="btn-hub-control-updates"
-                          class="btn-secondary"
-                          data-i18n="settings.hub.controlUpdates"
-                        >
-                          Control Updates
-                        </button>
-                        <button
-                          id="btn-hub-open-machine-modal"
-                          class="hub-add-machine-button"
-                          type="button"
-                          title="Add host"
-                          aria-label="Add host"
-                          data-i18n-title="settings.hub.addHost"
-                        >
-                          +
+                        <button id="btn-swarm-refresh" class="btn-secondary" type="button">
+                          Refresh
                         </button>
                       </div>
                     </div>
-                    <div id="hub-machine-list" class="hub-machine-list"></div>
-                  </div>
 
-                  <div id="hub-machine-modal" class="modal hidden">
-                    <div class="modal-backdrop"></div>
-                    <div class="modal-content hub-machine-modal-content">
-                      <div class="modal-header">
-                        <h3 id="hub-machine-modal-title" data-i18n="settings.hub.addHost">
-                          Add Host
-                        </h3>
-                        <button id="btn-close-hub-machine-modal" class="modal-close">
-                          &times;
-                        </button>
-                      </div>
-                      <form id="hub-machine-form">
-                        <div class="modal-body hub-machine-modal-body">
-                          <input id="hub-machine-id" type="hidden" />
-                          <div class="hub-machine-modal-grid">
-                            <div class="hub-machine-modal-field">
-                              <label for="hub-machine-url" data-i18n="settings.hub.machineUrl"
-                                >URL</label
-                              >
-                              <input
-                                id="hub-machine-url"
-                                type="text"
-                                placeholder="https://192.168.1.24:2000"
-                                data-i18n-placeholder="settings.hub.machineUrlPlaceholder"
-                              />
-                            </div>
-                            <div class="hub-machine-modal-field">
-                              <label for="hub-machine-api-key" data-i18n="settings.hub.apiKey"
-                                >API Key</label
-                              >
-                              <input
-                                id="hub-machine-api-key"
-                                type="text"
-                                placeholder="mtk_..."
-                                data-i18n-placeholder="settings.hub.apiKeyPlaceholder"
-                              />
-                            </div>
-                            <div class="hub-machine-modal-field">
-                              <label for="hub-machine-password" data-i18n="settings.hub.password"
-                                >Password</label
-                              >
-                              <input
-                                id="hub-machine-password"
-                                type="password"
-                                placeholder="Optional fallback"
-                                data-i18n-placeholder="settings.hub.passwordPlaceholder"
-                              />
-                              <p
-                                class="setting-hint hub-machine-modal-hint"
-                                data-i18n="settings.hub.passwordHint"
-                              >
-                                Used if the API key is missing or rejected.
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-                        <div class="modal-footer">
-                          <button
-                            type="button"
-                            id="btn-cancel-hub-machine-modal"
-                            class="btn-secondary"
-                            data-i18n="modal.cancel"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="submit"
-                            id="btn-save-hub-machine-modal"
-                            class="btn-primary"
-                            data-i18n="settings.hub.saveHost"
-                          >
-                            Save Host
-                          </button>
-                        </div>
-                      </form>
+                    <div id="swarm-diag-issues" class="hub-machine-list"></div>
+
+                    <div class="setting-row">
+                      <label>Scope / Node</label>
+                      <code class="path-value" id="swarm-diag-identity">Not enrolled</code>
                     </div>
+                    <div class="setting-row">
+                      <label>Signaling &amp; Tunnels</label>
+                      <code class="path-value" id="swarm-diag-connectivity">-</code>
+                    </div>
+                    <div class="setting-row">
+                      <label>Revocation Epoch</label>
+                      <code class="path-value" id="swarm-diag-epoch">-</code>
+                    </div>
+                    <div class="setting-row">
+                      <label for="swarm-peer-mcp-policy">Peer MCP Dispatch (same scope)</label>
+                      <select id="swarm-peer-mcp-policy">
+                        <option value="off">Off (Human UI only)</option>
+                        <option value="allow_scope">Allow within Scope</option>
+                      </select>
+                    </div>
+
+                    <div id="swarm-diag-peers" class="hub-machine-list"></div>
+
+                    <div class="hub-toolbar" style="margin-top: 12px;">
+                      <div class="hub-toolbar-actions" style="flex-wrap: wrap; gap: 8px;">
+                        <input id="swarm-join-invite" type="text" placeholder="Paste tlbx-i3-... invite token" style="min-width: 240px;" />
+                        <input id="swarm-box-name" type="text" placeholder="Box name (optional)" style="width: 150px;" />
+                        <input id="swarm-unlock-password" type="password" placeholder="Local tlbx password" style="width: 150px;" />
+                        <button id="btn-swarm-join" class="btn-primary" type="button">Join Scope</button>
+                      </div>
+                    </div>
+                    <div class="hub-toolbar" style="margin-top: 8px;">
+                      <div class="hub-toolbar-actions" style="flex-wrap: wrap; gap: 8px;">
+                        <input id="swarm-create-server" type="text" value="https://lnk.tlbx.ai" placeholder="Link server URL" style="width: 180px;" />
+                        <input id="swarm-create-scope-name" type="text" placeholder="New scope name (e.g. Privat)" style="width: 180px;" />
+                        <button id="btn-swarm-create" class="btn-secondary" type="button">Create Scope</button>
+                        <button id="btn-swarm-leave" class="btn-secondary" type="button">Leave Scope</button>
+                      </div>
+                    </div>
+                    <p class="setting-hint" id="swarm-action-status"></p>
+                    <pre id="swarm-recovery-key-box" class="hidden" style="white-space: pre-wrap; word-break: break-all; padding: 8px; border-radius: 6px; background: var(--bg-tertiary); margin-top: 6px;"></pre>
                   </div>
                 </section>
 
