@@ -162,7 +162,7 @@ public sealed class ConnectTunnelHttpBodyTests
             var pongDone = new TaskCompletionSource<ConnectEnvelope>(TaskCreationOptions.RunContinuationsAsynchronously);
             var httpDone = new TaskCompletionSource<(byte Version, ConnectEnvelope Meta, byte[] Body)>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            using var peer = ConnectKeySecurityTests.CreateUnauthenticatedPeer(out var prove);
+            using var peer = ConnectV3ProtocolTests.CreateUnauthenticatedPeer(out var prove);
             await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"),
                 new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), auth, http,
                 (signal, _) =>
@@ -190,7 +190,7 @@ public sealed class ConnectTunnelHttpBodyTests
             var challenge = JsonSerializer.Deserialize(challengeFrame.Payload, ConnectJsonContext.Default.ConnectEnvelope)!;
 
             var sender = new ConnectFrames();
-            var proof = prove(challenge.Data!);
+            var proof = prove(challenge);
             proof.BinaryFrames = true;
             foreach (var f in sender.Encode(JsonSerializer.SerializeToUtf8Bytes(proof, ConnectJsonContext.Default.ConnectEnvelope)))
                 await tunnel.ReceiveFrameAsync(f);
@@ -242,7 +242,7 @@ public sealed class ConnectTunnelHttpBodyTests
             using var http = new HttpClient(handler, disposeHandler: false);
             var result = new TaskCompletionSource<ConnectEnvelope>(TaskCreationOptions.RunContinuationsAsynchronously);
             var received = new ConnectFrames();
-            using var peer = ConnectKeySecurityTests.CreateAuthenticatedPeer();
+            using var peer = ConnectV3ProtocolTests.CreateAuthenticatedPeer();
             await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"),
                 new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), auth, http,
                 (signal, _) =>

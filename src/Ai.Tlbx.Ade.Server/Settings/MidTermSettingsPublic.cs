@@ -1,5 +1,4 @@
 using Ai.Tlbx.Ade.Common.Shells;
-using Ai.Tlbx.Ade.Server.Models.Hub;
 
 namespace Ai.Tlbx.Ade.Server.Settings;
 
@@ -127,6 +126,4 @@ public sealed partial class MidTermSettingsPublic
     // HTTPS
     public string? CertificatePath { get; set; }
 
-    // Hub
-    public List<HubMachineInfo> HubMachines { get; set; } = [];
 }

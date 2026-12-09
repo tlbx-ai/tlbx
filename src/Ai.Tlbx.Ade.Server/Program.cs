@@ -18,7 +18,6 @@ using Ai.Tlbx.Ade.Server.Services.WebPreview;
 using Ai.Tlbx.Ade.Server.Services.Share;
 using Ai.Tlbx.Ade.Server.Services.Security;
 using Ai.Tlbx.Ade.Server.Services.Power;
-using Ai.Tlbx.Ade.Server.Services.Hub;
 using Ai.Tlbx.Ade.Server.Services.Hosting;
 using Ai.Tlbx.Ade.Server.Services.Spaces;
 namespace Ai.Tlbx.Ade.Server;
@@ -532,7 +531,6 @@ public class Program
         FileEndpoints.MapFileEndpoints(app, sessionManager, sessionPathAllowlistService, settingsService, gitWatcher);
         GitEndpoints.MapGitEndpoints(app, gitWatcher, sessionManager, sessionGitMetadata);
         CommandEndpoints.MapCommandEndpoints(app, commandService, sessionManager);
-        HubEndpoints.MapHubEndpoints(app, app.Services.GetRequiredService<HubService>());
         WebPreviewEndpoints.MapWebPreviewEndpoints(
             app,
             webPreviewService,

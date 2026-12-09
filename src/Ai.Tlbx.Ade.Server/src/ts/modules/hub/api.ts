@@ -1,9 +1,5 @@
-import type {
-  CreateHistoryRequest,
-  CreateSessionRequest,
-  RenameSessionRequest,
-  SessionInfoDto,
-} from '../../api/types';
+// Legacy HubService was removed and replaced by Link v3 Scopes.
+import type { Session } from '../../api/types';
 import type {
   HubMachineState,
   HubMachineUpsertRequest,
@@ -12,167 +8,64 @@ import type {
   HubUpdateRolloutRequest,
   HubUpdateRolloutResponse,
 } from './types';
-import { requestHubTerminalSizeControl } from './sizeControlChannel';
 
-interface CreateHistoryResponse {
-  id: string;
+const RETIRED = 'Legacy tlbx Hub has been removed. Use tlbx Link v3 scopes instead.';
+
+export function getHubState(): Promise<HubStateResponse> {
+  return Promise.resolve({ machines: [] });
 }
-
-async function parseJson<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    throw new Error((await response.text()) || `Request failed (${response.status})`);
-  }
-
-  return (await response.json()) as T;
+export function refreshHubMachine(_machineId: string): Promise<HubMachineState> {
+  return Promise.reject(new Error(RETIRED));
 }
-
-export async function getHubState(): Promise<HubStateResponse> {
-  const response = await fetch('/api/hub/state');
-  return parseJson<HubStateResponse>(response);
+export function createHubMachine(_request: HubMachineUpsertRequest): Promise<void> {
+  return Promise.reject(new Error(RETIRED));
 }
-
-export async function refreshHubMachine(machineId: string): Promise<HubMachineState> {
-  const response = await fetch(`/api/hub/machines/${encodeURIComponent(machineId)}/refresh`, {
-    method: 'POST',
-  });
-  return parseJson<HubMachineState>(response);
-}
-
-export async function createHubMachine(request: HubMachineUpsertRequest): Promise<void> {
-  const response = await fetch('/api/hub/machines', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-  if (!response.ok) {
-    throw new Error(await response.text());
-  }
-}
-
-export async function updateHubMachine(
-  machineId: string,
-  request: HubMachineUpsertRequest,
+export function updateHubMachine(
+  _machineId: string,
+  _request: HubMachineUpsertRequest,
 ): Promise<void> {
-  const response = await fetch(`/api/hub/machines/${encodeURIComponent(machineId)}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-  if (!response.ok) {
-    throw new Error(await response.text());
-  }
+  return Promise.reject(new Error(RETIRED));
 }
-
-export async function deleteHubMachine(machineId: string): Promise<void> {
-  const response = await fetch(`/api/hub/machines/${encodeURIComponent(machineId)}`, {
-    method: 'DELETE',
-  });
-  if (!response.ok) {
-    throw new Error(await response.text());
-  }
+export function deleteHubMachine(_machineId: string): Promise<void> {
+  return Promise.reject(new Error(RETIRED));
 }
-
-export async function pinHubMachine(machineId: string, request: HubPinRequest = {}): Promise<void> {
-  const response = await fetch(`/api/hub/machines/${encodeURIComponent(machineId)}/pin`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-  if (!response.ok) {
-    throw new Error(await response.text());
-  }
+export function pinHubMachine(_machineId: string, _request: HubPinRequest = {}): Promise<void> {
+  return Promise.reject(new Error(RETIRED));
 }
-
-export async function clearHubMachinePin(machineId: string): Promise<void> {
-  const response = await fetch(`/api/hub/machines/${encodeURIComponent(machineId)}/pin`, {
-    method: 'DELETE',
-  });
-  if (!response.ok) {
-    throw new Error(await response.text());
-  }
+export function clearHubMachinePin(_machineId: string): Promise<void> {
+  return Promise.reject(new Error(RETIRED));
 }
-
-export async function createRemoteSession(
-  machineId: string,
-  request?: CreateSessionRequest,
-): Promise<SessionInfoDto> {
-  const response = await fetch(`/api/hub/machines/${encodeURIComponent(machineId)}/sessions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request ?? {}),
-  });
-  const session = await parseJson<SessionInfoDto>(response);
-  await requestHubTerminalSizeControl(`hub:${machineId}:${session.id}`, true).catch(
-    () => undefined,
-  );
-  return session;
+export function createRemoteSession(
+  _machineId: string,
+  _request?: Record<string, unknown>,
+): Promise<Session> {
+  return Promise.reject(new Error(RETIRED));
 }
-
-export async function deleteRemoteSession(machineId: string, sessionId: string): Promise<void> {
-  const response = await fetch(
-    `/api/hub/machines/${encodeURIComponent(machineId)}/sessions/${encodeURIComponent(sessionId)}`,
-    { method: 'DELETE' },
-  );
-  if (!response.ok) {
-    throw new Error(await response.text());
-  }
+export function deleteRemoteSession(_machineId: string, _sessionId: string): Promise<void> {
+  return Promise.reject(new Error(RETIRED));
 }
-
-export async function renameRemoteSession(
-  machineId: string,
-  sessionId: string,
-  request: RenameSessionRequest,
+export function renameRemoteSession(
+  _machineId: string,
+  _sessionId: string,
+  _request: { name: string } | string,
 ): Promise<void> {
-  const response = await fetch(
-    `/api/hub/machines/${encodeURIComponent(machineId)}/sessions/${encodeURIComponent(sessionId)}/name`,
-    {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(request),
-    },
-  );
-  if (!response.ok) {
-    throw new Error(await response.text());
-  }
+  return Promise.reject(new Error(RETIRED));
 }
-
-export async function createRemoteHistoryEntry(
-  machineId: string,
-  request: CreateHistoryRequest,
-): Promise<CreateHistoryResponse> {
-  const response = await fetch(`/api/hub/machines/${encodeURIComponent(machineId)}/history`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-  return parseJson<CreateHistoryResponse>(response);
+export function createRemoteHistoryEntry(
+  _machineId: string,
+  _request: Record<string, unknown>,
+): Promise<{ id: string }> {
+  return Promise.reject(new Error(RETIRED));
 }
-
-export async function setRemoteSessionBookmark(
-  machineId: string,
-  sessionId: string,
-  bookmarkId: string,
+export function setRemoteSessionBookmark(
+  _machineId: string,
+  _sessionId: string,
+  _bookmarkId: string,
 ): Promise<void> {
-  const response = await fetch(
-    `/api/hub/machines/${encodeURIComponent(machineId)}/sessions/${encodeURIComponent(sessionId)}/bookmark`,
-    {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bookmarkId }),
-    },
-  );
-  if (!response.ok) {
-    throw new Error(await response.text());
-  }
+  return Promise.reject(new Error(RETIRED));
 }
-
-export async function applyHubUpdates(
-  request: HubUpdateRolloutRequest,
+export function applyHubUpdates(
+  _request: HubUpdateRolloutRequest,
 ): Promise<HubUpdateRolloutResponse> {
-  const response = await fetch('/api/hub/updates/apply', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-  return parseJson<HubUpdateRolloutResponse>(response);
+  return Promise.reject(new Error(RETIRED));
 }

@@ -20,7 +20,6 @@ using Ai.Tlbx.Ade.Server.Services.WebPreview;
 using Ai.Tlbx.Ade.Server.Services.WebSockets;
 using Ai.Tlbx.Ade.Server.Services.Certificates;
 using Ai.Tlbx.Ade.Server.Services.Security;
-using Ai.Tlbx.Ade.Server.Services.Hub;
 using Ai.Tlbx.Ade.Server.Models.Auth;
 using Ai.Tlbx.Ade.Server.Models.Certificates;
 using Ai.Tlbx.Ade.Server.Models.Files;
@@ -864,8 +863,6 @@ Start-Service -Name $serviceName -ErrorAction Stop
             authService,
             shutdownService,
             app.Services.GetRequiredService<WebPreviewStorageService>());
-        var hubMuxHandler = app.Services.GetRequiredService<HubMuxWebSocketHandler>();
-        var hubStateHandler = app.Services.GetRequiredService<HubStateWebSocketHandler>();
 
         app.Use(async (context, next) =>
         {
@@ -940,18 +937,6 @@ Start-Service -Name $serviceName -ErrorAction Stop
             if (path == "/ws/browser")
             {
                 await browserHandler.HandleAsync(context);
-                return;
-            }
-
-            if (path == "/ws/hub/mux")
-            {
-                await hubMuxHandler.HandleAsync(context);
-                return;
-            }
-
-            if (path == "/ws/hub/state")
-            {
-                await hubStateHandler.HandleAsync(context);
                 return;
             }
 

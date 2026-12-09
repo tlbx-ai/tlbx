@@ -1,6 +1,5 @@
 using System.Globalization;
 using Ai.Tlbx.Ade.Server.Services;
-using Ai.Tlbx.Ade.Server.Models.Hub;
 
 namespace Ai.Tlbx.Ade.Server.Settings;
 
@@ -154,20 +153,7 @@ public sealed partial class MidTermSettingsPublic
             RunAsUser = settings.RunAsUser,
             RunAsUserSid = settings.RunAsUserSid,
             AuthenticationEnabled = true,
-            CertificatePath = settings.CertificatePath,
-            HubMachines = settings.HubMachines
-                .Select(machine => new HubMachineInfo
-                {
-                    Id = machine.Id,
-                    Name = machine.Name,
-                    BaseUrl = machine.BaseUrl,
-                    Enabled = machine.Enabled,
-                    HasApiKey = !string.IsNullOrWhiteSpace(machine.ApiKey),
-                    HasPassword = !string.IsNullOrWhiteSpace(machine.Password),
-                    LastFingerprint = machine.LastFingerprint,
-                    PinnedFingerprint = machine.PinnedFingerprint
-                })
-                .ToList()
+            CertificatePath = settings.CertificatePath
         };
     }
 

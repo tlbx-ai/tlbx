@@ -16,7 +16,6 @@ using Ai.Tlbx.Ade.Server.Models.Browser;
 using Ai.Tlbx.Ade.Server.Models.Share;
 using Ai.Tlbx.Ade.Server.Models.Security;
 using Ai.Tlbx.Ade.Server.Models.WebPreview;
-using Ai.Tlbx.Ade.Server.Models.Hub;
 using Ai.Tlbx.Ade.Server.Models.Spaces;
 using Ai.Tlbx.Ade.Server.Models.Git;
 using Ai.Tlbx.Ade.Server.Models.InputHistory;
@@ -366,19 +365,6 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(ManagerBarTrigger))]
 [JsonSerializable(typeof(ManagerBarScheduleEntry))]
 [JsonSerializable(typeof(List<ManagerBarScheduleEntry>))]
-[JsonSerializable(typeof(HubMachineSettings))]
-[JsonSerializable(typeof(List<HubMachineSettings>))]
-[JsonSerializable(typeof(HubMachineInfo))]
-[JsonSerializable(typeof(List<HubMachineInfo>))]
-[JsonSerializable(typeof(HubMachineState))]
-[JsonSerializable(typeof(List<HubMachineState>))]
-[JsonSerializable(typeof(HubStateResponse))]
-[JsonSerializable(typeof(HubMachineUpsertRequest))]
-[JsonSerializable(typeof(HubMachinePinRequest))]
-[JsonSerializable(typeof(HubUpdateRolloutRequest))]
-[JsonSerializable(typeof(HubUpdateRolloutItem))]
-[JsonSerializable(typeof(List<HubUpdateRolloutItem>))]
-[JsonSerializable(typeof(HubUpdateRolloutResponse))]
 
 // --- Git ---
 [JsonSerializable(typeof(Services.Sessions.ThreadSessionContextSnapshot))]

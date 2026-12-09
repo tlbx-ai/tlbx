@@ -1,6 +1,5 @@
 using System.Text.Json.Serialization;
 using Ai.Tlbx.Ade.Common.Shells;
-using Ai.Tlbx.Ade.Server.Models.Hub;
 
 namespace Ai.Tlbx.Ade.Server.Settings;
 
@@ -208,6 +207,4 @@ public sealed class MidTermSettings
     // Update channel: "stable" (default) or "dev" (prereleases)
     public string UpdateChannel { get; set; } = "stable";
 
-    // Hub configuration for monitoring and controlling remote MidTerm instances
-    public List<HubMachineSettings> HubMachines { get; set; } = [];
 }

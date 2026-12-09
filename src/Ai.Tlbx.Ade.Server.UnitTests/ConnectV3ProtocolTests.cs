@@ -1,0 +1,164 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Ai.Tlbx.Ade.Server.Services.Connect;
+using Xunit;
+
+namespace Ai.Tlbx.Ade.Server.UnitTests;
+
+public sealed class ConnectV3ProtocolTests
+{
+    internal static ConnectV3PeerAuthentication CreateUnauthenticatedPeer(out Func<ConnectEnvelope, ConnectEnvelope> prove)
+    {
+        const string origin = "https://lnk.tlbx.ai";
+        var (_, scopePub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var scopeId = ConnectV3Crypto.ComputeScopeId(origin, scopePub);
+        var (initPriv, initPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var (respPriv, respPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var initId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, initPub);
+        var respId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, respPub);
+        var initKey = ConnectV3Crypto.ImportP256Private(initPriv, initPub);
+        var respKey = ConnectV3Crypto.ImportP256Private(respPriv, respPub);
+        var offerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("AA", 32)) + "\r\n";
+        var answerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("BB", 32)) + "\r\n";
+        var responder = new ConnectV3PeerAuthentication(scopeId, "conn-test", respId, initId, initPub, respKey, isInitiator: false);
+        var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-test", initId, respId, respPub, initKey, isInitiator: true);
+        responder.SetOffer(offerSdp);
+        responder.SetAnswer(answerSdp);
+        initiator.SetOffer(offerSdp);
+        initiator.SetAnswer(answerSdp);
+        prove = challenge =>
+        {
+            using (initiator)
+            using (initKey)
+                return initiator.VerifyChallengeAndCreateProof(challenge);
+        };
+        return responder;
+    }
+
+    internal static ConnectV3PeerAuthentication CreateAuthenticatedPeer()
+    {
+        const string origin = "https://lnk.tlbx.ai";
+        var (_, scopePub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var scopeId = ConnectV3Crypto.ComputeScopeId(origin, scopePub);
+        var (initPriv, initPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var (respPriv, respPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var initId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, initPub);
+        var respId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, respPub);
+        using var initKey = ConnectV3Crypto.ImportP256Private(initPriv, initPub);
+        using var respKey = ConnectV3Crypto.ImportP256Private(respPriv, respPub);
+        var offerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("AA", 32)) + "\r\n";
+        var answerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("BB", 32)) + "\r\n";
+        var responder = new ConnectV3PeerAuthentication(scopeId, "conn-test", respId, initId, initPub, respKey, isInitiator: false);
+        using var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-test", initId, respId, respPub, initKey, isInitiator: true);
+        responder.SetOffer(offerSdp);
+        responder.SetAnswer(answerSdp);
+        initiator.SetOffer(offerSdp);
+        initiator.SetAnswer(answerSdp);
+        var challenge = responder.CreateChallenge();
+        var proof = initiator.VerifyChallengeAndCreateProof(challenge);
+        responder.AcceptProof(proof);
+        return responder;
+    }
+
+    [Fact]
+    public void MutualEcdsaEcdhHandshakeAndFrameEncryptionRoundTrip()
+    {
+        const string origin = "https://lnk.tlbx.ai";
+        var (_, scopePub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var scopeId = ConnectV3Crypto.ComputeScopeId(origin, scopePub);
+
+        var (initPriv, initPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var (respPriv, respPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var initId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, initPub);
+        var respId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, respPub);
+
+        using var initKey = ConnectV3Crypto.ImportP256Private(initPriv, initPub);
+        using var respKey = ConnectV3Crypto.ImportP256Private(respPriv, respPub);
+
+        var offerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("AA", 32)) + "\r\n";
+        var answerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("BB", 32)) + "\r\n";
+
+        using var responder = new ConnectV3PeerAuthentication(scopeId, "conn-1", respId, initId, initPub, respKey, isInitiator: false);
+        using var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-1", initId, respId, respPub, initKey, isInitiator: true);
+
+        responder.SetOffer(offerSdp);
+        responder.SetAnswer(answerSdp);
+        initiator.SetOffer(offerSdp);
+        initiator.SetAnswer(answerSdp);
+
+        var challenge = responder.CreateChallenge();
+        var proof = initiator.VerifyChallengeAndCreateProof(challenge);
+        responder.AcceptProof(proof);
+
+        Assert.True(initiator.Authenticated);
+        Assert.True(responder.Authenticated);
+
+        // Initiator -> Responder encrypted frame
+        var c2hPlain = Encoding.UTF8.GetBytes("hello-responder");
+        var c2hSealed = initiator.SealOutgoing(c2hPlain);
+        var c2hOpened = responder.OpenIncoming(c2hSealed);
+        Assert.Equal(c2hPlain, c2hOpened.ToArray());
+
+        // Responder -> Initiator encrypted frame
+        var h2cPlain = Encoding.UTF8.GetBytes("hello-initiator");
+        var h2cSealed = responder.SealOutgoing(h2cPlain);
+        var h2cOpened = initiator.OpenIncoming(h2cSealed);
+        Assert.Equal(h2cPlain, h2cOpened.ToArray());
+
+        // Responder -> Initiator bulk channel
+        var bulkPlain = Encoding.UTF8.GetBytes("bulk-terminal-stream");
+        var bulkSealed = responder.SealBulk(bulkPlain);
+        var bulkOpened = initiator.OpenBulk(bulkSealed);
+        Assert.Equal(bulkPlain, bulkOpened.ToArray());
+    }
+
+    [Fact]
+    public void TwoStepCertificateChainAndRevocationVerifyCryptographically()
+    {
+        const string origin = "https://lnk.tlbx.ai";
+        var (adminPriv, adminPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var (invitePriv, invitePub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var (_, nodePub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var scopeId = ConnectV3Crypto.ComputeScopeId(origin, adminPub);
+        var nodeId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, nodePub);
+        var inviteId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        using var adminKey = ConnectV3Crypto.ImportP256Private(adminPriv, adminPub);
+        using var inviteKey = ConnectV3Crypto.ImportP256Private(invitePriv, invitePub);
+
+        var grantBytes = JsonSerializer.SerializeToUtf8Bytes(
+            new ConnectV3InviteGrant(3, origin, scopeId, inviteId, ConnectLinkCrypto.Encode(invitePub), "box", now + 600),
+            ConnectV3JsonContext.Default.ConnectV3InviteGrant);
+        var grantSig = ConnectV3Crypto.SignDomain(adminKey, "tlbx-link/v3/invite|", grantBytes);
+
+        var nodePubB64 = ConnectLinkCrypto.Encode(nodePub);
+        var joinBytes = JsonSerializer.SerializeToUtf8Bytes(
+            new ConnectV3JoinProof(3, origin, scopeId, inviteId, nodeId, nodePubB64, "box", now),
+            ConnectV3JsonContext.Default.ConnectV3JoinProof);
+        var joinSig = ConnectV3Crypto.SignDomain(inviteKey, "tlbx-link/v3/join|", joinBytes);
+
+        Assert.True(ConnectV3Crypto.VerifyPeerCertificateChain(
+            origin, scopeId, adminPub, nodeId, "box", nodePubB64,
+            ConnectLinkCrypto.Encode(grantBytes), ConnectLinkCrypto.Encode(grantSig),
+            ConnectLinkCrypto.Encode(joinBytes), ConnectLinkCrypto.Encode(joinSig)));
+
+        // Tampering with kind must fail verification
+        Assert.False(ConnectV3Crypto.VerifyPeerCertificateChain(
+            origin, scopeId, adminPub, nodeId, "browser", nodePubB64,
+            ConnectLinkCrypto.Encode(grantBytes), ConnectLinkCrypto.Encode(grantSig),
+            ConnectLinkCrypto.Encode(joinBytes), ConnectLinkCrypto.Encode(joinSig)));
+
+        // Signed revocation verifies and exposes revoked node IDs
+        var revBytes = JsonSerializer.SerializeToUtf8Bytes(
+            new ConnectV3RevocationState(3, origin, scopeId, 1, [nodeId], now),
+            ConnectV3JsonContext.Default.ConnectV3RevocationState);
+        var revSig = ConnectV3Crypto.SignDomain(adminKey, "tlbx-link/v3/revocation|", revBytes);
+        var verified = ConnectV3Crypto.VerifyRevocationState(
+            origin, scopeId, adminPub, ConnectLinkCrypto.Encode(revBytes), ConnectLinkCrypto.Encode(revSig));
+        Assert.NotNull(verified);
+        Assert.Equal(1, verified!.Epoch);
+        Assert.Contains(nodeId, verified.RevokedNodeIds, StringComparer.Ordinal);
+    }
+}
