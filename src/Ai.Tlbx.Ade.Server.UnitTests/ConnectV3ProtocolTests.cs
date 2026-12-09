@@ -21,8 +21,10 @@ public sealed class ConnectV3ProtocolTests
         var respKey = ConnectV3Crypto.ImportP256Private(respPriv, respPub);
         var offerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("AA", 32)) + "\r\n";
         var answerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("BB", 32)) + "\r\n";
-        var responder = new ConnectV3PeerAuthentication(scopeId, "conn-test", respId, initId, initPub, respKey, isInitiator: false);
-        var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-test", initId, respId, respPub, initKey, isInitiator: true);
+        var metaKey = RandomNumberGenerator.GetBytes(32);
+        var scopePqPsk = ConnectV3Crypto.DeriveScopePqPsk(metaKey, origin, scopeId);
+        var responder = new ConnectV3PeerAuthentication(scopeId, "conn-test", respId, initId, initPub, scopePqPsk, respKey, isInitiator: false);
+        var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-test", initId, respId, respPub, scopePqPsk, initKey, isInitiator: true);
         responder.SetOffer(offerSdp);
         responder.SetAnswer(answerSdp);
         initiator.SetOffer(offerSdp);
@@ -49,8 +51,10 @@ public sealed class ConnectV3ProtocolTests
         using var respKey = ConnectV3Crypto.ImportP256Private(respPriv, respPub);
         var offerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("AA", 32)) + "\r\n";
         var answerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("BB", 32)) + "\r\n";
-        var responder = new ConnectV3PeerAuthentication(scopeId, "conn-test", respId, initId, initPub, respKey, isInitiator: false);
-        using var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-test", initId, respId, respPub, initKey, isInitiator: true);
+        var metaKey = RandomNumberGenerator.GetBytes(32);
+        var scopePqPsk = ConnectV3Crypto.DeriveScopePqPsk(metaKey, origin, scopeId);
+        var responder = new ConnectV3PeerAuthentication(scopeId, "conn-test", respId, initId, initPub, scopePqPsk, respKey, isInitiator: false);
+        using var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-test", initId, respId, respPub, scopePqPsk, initKey, isInitiator: true);
         responder.SetOffer(offerSdp);
         responder.SetAnswer(answerSdp);
         initiator.SetOffer(offerSdp);
@@ -79,8 +83,10 @@ public sealed class ConnectV3ProtocolTests
         var offerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("AA", 32)) + "\r\n";
         var answerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("BB", 32)) + "\r\n";
 
-        using var responder = new ConnectV3PeerAuthentication(scopeId, "conn-1", respId, initId, initPub, respKey, isInitiator: false);
-        using var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-1", initId, respId, respPub, initKey, isInitiator: true);
+        var metaKey = RandomNumberGenerator.GetBytes(32);
+        var scopePqPsk = ConnectV3Crypto.DeriveScopePqPsk(metaKey, origin, scopeId);
+        using var responder = new ConnectV3PeerAuthentication(scopeId, "conn-1", respId, initId, initPub, scopePqPsk, respKey, isInitiator: false);
+        using var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-1", initId, respId, respPub, scopePqPsk, initKey, isInitiator: true);
 
         responder.SetOffer(offerSdp);
         responder.SetAnswer(answerSdp);

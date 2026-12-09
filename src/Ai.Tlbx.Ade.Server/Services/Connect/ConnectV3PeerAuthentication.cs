@@ -16,6 +16,7 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
     private readonly string _localNodeId;
     private readonly string _peerNodeId;
     private readonly byte[] _peerNodePub;
+    private readonly byte[] _scopePqPsk;
     private readonly ECDsa _localIdentity;
     private readonly bool _isInitiator;
     private readonly Lock _gate = new();
@@ -35,6 +36,7 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
         string localNodeId,
         string peerNodeId,
         byte[] peerNodePub,
+        byte[] scopePqPsk,
         ECDsa localIdentity,
         bool isInitiator,
         TimeProvider? timeProvider = null)
@@ -44,6 +46,7 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
         _localNodeId = localNodeId;
         _peerNodeId = peerNodeId;
         _peerNodePub = peerNodePub;
+        _scopePqPsk = (byte[])scopePqPsk.Clone();
         _localIdentity = localIdentity;
         _isInitiator = isInitiator;
         _time = timeProvider ?? TimeProvider.System;
@@ -101,11 +104,13 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
                 _expiresAt);
             _responderTranscript = JsonSerializer.SerializeToUtf8Bytes(payload, ConnectV3JsonContext.Default.ConnectV3ResponderTranscript);
             var sig = ConnectV3Crypto.SignDomain(_localIdentity, "tlbx-link/v3/responder|", _responderTranscript);
+            var mac = ConnectV3Crypto.ComputePqMac(_scopePqPsk, "tlbx-link/v3/pq-responder|", _responderTranscript);
             return new ConnectEnvelope
             {
                 Type = "authChallenge",
                 Data = ConnectLinkCrypto.Encode(_responderTranscript),
-                Signature = ConnectLinkCrypto.Encode(sig)
+                Signature = ConnectLinkCrypto.Encode(sig),
+                Mac = ConnectLinkCrypto.Encode(mac)
             };
         }
     }
@@ -116,19 +121,21 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
         lock (_gate)
         {
             if (_isInitiator || _consumed || _responderTranscript is null || _ephemeral is null
-                || envelope.Type != "authProof" || envelope.Data is null || envelope.Signature is null
+                || envelope.Type != "authProof" || envelope.Data is null || envelope.Signature is null || envelope.Mac is null
                 || _time.GetUtcNow().ToUnixTimeSeconds() >= _expiresAt)
                 throw new InvalidDataException("Link v3 peer proof is missing, expired, or already used.");
             _consumed = true;
 
             var initiatorTranscriptBytes = ConnectLinkCrypto.Decode(envelope.Data, 4096);
             var sig = ConnectLinkCrypto.Decode(envelope.Signature, 128);
+            var mac = ConnectLinkCrypto.Decode(envelope.Mac, 64);
             var combined = new byte[_responderTranscript.Length + initiatorTranscriptBytes.Length];
             _responderTranscript.CopyTo(combined, 0);
             initiatorTranscriptBytes.CopyTo(combined, _responderTranscript.Length);
 
-            if (!ConnectV3Crypto.VerifyDomain(_peerNodePub, "tlbx-link/v3/initiator|", combined, sig))
-                throw new InvalidDataException("Link v3 initiator signature rejected.");
+            if (!ConnectV3Crypto.VerifyDomain(_peerNodePub, "tlbx-link/v3/initiator|", combined, sig)
+                || !ConnectV3Crypto.VerifyPqMac(_scopePqPsk, "tlbx-link/v3/pq-initiator|", combined, mac))
+                throw new InvalidDataException("Link v3 initiator signature or PQ MAC rejected.");
 
             var ta = JsonSerializer.Deserialize(initiatorTranscriptBytes, ConnectV3JsonContext.Default.ConnectV3InitiatorTranscript)
                 ?? throw new InvalidDataException("Invalid initiator transcript.");
@@ -144,14 +151,16 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
         lock (_gate)
         {
             if (!_isInitiator || _consumed || _initiatorFingerprint is null || _responderFingerprint is null
-                || challenge.Type != "authChallenge" || challenge.Data is null || challenge.Signature is null)
+                || challenge.Type != "authChallenge" || challenge.Data is null || challenge.Signature is null || challenge.Mac is null)
                 throw new InvalidDataException("Link v3 responder challenge is invalid.");
             _consumed = true;
 
             var tbBytes = ConnectLinkCrypto.Decode(challenge.Data, 8192);
             var sig = ConnectLinkCrypto.Decode(challenge.Signature, 128);
-            if (!ConnectV3Crypto.VerifyDomain(_peerNodePub, "tlbx-link/v3/responder|", tbBytes, sig))
-                throw new InvalidDataException("Link v3 responder signature rejected.");
+            var mac = ConnectLinkCrypto.Decode(challenge.Mac, 64);
+            if (!ConnectV3Crypto.VerifyDomain(_peerNodePub, "tlbx-link/v3/responder|", tbBytes, sig)
+                || !ConnectV3Crypto.VerifyPqMac(_scopePqPsk, "tlbx-link/v3/pq-responder|", tbBytes, mac))
+                throw new InvalidDataException("Link v3 responder signature or PQ MAC rejected.");
 
             var tb = JsonSerializer.Deserialize(tbBytes, ConnectV3JsonContext.Default.ConnectV3ResponderTranscript)
                 ?? throw new InvalidDataException("Invalid responder transcript.");
@@ -173,6 +182,7 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
             tbBytes.CopyTo(combined, 0);
             taBytes.CopyTo(combined, tbBytes.Length);
             var proofSig = ConnectV3Crypto.SignDomain(_localIdentity, "tlbx-link/v3/initiator|", combined);
+            var proofMac = ConnectV3Crypto.ComputePqMac(_scopePqPsk, "tlbx-link/v3/pq-initiator|", combined);
 
             var peerEcdhPub = ConnectLinkCrypto.Decode(tb.ResponderEcdhPub, 128);
             var shared = ConnectV3Crypto.DeriveEcdhSharedSecret(_ephemeral, peerEcdhPub);
@@ -183,6 +193,7 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
                 Type = "authProof",
                 Data = ConnectLinkCrypto.Encode(taBytes),
                 Signature = ConnectLinkCrypto.Encode(proofSig),
+                Mac = ConnectLinkCrypto.Encode(proofMac),
                 BinaryFrames = true
             };
         }
@@ -190,7 +201,7 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
 
     private void InstallKeys(byte[] sharedSecret, byte[] tb, byte[] ta, bool isInitiator)
     {
-        var (c2h, h2c, bulk) = ConnectV3Crypto.DeriveChannelKeys(sharedSecret, tb, ta);
+        var (c2h, h2c, bulk) = ConnectV3Crypto.DeriveChannelKeys(sharedSecret, _scopePqPsk, tb, ta);
         try
         {
             _receive?.Dispose();
@@ -234,6 +245,7 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
 
     public void Dispose()
     {
+        CryptographicOperations.ZeroMemory(_scopePqPsk);
         _ephemeral?.Dispose();
         _receive?.Dispose();
         _send?.Dispose();

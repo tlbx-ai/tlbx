@@ -97,9 +97,35 @@ internal static class ConnectV3Crypto
         return localEphemeral.DeriveRawSecretAgreement(peer.PublicKey);
     }
 
-    internal static (byte[] ClientToHost, byte[] HostToClient, byte[] Bulk) DeriveChannelKeys(
-        ReadOnlySpan<byte> sharedSecret, ReadOnlySpan<byte> responderTranscript, ReadOnlySpan<byte> initiatorTranscript)
+    internal static byte[] DeriveScopePqPsk(ReadOnlySpan<byte> metaKey, string origin, string scopeId)
     {
+        var psk = new byte[KeySize];
+        HKDF.DeriveKey(HashAlgorithmName.SHA256, metaKey, psk, ReadOnlySpan<byte>.Empty, Encoding.UTF8.GetBytes($"tlbx-link/v3/pq-psk|{origin}|{scopeId}"));
+        return psk;
+    }
+
+    internal static byte[] ComputePqMac(ReadOnlySpan<byte> scopePqPsk, string domainPrefix, ReadOnlySpan<byte> payload)
+    {
+        var prefix = Encoding.UTF8.GetBytes(domainPrefix);
+        var message = new byte[prefix.Length + payload.Length];
+        prefix.CopyTo(message, 0);
+        payload.CopyTo(message.AsSpan(prefix.Length));
+        return HMACSHA256.HashData(scopePqPsk, message);
+    }
+
+    internal static bool VerifyPqMac(ReadOnlySpan<byte> scopePqPsk, string domainPrefix, ReadOnlySpan<byte> payload, ReadOnlySpan<byte> mac)
+    {
+        if (mac.Length != KeySize) return false;
+        var expected = ComputePqMac(scopePqPsk, domainPrefix, payload);
+        return CryptographicOperations.FixedTimeEquals(expected, mac);
+    }
+
+    internal static (byte[] ClientToHost, byte[] HostToClient, byte[] Bulk) DeriveChannelKeys(
+        ReadOnlySpan<byte> sharedSecret, ReadOnlySpan<byte> scopePqPsk, ReadOnlySpan<byte> responderTranscript, ReadOnlySpan<byte> initiatorTranscript)
+    {
+        var ikm = new byte[sharedSecret.Length + scopePqPsk.Length];
+        sharedSecret.CopyTo(ikm);
+        scopePqPsk.CopyTo(ikm.AsSpan(sharedSecret.Length));
         var saltInput = new byte[responderTranscript.Length + initiatorTranscript.Length];
         responderTranscript.CopyTo(saltInput);
         initiatorTranscript.CopyTo(saltInput.AsSpan(responderTranscript.Length));
@@ -110,13 +136,14 @@ internal static class ConnectV3Crypto
             var c2h = new byte[KeySize];
             var h2c = new byte[KeySize];
             var bulk = new byte[KeySize];
-            HKDF.DeriveKey(HashAlgorithmName.SHA256, sharedSecret, c2h, salt, "tlbx-link/v3/channel|c2h"u8);
-            HKDF.DeriveKey(HashAlgorithmName.SHA256, sharedSecret, h2c, salt, "tlbx-link/v3/channel|h2c"u8);
-            HKDF.DeriveKey(HashAlgorithmName.SHA256, sharedSecret, bulk, salt, "tlbx-link/v3/channel|h2c-bulk"u8);
+            HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, c2h, salt, "tlbx-link/v3/channel|c2h"u8);
+            HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, h2c, salt, "tlbx-link/v3/channel|h2c"u8);
+            HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, bulk, salt, "tlbx-link/v3/channel|h2c-bulk"u8);
             return (c2h, h2c, bulk);
         }
         finally
         {
+            CryptographicOperations.ZeroMemory(ikm);
             CryptographicOperations.ZeroMemory(salt);
         }
     }

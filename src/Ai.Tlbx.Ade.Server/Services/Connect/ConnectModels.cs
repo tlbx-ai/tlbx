@@ -52,6 +52,7 @@ internal sealed class ConnectEnvelope
     public bool? Binary { get; set; }
     public string? Data { get; set; }
     public string? Signature { get; set; }
+    public string? Mac { get; set; }
     public string? Nonce { get; set; }
     public int? Code { get; set; }
     public string? Reason { get; set; }
