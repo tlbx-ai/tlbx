@@ -1890,9 +1890,17 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     const request = state?.snapshot?.requests.find(
       (candidate) => candidate.requestId === entry.requestId,
     );
+    const draftAnswers = state?.requestDraftAnswersById[entry.requestId];
+    const draftToken =
+      request?.kind === 'interview' && request.state === 'open' && draftAnswers
+        ? Object.entries(draftAnswers)
+            .map(([questionId, values]) => `${questionId}=${values.join('\u001f')}`)
+            .join('\u001e')
+        : '';
     const interactionToken = [
       state?.requestBusyIds.has(entry.requestId) ? 'busy' : 'idle',
       state?.requestQuestionIndexById[entry.requestId] ?? 0,
+      draftToken,
     ].join(':');
     if (!request) {
       return `embedded:${interactionToken}`;

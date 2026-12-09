@@ -351,6 +351,7 @@ export interface AppServerControlQuestion {
   multiSelect: boolean;
   allowCustomAnswer?: boolean;
   isSecret?: boolean;
+  optional?: boolean;
   options: AppServerControlQuestionOption[];
 }
 
