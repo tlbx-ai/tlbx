@@ -2998,15 +2998,37 @@ function clearSendAutoSendLongPressTimer(): void {
   }
 }
 
+function applyAutoSendEnabled(next: boolean): void {
+  autoSendEnabled = next;
+  try {
+    localStorage.setItem('smartinput-autosend', String(autoSendEnabled));
+  } catch {
+    /* Ignore storage errors. */
+  }
+  const settingToggle = document.getElementById(
+    'setting-voice-autosend',
+  ) as HTMLInputElement | null;
+  if (settingToggle && settingToggle.checked !== autoSendEnabled) {
+    settingToggle.checked = autoSendEnabled;
+  }
+  updateAutoSendVisibilitySupport({ dockedBar, sendBtn, autoSendEnabled });
+  syncSmartInputVisibility();
+}
+
 function toggleAutoSendEnabled(): void {
   if (!canUseSmartInputVoiceSupport()) {
     return;
   }
+  applyAutoSendEnabled(!autoSendEnabled);
+}
 
-  autoSendEnabled = !autoSendEnabled;
-  localStorage.setItem('smartinput-autosend', String(autoSendEnabled));
-  updateAutoSendVisibilitySupport({ dockedBar, sendBtn, autoSendEnabled });
-  syncSmartInputVisibility();
+if (typeof window !== 'undefined') {
+  window.addEventListener('tlbx-voice-autosend-changed', (event) => {
+    const next = (event as CustomEvent<boolean>).detail;
+    if (typeof next === 'boolean' && next !== autoSendEnabled) {
+      applyAutoSendEnabled(next);
+    }
+  });
 }
 
 function toggleAppServerControlPlanMode(sessionId: string): void {

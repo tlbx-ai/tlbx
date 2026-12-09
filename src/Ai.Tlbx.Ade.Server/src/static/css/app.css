@@ -5521,6 +5521,19 @@ body::before {
   color: var(--text-secondary);
 }
 
+.setting-scope-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  vertical-align: middle;
+}
+
 .settings-panel.hidden {
   display: none;
 }

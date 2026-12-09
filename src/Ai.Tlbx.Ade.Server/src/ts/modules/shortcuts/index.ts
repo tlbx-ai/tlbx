@@ -418,8 +418,7 @@ export function initShortcuts(deps: Dependencies): void {
     openPalette('settings');
   });
   cmd('hotkeys', 'Keyboard shortcuts', 'Tastenkürzel', () => {
-    openSettings();
-    switchSettingsTab('hotkeys');
+    openHotkeysSection();
   });
 
   $activeSessionId.subscribe((id) => {
@@ -742,75 +741,186 @@ function chooseResult(): void {
   execute(result.run);
 }
 
-function settingResults(): Result[] {
-  return Array.from(document.querySelectorAll<HTMLElement>('.settings-panel .setting-row')).flatMap(
-    (row, index) => {
-      const panel = row.closest<HTMLElement>('[data-panel]');
-      const label = row.querySelector('label')?.textContent.trim();
-      if (!panel || !label) return [];
-      const tab = panel.dataset.panel as SettingsTab;
-      const control = row.querySelector<HTMLElement>('input,select,textarea,button');
-      const description = Array.from(
-        row.querySelectorAll('small,.setting-description,.setting-hint'),
-      )
-        .map((el) => el.textContent)
-        .join(' ');
-      return [
-        {
-          id: `setting:${control?.id || index}`,
-          label,
-          detail: `${panel.querySelector('h2')?.textContent ?? tab} · ${description}`,
-          keywords: control?.id ?? '',
-          run: () => {
-            openSettings();
-            switchSettingsTab(tab);
-            settingsSearch.value = '';
-            settingsResults.replaceChildren();
-            requestAnimationFrame(() => {
-              row.scrollIntoView({ block: 'center' });
-              control?.focus({ preventScroll: true });
-            });
-          },
-        },
-      ];
-    },
-  );
-}
-function buildSettings(): void {
-  const nav = document.querySelector('.settings-tabs');
-  const content = document.querySelector('.settings-content');
-  if (!nav || !content) return;
-  const tab = button(words('Keyboard shortcuts', 'Tastenkürzel'), () => {
-    switchSettingsTab('hotkeys');
+function openHotkeysSection(): void {
+  openSettings();
+  switchSettingsTab('appearance');
+  requestAnimationFrame(() => {
+    const section = document.getElementById('settings-hotkeys-section');
+    section?.scrollIntoView({ block: 'start' });
+    document.getElementById('hotkey-search')?.focus({ preventScroll: true });
   });
-  tab.className = 'settings-tab';
-  tab.dataset.tab = 'hotkeys';
-  tab.setAttribute('role', 'tab');
-  tab.setAttribute('aria-selected', 'false');
-  nav.append(tab);
-  const panel = document.createElement('section');
-  panel.className = 'settings-panel hidden';
-  panel.dataset.panel = 'hotkeys';
-  const heading = document.createElement('h2');
-  heading.textContent = words('Keyboard shortcuts', 'Tastenkürzel');
-  const hint = document.createElement('p');
-  hint.textContent = words(
-    'Saved in this browser. Browser shortcuts are protected. F2 applies only to a focused session in the sidebar.',
-    'In diesem Browser gespeichert. Browserkürzel sind geschützt. F2 gilt nur für eine fokussierte Session in der Seitenleiste.',
+}
+
+function isHiddenInsidePanel(element: HTMLElement, panel: HTMLElement): boolean {
+  let cursor: HTMLElement | null = element;
+  while (cursor && cursor !== panel) {
+    if (cursor.hidden || cursor.classList.contains('hidden') || cursor.style.display === 'none') {
+      return true;
+    }
+    cursor = cursor.parentElement;
+  }
+  return false;
+}
+
+function collectRowDescription(row: HTMLElement): string {
+  const parts = Array.from(row.querySelectorAll('small,.setting-description,.setting-hint')).map(
+    (el) => el.textContent,
   );
-  const filter = document.createElement('input');
-  filter.type = 'search';
-  filter.id = 'hotkey-search';
-  filter.placeholder = words('Filter shortcuts…', 'Tastenkürzel filtern…');
-  filter.setAttribute('aria-label', filter.placeholder);
-  filter.addEventListener('input', renderHotkeys);
-  const status = document.createElement('p');
-  status.id = 'hotkey-status';
-  status.setAttribute('role', 'status');
-  const list = document.createElement('div');
-  list.id = 'hotkey-list';
-  panel.append(heading, hint, filter, status, list);
-  content.append(panel);
+  let sibling = row.nextElementSibling;
+  while (
+    sibling instanceof HTMLElement &&
+    (sibling.classList.contains('setting-hint') ||
+      sibling.classList.contains('setting-description'))
+  ) {
+    parts.push(sibling.textContent);
+    sibling = sibling.nextElementSibling;
+  }
+  return parts.filter(Boolean).join(' ').trim();
+}
+
+function extraSettingResults(): Result[] {
+  const extras: Array<{
+    id: string;
+    tab: SettingsTab;
+    targetId: string;
+    focusId?: string;
+    label: string;
+    detail: string;
+    keywords: string;
+  }> = [
+    {
+      id: 'setting:hotkeys',
+      tab: 'appearance',
+      targetId: 'settings-hotkeys-section',
+      focusId: 'hotkey-search',
+      label: words('Keyboard shortcuts', 'Tastenkürzel'),
+      detail: words(
+        'General & Appearance · Customize browser hotkeys',
+        'Allgemein & Darstellung · Tastenkürzel anpassen',
+      ),
+      keywords: 'hotkeys shortcuts keybindings tastenkuerzel',
+    },
+    {
+      id: 'setting:hub',
+      tab: 'security',
+      targetId: 'hub-machine-list',
+      focusId: 'btn-hub-open-machine-modal',
+      label: words('Connected Hosts (tlbx Hub)', 'Verbundene Hosts (tlbx Hub)'),
+      detail: words(
+        'Security & Remote · Add or manage remote tlbx hosts',
+        'Sicherheit & Remote · Remote-tlbx-Hosts verwalten',
+      ),
+      keywords: 'hub connected hosts remote machines',
+    },
+    {
+      id: 'setting:workspace-save',
+      tab: 'sessions',
+      targetId: 'btn-save-workspace',
+      focusId: 'btn-save-workspace',
+      label: words(
+        'Save / Restore sessions for restart',
+        'Sessions für Neustart speichern / wiederherstellen',
+      ),
+      detail: words(
+        'Sessions & Workflow · Workspace snapshot',
+        'Sessions & Workflow · Workspace-Snapshot',
+      ),
+      keywords: 'workspace save restore restart sessions',
+    },
+    {
+      id: 'setting:color-scheme-editor',
+      tab: 'terminal',
+      targetId: 'terminal-color-scheme-editor',
+      focusId: 'terminal-color-scheme-editor-source',
+      label: words(
+        'Custom Terminal Color Scheme Editor',
+        'Eigene Terminal-Farbschemata bearbeiten',
+      ),
+      detail: words(
+        'Terminal · Edit ANSI and terminal colors',
+        'Terminal · ANSI- und Terminalfarben bearbeiten',
+      ),
+      keywords: 'color scheme palette ansi theme editor',
+    },
+  ];
+  return extras
+    .filter((entry) => document.getElementById(entry.targetId) !== null)
+    .map((entry) => ({
+      id: entry.id,
+      label: entry.label,
+      detail: entry.detail,
+      keywords: entry.keywords,
+      run: () => {
+        openSettings();
+        switchSettingsTab(entry.tab);
+        settingsSearch.value = '';
+        settingsResults.replaceChildren();
+        requestAnimationFrame(() => {
+          document.getElementById(entry.targetId)?.scrollIntoView({ block: 'center' });
+          if (entry.focusId) {
+            document.getElementById(entry.focusId)?.focus({ preventScroll: true });
+          }
+        });
+      },
+    }));
+}
+
+function settingResults(): Result[] {
+  const rowResults = Array.from(
+    document.querySelectorAll<HTMLElement>('.settings-panel .setting-row'),
+  ).flatMap((row, index) => {
+    const panel = row.closest<HTMLElement>('[data-panel]');
+    const label = row.querySelector('label')?.textContent.trim();
+    const control = row.querySelector<HTMLElement>('input,select,textarea,button');
+    if (!panel || !label || !control || isHiddenInsidePanel(row, panel)) return [];
+    const tab = panel.dataset.panel as SettingsTab;
+    const description = collectRowDescription(row);
+    return [
+      {
+        id: `setting:${control.id || index}`,
+        label,
+        detail: `${panel.querySelector('h2')?.textContent ?? tab}${description ? ` · ${description}` : ''}`,
+        keywords: control.id,
+        run: () => {
+          openSettings();
+          switchSettingsTab(tab);
+          settingsSearch.value = '';
+          settingsResults.replaceChildren();
+          requestAnimationFrame(() => {
+            row.scrollIntoView({ block: 'center' });
+            control.focus({ preventScroll: true });
+          });
+        },
+      },
+    ];
+  });
+  return [...rowResults, ...extraSettingResults()];
+}
+
+function buildSettings(): void {
+  const host = document.getElementById('settings-hotkeys-section');
+  if (host) {
+    const heading = document.createElement('h3');
+    heading.textContent = words('Keyboard shortcuts', 'Tastenkürzel');
+    const hint = document.createElement('p');
+    hint.className = 'setting-hint';
+    hint.textContent = words(
+      'Saved in this browser. Browser shortcuts are protected. F2 applies only to a focused session in the sidebar.',
+      'In diesem Browser gespeichert. Browserkürzel sind geschützt. F2 gilt nur für eine fokussierte Session in der Seitenleiste.',
+    );
+    const filter = document.createElement('input');
+    filter.type = 'search';
+    filter.id = 'hotkey-search';
+    filter.placeholder = words('Filter shortcuts…', 'Tastenkürzel filtern…');
+    filter.setAttribute('aria-label', filter.placeholder);
+    filter.addEventListener('input', renderHotkeys);
+    const status = document.createElement('p');
+    status.id = 'hotkey-status';
+    status.setAttribute('role', 'status');
+    const list = document.createElement('div');
+    list.id = 'hotkey-list';
+    host.replaceChildren(heading, hint, filter, status, list);
+  }
   const bar = document.createElement('div');
   bar.className = 'settings-search-bar';
   settingsSearch = document.createElement('input');

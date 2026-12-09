@@ -13,7 +13,6 @@ import { renderMarkdown } from '../../utils/markdown';
 import { t } from '../i18n';
 
 const log = createLogger('chat');
-const STORAGE_KEY = 'midterm.chatPanelOpen';
 const MAX_CHAT_ELEMENTS = 69;
 const MAX_CHAT_MESSAGES = 200;
 
@@ -71,7 +70,6 @@ export function showChatPanel(): void {
   const panel = document.getElementById('chat-panel');
   if (panel) {
     panel.classList.remove('hidden');
-    localStorage.setItem(STORAGE_KEY, 'true');
     log.info(() => 'Chat panel shown');
   }
 }
@@ -83,7 +81,6 @@ function hideChatPanel(): void {
   const panel = document.getElementById('chat-panel');
   if (panel) {
     panel.classList.add('hidden');
-    localStorage.setItem(STORAGE_KEY, 'false');
     log.info(() => 'Chat panel hidden');
   }
 }

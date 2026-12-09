@@ -370,4 +370,11 @@ export function destroyFileBrowser(sessionId: string): void {
   destroyTreeView(sessionId);
   initializedSessions.delete(sessionId);
   sessionCwds.delete(sessionId);
+  try {
+    localStorage.removeItem(`tlbx-file-tree-width:${sessionId}`);
+    localStorage.removeItem(`tlbx-file-view:tree:${sessionId}`);
+    localStorage.removeItem(`tlbx-file-view:directory:${sessionId}`);
+  } catch {
+    /* Ignore storage cleanup errors. */
+  }
 }

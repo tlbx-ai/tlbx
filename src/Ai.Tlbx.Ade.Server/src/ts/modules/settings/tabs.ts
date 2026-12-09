@@ -7,31 +7,17 @@
 import { startLatencyMeasurement, stopLatencyMeasurement } from '../diagnostics';
 
 export type SettingsTab =
-  | 'hotkeys'
-  | 'updates'
-  | 'sessions'
-  | 'appearance'
-  | 'workflow'
-  | 'terminal'
-  | 'ai-agents'
-  | 'ai-voice'
-  | 'security'
-  | 'connected-hosts'
-  | 'advanced';
+  'appearance' | 'ai-voice' | 'terminal' | 'sessions' | 'security' | 'updates' | 'advanced';
 
 const STORAGE_KEY = 'settings-tab';
-const DEFAULT_TAB: SettingsTab = 'updates';
+const DEFAULT_TAB: SettingsTab = 'appearance';
 const VALID_TABS: SettingsTab[] = [
-  'hotkeys',
-  'updates',
-  'sessions',
   'appearance',
-  'workflow',
-  'terminal',
-  'ai-agents',
   'ai-voice',
+  'terminal',
+  'sessions',
   'security',
-  'connected-hosts',
+  'updates',
   'advanced',
 ];
 
@@ -100,31 +86,28 @@ function isValidTab(tab: string): tab is SettingsTab {
   return VALID_TABS.includes(tab as SettingsTab);
 }
 
+const LEGACY_TAB_MAP: Record<string, SettingsTab> = {
+  general: 'updates',
+  updates: 'updates',
+  hub: 'security',
+  'connected-hosts': 'security',
+  security: 'security',
+  appearance: 'appearance',
+  hotkeys: 'appearance',
+  'command-bay': 'sessions',
+  workflow: 'sessions',
+  behavior: 'sessions',
+  sessions: 'sessions',
+  terminal: 'terminal',
+  agent: 'ai-voice',
+  'agent-ui': 'ai-voice',
+  'ai-agents': 'ai-voice',
+  'ai-voice': 'ai-voice',
+  diagnostics: 'advanced',
+  advanced: 'advanced',
+};
+
 export function normalizeStoredSettingsTab(tab: string | null): SettingsTab | null {
-  switch (tab) {
-    case null:
-      return null;
-    case 'general':
-      return 'updates';
-    case 'hub':
-      return 'connected-hosts';
-    case 'appearance':
-      return 'appearance';
-    case 'command-bay':
-      return 'workflow';
-    case 'terminal':
-      return 'terminal';
-    case 'agent':
-      return 'ai-agents';
-    case 'security':
-      return 'security';
-    case 'diagnostics':
-      return 'advanced';
-    case 'behavior':
-      return 'workflow';
-    case 'agent-ui':
-      return 'ai-agents';
-    default:
-      return tab && isValidTab(tab) ? tab : null;
-  }
+  if (!tab) return null;
+  return LEGACY_TAB_MAP[tab] ?? (isValidTab(tab) ? tab : null);
 }
