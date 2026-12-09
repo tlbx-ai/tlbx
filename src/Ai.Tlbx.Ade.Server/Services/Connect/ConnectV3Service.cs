@@ -820,7 +820,7 @@ public sealed class ConnectV3Service : BackgroundService
                         sig.SdpMLineIndex,
                         sig.State), ConnectV3JsonContext.Default.ConnectV3WsSignalMessage, ct);
                 },
-                onFrame: frame => tunnel is not null ? tunnel.ReceiveFrameAsync(frame) : Task.CompletedTask,
+                onFrame: frame => tunnel is not null ? tunnel.ReceiveFrameAsync(auth.OpenIncoming(frame)) : Task.CompletedTask,
                 onOpen: () => tunnel is not null ? tunnel.BeginAuthenticationAsync() : Task.CompletedTask,
                 onFailure: () => { _ = RemoveIncomingAsync(connId); },
                 ct);
@@ -831,10 +831,10 @@ public sealed class ConnectV3Service : BackgroundService
                 _previewRegistry,
                 _auth,
                 _loopbackHttp,
-                send: (frame, token) => transport.SendAsync(frame, token),
+                send: (frame, token) => transport.SendAsync(auth.SealOutgoing(frame), token),
                 peer: auth,
                 ct: ct,
-                sendBulk: (frame, token) => transport.SendBulkAsync(frame, token),
+                sendBulk: (frame, token) => transport.SendBulkAsync(auth.SealBulk(frame), token),
                 bulkOpen: () => transport.BulkOpen);
 
             var owner = new IncomingTunnelOwner(peerNodeId, transport, tunnel, auth, identity);
