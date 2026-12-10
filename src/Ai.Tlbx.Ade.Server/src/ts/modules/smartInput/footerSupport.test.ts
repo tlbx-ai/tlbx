@@ -105,4 +105,36 @@ describe('runtime quick-settings controls', () => {
       'smartInput.settingUnconfirmed',
     );
   });
+
+  it('keeps settings controls populated but disabled while locked during startup or resume', () => {
+    const row = { dataset: {} as Record<string, string>, hidden: false };
+    const model = control('B');
+    const effort = control('high');
+    const plan = control('on');
+    const permission = control('manual');
+    const fast = control('on');
+    syncAppServerControlQuickSettingsControls({
+      appServerControlQuickSettingsRow: row,
+      appServerControlQuickSettingsActions: {},
+      appServerControlModelSelect: model,
+      appServerControlEffortSelect: effort,
+      appServerControlPlanSelect: plan,
+      appServerControlPermissionSelect: permission,
+      appServerControlFastToggle: fast,
+      appServerControlSettingsSummaryBtn: null,
+      dockedBar: { dataset: {} },
+      controlsLocked: true,
+      getVisibilityState: () => ({
+        activeSessionId: 's',
+        appServerControlActive: true,
+        inputMode: 'smartinput',
+      }),
+      setAppServerControlQuickSettingsSheetOpen: vi.fn(),
+    } as any);
+    expect(row.hidden).toBe(false);
+    expect(row.dataset.locked).toBe('true');
+    for (const element of [model, effort, plan, permission, fast]) {
+      expect(element.disabled).toBe(true);
+    }
+  });
 });
