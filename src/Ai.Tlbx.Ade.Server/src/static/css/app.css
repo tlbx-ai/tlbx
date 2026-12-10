@@ -181,7 +181,7 @@
   flex-wrap: wrap;
 }
 
-.link-hero-title-row h3 {
+.settings-section .link-hero-title-row h3 {
   margin: 0;
   font-size: var(--fs-lg, 16px);
   font-weight: 600;
@@ -221,7 +221,13 @@
 .link-portal-btn {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   text-decoration: none;
+}
+
+.link-portal-btn svg {
+  flex: 0 0 auto;
+  opacity: 0.78;
 }
 
 .link-meta-line {
@@ -231,12 +237,25 @@
   color: var(--text-secondary);
 }
 
+.setting-row[hidden],
 .link-meta-line[hidden],
 .link-issues-list[hidden],
 .link-lock-bar[hidden],
 .link-form-stack[hidden],
 .link-action-status[hidden] {
   display: none !important;
+}
+
+#swarm-peer-mcp-policy {
+  width: auto;
+  min-width: 220px;
+  padding: 8px 34px 8px 12px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 12px;
 }
 
 .link-issues-list {
