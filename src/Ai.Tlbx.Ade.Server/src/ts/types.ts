@@ -448,6 +448,7 @@ export type VoiceSettingsTab =
   | 'terminal'
   | 'ai-agents'
   | 'ai-voice'
+  | 'link'
   | 'security'
   | 'connected-hosts'
   | 'advanced';
