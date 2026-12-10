@@ -162,19 +162,53 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
             throw new ArgumentException("launch_app requires command.");
         }
 
+        var resolvedExe = ResolveLinuxExecutable(command.Trim())
+            ?? throw new ArgumentException($"Executable '{command}' was not found on PATH.");
+
         var psi = new ProcessStartInfo
         {
-            FileName = command.Trim(),
-            Arguments = arguments ?? string.Empty,
+            FileName = resolvedExe,
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        if (!string.IsNullOrWhiteSpace(arguments))
+        {
+            foreach (var arg in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                psi.ArgumentList.Add(arg);
+            }
+        }
         if (!string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory))
         {
-            psi.WorkingDirectory = workingDirectory;
+            psi.WorkingDirectory = Path.GetFullPath(workingDirectory);
         }
         using var proc = Process.Start(psi);
         return Task.CompletedTask;
+    }
+
+    private static string? ResolveLinuxExecutable(string command)
+    {
+        if (command.IndexOfAny(['\0', '\r', '\n', ';', '|', '&', '`', '$']) >= 0)
+        {
+            throw new ArgumentException("Command contains disallowed characters.");
+        }
+
+        if (command.Contains('/', StringComparison.Ordinal))
+        {
+            var full = Path.GetFullPath(command);
+            return File.Exists(full) ? full : null;
+        }
+
+        var pathVar = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var candidate = Path.Combine(dir, command);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     public async Task<RawScreenCapture> CaptureAsync(int? monitorIndex, string? windowId, bool activateFirst, ComputerRect? region, CancellationToken ct)
