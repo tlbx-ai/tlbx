@@ -167,12 +167,10 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
 
         var psi = new ProcessStartInfo
         {
-            FileName = "/usr/bin/env",
+            FileName = resolvedExe,
             UseShellExecute = false,
             CreateNoWindow = true
         };
-        psi.ArgumentList.Add("--");
-        psi.ArgumentList.Add(resolvedExe);
         if (!string.IsNullOrWhiteSpace(arguments))
         {
             foreach (var arg in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -198,16 +196,31 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
         if (command.Contains('/', StringComparison.Ordinal))
         {
             var full = Path.GetFullPath(command);
-            return File.Exists(full) ? full : null;
+            var parentDir = Path.GetDirectoryName(full);
+            var targetName = Path.GetFileName(full);
+            if (!string.IsNullOrEmpty(parentDir) && Directory.Exists(parentDir))
+            {
+                foreach (var entry in Directory.EnumerateFiles(parentDir))
+                {
+                    if (string.Equals(Path.GetFileName(entry), targetName, StringComparison.Ordinal))
+                    {
+                        return entry;
+                    }
+                }
+            }
+            return null;
         }
 
         var pathVar = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         foreach (var dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var candidate = Path.Combine(dir, command);
-            if (File.Exists(candidate))
+            if (!Directory.Exists(dir)) continue;
+            foreach (var entry in Directory.EnumerateFiles(dir))
             {
-                return candidate;
+                if (string.Equals(Path.GetFileName(entry), command, StringComparison.Ordinal))
+                {
+                    return entry;
+                }
             }
         }
         return null;
