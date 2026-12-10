@@ -1,6 +1,8 @@
 #if WINDOWS
 using System.Globalization;
 using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Ai.Tlbx.Ade.Server.Settings;
@@ -88,7 +90,8 @@ internal sealed class WindowsComputerUseBackend(SettingsService settingsService)
             return WindowsComputerUseNative.Capture(monitorIndex, windowId, activateFirst, region);
         }
 
-        var tempPng = Path.Combine(Path.GetTempPath(), $"tlbx-cu-cap-{Guid.NewGuid():N}.png");
+        var ipcDir = EnsureHelperIpcDirectory(settingsService);
+        var tempPng = Path.Combine(ipcDir, $"tlbx-cu-cap-{Guid.NewGuid():N}.png");
         try
         {
             var res = await InvokeHelperAsync(new ComputerHelperRequest
@@ -156,9 +159,10 @@ internal sealed class WindowsComputerUseBackend(SettingsService settingsService)
             throw new InvalidOperationException("Cannot locate tlbx-server executable for Windows interactive session helper.");
         }
 
+        var ipcDir = EnsureHelperIpcDirectory(settingsService);
         var id = Guid.NewGuid().ToString("N");
-        var reqPath = Path.Combine(Path.GetTempPath(), $"tlbx-cu-req-{id}.json");
-        var resPath = Path.Combine(Path.GetTempPath(), $"tlbx-cu-res-{id}.json");
+        var reqPath = Path.Combine(ipcDir, $"tlbx-cu-req-{id}.json");
+        var resPath = Path.Combine(ipcDir, $"tlbx-cu-res-{id}.json");
         try
         {
             var reqJson = JsonSerializer.Serialize(req, AppJsonContext.Default.ComputerHelperRequest);
@@ -168,7 +172,7 @@ internal sealed class WindowsComputerUseBackend(SettingsService settingsService)
             var result = await TtyHostSpawner.RunCommandAsUserAsync(
                 serverExe,
                 ["computer-use-helper", reqPath, resPath],
-                Path.GetTempPath(),
+                ipcDir,
                 runAsUser,
                 ct).ConfigureAwait(false);
 
@@ -194,6 +198,64 @@ internal sealed class WindowsComputerUseBackend(SettingsService settingsService)
             try { File.Delete(reqPath); } catch { }
             try { File.Delete(resPath); } catch { }
         }
+    }
+
+    internal static string EnsureHelperIpcDirectory(SettingsService settingsService, string subFolder = "computer-use-ipc")
+    {
+        var baseDir = settingsService.IsRunningAsService
+            ? Path.Combine(settingsService.SettingsDirectory, subFolder)
+            : Path.Combine(Path.GetTempPath(), subFolder);
+
+        Directory.CreateDirectory(baseDir);
+        if (!settingsService.IsRunningAsService)
+        {
+            return baseDir;
+        }
+
+        try
+        {
+            var settings = settingsService.Load();
+            SecurityIdentifier? userSid = null;
+            if (!string.IsNullOrWhiteSpace(settings.RunAsUserSid))
+            {
+                try { userSid = new SecurityIdentifier(settings.RunAsUserSid); } catch { }
+            }
+            if (userSid is null && !string.IsNullOrWhiteSpace(settings.RunAsUser))
+            {
+                try { userSid = (SecurityIdentifier)new NTAccount(settings.RunAsUser).Translate(typeof(SecurityIdentifier)); } catch { }
+            }
+
+            var info = new DirectoryInfo(baseDir);
+            if (info.LinkTarget is not null)
+            {
+                throw new UnauthorizedAccessException("Computer Use IPC directory cannot be a reparse point.");
+            }
+
+            var acl = info.GetAccessControl();
+            acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            var grants = new List<SecurityIdentifier>
+            {
+                new(WellKnownSidType.LocalSystemSid, null),
+                new(WellKnownSidType.BuiltinAdministratorsSid, null),
+                userSid ?? new SecurityIdentifier(WellKnownSidType.InteractiveSid, null)
+            };
+            foreach (var sid in grants)
+            {
+                acl.SetAccessRule(new FileSystemAccessRule(
+                    sid,
+                    FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None,
+                    AccessControlType.Allow));
+            }
+            info.SetAccessControl(acl);
+        }
+        catch
+        {
+            // Best-effort ACL tightening; directory remains usable if ACL call is restricted.
+        }
+
+        return baseDir;
     }
 
     /// <summary>Invoked in the interactive user desktop session via `tlbx-server computer-use-helper req.json res.json`.</summary>

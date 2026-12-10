@@ -44,7 +44,13 @@ public sealed class ComputerUseService : IDisposable
         _backend = backend;
         _ocr = ocr;
         _approvalWaitTimeout = approvalWaitTimeout ?? TimeSpan.FromMinutes(2);
+#if WINDOWS
+        _captureDir = OperatingSystem.IsWindows() && settingsService.IsRunningAsService
+            ? WindowsComputerUseBackend.EnsureHelperIpcDirectory(settingsService, "computer-use-captures")
+            : Path.Combine(Path.GetTempPath(), "tlbx-computer-use");
+#else
         _captureDir = Path.Combine(Path.GetTempPath(), "tlbx-computer-use");
+#endif
         Directory.CreateDirectory(_captureDir);
     }
 
