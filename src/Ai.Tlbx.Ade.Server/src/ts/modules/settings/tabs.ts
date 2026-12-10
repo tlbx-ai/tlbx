@@ -7,13 +7,21 @@
 import { startLatencyMeasurement, stopLatencyMeasurement } from '../diagnostics';
 
 export type SettingsTab =
-  'appearance' | 'ai-voice' | 'terminal' | 'sessions' | 'security' | 'updates' | 'advanced';
+  | 'appearance'
+  | 'ai-voice'
+  | 'link'
+  | 'terminal'
+  | 'sessions'
+  | 'security'
+  | 'updates'
+  | 'advanced';
 
 const STORAGE_KEY = 'settings-tab';
 const DEFAULT_TAB: SettingsTab = 'appearance';
 const VALID_TABS: SettingsTab[] = [
   'appearance',
   'ai-voice',
+  'link',
   'terminal',
   'sessions',
   'security',
@@ -39,7 +47,9 @@ export function switchSettingsTab(tab: SettingsTab): void {
   if (!isValidTab(tab)) return;
 
   activeTab = tab;
-  if (tab !== 'security') window.dispatchEvent(new Event('tlbx-connect-setup-close'));
+  if (tab !== 'security' && tab !== 'link') {
+    window.dispatchEvent(new Event('tlbx-connect-setup-close'));
+  }
   localStorage.setItem(STORAGE_KEY, tab);
 
   document.querySelectorAll('.settings-tab').forEach((btn) => {
@@ -89,8 +99,9 @@ function isValidTab(tab: string): tab is SettingsTab {
 const LEGACY_TAB_MAP: Record<string, SettingsTab> = {
   general: 'updates',
   updates: 'updates',
-  hub: 'security',
-  'connected-hosts': 'security',
+  hub: 'link',
+  link: 'link',
+  'connected-hosts': 'link',
   security: 'security',
   appearance: 'appearance',
   hotkeys: 'appearance',

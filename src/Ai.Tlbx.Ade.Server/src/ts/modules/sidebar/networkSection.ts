@@ -68,10 +68,10 @@ export function initNetworkSection(): void {
 
 async function openConnectSettings(): Promise<void> {
   openSettings();
-  switchSettingsTab('security');
+  switchSettingsTab('link');
   await initConnectSetup();
-  const panel = document.getElementById('security-section');
-  if (getActiveSettingsTab() === 'security' && panel?.checkVisibility()) {
+  const panel = document.querySelector<HTMLElement>('.settings-panel[data-panel="link"]');
+  if (getActiveSettingsTab() === 'link' && panel?.checkVisibility()) {
     panel.scrollIntoView({ block: 'start' });
   }
 }

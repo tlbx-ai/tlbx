@@ -1057,6 +1057,30 @@
                 </button>
                 <button
                   class="settings-tab"
+                  data-tab="link"
+                  role="tab"
+                  aria-selected="false"
+                  title="tlbx Link scopes, connected machines, and remote access."
+                >
+                  <span class="icon icon-svg" aria-hidden="true">
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="1em"
+                      height="1em"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                    </svg>
+                  </span>
+                  <span class="tab-label">Link</span>
+                </button>
+                <button
+                  class="settings-tab"
                   data-tab="terminal"
                   role="tab"
                   aria-selected="false"
@@ -3013,67 +3037,133 @@
                       HTTPS port.
                     </p>
                   </div>
-                  <div class="settings-section" id="swarm-diagnostics-section">
-                    <div class="hub-toolbar">
-                      <div>
-                        <h3>tlbx Link (v3)</h3>
-                        <p class="setting-hint" id="swarm-diag-summary">
-                          Connect this box to a Scope from lnk.tlbx.ai.
-                        </p>
+                </section>
+
+                <section class="settings-panel hidden" data-panel="link" id="swarm-diagnostics-section">
+                  <h2>tlbx Link</h2>
+
+                  <div class="settings-section link-hero-card">
+                    <div class="link-hero-header">
+                      <div class="link-hero-identity">
+                        <span class="link-status-dot" id="link-hero-dot" data-status="unknown" aria-hidden="true"></span>
+                        <div>
+                          <div class="link-hero-title-row">
+                            <h3 id="link-scope-title">Not linked</h3>
+                            <span class="link-status-badge" id="link-status-badge">Disconnected</span>
+                          </div>
+                          <p class="setting-hint link-hero-subtitle" id="link-hero-subtitle">
+                            Connect this machine to a Scope on lnk.tlbx.ai for encrypted remote access.
+                          </p>
+                        </div>
                       </div>
                       <div class="hub-toolbar-actions">
+                        <a
+                          id="link-open-portal"
+                          class="btn-secondary link-portal-btn"
+                          href="https://lnk.tlbx.ai"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Open lnk.tlbx.ai ↗
+                        </a>
                         <button id="btn-swarm-refresh" class="btn-secondary" type="button">
                           Refresh
                         </button>
                       </div>
                     </div>
 
-                    <div id="swarm-diag-issues" class="hub-machine-list"></div>
+                    <div id="link-meta-line" class="link-meta-line" hidden></div>
+                    <div id="swarm-diag-issues" class="link-issues-list" hidden></div>
+                  </div>
 
-                    <div class="setting-row">
-                      <label>Scope / Box</label>
-                      <code class="path-value" id="swarm-diag-identity">Not enrolled</code>
+                  <div class="settings-section" id="link-machines-section" hidden>
+                    <div class="link-section-header">
+                      <h3>Machines in Scope</h3>
+                      <span class="setting-hint" id="link-machines-count"></span>
                     </div>
-                    <div class="setting-row">
-                      <label>Connection</label>
-                      <code class="path-value" id="swarm-diag-connectivity">-</code>
-                    </div>
-
                     <div id="swarm-diag-peers" class="hub-machine-list"></div>
+                  </div>
 
-                    <div id="swarm-lock-gate" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-color);">
-                      <div class="hub-toolbar-actions" style="flex-wrap: wrap; gap: 8px;">
-                        <input id="swarm-unlock-password" type="password" placeholder="Local tlbx password" style="width: 200px;" />
-                        <button id="btn-swarm-unlock" class="btn-primary" type="button">Unlock Link Config</button>
-                      </div>
-                      <p class="setting-hint" style="margin-top: 6px;">Confirm your local tlbx password to change Link configuration.</p>
+                  <div class="settings-section" id="link-config-section">
+                    <h3 id="link-config-heading">Access &amp; Configuration</h3>
+
+                    <div id="link-policy-readonly" class="setting-row" hidden>
+                      <label>Peer MCP Dispatch</label>
+                      <span class="link-readonly-value" id="link-policy-readonly-value">Off (Human UI only)</span>
                     </div>
 
-                    <div id="swarm-unlocked-config" class="hidden" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-color);">
-                      <div id="swarm-join-form" class="hidden">
-                        <div class="hub-toolbar-actions" style="flex-wrap: wrap; gap: 8px;">
-                          <input id="swarm-join-invite" type="text" placeholder="Paste tlbx-i3-... invite from lnk.tlbx.ai" style="flex: 1; min-width: 220px;" />
-                          <input id="swarm-box-name" type="text" placeholder="Box name" style="width: 150px;" />
-                          <button id="btn-swarm-join" class="btn-primary" type="button">Join Scope</button>
-                        </div>
-                      </div>
+                    <p id="link-remote-note" class="setting-hint" hidden>
+                      Link configuration can only be changed locally on localhost.
+                    </p>
 
-                      <div id="swarm-enrolled-controls" class="hidden">
-                        <div class="setting-row">
-                          <label for="swarm-peer-mcp-policy">Peer MCP Dispatch (same scope)</label>
-                          <select id="swarm-peer-mcp-policy">
-                            <option value="off">Off (Human UI only)</option>
-                            <option value="allow_scope">Allow within Scope</option>
-                          </select>
-                        </div>
-                        <div class="hub-toolbar-actions" style="margin-top: 10px; gap: 8px;">
-                          <button id="btn-swarm-leave" class="btn-secondary" type="button">Leave Scope</button>
-                          <button id="btn-swarm-lock" class="btn-secondary" type="button">Lock</button>
-                        </div>
+                    <div id="swarm-lock-gate" class="link-lock-bar" hidden>
+                      <div class="link-lock-copy">
+                        <strong id="link-lock-title">Locked</strong>
+                        <p class="setting-hint" id="link-lock-hint">
+                          Confirm your local tlbx password to change Link configuration.
+                        </p>
+                      </div>
+                      <div class="link-lock-controls">
+                        <input
+                          id="swarm-unlock-password"
+                          type="password"
+                          autocomplete="current-password"
+                          placeholder="Local tlbx password"
+                        />
+                        <button id="btn-swarm-unlock" class="btn-primary" type="button">Unlock</button>
                       </div>
                     </div>
 
-                    <p class="setting-hint" id="swarm-action-status"></p>
+                    <div id="swarm-join-form" class="link-form-stack" hidden>
+                      <div class="link-form-grid">
+                        <label class="link-field">
+                          <span>Invite token</span>
+                          <input
+                            id="swarm-join-invite"
+                            type="text"
+                            autocomplete="off"
+                            placeholder="Paste tlbx-i3-... invite from lnk.tlbx.ai"
+                          />
+                        </label>
+                        <label class="link-field link-field-narrow">
+                          <span>Machine name</span>
+                          <input id="swarm-box-name" type="text" placeholder="Machine name" />
+                        </label>
+                      </div>
+                      <div class="link-action-row">
+                        <button id="btn-swarm-join" class="btn-primary" type="button">
+                          Connect to Scope
+                        </button>
+                        <button id="btn-swarm-lock-join" class="btn-secondary" type="button">
+                          Lock
+                        </button>
+                      </div>
+                    </div>
+
+                    <div id="swarm-enrolled-controls" class="link-form-stack" hidden>
+                      <div class="setting-row">
+                        <div>
+                          <label for="swarm-peer-mcp-policy">Peer MCP Dispatch</label>
+                          <p class="setting-hint">
+                            Allow other machines in this Scope to dispatch work via MCP.
+                          </p>
+                        </div>
+                        <select id="swarm-peer-mcp-policy">
+                          <option value="off">Off (Human UI only)</option>
+                          <option value="allow_scope">Allow within Scope</option>
+                        </select>
+                      </div>
+                      <div class="link-action-row link-action-row-split">
+                        <button id="btn-swarm-leave" class="btn-danger" type="button">
+                          Leave Scope
+                        </button>
+                        <button id="btn-swarm-lock" class="btn-secondary" type="button">
+                          Lock
+                        </button>
+                      </div>
+                    </div>
+
+                    <p class="setting-hint link-action-status" id="swarm-action-status" hidden></p>
                   </div>
                 </section>
 
