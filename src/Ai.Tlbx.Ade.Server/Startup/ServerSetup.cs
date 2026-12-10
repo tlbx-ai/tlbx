@@ -570,7 +570,7 @@ public static class ServerSetup
                $"script-src 'self' 'wasm-unsafe-eval'{devAssetSource}; " +
                "worker-src 'self' blob:; " +
                $"style-src 'self' 'unsafe-inline'{devAssetSource}; " +
-               "img-src 'self' data:; " +
+               "img-src 'self' data: blob:; " +
                $"font-src 'self' data:{devAssetSource}; " +
                "connect-src 'self' ws: wss: https://builds.tlbx.ai https://midterm.tlbx.ai; " +
                $"frame-src {string.Join(' ', frameSources)}; " +
