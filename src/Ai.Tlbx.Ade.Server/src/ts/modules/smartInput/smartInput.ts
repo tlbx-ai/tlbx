@@ -13,6 +13,11 @@ import {
   initializeQuestionAnswerBox,
 } from './questionAnswer';
 import { initializeComputerUseBar } from './computerUseBar';
+import {
+  enqueuePendingComposerPrompt,
+  initializePendingPromptBar,
+  type PendingComposerPrompt,
+} from './pendingPromptBar';
 import { uploadRichComposerFile } from './richComposerUpload';
 import { RichComposer } from './richComposer';
 import {
@@ -77,6 +82,7 @@ import {
   handleAppServerControlEscape,
   hasInterruptibleAppServerControlTurnWork,
   isAppServerControlActiveSession,
+  supportsNativeMidTurnSteer,
 } from '../appServerControl/input';
 import {
   getAppServerControlActiveProvider,
@@ -220,6 +226,7 @@ let richComposer: RichComposer | null = null;
 let activeTextarea: HTMLTextAreaElement | null = null;
 let syncQuestionAnswerBox: (() => void) | null = null;
 let syncComputerUseBar: (() => void) | null = null;
+let syncPendingPromptBar: (() => void) | null = null;
 let composerExpandBtn: HTMLButtonElement | null = null;
 let sendBtn: HTMLButtonElement | null = null;
 let toolsToggleBtn: HTMLButtonElement | null = null;
@@ -2453,6 +2460,20 @@ function createDockedDOM(): void {
     host: dockedBar,
     activeSession: () => $activeSessionId.get(),
   });
+  syncPendingPromptBar = initializePendingPromptBar({
+    host: dockedBar,
+    activeSession: () => $activeSessionId.get(),
+    onDispatch: (sessionId, item) => {
+      dispatchPreparedRichComposerTurn(sessionId, item, activeTextarea);
+    },
+    onEdit: (sessionId, item) => {
+      if ($activeSessionId.get() !== sessionId || !activeTextarea) return;
+      const existing = activeTextarea.value.trim();
+      activeTextarea.value = existing ? `${existing}\n${item.text}` : item.text;
+      activeTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+      focusSmartInput();
+    },
+  });
   sendBtn = dom.sendBtn;
   toolsToggleBtn = dom.toolsToggleBtn;
   inlineToolHost = dom.inlineToolHost;
@@ -3710,67 +3731,94 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
       handledCommand = await handleAgentComposerCommand(sessionId, text, ta);
       if (handledCommand) return;
     }
-    const optimisticAttachments = attachments
-      .filter((attachment) => attachment.referenceKind !== 'text')
-      .map((attachment) => ({
-        kind: attachment.kind,
-        path: attachment.uploadedPath ?? '',
-        displayName: attachment.displayName,
-        mimeType: attachment.mimeType,
-      }));
-    const optimisticRequest = createAppServerControlTurnRequest(
-      text,
-      optimisticAttachments,
-      sessionId,
-    );
-    const optimisticId = dispatchSubmittedAppServerControlTurn(sessionId, optimisticRequest);
     pushCurrentPromptToHistory(sessionId);
     clearSubmittedSmartInputState(sessionId, ta);
     collapseComposerAfterSuccessfulSend(sessionId);
-
-    void (async () => {
-      const liveSessionId = isPendingOrAttachingAcpSession(sessionId)
-        ? await waitForAcpSessionReady(sessionId)
-        : sessionId;
-      if (getAppServerControlStartupState(liveSessionId) === 'loading') {
-        await waitForAppServerControlSessionReady(liveSessionId);
-      }
-      return submitAppServerControlComposerDraft({
-        sessionId: liveSessionId,
-        draft,
-        attachments,
-        uploadFailureMessage: t('smartInput.attachmentUploadFailed'),
-        attachmentReadFailureMessage: t('smartInput.attachmentSendFailed'),
-        uploadFile,
-        createTurnRequest: createAppServerControlTurnRequest,
-        submitTurn: (targetSessionId, request) =>
-          submitAppServerControlComposerPrompt(
-            targetSessionId,
-            request,
-            sendCommandBayPrompt,
-            optimisticId,
-          ),
-      });
-    })()
-      .then(({ submittedTurn }) => submittedTurn)
-      .catch((error: unknown) => {
-        const message =
-          error instanceof Error ? error.message : t('smartInput.attachmentSendFailed');
-        const liveId = resolveLiveAcpSessionId(sessionId);
-        failOptimisticAppServerControlTurn(liveId, optimisticId, optimisticRequest, message);
-        // Restore the user's typed text if the composer is still empty so no thought is lost.
-        if (text && !ta.value.trim()) {
-          ta.value = text;
-          ta.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-        showDropToast(message);
-      });
+    dispatchOrQueueRichComposerTurn(sessionId, { id: '', text, draft, attachments }, ta);
   } catch (error) {
     showDropToast(error instanceof Error ? error.message : t('smartInput.attachmentSendFailed'));
   } finally {
     if (isCurrentDocument()) editor.setSubmitting(sessionId, false);
     focusAfterComposerSend(sessionId, handledCommand);
   }
+}
+
+function dispatchOrQueueRichComposerTurn(
+  sessionId: string,
+  item: PendingComposerPrompt,
+  ta: HTMLTextAreaElement | null,
+): void {
+  if (shouldQueuePendingPrompt(sessionId)) {
+    enqueuePendingComposerPrompt(sessionId, item);
+    return;
+  }
+  dispatchPreparedRichComposerTurn(sessionId, item, ta);
+}
+
+function shouldQueuePendingPrompt(sessionId: string): boolean {
+  if (!hasInterruptibleAppServerControlTurnWork(sessionId)) return false;
+  const provider =
+    getAppServerControlActiveProvider(sessionId) ??
+    getAppServerControlQuickSettingsProvider(sessionId);
+  return !supportsNativeMidTurnSteer(provider);
+}
+
+function dispatchPreparedRichComposerTurn(
+  sessionId: string,
+  item: PendingComposerPrompt,
+  ta: HTMLTextAreaElement | null,
+): void {
+  const { text, draft, attachments } = item;
+  const optimisticAttachments = attachments
+    .filter((attachment) => attachment.referenceKind !== 'text')
+    .map((attachment) => ({
+      kind: attachment.kind,
+      path: attachment.uploadedPath ?? '',
+      displayName: attachment.displayName,
+      mimeType: attachment.mimeType,
+    }));
+  const optimisticRequest = createAppServerControlTurnRequest(
+    text,
+    optimisticAttachments,
+    sessionId,
+  );
+  const optimisticId = dispatchSubmittedAppServerControlTurn(sessionId, optimisticRequest);
+
+  void (async () => {
+    const liveSessionId = isPendingOrAttachingAcpSession(sessionId)
+      ? await waitForAcpSessionReady(sessionId)
+      : sessionId;
+    if (getAppServerControlStartupState(liveSessionId) === 'loading') {
+      await waitForAppServerControlSessionReady(liveSessionId);
+    }
+    return submitAppServerControlComposerDraft({
+      sessionId: liveSessionId,
+      draft,
+      attachments,
+      uploadFailureMessage: t('smartInput.attachmentUploadFailed'),
+      attachmentReadFailureMessage: t('smartInput.attachmentSendFailed'),
+      uploadFile,
+      createTurnRequest: createAppServerControlTurnRequest,
+      submitTurn: (targetSessionId, request) =>
+        submitAppServerControlComposerPrompt(
+          targetSessionId,
+          request,
+          sendCommandBayPrompt,
+          optimisticId,
+        ),
+    });
+  })()
+    .then(({ submittedTurn }) => submittedTurn)
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : t('smartInput.attachmentSendFailed');
+      const liveId = resolveLiveAcpSessionId(sessionId);
+      failOptimisticAppServerControlTurn(liveId, optimisticId, optimisticRequest, message);
+      if (text && ta && !ta.value.trim() && $activeSessionId.get() === sessionId) {
+        ta.value = text;
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      showDropToast(message);
+    });
 }
 
 function focusAfterComposerSend(sessionId: string, handledCommand: boolean): void {
@@ -3828,6 +3876,7 @@ function applyDraftToTextarea(
 function syncDraftForActiveSession(): void {
   syncQuestionAnswerBox?.();
   syncComputerUseBar?.();
+  syncPendingPromptBar?.();
   const sessionId = $activeSessionId.get();
   applyDraftToTextarea(activeTextarea, sessionId);
   renderAppServerControlAttachmentDrafts(sessionId);
