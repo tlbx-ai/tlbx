@@ -80,7 +80,7 @@ public class Program
     public static async Task Main(string[] args)
     {
         var isPreflightStartup = args.Any(static a => string.Equals(a, "--preflight-startup", StringComparison.OrdinalIgnoreCase));
-        var isCliSubcommand = args.Length > 0 && args[0] is "mcp" or "mcp-process-worker" or "connect-worker" or "board" or "boards";
+        var isCliSubcommand = args.Length > 0 && args[0] is "mcp" or "mcp-process-worker" or "connect-worker" or "computer-use-helper" or "board" or "boards";
         var skipEventLog = isPreflightStartup || isCliSubcommand;
         try
         {
@@ -549,6 +549,7 @@ public class Program
             webPreviewService,
             browserUiBridge);
         Ai.Tlbx.Ade.Server.Services.Android.AndroidDeviceEndpoints.Map(app);
+        Ai.Tlbx.Ade.Server.Services.ComputerUse.ComputerUseEndpoints.Map(app);
         var mainBrowserService = app.Services.GetRequiredService<MainBrowserService>();
         EndpointSetup.MapWebSocketMiddleware(
             app,

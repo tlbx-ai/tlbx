@@ -157,6 +157,7 @@ public static class ServerSetup
         builder.Services.AddSingleton<SessionContextSnapshotService>();
         builder.Services.AddSingleton<Services.Android.IosMacDeviceService>();
         builder.Services.AddSingleton<Services.Android.AndroidDeviceService>();
+        builder.Services.AddSingleton<Services.ComputerUse.ComputerUseService>();
         builder.Services.AddSingleton<Services.Android.DeviceStreamWebSocketHandler>();
         builder.Services.AddSingleton<Ai.Tlbx.Ade.Server.Services.Mcp.McpSessionEnvironmentTracker>();
         builder.Services.AddSingleton<SessionLayoutStateService>();
@@ -570,7 +571,7 @@ public static class ServerSetup
                $"script-src 'self' 'wasm-unsafe-eval'{devAssetSource}; " +
                "worker-src 'self' blob:; " +
                $"style-src 'self' 'unsafe-inline'{devAssetSource}; " +
-               "img-src 'self' data:; " +
+               "img-src 'self' data: blob:; " +
                $"font-src 'self' data:{devAssetSource}; " +
                "connect-src 'self' ws: wss: https://builds.tlbx.ai https://midterm.tlbx.ai; " +
                $"frame-src {string.Join(' ', frameSources)}; " +

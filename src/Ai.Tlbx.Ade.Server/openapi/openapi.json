@@ -6848,6 +6848,7 @@
           "codexLocalEchoEnabled",
           "showChangelogAfterUpdate",
           "showUpdateNotification",
+          "computerUseEnabled",
           "updateChannel",
           "language",
           "managerBarButtons",
@@ -7162,6 +7163,9 @@
             "type": "boolean"
           },
           "showUpdateNotification": {
+            "type": "boolean"
+          },
+          "computerUseEnabled": {
             "type": "boolean"
           },
           "updateChannel": {

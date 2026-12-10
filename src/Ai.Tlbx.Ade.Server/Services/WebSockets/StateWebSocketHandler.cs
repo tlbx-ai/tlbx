@@ -37,6 +37,7 @@ public sealed class StateWebSocketHandler
     private readonly SessionLayoutStateService _sessionLayoutStateService;
     private readonly ManagerBarQueueService _managerBarQueueService;
     private readonly SessionDraftSyncService _sessionDraftSyncService;
+    private readonly Services.ComputerUse.ComputerUseService? _computerUseService;
     private readonly TerminalNotificationDeliveryService _terminalNotificationDeliveryService;
     private readonly TmuxLayoutBridge? _tmuxLayoutBridge;
     private readonly BrowserUiBridge? _browserUiBridge;
@@ -59,7 +60,8 @@ public sealed class StateWebSocketHandler
         SessionDraftSyncService sessionDraftSyncService,
         TerminalNotificationDeliveryService terminalNotificationDeliveryService,
         TmuxLayoutBridge? tmuxLayoutBridge = null,
-        BrowserUiBridge? browserUiBridge = null)
+        BrowserUiBridge? browserUiBridge = null,
+        Services.ComputerUse.ComputerUseService? computerUseService = null)
     {
         _sessionManager = sessionManager;
         _telemetry = telemetry;
@@ -76,6 +78,7 @@ public sealed class StateWebSocketHandler
         _sessionLayoutStateService = sessionLayoutStateService;
         _managerBarQueueService = managerBarQueueService;
         _sessionDraftSyncService = sessionDraftSyncService;
+        _computerUseService = computerUseService;
         _terminalNotificationDeliveryService = terminalNotificationDeliveryService;
         _tmuxLayoutBridge = tmuxLayoutBridge;
         _browserUiBridge = browserUiBridge;
@@ -487,9 +490,19 @@ public sealed class StateWebSocketHandler
             _ = SendJsonAsync(msg, AppJsonContext.Default.PromptDraftUpdatedMessage);
         }
 
+        void OnComputerUseStateChanged(Services.ComputerUse.ComputerSessionStateMessage msg)
+        {
+            if (shareAccess is not null || isSizeControlOnly) return;
+            _ = SendJsonAsync(msg, AppJsonContext.Default.ComputerSessionStateMessage);
+        }
+
         if (shareAccess is null && !isSizeControlOnly)
         {
             _sessionDraftSyncService.OnDraftChanged += OnPromptDraftChanged;
+            if (_computerUseService is not null)
+            {
+                _computerUseService.OnStateChanged += OnComputerUseStateChanged;
+            }
         }
 
         void OnDockRequested(string newSessionId, string relativeToSessionId, string position)
@@ -690,6 +703,11 @@ public sealed class StateWebSocketHandler
                         Drafts = _sessionDraftSyncService.GetSnapshot(validIds).ToList()
                     };
                     await SendJsonAsync(draftSnapshot, AppJsonContext.Default.PromptDraftSnapshotMessage);
+                    if (_computerUseService is not null)
+                    {
+                        var cuSnapshot = _computerUseService.GetSnapshot(validIds);
+                        await SendJsonAsync(cuSnapshot, AppJsonContext.Default.ComputerSessionSnapshotMessage);
+                    }
                 }
             }
 
@@ -773,6 +791,10 @@ public sealed class StateWebSocketHandler
             if (shareAccess is null && !isSizeControlOnly)
             {
                 _sessionDraftSyncService.OnDraftChanged -= OnPromptDraftChanged;
+                if (_computerUseService is not null)
+                {
+                    _computerUseService.OnStateChanged -= OnComputerUseStateChanged;
+                }
             }
             _terminalNotificationDeliveryService.NotificationReady -= OnTerminalNotification;
             if (shareAccess is null)

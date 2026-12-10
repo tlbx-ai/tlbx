@@ -6,10 +6,12 @@ namespace Ai.Tlbx.Ade.Server.Services.Connect;
 
 internal static class ConnectLocalAccessPolicy
 {
-    internal static bool IsSetupPath(string path) => path.Equals("/connect.html", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWith("/connect-setup.", StringComparison.OrdinalIgnoreCase)
-        || path.Equals("/api/connect", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWith("/api/connect/", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsSetupPath(string path, string? method = null) =>
+        !(HttpMethods.IsGet(method ?? "") && path.Equals("/api/connect/v3/diagnostics", StringComparison.OrdinalIgnoreCase))
+        && (path.Equals("/connect.html", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/connect-setup.", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/connect", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/api/connect/", StringComparison.OrdinalIgnoreCase));
 
     internal static bool Allows(HttpContext context, bool previewRequest)
     {
@@ -47,7 +49,7 @@ internal static class ConnectLocalAccessPolicy
     {
         app.Use(async (context, next) =>
         {
-            if (IsSetupPath(context.Request.Path.Value ?? ""))
+            if (IsSetupPath(context.Request.Path.Value ?? "", context.Request.Method))
             {
                 context.Response.Headers.CacheControl = "no-store";
                 context.Response.Headers.Pragma = "no-cache";

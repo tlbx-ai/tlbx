@@ -80,7 +80,17 @@ function isUnlocked(): boolean {
   return true;
 }
 
+function isRemoteLinkSession(): boolean {
+  return window.location.pathname.startsWith('/remote/');
+}
+
 function updateLockUi(enrolled: boolean): void {
+  if (isRemoteLinkSession()) {
+    byId('swarm-lock-gate')?.classList.add('hidden');
+    byId('swarm-unlocked-config')?.classList.add('hidden');
+    setActionStatus('Link configuration can only be changed locally on localhost.');
+    return;
+  }
   const unlocked = isUnlocked();
   byId('swarm-lock-gate')?.classList.toggle('hidden', unlocked);
   byId('swarm-unlocked-config')?.classList.toggle('hidden', !unlocked);

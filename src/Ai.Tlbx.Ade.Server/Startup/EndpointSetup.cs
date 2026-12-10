@@ -688,6 +688,7 @@ Start-Service -Name $serviceName -ErrorAction Stop
             {
                 var currentSettings = settingsService.Load();
                 var previousUpdateChannel = currentSettings.UpdateChannel;
+                var previousComputerUseEnabled = currentSettings.ComputerUseEnabled;
                 var currentPublicSettings = MidTermSettingsPublic.FromSettings(currentSettings);
                 var publicSettings = partial
                     ? MidTermSettingsPatch.Merge(currentPublicSettings, payload)
@@ -699,6 +700,10 @@ Start-Service -Name $serviceName -ErrorAction Stop
                         $"UpdateChannel changing via {method} /api/settings: {previousUpdateChannel} -> {currentSettings.UpdateChannel}");
                 }
                 settingsService.Save(currentSettings);
+                if (previousComputerUseEnabled != currentSettings.ComputerUseEnabled)
+                {
+                    app.Services.GetService<Services.ComputerUse.ComputerUseService>()?.NotifyGlobalSettingChanged();
+                }
                 if (!currentSettings.AgentWarmPoolEnabled)
                 {
                     _ = app.Services.GetService<SessionAppServerControlHostRuntimeService>()?.DrainWarmPoolAsync();
@@ -846,7 +851,8 @@ Start-Service -Name $serviceName -ErrorAction Stop
             app.Services.GetRequiredService<SessionDraftSyncService>(),
             app.Services.GetRequiredService<TerminalNotificationDeliveryService>(),
             tmuxLayoutBridge,
-            browserUiBridge);
+            browserUiBridge,
+            app.Services.GetService<Services.ComputerUse.ComputerUseService>());
         var appServerControlHandler = new AppServerControlWebSocketHandler(sessionManager, sessionSupervisor, app.Services.GetRequiredService<SessionAppServerControlRuntimeService>(), app.Services.GetRequiredService<SessionCodexHandoffService>(), app.Services.GetRequiredService<AiCliProfileService>(), authService, shutdownService);
         var settingsHandler = new SettingsWebSocketHandler(settingsService, updateService, authService, shutdownService);
         var gitHandler = new GitWebSocketHandler(

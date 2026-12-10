@@ -689,6 +689,12 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     validation: 'boolean',
     applyMode: 'immediate',
   }),
+  controlEntry('computerUseEnabled', 'setting-computer-use-enabled', 'checkbox', false, {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'boolean',
+    applyMode: 'immediate',
+  }),
   controlEntry('updateChannel', 'setting-update-channel', 'select', 'stable', {
     editable: true,
     storage: 'settings.json',

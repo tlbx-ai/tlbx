@@ -33,6 +33,10 @@ import { applyTerminalScaling } from '../terminal/scaling';
 import { handleSessionClosed } from '../layout';
 import { updateEmptyState, updateMobileTitle } from '../sidebar/sessionList';
 import { renderUpdatePanel } from '../updating/checker';
+import {
+  handleComputerUseWsMessage,
+  type ComputerUseWsMessage,
+} from '../smartInput/computerUseBar';
 import { getRememberedActiveSessionId } from '../updating/appShellState';
 import { handleHiddenSessionClosed } from '../commands/commandsPanel';
 import { closeOverlay } from '../commands/outputPanel';
@@ -145,7 +149,8 @@ type DirectStateMessage =
   | BrowserUiMessage
   | TerminalNotificationMessage
   | TerminalTextActivityMessage
-  | PromptDraftWsMessage;
+  | PromptDraftWsMessage
+  | ComputerUseWsMessage;
 type StateWsMessage =
   | TmuxDockMessage
   | TmuxFocusMessage
@@ -343,6 +348,11 @@ function handleDirectStateMessage(data: StateWsMessage): data is DirectStateMess
 
   if (data.type === 'prompt-drafts-snapshot' || data.type === 'prompt-draft-updated') {
     handlePromptDraftWsMessage(data);
+    return true;
+  }
+
+  if (data.type === 'computer-use-snapshot' || data.type === 'computer-use-state') {
+    handleComputerUseWsMessage(data);
     return true;
   }
   return false;

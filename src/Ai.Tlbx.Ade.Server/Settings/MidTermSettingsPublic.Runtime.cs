@@ -148,6 +148,7 @@ public sealed partial class MidTermSettingsPublic
             CodexLocalEchoEnabled = settings.CodexLocalEchoEnabled,
             ShowChangelogAfterUpdate = settings.ShowChangelogAfterUpdate,
             ShowUpdateNotification = settings.ShowUpdateNotification,
+            ComputerUseEnabled = settings.ComputerUseEnabled,
             UpdateChannel = settings.UpdateChannel,
             Language = settings.Language,
             RunAsUser = settings.RunAsUser,
@@ -281,6 +282,7 @@ public sealed partial class MidTermSettingsPublic
         settings.CodexLocalEchoEnabled = CodexLocalEchoEnabled;
         settings.ShowChangelogAfterUpdate = ShowChangelogAfterUpdate;
         settings.ShowUpdateNotification = ShowUpdateNotification;
+        settings.ComputerUseEnabled = ComputerUseEnabled;
         if (UpdateChannel is "stable" or "dev")
             settings.UpdateChannel = UpdateChannel;
         settings.Language = Language;

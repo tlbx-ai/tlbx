@@ -101,6 +101,7 @@ public sealed partial class MidTermSettingsPublic
     public bool CodexLocalEchoEnabled { get; set; } = false;
     public bool ShowChangelogAfterUpdate { get; set; } = true;
     public bool ShowUpdateNotification { get; set; } = true;
+    public bool ComputerUseEnabled { get; set; } = false;
     public string? UpdateChannel { get; set; }
     public LanguageSetting Language { get; set; } = LanguageSetting.Auto;
     public List<ManagerBarButton> ManagerBarButtons { get; set; } =
