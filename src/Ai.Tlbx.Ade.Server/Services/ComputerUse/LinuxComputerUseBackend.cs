@@ -171,10 +171,6 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
             UseShellExecute = false,
             CreateNoWindow = true
         };
-        if (!string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory))
-        {
-            psi.WorkingDirectory = Path.GetFullPath(workingDirectory);
-        }
         using var proc = Process.Start(psi);
         return Task.CompletedTask;
     }
