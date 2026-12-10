@@ -155,6 +155,50 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
         return list.Windows.FirstOrDefault(w => string.Equals(NormalizeHexId(w.Id), NormalizeHexId(windowId), StringComparison.OrdinalIgnoreCase));
     }
 
+    public Task LaunchAppAsync(string command, string? arguments, string? workingDirectory, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            throw new ArgumentException("launch_app requires command.");
+        }
+
+        var resolvedExe = ResolveLinuxExecutable(command.Trim())
+            ?? throw new ArgumentException($"Executable '{command}' was not found on PATH.");
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = resolvedExe,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        using var proc = Process.Start(psi);
+        return Task.CompletedTask;
+    }
+
+    private static string? ResolveLinuxExecutable(string command)
+    {
+        var baseName = Path.GetFileName(command);
+        if (string.IsNullOrWhiteSpace(baseName) ||
+            baseName.IndexOfAny(['\0', '\r', '\n', ';', '|', '&', '`', '$', '/', '\\']) >= 0)
+        {
+            throw new ArgumentException("Command must be an executable name on PATH without shell characters.");
+        }
+
+        var pathVar = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!Directory.Exists(dir)) continue;
+            foreach (var entry in Directory.EnumerateFiles(dir))
+            {
+                if (string.Equals(Path.GetFileName(entry), baseName, StringComparison.Ordinal))
+                {
+                    return entry;
+                }
+            }
+        }
+        return null;
+    }
+
     public async Task<RawScreenCapture> CaptureAsync(int? monitorIndex, string? windowId, bool activateFirst, ComputerRect? region, CancellationToken ct)
     {
         ComputerRect? targetRect = region;

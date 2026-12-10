@@ -368,6 +368,26 @@ internal static partial class WindowsComputerUseNative
         return DescribeWindow(hwnd);
     }
 
+    internal static void LaunchApp(string command, string? arguments, string? workingDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            throw new ArgumentException("launch_app requires command.");
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = command.Trim(),
+            Arguments = arguments ?? string.Empty,
+            UseShellExecute = true
+        };
+        if (!string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory))
+        {
+            psi.WorkingDirectory = workingDirectory;
+        }
+        using var proc = Process.Start(psi);
+    }
+
     internal static RawScreenCapture Capture(int? monitorIndex, string? windowId, bool activateFirst, ComputerRect? region)
     {
         EnsureDpiAware();
