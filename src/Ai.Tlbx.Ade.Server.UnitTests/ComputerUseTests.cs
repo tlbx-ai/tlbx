@@ -153,7 +153,7 @@ public sealed class ComputerUseTests
             Assert.NotNull(cap.McpImages);
             Assert.Single(cap.McpImages);
             Assert.NotNull(cap.Marks);
-            Assert.Single(cap.Marks);
+            Assert.Equal(2, cap.Marks.Count);
 
             var batch = await svc.ExecuteBatchAsync("sess-1", new ComputerBatchRequest
             {
@@ -250,6 +250,30 @@ public sealed class ComputerUseTests
             Assert.Contains("cursor-less", batch.Steps[2].Detail, StringComparison.OrdinalIgnoreCase);
             Assert.Equal("hello-clip", batch.Steps[4].ClipboardText);
             Assert.Contains("changed", batch.Steps[5].Detail, StringComparison.OrdinalIgnoreCase);
+
+            // V2.1 efficiency & chaining: fill_control (ValuePattern), read_control, optional skip, draw_path, uiTreeAfter
+            var v21Batch = await svc.ExecuteBatchAsync("sess-v2", new ComputerBatchRequest
+            {
+                CaptureAfter = false,
+                UiTreeAfter = true,
+                Actions =
+                [
+                    new ComputerActionStep { Action = "fill_control", AutomationId = "SearchBox", Text = "42" },
+                    new ComputerActionStep { Action = "read_control", AutomationId = "SearchBox" },
+                    new ComputerActionStep { Action = "click_control", NameContains = "NonExistentCookieBanner", Optional = true },
+                    new ComputerActionStep { Action = "draw_path", Points = [[10, 10], [20, 20], [30, 15]] },
+                    new ComputerActionStep { Action = "window_action", WindowId = "0x1234", WindowOp = "maximize" }
+                ]
+            }, requireApproval: true, CancellationToken.None);
+
+            Assert.True(v21Batch.Success);
+            Assert.Equal("42", backend.LastSetUiValue);
+            Assert.Equal("42", v21Batch.Steps[1].MatchedText);
+            Assert.True(v21Batch.Steps[2].Skipped);
+            Assert.Contains("3 points", v21Batch.Steps[3].Detail, StringComparison.Ordinal);
+            Assert.Equal("maximize", backend.LastWindowOp);
+            Assert.NotNull(v21Batch.CompactTree);
+            Assert.Contains("SearchBox", v21Batch.CompactTree, StringComparison.Ordinal);
         }
         finally
         {
@@ -281,6 +305,8 @@ public sealed class ComputerUseTests
         public string PlatformName => "fake";
         public int ReleasedInputCount { get; private set; }
         public int UiInvokeCount { get; private set; }
+        public string? LastSetUiValue { get; private set; }
+        public string? LastWindowOp { get; private set; }
         public string? LastLaunchedCommand { get; private set; }
         public ComputerRect? LastActivatedBounds { get; private set; }
 
@@ -413,12 +439,37 @@ public sealed class ComputerUseTests
                     CenterY = 20,
                     IsEnabled = true,
                     CanInvoke = true
+                },
+                new()
+                {
+                    Mark = 2,
+                    Name = "Search",
+                    ControlType = "Edit",
+                    AutomationId = "SearchBox",
+                    Value = LastSetUiValue ?? string.Empty,
+                    Bounds = new ComputerRect { X = 50, Y = 10, Width = 120, Height = 24 },
+                    CenterX = 110,
+                    CenterY = 22,
+                    IsEnabled = true,
+                    CanSetValue = true
                 }
             });
 
         public Task<bool> InvokeUiNodeAsync(string? windowId, ComputerUiNode node, CancellationToken ct)
         {
             UiInvokeCount++;
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> SetUiNodeValueAsync(string? windowId, ComputerUiNode node, string value, CancellationToken ct)
+        {
+            LastSetUiValue = value;
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> WindowActionAsync(string windowId, string windowOp, CancellationToken ct)
+        {
+            LastWindowOp = windowOp;
             return Task.FromResult(true);
         }
 

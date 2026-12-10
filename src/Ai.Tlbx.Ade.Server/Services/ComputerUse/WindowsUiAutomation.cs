@@ -16,12 +16,14 @@ internal static unsafe class WindowsUiAutomation
     private const int TreeScope_Subtree = 0x7;
 
     private const int UIA_InvokePatternId = 10000;
+    private const int UIA_ValuePatternId = 10002;
     private const int UIA_SelectionItemPatternId = 10010;
     private const int UIA_TogglePatternId = 10015;
 
     private static readonly Guid CLSID_CUIAutomation = new("FF48DBA4-60EF-4201-AA87-54103EEF594E");
     private static readonly Guid IID_IUIAutomation = new("30CBE57D-D9D0-452A-AB13-7AC5AC4825EE");
     private static readonly Guid IID_IUIAutomationInvokePattern = new("FB377FBE-8EA6-46D5-9C73-6499642D3059");
+    private static readonly Guid IID_IUIAutomationValuePattern = new("A94CD8B1-0844-4CD6-9D2D-640537AB39E9");
     private static readonly Guid IID_IUIAutomationTogglePattern = new("94CF8058-9B8D-4AB9-8BFD-4CD0A33C8C70");
     private static readonly Guid IID_IUIAutomationSelectionItemPattern = new("A8EFA66A-0FDA-421A-9194-38021F3578EA");
 
@@ -57,6 +59,9 @@ internal static unsafe class WindowsUiAutomation
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int ActionNoArgsFn(nint self);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int SetValueFn(nint self, nint bstrVal);
 
     [DllImport("ole32.dll")]
     private static extern int CoInitializeEx(nint pvReserved, uint dwCoInit);
@@ -236,6 +241,7 @@ internal static unsafe class WindowsUiAutomation
                         _ = Vtbl<GetIntFn>(elem, 28)(elem, out isEnabled);
 
                         var canInvoke = HasInvocablePattern(elem);
+                        var (valText, canSetVal) = ReadValuePatternInfo(elem);
                         var bounds = new ComputerRect { X = rect.Left, Y = rect.Top, Width = w, Height = h };
                         nodes.Add(new ComputerUiNode
                         {
@@ -243,11 +249,13 @@ internal static unsafe class WindowsUiAutomation
                             Name = name.Length > 120 ? name[..120] : name,
                             ControlType = MapControlTypeName(controlTypeId),
                             AutomationId = string.IsNullOrEmpty(autoId) ? null : autoId,
+                            Value = string.IsNullOrEmpty(valText) ? null : (valText.Length > 160 ? valText[..160] : valText),
                             Bounds = bounds,
                             CenterX = bounds.X + (bounds.Width / 2),
                             CenterY = bounds.Y + (bounds.Height / 2),
                             IsEnabled = isEnabled != 0,
-                            CanInvoke = canInvoke
+                            CanInvoke = canInvoke,
+                            CanSetValue = canSetVal
                         });
                     }
                     finally
@@ -287,6 +295,66 @@ internal static unsafe class WindowsUiAutomation
                 ComRelease(elem);
             }
         }, false);
+    }
+
+    internal static bool TrySetValueAtPoint(int screenX, int screenY, string value)
+    {
+        return RunInCom(automation =>
+        {
+            nint elem = nint.Zero;
+            nint pat = nint.Zero;
+            nint bstr = nint.Zero;
+            try
+            {
+                var pt = new WindowsComputerUseNative.POINT { X = screenX, Y = screenY };
+                if (Vtbl<ElementFromPointFn>(automation, 7)(automation, pt, out elem) < 0 || elem == nint.Zero)
+                {
+                    return false;
+                }
+
+                var localIid = IID_IUIAutomationValuePattern;
+                if (Vtbl<GetPatternAsFn>(elem, 14)(elem, UIA_ValuePatternId, ref localIid, out pat) < 0 || pat == nint.Zero)
+                {
+                    return false;
+                }
+
+                if (Vtbl<GetIntFn>(pat, 5)(pat, out var isReadOnly) == 0 && isReadOnly != 0)
+                {
+                    return false;
+                }
+
+                bstr = Marshal.StringToBSTR(value ?? string.Empty);
+                return Vtbl<SetValueFn>(pat, 3)(pat, bstr) >= 0;
+            }
+            finally
+            {
+                if (bstr != nint.Zero) Marshal.FreeBSTR(bstr);
+                ComRelease(pat);
+                ComRelease(elem);
+            }
+        }, false);
+    }
+
+    private static (string? Value, bool CanSetValue) ReadValuePatternInfo(nint elem)
+    {
+        var localIid = IID_IUIAutomationValuePattern;
+        if (Vtbl<GetPatternAsFn>(elem, 14)(elem, UIA_ValuePatternId, ref localIid, out var pat) < 0 || pat == nint.Zero)
+        {
+            return (null, false);
+        }
+
+        try
+        {
+            _ = Vtbl<GetOutPtrFn>(pat, 4)(pat, out var valBstr);
+            var val = ReadAndFreeBstr(valBstr).Trim();
+            var isReadOnly = 1;
+            _ = Vtbl<GetIntFn>(pat, 5)(pat, out isReadOnly);
+            return (val, isReadOnly == 0);
+        }
+        finally
+        {
+            ComRelease(pat);
+        }
     }
 
     private static bool HasInvocablePattern(nint elem)
@@ -336,7 +404,7 @@ internal static unsafe class WindowsUiAutomation
     ];
 
     private static bool IsInteractiveControlType(int controlTypeId) => controlTypeId is
-        50000 or 50002 or 50003 or 50004 or 50005 or 50007 or 50011 or 50013 or 50015 or 50019 or 50024 or 50031;
+        50000 or 50002 or 50003 or 50004 or 50005 or 50007 or 50011 or 50013 or 50015 or 50019 or 50020 or 50024 or 50031;
 
     private static string MapControlTypeName(int controlTypeId) => controlTypeId switch
     {
@@ -350,6 +418,7 @@ internal static unsafe class WindowsUiAutomation
         50013 => "RadioButton",
         50015 => "Slider",
         50019 => "TabItem",
+        50020 => "Text",
         50024 => "TreeItem",
         50031 => "SplitButton",
         _ => "Control"

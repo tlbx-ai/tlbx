@@ -345,7 +345,9 @@ public sealed class ComputerUseService : IDisposable
             }
             return new ComputerUiTreeResponse
             {
+                Platform = _backend.PlatformName,
                 WindowId = request.WindowId,
+                CompactTree = ComputerUseImageProcessor.FormatCompactUiTree(nodes),
                 Nodes = nodes
             };
         }
@@ -516,6 +518,27 @@ public sealed class ComputerUseService : IDisposable
                     var list = await _backend.ListWindowsAsync(null, null, includeMinimized: true, exec.Token).ConfigureAwait(false);
                     scopedWindow = list.Windows.FirstOrDefault(w => string.Equals(w.Id, request.WindowId.Trim(), StringComparison.OrdinalIgnoreCase));
                 }
+            }
+
+            RawScreenCapture? beforeCaptureRaw = null;
+            if (request.OnlyChanged && request.CaptureAfter)
+            {
+                try
+                {
+                    beforeCaptureRaw = await _backend.CaptureAsync(
+                        request.MonitorIndex,
+                        request.WindowId ?? scopedWindow?.Id,
+                        activateFirst: false,
+                        request.Region,
+                        exec.Token).ConfigureAwait(false);
+                }
+                catch { }
+            }
+
+            List<ComputerUiNode> previousUiNodes;
+            lock (state.Sync)
+            {
+                previousUiNodes = [.. state.LastUiNodes];
             }
 
             (int X, int Y)? lastAgentCursor = null;
@@ -955,6 +978,223 @@ public sealed class ComputerUseService : IDisposable
                             break;
                         }
 
+                        case "click_control":
+                        {
+                            var node = await FindUiControlAsync(
+                                effectiveWindowId,
+                                step.NameContains ?? step.Text,
+                                step.AutomationId,
+                                step.ControlType,
+                                step.WaitTimeoutMs ?? 0,
+                                exec.Token).ConfigureAwait(false)
+                                ?? throw new InvalidOperationException($"UI control '{step.NameContains ?? step.AutomationId ?? step.ControlType}' was not found.");
+
+                            if (step.PreferNoCursor && node.CanInvoke)
+                            {
+                                var invoked = await _backend.InvokeUiNodeAsync(effectiveWindowId, node, exec.Token).ConfigureAwait(false);
+                                if (invoked)
+                                {
+                                    stepResult.MatchedText = node.Name;
+                                    stepResult.ClickedX = node.CenterX;
+                                    stepResult.ClickedY = node.CenterY;
+                                    stepResult.Detail = $"Invoked control '{node.Name}' ({node.ControlType}) cursor-less";
+                                    break;
+                                }
+                            }
+
+                            var clickStep = new ComputerActionStep
+                            {
+                                Action = "click",
+                                Button = step.Button ?? "left",
+                                Clicks = step.Clicks ?? 1,
+                                Modifiers = step.Modifiers
+                            };
+                            await _backend.ExecuteInputStepAsync(clickStep, node.CenterX, node.CenterY, null, null, exec.Token).ConfigureAwait(false);
+                            lastAgentCursor = (node.CenterX, node.CenterY);
+                            stepResult.MatchedText = node.Name;
+                            stepResult.ClickedX = node.CenterX;
+                            stepResult.ClickedY = node.CenterY;
+                            stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Clicked control '{node.Name}' at ({node.CenterX}, {node.CenterY})");
+                            break;
+                        }
+
+                        case "fill_control":
+                        {
+                            var node = await FindUiControlAsync(
+                                effectiveWindowId,
+                                step.NameContains,
+                                step.AutomationId,
+                                step.ControlType,
+                                step.WaitTimeoutMs ?? 0,
+                                exec.Token).ConfigureAwait(false)
+                                ?? throw new InvalidOperationException($"UI control '{step.NameContains ?? step.AutomationId ?? step.ControlType}' was not found.");
+
+                            var textVal = step.Text ?? string.Empty;
+                            var setDirectly = false;
+                            if (step.PreferNoCursor && node.CanSetValue)
+                            {
+                                setDirectly = await _backend.SetUiNodeValueAsync(effectiveWindowId, node, textVal, exec.Token).ConfigureAwait(false);
+                            }
+
+                            if (!setDirectly)
+                            {
+                                await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "click" }, node.CenterX, node.CenterY, null, null, exec.Token).ConfigureAwait(false);
+                                lastAgentCursor = (node.CenterX, node.CenterY);
+                                var selectAll = string.Equals(_backend.PlatformName, "macos", StringComparison.Ordinal) ? "Cmd+A" : "Ctrl+A";
+                                await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = selectAll }, null, null, null, null, exec.Token).ConfigureAwait(false);
+                                await PasteTextViaClipboardAsync(textVal, step.PressEnter, exec.Token).ConfigureAwait(false);
+                            }
+                            else if (step.PressEnter)
+                            {
+                                await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Enter" }, null, null, null, null, exec.Token).ConfigureAwait(false);
+                            }
+
+                            stepResult.MatchedText = node.Name;
+                            stepResult.ClickedX = node.CenterX;
+                            stepResult.ClickedY = node.CenterY;
+                            stepResult.Detail = setDirectly
+                                ? $"Set '{node.Name}' value via UIA ValuePattern (cursor-less)"
+                                : $"Filled '{node.Name}' via click + paste";
+                            break;
+                        }
+
+                        case "read_control":
+                        {
+                            var node = await FindUiControlAsync(
+                                effectiveWindowId,
+                                step.NameContains,
+                                step.AutomationId,
+                                step.ControlType,
+                                step.WaitTimeoutMs ?? 0,
+                                exec.Token).ConfigureAwait(false)
+                                ?? throw new InvalidOperationException($"UI control '{step.NameContains ?? step.AutomationId ?? step.ControlType}' was not found.");
+
+                            var val = !string.IsNullOrWhiteSpace(node.Value) ? node.Value : node.Name;
+                            stepResult.MatchedText = val;
+                            stepResult.Detail = $"Read '{node.AutomationId ?? node.Name}': {val}";
+                            break;
+                        }
+
+                        case "scroll_to_control":
+                        {
+                            var maxScrolls = Math.Clamp(step.MaxScrolls ?? 8, 1, 25);
+                            var dy = step.DeltaY ?? -5;
+                            ComputerUiNode? foundNode = null;
+                            for (var attempt = 0; attempt <= maxScrolls; attempt++)
+                            {
+                                exec.Token.ThrowIfCancellationRequested();
+                                foundNode = await FindUiControlAsync(effectiveWindowId, step.NameContains ?? step.Text, step.AutomationId, step.ControlType, 0, exec.Token).ConfigureAwait(false);
+                                if (foundNode is not null) break;
+                                if (attempt < maxScrolls)
+                                {
+                                    await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "mousewheel", DeltaY = dy }, step.X.HasValue ? step.X.Value + offsetX : null, step.Y.HasValue ? step.Y.Value + offsetY : null, null, null, exec.Token).ConfigureAwait(false);
+                                    await Task.Delay(180, exec.Token).ConfigureAwait(false);
+                                }
+                            }
+                            if (foundNode is null)
+                            {
+                                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Control '{step.NameContains ?? step.AutomationId}' not found after {maxScrolls} scrolls."));
+                            }
+                            if (step.ClickAfter)
+                            {
+                                var invoked = step.PreferNoCursor && foundNode.CanInvoke && await _backend.InvokeUiNodeAsync(effectiveWindowId, foundNode, exec.Token).ConfigureAwait(false);
+                                if (!invoked)
+                                {
+                                    await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "click" }, foundNode.CenterX, foundNode.CenterY, null, null, exec.Token).ConfigureAwait(false);
+                                    lastAgentCursor = (foundNode.CenterX, foundNode.CenterY);
+                                }
+                            }
+                            stepResult.MatchedText = foundNode.Name;
+                            stepResult.ClickedX = foundNode.CenterX;
+                            stepResult.ClickedY = foundNode.CenterY;
+                            stepResult.Detail = $"Scrolled to control '{foundNode.Name}'" + (step.ClickAfter ? " and clicked" : string.Empty);
+                            break;
+                        }
+
+                        case "scroll_to_text":
+                        {
+                            if (string.IsNullOrWhiteSpace(step.Text))
+                            {
+                                throw new ArgumentException("scroll_to_text requires text.");
+                            }
+                            var maxScrolls = Math.Clamp(step.MaxScrolls ?? 8, 1, 25);
+                            var dy = step.DeltaY ?? -5;
+                            (int CenterX, int CenterY, string MatchedText)? foundText = null;
+                            for (var attempt = 0; attempt <= maxScrolls; attempt++)
+                            {
+                                exec.Token.ThrowIfCancellationRequested();
+                                var raw = await _backend.CaptureAsync(step.MonitorIndex ?? request.MonitorIndex, effectiveWindowId, activateFirst: false, step.Region ?? request.Region, exec.Token).ConfigureAwait(false);
+                                await RedactProtectedWindowsIfNeededAsync(state, raw, effectiveWindowId, exec.Token).ConfigureAwait(false);
+                                var (localCrop, _) = ComputerUseImageProcessor.ResolveSectionCrop(raw.Width, raw.Height, step.Section ?? request.Section, step.Grid ?? request.Grid);
+                                var cropped = ComputerUseImageProcessor.CropRgba(raw.Rgba, raw.Width, raw.Height, localCrop);
+                                var bounds = new ComputerRect { X = raw.ScreenBounds.X + localCrop.X, Y = raw.ScreenBounds.Y + localCrop.Y, Width = localCrop.Width, Height = localCrop.Height };
+                                var ocrRes = await RunOcrOnRgbaAsync(cropped, localCrop.Width, localCrop.Height, bounds, step.OcrLanguage, step.OcrPsm, exec.Token).ConfigureAwait(false);
+                                foundText = ComputerUseOcrService.FindTextMatch(ocrRes, step.Text, step.MatchMode, step.Occurrence ?? 1);
+                                if (foundText is not null) break;
+                                if (attempt < maxScrolls)
+                                {
+                                    await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "mousewheel", DeltaY = dy }, step.X.HasValue ? step.X.Value + offsetX : null, step.Y.HasValue ? step.Y.Value + offsetY : null, null, null, exec.Token).ConfigureAwait(false);
+                                    await Task.Delay(200, exec.Token).ConfigureAwait(false);
+                                }
+                            }
+                            if (foundText is null)
+                            {
+                                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Text '{step.Text}' not found after {maxScrolls} scrolls."));
+                            }
+                            if (step.ClickAfter)
+                            {
+                                await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "click" }, foundText.Value.CenterX, foundText.Value.CenterY, null, null, exec.Token).ConfigureAwait(false);
+                                lastAgentCursor = (foundText.Value.CenterX, foundText.Value.CenterY);
+                            }
+                            stepResult.MatchedText = foundText.Value.MatchedText;
+                            stepResult.ClickedX = foundText.Value.CenterX;
+                            stepResult.ClickedY = foundText.Value.CenterY;
+                            stepResult.Detail = $"Scrolled to text '{foundText.Value.MatchedText}'" + (step.ClickAfter ? " and clicked" : string.Empty);
+                            break;
+                        }
+
+                        case "window_action":
+                        {
+                            var op = (step.WindowOp ?? "wait_for_window").Trim().ToLowerInvariant();
+                            if (string.Equals(op, "wait_for_window", StringComparison.Ordinal))
+                            {
+                                var found = await WaitForMatchingWindowAsync(
+                                    step.TitleContains,
+                                    step.ProcessName,
+                                    Math.Clamp(step.WaitTimeoutMs ?? 5000, 100, 30000),
+                                    exec.Token).ConfigureAwait(false)
+                                    ?? throw new InvalidOperationException($"Timed out waiting for window '{step.TitleContains ?? step.ProcessName}'.");
+                                await EnsureWindowNotProtectedAsync(state, found.Id, exec.Token).ConfigureAwait(false);
+                                scopedWindow = await _backend.ActivateWindowAsync(found.Id, restore: true, maximize: step.Maximize, bounds: step.Bounds, exec.Token).ConfigureAwait(false) ?? found;
+                                stepResult.Detail = $"Window '{scopedWindow.Title}' ({scopedWindow.Id}) appeared and activated";
+                            }
+                            else
+                            {
+                                if (string.IsNullOrWhiteSpace(effectiveWindowId))
+                                {
+                                    throw new ArgumentException($"window_action '{op}' requires windowId or an active scoped window.");
+                                }
+                                var ok = await _backend.WindowActionAsync(effectiveWindowId, op, exec.Token).ConfigureAwait(false);
+                                stepResult.Detail = ok ? $"window_action '{op}' applied to {effectiveWindowId}" : $"window_action '{op}' had no effect on {effectiveWindowId}";
+                            }
+                            break;
+                        }
+
+                        case "draw_path":
+                        {
+                            if (step.Points is null || step.Points.Count < 2)
+                            {
+                                throw new ArgumentException("draw_path requires at least 2 points [[x,y],...].");
+                            }
+                            await _backend.ExecuteInputStepAsync(step, offsetX, offsetY, null, null, exec.Token).ConfigureAwait(false);
+                            var lastPt = step.Points[^1];
+                            lastAgentCursor = (lastPt[0] + offsetX, lastPt[1] + offsetY);
+                            stepResult.ClickedX = lastPt[0] + offsetX;
+                            stepResult.ClickedY = lastPt[1] + offsetY;
+                            stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Drew polyline with {step.Points.Count} points");
+                            break;
+                        }
+
                         default:
                         {
                             var isDrag = string.Equals(action, "drag", StringComparison.Ordinal);
@@ -998,8 +1238,17 @@ public sealed class ComputerUseService : IDisposable
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    stepResult.Success = false;
-                    stepResult.Error = ex.Message;
+                    if (step.Optional)
+                    {
+                        stepResult.Success = true;
+                        stepResult.Skipped = true;
+                        stepResult.Detail = $"Optional step skipped: {ex.Message}";
+                    }
+                    else
+                    {
+                        stepResult.Success = false;
+                        stepResult.Error = ex.Message;
+                    }
                 }
                 finally
                 {
@@ -1040,16 +1289,42 @@ public sealed class ComputerUseService : IDisposable
                     request.OcrAfter,
                     null,
                     null,
-                    drawCursor: false,
-                    drawGrid: false,
-                    drawMarks: false,
-                    exec.Token).ConfigureAwait(false);
+                    drawCursor: request.DrawCursor,
+                    drawGrid: request.DrawGrid,
+                    drawMarks: request.DrawMarks,
+                    exec.Token,
+                    beforeCaptureRaw).ConfigureAwait(false);
                 finalOcr = finalCapture.Ocr;
                 if (finalCapture.McpImages is { Count: > 0 })
                 {
                     mcpImages.AddRange(finalCapture.McpImages);
                     finalCapture.McpImages = null;
                 }
+            }
+
+            List<ComputerUiNode>? finalUiNodes = null;
+            string? finalCompactTree = null;
+            if (request.UiTreeAfter)
+            {
+                var allNodes = await _backend.GetUiTreeAsync(request.WindowId ?? scopedWindow?.Id, 80, exec.Token).ConfigureAwait(false);
+                lock (state.Sync)
+                {
+                    state.LastUiNodes = allNodes;
+                }
+                if (request.UiTreeDiffOnly && previousUiNodes.Count > 0)
+                {
+                    var prevKeys = previousUiNodes
+                        .Select(static n => $"{n.ControlType}|{n.AutomationId}|{n.Name}|{n.Value}")
+                        .ToHashSet(StringComparer.Ordinal);
+                    finalUiNodes = allNodes
+                        .Where(n => !prevKeys.Contains($"{n.ControlType}|{n.AutomationId}|{n.Name}|{n.Value}"))
+                        .ToList();
+                }
+                else
+                {
+                    finalUiNodes = allNodes;
+                }
+                finalCompactTree = ComputerUseImageProcessor.FormatCompactUiTree(finalUiNodes);
             }
 
             totalSw.Stop();
@@ -1062,6 +1337,8 @@ public sealed class ComputerUseService : IDisposable
                 Steps = stepResults,
                 Capture = finalCapture,
                 Ocr = finalOcr,
+                CompactTree = finalCompactTree,
+                UiNodes = finalUiNodes,
                 McpImages = mcpImages.Count > 0 ? mcpImages : null
             };
         }
@@ -1083,14 +1360,90 @@ public sealed class ComputerUseService : IDisposable
     }
 
     private static bool IsPointerAction(string action) => action is
-        "click" or "double_click" or "right_click" or "middle_click" or "move" or "drag" or "mousewheel" or "click_text" or "click_mark";
+        "click" or "double_click" or "right_click" or "middle_click" or "move" or "drag" or "draw_path" or "mousewheel" or "click_text" or "click_mark";
 
     private static bool BatchHasWriteActions(List<ComputerActionStep> actions) =>
         actions.Any(static a =>
         {
             var act = (a.Action ?? string.Empty).Trim().ToLowerInvariant();
-            return act is not ("capture" or "ocr" or "ui_tree" or "wait" or "wait_for_text" or "wait_for_screen_change" or "clipboard_read");
+            return act is not ("capture" or "ocr" or "ui_tree" or "read_control" or "wait" or "wait_for_text" or "wait_for_screen_change" or "clipboard_read");
         });
+
+    private async Task<ComputerUiNode?> FindUiControlAsync(
+        string? windowId,
+        string? nameContains,
+        string? automationId,
+        string? controlType,
+        int waitTimeoutMs,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(nameContains) && string.IsNullOrWhiteSpace(automationId) && string.IsNullOrWhiteSpace(controlType))
+        {
+            throw new ArgumentException("Control action requires nameContains, automationId, or controlType.");
+        }
+
+        var nameAlts = string.IsNullOrWhiteSpace(nameContains)
+            ? []
+            : nameContains.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        var timeout = Math.Clamp(waitTimeoutMs, 0, 30000);
+        var sw = Stopwatch.StartNew();
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var nodes = await _backend.GetUiTreeAsync(windowId, 120, ct).ConfigureAwait(false);
+            foreach (var n in nodes)
+            {
+                if (!string.IsNullOrWhiteSpace(controlType) &&
+                    !string.Equals(n.ControlType, controlType.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (!string.IsNullOrWhiteSpace(automationId) &&
+                    (string.IsNullOrWhiteSpace(n.AutomationId) || !n.AutomationId.Contains(automationId.Trim(), StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+                if (nameAlts.Length > 0 &&
+                    !nameAlts.Any(alt => n.Name.Contains(alt, StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrWhiteSpace(n.Value) && n.Value.Contains(alt, StringComparison.OrdinalIgnoreCase))))
+                {
+                    continue;
+                }
+                return n;
+            }
+
+            if (timeout <= 0 || sw.ElapsedMilliseconds >= timeout)
+            {
+                return null;
+            }
+            await Task.Delay(200, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task PasteTextViaClipboardAsync(string text, bool pressEnter, CancellationToken ct)
+    {
+        string? previousClip = null;
+        try { previousClip = await _backend.ReadClipboardTextAsync(ct).ConfigureAwait(false); } catch { }
+        try
+        {
+            await _backend.WriteClipboardTextAsync(text, ct).ConfigureAwait(false);
+            var pasteKey = string.Equals(_backend.PlatformName, "macos", StringComparison.Ordinal) ? "Cmd+V" : "Ctrl+V";
+            await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = pasteKey }, null, null, null, null, ct).ConfigureAwait(false);
+            await Task.Delay(50, ct).ConfigureAwait(false);
+            if (pressEnter)
+            {
+                await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Enter" }, null, null, null, null, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (previousClip is not null)
+            {
+                try { await _backend.WriteClipboardTextAsync(previousClip, CancellationToken.None).ConfigureAwait(false); } catch { }
+            }
+        }
+    }
 
     private async Task EnsureWindowNotProtectedAsync(SessionComputerState state, string? windowId, CancellationToken ct)
     {
@@ -1238,11 +1591,38 @@ public sealed class ComputerUseService : IDisposable
         bool drawCursor,
         bool drawGrid,
         bool drawMarks,
-        CancellationToken ct)
+        CancellationToken ct,
+        RawScreenCapture? diffBeforeRaw = null)
     {
         await EnsureWindowNotProtectedAsync(state, windowId, ct).ConfigureAwait(false);
         var raw = await _backend.CaptureAsync(monitorIndex, windowId, activateFirst, region, ct).ConfigureAwait(false);
         await RedactProtectedWindowsIfNeededAsync(state, raw, windowId, ct).ConfigureAwait(false);
+
+        if (diffBeforeRaw is not null &&
+            diffBeforeRaw.Width == raw.Width &&
+            diffBeforeRaw.Height == raw.Height &&
+            string.IsNullOrWhiteSpace(section) &&
+            grid is null)
+        {
+            var diffRect = ComputerUseImageProcessor.ComputeChangedBounds(diffBeforeRaw.Rgba, raw.Rgba, raw.Width, raw.Height);
+            if (diffRect is not null)
+            {
+                var croppedRgba = ComputerUseImageProcessor.CropRgba(raw.Rgba, raw.Width, raw.Height, diffRect);
+                raw = new RawScreenCapture(
+                    croppedRgba,
+                    diffRect.Width,
+                    diffRect.Height,
+                    new ComputerRect
+                    {
+                        X = raw.ScreenBounds.X + diffRect.X,
+                        Y = raw.ScreenBounds.Y + diffRect.Y,
+                        Width = diffRect.Width,
+                        Height = diffRect.Height
+                    },
+                    raw.WindowId,
+                    raw.WindowTitle);
+            }
+        }
 
         // Keep clean copy for OCR before drawing visual overlays
         byte[]? ocrBaseRgba = runOcr ? (byte[])raw.Rgba.Clone() : null;

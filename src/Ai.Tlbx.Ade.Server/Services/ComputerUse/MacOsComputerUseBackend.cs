@@ -351,6 +351,21 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
     public Task<bool> InvokeUiNodeAsync(string? windowId, ComputerUiNode node, CancellationToken ct) =>
         Task.FromResult(false);
 
+    public Task<bool> SetUiNodeValueAsync(string? windowId, ComputerUiNode node, string value, CancellationToken ct) =>
+        Task.FromResult(false);
+
+    public async Task<bool> WindowActionAsync(string windowId, string windowOp, CancellationToken ct)
+    {
+        var op = (windowOp ?? string.Empty).Trim().ToLowerInvariant();
+        if (op == "close")
+        {
+            await ActivateWindowAsync(windowId, restore: false, maximize: false, bounds: null, ct).ConfigureAwait(false);
+            await ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Cmd+W" }, null, null, null, null, ct).ConfigureAwait(false);
+            return true;
+        }
+        return false;
+    }
+
     private static string BuildMouseJxa(string kind, int x1, int y1, int x2, int y2, string button, int clicks, int durationMs, int steps)
     {
         var btn = button.Trim().ToLowerInvariant();

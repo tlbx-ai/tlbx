@@ -258,6 +258,40 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
         return res.Invoked;
     }
 
+    public async Task<bool> SetUiNodeValueAsync(string? windowId, ComputerUiNode node, string value, CancellationToken ct)
+    {
+        if (!_settingsService.IsRunningAsService)
+        {
+            return WindowsUiAutomation.TrySetValueAtPoint(node.CenterX, node.CenterY, value);
+        }
+
+        var res = await SendServiceCommandAsync(new ComputerHelperRequest
+        {
+            Command = "ui_set_value",
+            WindowId = windowId,
+            ScreenX = node.CenterX,
+            ScreenY = node.CenterY,
+            Value = value
+        }, ct).ConfigureAwait(false);
+        return res.ValueSet;
+    }
+
+    public async Task<bool> WindowActionAsync(string windowId, string windowOp, CancellationToken ct)
+    {
+        if (!_settingsService.IsRunningAsService)
+        {
+            return WindowsComputerUseNative.WindowAction(windowId, windowOp);
+        }
+
+        var res = await SendServiceCommandAsync(new ComputerHelperRequest
+        {
+            Command = "window_action",
+            WindowId = windowId,
+            WindowOp = windowOp
+        }, ct).ConfigureAwait(false);
+        return res.Invoked;
+    }
+
     public void ReleaseAllInput()
     {
         if (!_settingsService.IsRunningAsService)
@@ -735,6 +769,8 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
         "clipboard_write" => ExecuteClipboardWriteHelper(req),
         "ui_tree" => new ComputerHelperResponse { Success = true, UiNodes = WindowsUiAutomation.GetUiTree(req.WindowId, req.MaxNodes ?? 60) },
         "ui_invoke" => new ComputerHelperResponse { Success = true, Invoked = WindowsUiAutomation.TryInvokeAtPoint(req.ScreenX ?? 0, req.ScreenY ?? 0) },
+        "ui_set_value" => new ComputerHelperResponse { Success = true, ValueSet = WindowsUiAutomation.TrySetValueAtPoint(req.ScreenX ?? 0, req.ScreenY ?? 0, req.Value ?? string.Empty) },
+        "window_action" => new ComputerHelperResponse { Success = true, Invoked = WindowsComputerUseNative.WindowAction(req.WindowId ?? string.Empty, req.WindowOp ?? string.Empty) },
         _ => new ComputerHelperResponse { Success = false, Error = $"Unknown helper command '{req.Command}'." }
     };
 

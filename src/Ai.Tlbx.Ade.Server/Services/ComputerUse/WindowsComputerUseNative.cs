@@ -26,6 +26,8 @@ internal static partial class WindowsComputerUseNative
 
     private const int SW_RESTORE = 9;
     private const int SW_MAXIMIZE = 3;
+    private const int SW_MINIMIZE = 6;
+    private const uint WM_CLOSE = 0x0010;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_SHOWWINDOW = 0x0040;
 
@@ -193,6 +195,7 @@ internal static partial class WindowsComputerUseNative
     [DllImport("user32.dll")] internal static extern bool UnregisterHotKey(nint hWnd, int id);
     [DllImport("user32.dll")] private static extern int GetMessageW(out MSG lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
     [DllImport("user32.dll")] private static extern bool PostThreadMessageW(uint idThread, uint msg, nuint wParam, nint lParam);
+    [DllImport("user32.dll")] private static extern bool PostMessageW(nint hWnd, uint msg, nuint wParam, nint lParam);
 
     private const uint CF_UNICODETEXT = 13;
     private const uint GMEM_MOVEABLE = 0x0002;
@@ -572,6 +575,45 @@ internal static partial class WindowsComputerUseNative
                 {
                     MouseButton(button, down: false);
                     PressModifiers(modifiers, keyUp: true);
+                }
+                break;
+            }
+
+            case "draw_path":
+            {
+                var pts = step.Points;
+                if (pts is null || pts.Count < 2)
+                {
+                    throw new ArgumentException("draw_path requires at least 2 points [[x,y], ...].");
+                }
+                var button = (step.Button ?? "left").Trim().ToLowerInvariant();
+                var segSteps = Math.Clamp(step.Steps ?? 6, 1, 40);
+                var delayPerStep = Math.Clamp(step.DurationMs ?? 4, 1, 50);
+                var offX = screenX ?? 0;
+                var offY = screenY ?? 0;
+                MoveMouseAbsolute(pts[0][0] + offX, pts[0][1] + offY);
+                Thread.Sleep(20);
+                MouseButton(button, down: true);
+                try
+                {
+                    for (var p = 1; p < pts.Count; p++)
+                    {
+                        var x1 = pts[p - 1][0] + offX;
+                        var y1 = pts[p - 1][1] + offY;
+                        var x2 = pts[p][0] + offX;
+                        var y2 = pts[p][1] + offY;
+                        for (var s = 1; s <= segSteps; s++)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            var t = (double)s / segSteps;
+                            MoveMouseAbsolute((int)Math.Round(x1 + ((x2 - x1) * t)), (int)Math.Round(y1 + ((y2 - y1) * t)));
+                            Thread.Sleep(delayPerStep);
+                        }
+                    }
+                }
+                finally
+                {
+                    MouseButton(button, down: false);
                 }
                 break;
             }
@@ -1006,6 +1048,23 @@ internal static partial class WindowsComputerUseNative
     }
 
     private static string FormatWindowId(nint hwnd) => string.Create(CultureInfo.InvariantCulture, $"0x{hwnd.ToInt64():X}");
+
+    internal static bool WindowAction(string windowId, string windowOp)
+    {
+        var hwnd = ParseWindowId(windowId);
+        if (hwnd == nint.Zero || !IsWindow(hwnd))
+        {
+            return false;
+        }
+        return (windowOp ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "close" => PostMessageW(hwnd, WM_CLOSE, 0, nint.Zero),
+            "minimize" => ShowWindow(hwnd, SW_MINIMIZE),
+            "maximize" => ShowWindow(hwnd, SW_MAXIMIZE),
+            "restore" => ShowWindow(hwnd, SW_RESTORE),
+            _ => false
+        };
+    }
 
     internal static (int X, int Y) GetCursorPosition()
     {
