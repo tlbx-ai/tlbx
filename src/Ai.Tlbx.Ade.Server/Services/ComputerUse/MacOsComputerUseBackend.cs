@@ -111,6 +111,22 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
         return target;
     }
 
+    public async Task LaunchAppAsync(string command, string? arguments, string? workingDirectory, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            throw new ArgumentException("launch_app requires command.");
+        }
+
+        var args = new List<string> { "-a", command.Trim() };
+        if (!string.IsNullOrWhiteSpace(arguments))
+        {
+            args.Add("--args");
+            args.AddRange(arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        }
+        await RunProcessAsync("open", args, ct).ConfigureAwait(false);
+    }
+
     public async Task<RawScreenCapture> CaptureAsync(int? monitorIndex, string? windowId, bool activateFirst, ComputerRect? region, CancellationToken ct)
     {
         var tempPng = Path.Combine(Path.GetTempPath(), $"tlbx-cu-mac-{Guid.NewGuid():N}.png");

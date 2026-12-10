@@ -64,6 +64,23 @@ internal sealed class WindowsComputerUseBackend(SettingsService settingsService)
         return res.Windows?.FirstOrDefault();
     }
 
+    public async Task LaunchAppAsync(string command, string? arguments, string? workingDirectory, CancellationToken ct)
+    {
+        if (!settingsService.IsRunningAsService)
+        {
+            WindowsComputerUseNative.LaunchApp(command, arguments, workingDirectory);
+            return;
+        }
+
+        await InvokeHelperAsync(new ComputerHelperRequest
+        {
+            Command = "launch",
+            CommandToLaunch = command,
+            CommandArguments = arguments,
+            WorkingDirectory = workingDirectory
+        }, ct).ConfigureAwait(false);
+    }
+
     public async Task<RawScreenCapture> CaptureAsync(int? monitorIndex, string? windowId, bool activateFirst, ComputerRect? region, CancellationToken ct)
     {
         if (!settingsService.IsRunningAsService)
@@ -202,6 +219,7 @@ internal sealed class WindowsComputerUseBackend(SettingsService settingsService)
                 "monitors" => new ComputerHelperResponse { Success = true, Monitors = WindowsComputerUseNative.GetMonitors() },
                 "windows" => ExecuteWindowsHelper(req),
                 "activate" => ExecuteActivateHelper(req),
+                "launch" => ExecuteLaunchHelper(req),
                 "capture" => ExecuteCaptureHelper(req),
                 "input" => ExecuteInputHelper(req),
                 "release" => ExecuteReleaseHelper(),
@@ -227,6 +245,12 @@ internal sealed class WindowsComputerUseBackend(SettingsService settingsService)
     {
         var win = WindowsComputerUseNative.ActivateWindow(req.WindowId ?? string.Empty, req.Restore, req.Maximize, req.Bounds);
         return new ComputerHelperResponse { Success = true, Windows = win is not null ? [win] : [] };
+    }
+
+    private static ComputerHelperResponse ExecuteLaunchHelper(ComputerHelperRequest req)
+    {
+        WindowsComputerUseNative.LaunchApp(req.CommandToLaunch ?? string.Empty, req.CommandArguments, req.WorkingDirectory);
+        return new ComputerHelperResponse { Success = true };
     }
 
     private static ComputerHelperResponse ExecuteCaptureHelper(ComputerHelperRequest req)

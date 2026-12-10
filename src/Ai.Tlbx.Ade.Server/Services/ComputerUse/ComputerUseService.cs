@@ -17,6 +17,7 @@ public sealed class ComputerUseService : IDisposable
     private readonly SessionPathAllowlistService _pathAllowlist;
     private readonly IComputerUseBackend _backend;
     private readonly ComputerUseOcrService _ocr;
+    private readonly TimeSpan _approvalWaitTimeout;
     private readonly string _captureDir;
 
     private readonly ConcurrentDictionary<string, SessionComputerState> _sessions = new(StringComparer.Ordinal);
@@ -27,7 +28,7 @@ public sealed class ComputerUseService : IDisposable
     public ComputerUseService(
         SettingsService settingsService,
         SessionPathAllowlistService pathAllowlist)
-        : this(settingsService, pathAllowlist, CreatePlatformBackend(settingsService), new ComputerUseOcrService())
+        : this(settingsService, pathAllowlist, CreatePlatformBackend(settingsService), new ComputerUseOcrService(), TimeSpan.FromMinutes(2))
     {
     }
 
@@ -35,12 +36,14 @@ public sealed class ComputerUseService : IDisposable
         SettingsService settingsService,
         SessionPathAllowlistService pathAllowlist,
         IComputerUseBackend backend,
-        ComputerUseOcrService ocr)
+        ComputerUseOcrService ocr,
+        TimeSpan? approvalWaitTimeout = null)
     {
         _settingsService = settingsService;
         _pathAllowlist = pathAllowlist;
         _backend = backend;
         _ocr = ocr;
+        _approvalWaitTimeout = approvalWaitTimeout ?? TimeSpan.FromMinutes(2);
         _captureDir = Path.Combine(Path.GetTempPath(), "tlbx-computer-use");
         Directory.CreateDirectory(_captureDir);
     }
@@ -136,8 +139,11 @@ public sealed class ComputerUseService : IDisposable
         string approvalState;
         bool isExecuting;
         string? lastAction;
+        TaskCompletionSource<bool>? waiter;
         lock (state.Sync)
         {
+            waiter = state.ApprovalWaiter;
+            state.ApprovalWaiter = null;
             if (!approved)
             {
                 try { state.ActiveCts?.Cancel(); } catch { }
@@ -155,6 +161,8 @@ public sealed class ComputerUseService : IDisposable
             isExecuting = state.IsExecuting;
             lastAction = state.LastAction;
         }
+
+        waiter?.TrySetResult(approved);
 
         if (!approved)
         {
@@ -228,7 +236,7 @@ public sealed class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        EnsureAuthorized(sessionId, requireApproval);
+        await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
         return await _backend.ListWindowsAsync(titleContains, processName, includeMinimized, ct).ConfigureAwait(false);
     }
 
@@ -238,7 +246,7 @@ public sealed class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = EnsureAuthorized(sessionId, requireApproval);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
         using var exec = BeginExecution(sessionId, state, "capture", ct);
         await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
         try
@@ -273,7 +281,7 @@ public sealed class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = EnsureAuthorized(sessionId, requireApproval);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
         using var exec = BeginExecution(sessionId, state, "ocr", ct);
         await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
         try
@@ -309,7 +317,7 @@ public sealed class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = EnsureAuthorized(sessionId, requireApproval);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
         if (request.Actions.Count > 40)
         {
             throw new ArgumentException("At most 40 chained actions are allowed per computer_batch call.");
@@ -377,7 +385,21 @@ public sealed class ComputerUseService : IDisposable
 
                         case "activate_window":
                         {
-                            var targetWinId = effectiveWindowId ?? throw new ArgumentException("activate_window requires windowId.");
+                            var targetWinId = effectiveWindowId;
+                            if (string.IsNullOrWhiteSpace(targetWinId) &&
+                                (!string.IsNullOrWhiteSpace(step.TitleContains) || !string.IsNullOrWhiteSpace(step.ProcessName)))
+                            {
+                                var found = await WaitForMatchingWindowAsync(
+                                    step.TitleContains,
+                                    step.ProcessName,
+                                    Math.Clamp(step.WaitTimeoutMs ?? 3000, 100, 30000),
+                                    exec.Token).ConfigureAwait(false);
+                                targetWinId = found?.Id;
+                            }
+                            if (string.IsNullOrWhiteSpace(targetWinId))
+                            {
+                                throw new ArgumentException("activate_window requires windowId, titleContains, or processName.");
+                            }
                             var activated = await _backend.ActivateWindowAsync(targetWinId, step.Restore, step.Maximize, step.Bounds, exec.Token).ConfigureAwait(false);
                             if (activated is not null)
                             {
@@ -387,6 +409,38 @@ public sealed class ComputerUseService : IDisposable
                             else
                             {
                                 stepResult.Detail = $"Activated {targetWinId}";
+                            }
+                            break;
+                        }
+
+                        case "launch_app":
+                        {
+                            if (string.IsNullOrWhiteSpace(step.Command))
+                            {
+                                throw new ArgumentException("launch_app requires command.");
+                            }
+                            await _backend.LaunchAppAsync(step.Command, step.Arguments, step.WorkingDirectory, exec.Token).ConfigureAwait(false);
+                            if (!string.IsNullOrWhiteSpace(step.TitleContains) || !string.IsNullOrWhiteSpace(step.ProcessName))
+                            {
+                                var found = await WaitForMatchingWindowAsync(
+                                    step.TitleContains,
+                                    step.ProcessName,
+                                    Math.Clamp(step.WaitTimeoutMs ?? 5000, 200, 30000),
+                                    exec.Token).ConfigureAwait(false);
+                                if (found is not null)
+                                {
+                                    var activated = await _backend.ActivateWindowAsync(found.Id, restore: true, maximize: step.Maximize, bounds: step.Bounds, exec.Token).ConfigureAwait(false);
+                                    scopedWindow = activated ?? found;
+                                    stepResult.Detail = $"Launched '{step.Command}' and focused '{scopedWindow.Title}' ({scopedWindow.Id})";
+                                }
+                                else
+                                {
+                                    stepResult.Detail = $"Launched '{step.Command}' (matching window not found within timeout)";
+                                }
+                            }
+                            else
+                            {
+                                stepResult.Detail = $"Launched '{step.Command}'";
                             }
                             break;
                         }
@@ -553,7 +607,7 @@ public sealed class ComputerUseService : IDisposable
                 finalCapture = await CaptureInternalAsync(
                     sessionId,
                     request.MonitorIndex,
-                    request.WindowId,
+                    request.WindowId ?? scopedWindow?.Id,
                     activateFirst: false,
                     request.Region,
                     request.Section,
@@ -679,7 +733,35 @@ public sealed class ComputerUseService : IDisposable
         return File.Exists(full) ? full : null;
     }
 
-    private SessionComputerState EnsureAuthorized(string? sessionId, bool requireApproval)
+    private async Task<ComputerWindowInfo?> WaitForMatchingWindowAsync(
+        string? titleContains,
+        string? processName,
+        int timeoutMs,
+        CancellationToken ct)
+    {
+        var titleAlts = string.IsNullOrWhiteSpace(titleContains)
+            ? []
+            : titleContains.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        var deadline = Stopwatch.StartNew();
+        while (deadline.ElapsedMilliseconds <= timeoutMs)
+        {
+            ct.ThrowIfCancellationRequested();
+            var list = await _backend.ListWindowsAsync(null, processName, includeMinimized: true, ct).ConfigureAwait(false);
+            foreach (var win in list.Windows)
+            {
+                if (titleAlts.Length == 0 ||
+                    titleAlts.Any(alt => win.Title.Contains(alt, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return win;
+                }
+            }
+            await Task.Delay(150, ct).ConfigureAwait(false);
+        }
+        return null;
+    }
+
+    private async Task<SessionComputerState> EnsureAuthorizedAsync(string? sessionId, bool requireApproval, CancellationToken ct)
     {
         if (!IsGlobalEnabled)
         {
@@ -696,6 +778,7 @@ public sealed class ComputerUseService : IDisposable
             return state;
         }
 
+        TaskCompletionSource<bool> waiter;
         bool needsBroadcast = false;
         lock (state.Sync)
         {
@@ -703,6 +786,12 @@ public sealed class ComputerUseService : IDisposable
             {
                 return state;
             }
+
+            if (state.ApprovalWaiter is null || state.ApprovalWaiter.Task.IsCompleted)
+            {
+                state.ApprovalWaiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            waiter = state.ApprovalWaiter;
 
             if (!string.Equals(state.ApprovalState, "pending", StringComparison.Ordinal))
             {
@@ -718,9 +807,32 @@ public sealed class ComputerUseService : IDisposable
             BroadcastState(sessionId, "pending", isExecuting: false, lastAction: "Awaiting user approval");
         }
 
-        throw new ComputerUseAccessException(
-            "TLBX_COMPUTER_APPROVAL_REQUIRED",
-            $"Computer Use requires explicit per-session approval from the user in the tlbx UI banner above the prompt box (session {effectiveId}).");
+        if (_approvalWaitTimeout <= TimeSpan.Zero)
+        {
+            throw new ComputerUseAccessException(
+                "TLBX_COMPUTER_APPROVAL_REQUIRED",
+                $"Computer Use requires explicit per-session approval from the user in the tlbx UI banner above the prompt box (session {effectiveId}).");
+        }
+
+        try
+        {
+            using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            waitCts.CancelAfter(_approvalWaitTimeout);
+            var approved = await waiter.Task.WaitAsync(waitCts.Token).ConfigureAwait(false);
+            if (!approved || !IsGlobalEnabled)
+            {
+                throw new ComputerUseAccessException(
+                    "TLBX_COMPUTER_APPROVAL_DENIED",
+                    $"Computer Use approval was denied or revoked by the user for session {effectiveId}.");
+            }
+            return state;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new ComputerUseAccessException(
+                "TLBX_COMPUTER_APPROVAL_REQUIRED",
+                $"Timed out waiting for Computer Use approval in the tlbx UI banner above the prompt box (session {effectiveId}).");
+        }
     }
 
     private ExecutionScope BeginExecution(string? sessionId, SessionComputerState state, string actionLabel, CancellationToken callerCt)
@@ -743,14 +855,18 @@ public sealed class ComputerUseService : IDisposable
 
     private ComputerSessionStateMessage CancelAndRevoke(string sessionId, SessionComputerState state, bool broadcast)
     {
+        TaskCompletionSource<bool>? waiter;
         lock (state.Sync)
         {
+            waiter = state.ApprovalWaiter;
+            state.ApprovalWaiter = null;
             try { state.ActiveCts?.Cancel(); } catch { }
             state.ApprovalState = "unapproved";
             state.IsExecuting = false;
             state.LastAction = "Killed by user";
             state.UpdatedAt = DateTimeOffset.UtcNow;
         }
+        waiter?.TrySetResult(false);
         _backend.ReleaseAllInput();
         if (broadcast)
         {
@@ -807,6 +923,7 @@ public sealed class ComputerUseService : IDisposable
         public string? LastAction;
         public DateTimeOffset UpdatedAt = DateTimeOffset.UtcNow;
         public CancellationTokenSource? ActiveCts;
+        public TaskCompletionSource<bool>? ApprovalWaiter;
     }
 
     private sealed class ExecutionScope : IDisposable

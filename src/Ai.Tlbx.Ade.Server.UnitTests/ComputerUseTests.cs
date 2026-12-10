@@ -75,7 +75,7 @@ public sealed class ComputerUseTests
             var settingsService = new SettingsService(tempDir);
             var allowlist = new SessionPathAllowlistService();
             var backend = new FakeComputerUseBackend();
-            using var svc = new ComputerUseService(settingsService, allowlist, backend, new ComputerUseOcrService());
+            using var svc = new ComputerUseService(settingsService, allowlist, backend, new ComputerUseOcrService(), TimeSpan.FromMilliseconds(50));
             var stateEvents = new List<ComputerSessionStateMessage>();
             svc.OnStateChanged += msg => stateEvents.Add(msg);
 
@@ -84,10 +84,21 @@ public sealed class ComputerUseTests
                 svc.ListWindowsAsync("sess-1", null, null, false, requireApproval: true, CancellationToken.None));
             Assert.Equal("TLBX_COMPUTER_DISABLED", disabledEx.ErrorCode);
 
-            // 2. Enable globally, but session is not approved yet -> transitions to pending & blocks
+            // 2. Enable globally, start waiting MCP call, and approve from user -> wakes up immediately!
             var settings = settingsService.Load();
             settings.ComputerUseEnabled = true;
             settingsService.Save(settings);
+
+            using var waitingSvc = new ComputerUseService(settingsService, allowlist, backend, new ComputerUseOcrService(), TimeSpan.FromSeconds(5));
+            var waitEvents = new List<ComputerSessionStateMessage>();
+            waitingSvc.OnStateChanged += msg => waitEvents.Add(msg);
+            var waitingTask = waitingSvc.ListWindowsAsync("sess-wait", null, null, false, requireApproval: true, CancellationToken.None);
+            await Task.Delay(50);
+            Assert.False(waitingTask.IsCompleted);
+            Assert.Contains(waitEvents, e => e.SessionId == "sess-wait" && e.ApprovalState == "pending");
+            waitingSvc.SetSessionApproval("sess-wait", approved: true);
+            var waitResult = await waitingTask;
+            Assert.Single(waitResult.Windows);
 
             var pendingEx = await Assert.ThrowsAsync<ComputerUseAccessException>(() =>
                 svc.ListWindowsAsync("sess-1", null, null, false, requireApproval: true, CancellationToken.None));
@@ -117,6 +128,7 @@ public sealed class ComputerUseTests
                 ReturnImage = true,
                 Actions =
                 [
+                    new ComputerActionStep { Action = "launch_app", Command = "calc", TitleContains = "Demo|Rechner" },
                     new ComputerActionStep { Action = "click", X = 10, Y = 20 },
                     new ComputerActionStep { Action = "drag", FromX = 5, FromY = 5, ToX = 50, ToY = 60 },
                     new ComputerActionStep { Action = "mousewheel", X = 15, Y = 25, DeltaY = -3 },
@@ -126,12 +138,13 @@ public sealed class ComputerUseTests
             }, requireApproval: true, CancellationToken.None);
 
             Assert.True(batch.Success);
-            Assert.Equal(5, batch.Steps.Count);
+            Assert.Equal(6, batch.Steps.Count);
+            Assert.Equal("calc", backend.LastLaunchedCommand);
             Assert.NotNull(batch.Capture);
             Assert.NotNull(batch.McpImages);
             // Window bounds in fake backend are (100, 200) -> click (10,20) becomes screen (110,220)
-            Assert.Equal(110, batch.Steps[0].ClickedX);
-            Assert.Equal(220, batch.Steps[0].ClickedY);
+            Assert.Equal(110, batch.Steps[1].ClickedX);
+            Assert.Equal(220, batch.Steps[1].ClickedY);
 
             // 4. Kill switch revokes approval & releases input
             var killed = svc.KillSession("sess-1");
@@ -164,6 +177,7 @@ public sealed class ComputerUseTests
     {
         public string PlatformName => "fake";
         public int ReleasedInputCount { get; private set; }
+        public string? LastLaunchedCommand { get; private set; }
 
         public Task<List<ComputerMonitorInfo>> GetMonitorsAsync(CancellationToken ct) =>
             Task.FromResult(new List<ComputerMonitorInfo>
@@ -202,6 +216,12 @@ public sealed class ComputerUseTests
                 IsVisible = true,
                 IsFocused = true
             });
+
+        public Task LaunchAppAsync(string command, string? arguments, string? workingDirectory, CancellationToken ct)
+        {
+            LastLaunchedCommand = command;
+            return Task.CompletedTask;
+        }
 
         public Task<RawScreenCapture> CaptureAsync(int? monitorIndex, string? windowId, bool activateFirst, ComputerRect? region, CancellationToken ct)
         {

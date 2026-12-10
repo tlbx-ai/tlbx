@@ -163,7 +163,7 @@ public sealed class ComputerActionStep
 {
     /// <summary>
     /// Action type: click, double_click, right_click, middle_click, move, drag,
-    /// mousewheel, text_input, hotkey, activate_window, ocr, click_text, capture, wait.
+    /// mousewheel, text_input, hotkey, activate_window, launch_app, ocr, click_text, capture, wait.
     /// </summary>
     public string Action { get; set; } = string.Empty;
 
@@ -210,6 +210,24 @@ public sealed class ComputerActionStep
 
     /// <summary>Optional window ID scoping for activate_window or window-relative coordinates.</summary>
     public string? WindowId { get; set; }
+
+    /// <summary>Optional title substring or pipe-separated alternatives (e.g. "Rechner|Calculator") for activate_window or launch_app wait.</summary>
+    public string? TitleContains { get; set; }
+
+    /// <summary>Optional process name substring for activate_window or launch_app wait.</summary>
+    public string? ProcessName { get; set; }
+
+    /// <summary>Executable or command to launch for launch_app (e.g. "calc", "notepad", "code").</summary>
+    public string? Command { get; set; }
+
+    /// <summary>Optional arguments for launch_app.</summary>
+    public string? Arguments { get; set; }
+
+    /// <summary>Optional working directory for launch_app.</summary>
+    public string? WorkingDirectory { get; set; }
+
+    /// <summary>Max wait time in ms for launch_app / activate_window to find a matching window (default 5000).</summary>
+    public int? WaitTimeoutMs { get; set; }
 
     public bool Restore { get; set; } = true;
     public bool Maximize { get; set; }
@@ -361,6 +379,9 @@ public sealed class ComputerHelperRequest
     public ComputerRect? Bounds { get; set; }
     public string? OutputPngPath { get; set; }
     public ComputerActionStep? Step { get; set; }
+    public string? CommandToLaunch { get; set; }
+    public string? CommandArguments { get; set; }
+    public string? WorkingDirectory { get; set; }
     public int? ScreenX { get; set; }
     public int? ScreenY { get; set; }
     public int? ToScreenX { get; set; }

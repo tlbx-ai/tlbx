@@ -155,6 +155,28 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
         return list.Windows.FirstOrDefault(w => string.Equals(NormalizeHexId(w.Id), NormalizeHexId(windowId), StringComparison.OrdinalIgnoreCase));
     }
 
+    public Task LaunchAppAsync(string command, string? arguments, string? workingDirectory, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            throw new ArgumentException("launch_app requires command.");
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = command.Trim(),
+            Arguments = arguments ?? string.Empty,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        if (!string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory))
+        {
+            psi.WorkingDirectory = workingDirectory;
+        }
+        using var proc = Process.Start(psi);
+        return Task.CompletedTask;
+    }
+
     public async Task<RawScreenCapture> CaptureAsync(int? monitorIndex, string? windowId, bool activateFirst, ComputerRect? region, CancellationToken ct)
     {
         ComputerRect? targetRect = region;
