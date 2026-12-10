@@ -496,6 +496,20 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
     public Task<bool> InvokeUiNodeAsync(string? windowId, ComputerUiNode node, CancellationToken ct) =>
         Task.FromResult(false);
 
+    public Task<bool> SetUiNodeValueAsync(string? windowId, ComputerUiNode node, string value, CancellationToken ct) =>
+        Task.FromResult(false);
+
+    public async Task<bool> WindowActionAsync(string windowId, string windowOp, CancellationToken ct)
+    {
+        var op = (windowOp ?? string.Empty).Trim().ToLowerInvariant();
+        if (op == "close" && CommandExists("wmctrl"))
+        {
+            await RunProcessAsync("wmctrl", ["-ic", windowId], ct).ConfigureAwait(false);
+            return true;
+        }
+        return false;
+    }
+
     private static string MapX11Key(string token) => token.Trim().ToUpperInvariant() switch
     {
         "CTRL" or "CONTROL" => "ctrl",

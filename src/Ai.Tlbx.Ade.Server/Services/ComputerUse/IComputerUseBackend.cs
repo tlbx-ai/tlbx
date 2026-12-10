@@ -26,5 +26,7 @@ internal interface IComputerUseBackend
     Task WriteClipboardTextAsync(string text, CancellationToken ct);
     Task<List<ComputerUiNode>> GetUiTreeAsync(string? windowId, int maxNodes, CancellationToken ct);
     Task<bool> InvokeUiNodeAsync(string? windowId, ComputerUiNode node, CancellationToken ct);
+    Task<bool> SetUiNodeValueAsync(string? windowId, ComputerUiNode node, string value, CancellationToken ct);
+    Task<bool> WindowActionAsync(string windowId, string windowOp, CancellationToken ct);
     void ReleaseAllInput();
 }

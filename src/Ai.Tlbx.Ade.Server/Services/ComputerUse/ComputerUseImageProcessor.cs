@@ -432,6 +432,87 @@ internal static class ComputerUseImageProcessor
         }
     }
 
+    internal static ComputerRect? ComputeChangedBounds(byte[] beforeRgba, byte[] afterRgba, int width, int height, int padding = 24)
+    {
+        if (beforeRgba.Length != afterRgba.Length || width <= 0 || height <= 0)
+        {
+            return null;
+        }
+
+        var minX = width;
+        var minY = height;
+        var maxX = -1;
+        var maxY = -1;
+        for (var y = 0; y < height; y++)
+        {
+            var rowOffset = y * width * 4;
+            for (var x = 0; x < width; x++)
+            {
+                var idx = rowOffset + (x * 4);
+                var dr = Math.Abs(beforeRgba[idx] - afterRgba[idx]);
+                var dg = Math.Abs(beforeRgba[idx + 1] - afterRgba[idx + 1]);
+                var db = Math.Abs(beforeRgba[idx + 2] - afterRgba[idx + 2]);
+                if (dr + dg + db > 24)
+                {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+
+        if (maxX < minX || maxY < minY)
+        {
+            return null;
+        }
+
+        var x0 = Math.Max(0, minX - padding);
+        var y0 = Math.Max(0, minY - padding);
+        var x1 = Math.Min(width, maxX + padding + 1);
+        var y1 = Math.Min(height, maxY + padding + 1);
+        var cw = x1 - x0;
+        var ch = y1 - y0;
+        if ((long)cw * ch * 100 >= (long)width * height * 78)
+        {
+            return null;
+        }
+        return new ComputerRect { X = x0, Y = y0, Width = Math.Max(1, cw), Height = Math.Max(1, ch) };
+    }
+
+    internal static string FormatCompactUiTree(IReadOnlyList<ComputerUiNode> nodes)
+    {
+        if (nodes.Count == 0)
+        {
+            return "(no interactive UI nodes)";
+        }
+
+        var sb = new System.Text.StringBuilder(nodes.Count * 48);
+        foreach (var n in nodes)
+        {
+            sb.Append('#').Append(n.Mark.ToString(CultureInfo.InvariantCulture))
+              .Append(' ').Append(n.ControlType);
+            if (!string.IsNullOrWhiteSpace(n.Name))
+            {
+                sb.Append(" \"").Append(n.Name).Append('"');
+            }
+            if (!string.IsNullOrWhiteSpace(n.AutomationId))
+            {
+                sb.Append(" id=").Append(n.AutomationId);
+            }
+            if (!string.IsNullOrWhiteSpace(n.Value))
+            {
+                sb.Append(" val=\"").Append(n.Value).Append('"');
+            }
+            sb.Append(" @(").Append(n.CenterX.ToString(CultureInfo.InvariantCulture))
+              .Append(',').Append(n.CenterY.ToString(CultureInfo.InvariantCulture)).Append(')');
+            if (n.CanInvoke) sb.Append(" [invoke]");
+            if (n.CanSetValue) sb.Append(" [setValue]");
+            sb.Append('\n');
+        }
+        return sb.ToString().TrimEnd();
+    }
+
     private static void DrawRectBorder(byte[] rgba, int width, int height, int x, int y, int w, int h, byte r, byte g, byte b, int thickness)
     {
         for (var t = 0; t < thickness; t++)

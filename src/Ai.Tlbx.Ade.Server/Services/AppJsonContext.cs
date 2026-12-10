@@ -406,6 +406,8 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(List<Services.ComputerUse.ComputerOcrLine>))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerOcrRequest))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerOcrResult))]
+[JsonSerializable(typeof(int[]))]
+[JsonSerializable(typeof(List<int[]>))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerActionStep))]
 [JsonSerializable(typeof(List<Services.ComputerUse.ComputerActionStep>))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerBatchRequest))]

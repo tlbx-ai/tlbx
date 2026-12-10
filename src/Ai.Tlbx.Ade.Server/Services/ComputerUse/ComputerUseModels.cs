@@ -49,6 +49,7 @@ public sealed class ComputerUiNode
     public int CenterY { get; set; }
     public bool IsEnabled { get; set; } = true;
     public bool CanInvoke { get; set; }
+    public bool CanSetValue { get; set; }
 }
 
 public sealed class ComputerUiTreeRequest
@@ -63,6 +64,7 @@ public sealed class ComputerUiTreeResponse
     public string Platform { get; set; } = string.Empty;
     public string? WindowId { get; set; }
     public string? WindowTitle { get; set; }
+    public string? CompactTree { get; set; }
     public List<ComputerUiNode> Nodes { get; set; } = [];
 }
 
@@ -122,11 +124,11 @@ public sealed class ComputerCaptureRequest
     /// <summary>Image format: jpeg (default) or png.</summary>
     public string Format { get; set; } = "jpeg";
 
-    /// <summary>JPEG quality 30-100 (default 82).</summary>
-    public int Quality { get; set; } = 82;
+    /// <summary>JPEG quality 30-100 (default 72).</summary>
+    public int Quality { get; set; } = 72;
 
-    /// <summary>Max width/height in pixels for token-efficient inline image (default 1280; 0 = original).</summary>
-    public int MaxDimension { get; set; } = 1280;
+    /// <summary>Max width/height in pixels for token-efficient inline image (default 1024; 0 = original).</summary>
+    public int MaxDimension { get; set; } = 1024;
 
     /// <summary>Include native MCP ImageContentBlock alongside filePath/artifactUrl (default true).</summary>
     public bool ReturnImage { get; set; } = true;
@@ -316,6 +318,30 @@ public sealed class ComputerActionStep
     public bool DrawCursor { get; set; }
     public bool DrawGrid { get; set; }
     public bool DrawMarks { get; set; }
+
+    /// <summary>If true, step failure is recorded as skipped instead of aborting the batch.</summary>
+    public bool Optional { get; set; }
+
+    /// <summary>Substring (or pipe-separated alternatives) to match a UIA control name for click_control / fill_control / read_control / scroll_to_control.</summary>
+    public string? NameContains { get; set; }
+
+    /// <summary>Exact or substring UIA AutomationId for click_control / fill_control / read_control / scroll_to_control.</summary>
+    public string? AutomationId { get; set; }
+
+    /// <summary>Optional UIA ControlType filter (e.g. Button, Edit, Text, CheckBox, MenuItem).</summary>
+    public string? ControlType { get; set; }
+
+    /// <summary>Window operation for window_action: close, minimize, maximize, restore, wait_for_window.</summary>
+    public string? WindowOp { get; set; }
+
+    /// <summary>Max wheel scroll attempts for scroll_to_text / scroll_to_control (default 8).</summary>
+    public int? MaxScrolls { get; set; }
+
+    /// <summary>Automatically click the found target after scroll_to_text / scroll_to_control.</summary>
+    public bool ClickAfter { get; set; }
+
+    /// <summary>Ordered polyline coordinates [[x1,y1],[x2,y2],...] for draw_path (smooth single-stroke drawing).</summary>
+    public List<int[]>? Points { get; set; }
 }
 
 public sealed class ComputerBatchRequest
@@ -340,13 +366,22 @@ public sealed class ComputerBatchRequest
     public bool ReturnImage { get; set; } = true;
 
     public string Format { get; set; } = "jpeg";
-    public int Quality { get; set; } = 82;
-    public int MaxDimension { get; set; } = 1280;
+    public int Quality { get; set; } = 72;
+    public int MaxDimension { get; set; } = 1024;
     public string? Section { get; set; }
     public ComputerGridSpec? Grid { get; set; }
     public ComputerRect? Region { get; set; }
     public int? MonitorIndex { get; set; }
     public bool StopOnError { get; set; } = true;
+
+    /// <summary>Crop post-batch capture to only the bounding box of pixels that changed during the batch (saves 70-85% vision tokens).</summary>
+    public bool OnlyChanged { get; set; }
+
+    /// <summary>Return a compact UI Automation tree after the batch completes (token-cheap alternative to screenshots).</summary>
+    public bool UiTreeAfter { get; set; }
+
+    /// <summary>When uiTreeAfter is true, return only newly added or changed UI nodes compared to the previous UI tree.</summary>
+    public bool UiTreeDiffOnly { get; set; }
 
     /// <summary>Restore previous cursor position after batch completes (defaults true when preferredMonitorIndex is set).</summary>
     public bool? RestoreCursor { get; set; }
@@ -369,6 +404,7 @@ public sealed class ComputerBatchStepResult
     public int Index { get; set; }
     public string Action { get; set; } = string.Empty;
     public bool Success { get; set; }
+    public bool Skipped { get; set; }
     public string? Detail { get; set; }
     public string? Error { get; set; }
     public long ElapsedMs { get; set; }
@@ -390,6 +426,8 @@ public sealed class ComputerBatchResponse
     public List<ComputerBatchStepResult> Steps { get; set; } = [];
     public ComputerCaptureResult? Capture { get; set; }
     public ComputerOcrResult? Ocr { get; set; }
+    public string? CompactTree { get; set; }
+    public List<ComputerUiNode>? UiNodes { get; set; }
 
     [JsonPropertyName("_mcpImages")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -488,6 +526,8 @@ public sealed class ComputerHelperRequest
     public string? ClipboardText { get; set; }
     public int? MaxNodes { get; set; }
     public int? MarkIndex { get; set; }
+    public string? Value { get; set; }
+    public string? WindowOp { get; set; }
 }
 
 public sealed class ComputerHelperResponse
@@ -503,6 +543,7 @@ public sealed class ComputerHelperResponse
     public int? CursorX { get; set; }
     public int? CursorY { get; set; }
     public bool Invoked { get; set; }
+    public bool ValueSet { get; set; }
     public ComputerRect? CaptureBounds { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
