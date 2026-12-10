@@ -171,13 +171,6 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
             UseShellExecute = false,
             CreateNoWindow = true
         };
-        if (!string.IsNullOrWhiteSpace(arguments))
-        {
-            foreach (var arg in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                psi.ArgumentList.Add(arg);
-            }
-        }
         if (!string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory))
         {
             psi.WorkingDirectory = Path.GetFullPath(workingDirectory);
@@ -188,27 +181,11 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
 
     private static string? ResolveLinuxExecutable(string command)
     {
-        if (command.IndexOfAny(['\0', '\r', '\n', ';', '|', '&', '`', '$']) >= 0)
+        var baseName = Path.GetFileName(command);
+        if (string.IsNullOrWhiteSpace(baseName) ||
+            baseName.IndexOfAny(['\0', '\r', '\n', ';', '|', '&', '`', '$', '/', '\\']) >= 0)
         {
-            throw new ArgumentException("Command contains disallowed characters.");
-        }
-
-        if (command.Contains('/', StringComparison.Ordinal))
-        {
-            var full = Path.GetFullPath(command);
-            var parentDir = Path.GetDirectoryName(full);
-            var targetName = Path.GetFileName(full);
-            if (!string.IsNullOrEmpty(parentDir) && Directory.Exists(parentDir))
-            {
-                foreach (var entry in Directory.EnumerateFiles(parentDir))
-                {
-                    if (string.Equals(Path.GetFileName(entry), targetName, StringComparison.Ordinal))
-                    {
-                        return entry;
-                    }
-                }
-            }
-            return null;
+            throw new ArgumentException("Command must be an executable name on PATH without shell characters.");
         }
 
         var pathVar = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
@@ -217,7 +194,7 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
             if (!Directory.Exists(dir)) continue;
             foreach (var entry in Directory.EnumerateFiles(dir))
             {
-                if (string.Equals(Path.GetFileName(entry), command, StringComparison.Ordinal))
+                if (string.Equals(Path.GetFileName(entry), baseName, StringComparison.Ordinal))
                 {
                     return entry;
                 }
