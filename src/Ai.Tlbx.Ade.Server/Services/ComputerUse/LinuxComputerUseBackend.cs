@@ -167,10 +167,12 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
 
         var psi = new ProcessStartInfo
         {
-            FileName = resolvedExe,
+            FileName = "/usr/bin/env",
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        psi.ArgumentList.Add("--");
+        psi.ArgumentList.Add(resolvedExe);
         if (!string.IsNullOrWhiteSpace(arguments))
         {
             foreach (var arg in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
