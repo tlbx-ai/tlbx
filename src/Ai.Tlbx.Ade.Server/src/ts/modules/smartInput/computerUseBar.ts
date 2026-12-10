@@ -7,6 +7,15 @@ export interface ComputerUseSessionState {
   approvalState: 'disabled' | 'unapproved' | 'pending' | 'approved';
   isExecuting: boolean;
   lastAction: string | null;
+  preferredMonitorIndex: number | null;
+  protectSensitiveWindows: boolean;
+}
+
+interface ComputerMonitorOption {
+  index: number;
+  name?: string;
+  isPrimary?: boolean;
+  bounds?: { width?: number; height?: number };
 }
 
 const sessionStates = new Map<string, ComputerUseSessionState>();
@@ -26,7 +35,13 @@ export interface ComputerUseWsMessage {
   approvalState?: string;
   isExecuting?: boolean;
   lastAction?: string | null;
+  preferredMonitorIndex?: number | null;
+  protectSensitiveWindows?: boolean;
   items?: unknown[];
+}
+
+function parseMonitorIndex(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
 }
 
 export function handleComputerUseWsMessage(data: {
@@ -36,6 +51,8 @@ export function handleComputerUseWsMessage(data: {
   approvalState?: unknown;
   isExecuting?: unknown;
   lastAction?: unknown;
+  preferredMonitorIndex?: unknown;
+  protectSensitiveWindows?: unknown;
   items?: unknown;
 }): void {
   if (data.type === 'computer-use-snapshot') {
@@ -51,6 +68,8 @@ export function handleComputerUseWsMessage(data: {
         approvalState: normalizeApprovalState(item.approvalState),
         isExecuting: Boolean(item.isExecuting),
         lastAction: typeof item.lastAction === 'string' ? item.lastAction : null,
+        preferredMonitorIndex: parseMonitorIndex(item.preferredMonitorIndex),
+        protectSensitiveWindows: item.protectSensitiveWindows !== false,
       });
     }
     dispatchChanged();
@@ -65,6 +84,8 @@ export function handleComputerUseWsMessage(data: {
         approvalState: normalizeApprovalState(data.approvalState),
         isExecuting: Boolean(data.isExecuting),
         lastAction: typeof data.lastAction === 'string' ? data.lastAction : null,
+        preferredMonitorIndex: parseMonitorIndex(data.preferredMonitorIndex),
+        protectSensitiveWindows: data.protectSensitiveWindows !== false,
       });
     } else if (!globalEnabled) {
       for (const key of sessionStates.keys()) {
@@ -72,6 +93,8 @@ export function handleComputerUseWsMessage(data: {
           approvalState: 'disabled',
           isExecuting: false,
           lastAction: null,
+          preferredMonitorIndex: null,
+          protectSensitiveWindows: true,
         });
       }
     }
@@ -93,13 +116,21 @@ function normalizeApprovalState(value: unknown): ComputerUseSessionState['approv
 
 export function getComputerUseSessionState(sessionId: string | null): ComputerUseSessionState {
   if (!globalEnabled || !sessionId) {
-    return { approvalState: 'disabled', isExecuting: false, lastAction: null };
+    return {
+      approvalState: 'disabled',
+      isExecuting: false,
+      lastAction: null,
+      preferredMonitorIndex: null,
+      protectSensitiveWindows: true,
+    };
   }
   return (
     sessionStates.get(sessionId) ?? {
       approvalState: 'unapproved',
       isExecuting: false,
       lastAction: null,
+      preferredMonitorIndex: null,
+      protectSensitiveWindows: true,
     }
   );
 }
@@ -117,6 +148,18 @@ async function postComputerUseAction(url: string, body?: Record<string, unknown>
   if (response.ok) {
     const payload = (await response.json()) as Record<string, unknown>;
     handleComputerUseWsMessage(payload);
+  }
+}
+
+async function fetchMonitors(): Promise<ComputerMonitorOption[]> {
+  if (typeof fetch !== 'function') return [];
+  try {
+    const res = await fetch('/api/computer/status', { credentials: 'same-origin' });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { monitors?: ComputerMonitorOption[] };
+    return Array.isArray(data.monitors) ? data.monitors : [];
+  } catch {
+    return [];
   }
 }
 
@@ -140,6 +183,45 @@ export function initializeComputerUseBar(args: {
   const actions = document.createElement('div');
   actions.className = 'computer-use-bar-actions';
 
+  const monitorSelect = document.createElement('select');
+  monitorSelect.className = 'computer-use-monitor-select';
+  monitorSelect.setAttribute('aria-label', 'Preferred monitor for write actions');
+  const anyOpt = document.createElement('option');
+  anyOpt.value = '';
+  anyOpt.textContent = 'Monitor: Any';
+  monitorSelect.append(anyOpt);
+
+  const protectLabel = document.createElement('label');
+  protectLabel.className = 'computer-use-protect-toggle';
+  protectLabel.title =
+    'Block & redact password managers, banking and credential windows (default ON)';
+  const protectCheckbox = document.createElement('input');
+  protectCheckbox.type = 'checkbox';
+  protectCheckbox.checked = true;
+  const protectText = document.createElement('span');
+  protectText.textContent = 'Protect sensitive';
+  protectLabel.append(protectCheckbox, protectText);
+
+  let monitorsLoaded = false;
+  const ensureMonitorsLoaded = (): void => {
+    if (monitorsLoaded) return;
+    monitorsLoaded = true;
+    void fetchMonitors().then((monitors) => {
+      if (monitors.length === 0) return;
+      for (const mon of monitors) {
+        const opt = document.createElement('option');
+        opt.value = String(mon.index);
+        const dims =
+          mon.bounds?.width && mon.bounds.height
+            ? ` (${mon.bounds.width}×${mon.bounds.height})`
+            : '';
+        const star = mon.isPrimary ? ' ★' : '';
+        opt.textContent = `Monitor ${mon.index}${dims}${star}`;
+        monitorSelect.append(opt);
+      }
+    });
+  };
+
   const allowBtn = document.createElement('button');
   allowBtn.type = 'button';
   allowBtn.className = 'agent-view-btn agent-view-btn-primary computer-use-allow-btn';
@@ -147,9 +229,13 @@ export function initializeComputerUseBar(args: {
   allowBtn.addEventListener('click', () => {
     const sid = args.activeSession();
     if (!sid) return;
+    const rawMon = monitorSelect.value;
+    const preferredMonitorIndex = rawMon !== '' ? Number.parseInt(rawMon, 10) : null;
     allowBtn.disabled = true;
     void postComputerUseAction(`/api/computer/sessions/${encodeURIComponent(sid)}/approve`, {
       approved: true,
+      preferredMonitorIndex: Number.isInteger(preferredMonitorIndex) ? preferredMonitorIndex : null,
+      protectSensitiveWindows: protectCheckbox.checked,
     }).finally(() => {
       allowBtn.disabled = false;
     });
@@ -173,7 +259,7 @@ export function initializeComputerUseBar(args: {
   const killBtn = document.createElement('button');
   killBtn.type = 'button';
   killBtn.className = 'agent-view-btn computer-use-kill-btn';
-  killBtn.textContent = 'STOP / Kill';
+  killBtn.textContent = 'STOP / Kill (Ctrl+Alt+Esc)';
   killBtn.addEventListener('click', () => {
     const sid = args.activeSession();
     if (!sid) return;
@@ -185,7 +271,7 @@ export function initializeComputerUseBar(args: {
     );
   });
 
-  actions.append(allowBtn, denyBtn, killBtn);
+  actions.append(monitorSelect, protectLabel, allowBtn, denyBtn, killBtn);
   bar.append(dot, label, actions);
   args.host.prepend(bar);
 
@@ -200,18 +286,29 @@ export function initializeComputerUseBar(args: {
     bar.dataset.state = state.approvalState;
     bar.dataset.executing = String(state.isExecuting);
 
+    monitorSelect.hidden = !isPending;
+    protectLabel.hidden = !isPending;
     allowBtn.hidden = !isPending;
     denyBtn.hidden = !isPending;
     killBtn.hidden = !isApproved;
 
     if (isPending) {
-      label.textContent =
-        'Computer Use approval required: this agent wants desktop screen & input access for this session.';
+      ensureMonitorsLoaded();
+      label.textContent = 'Computer Use approval required for this session';
     } else {
-      const suffix = state.lastAction ? ` · ${state.lastAction}` : '';
-      label.textContent = state.isExecuting
-        ? `Computer Use executing${suffix}`
-        : `Computer Use active for this session${suffix}`;
+      const parts: string[] = [
+        state.isExecuting ? 'Computer Use executing' : 'Computer Use active',
+      ];
+      if (state.preferredMonitorIndex !== null) {
+        parts.push(`Monitor ${state.preferredMonitorIndex}`);
+      }
+      if (!state.protectSensitiveWindows) {
+        parts.push('Sensitive filter OFF');
+      }
+      if (state.lastAction) {
+        parts.push(state.lastAction);
+      }
+      label.textContent = parts.join(' · ');
     }
   };
 

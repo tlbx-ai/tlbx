@@ -9,6 +9,10 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
 {
     public string PlatformName => IsWayland() ? "linux-wayland" : "linux-x11";
 
+#pragma warning disable CS0067
+    public event Action? OnGlobalKillHotkey;
+#pragma warning restore CS0067
+
     private static bool IsWayland() =>
         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) ||
         string.Equals(Environment.GetEnvironmentVariable("XDG_SESSION_TYPE"), "wayland", StringComparison.OrdinalIgnoreCase);
@@ -386,6 +390,111 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
             });
         }
     }
+
+    public async Task<(int X, int Y)> GetCursorPositionAsync(CancellationToken ct)
+    {
+        if (!CommandExists("xdotool")) return (0, 0);
+        try
+        {
+            var output = await RunProcessAsync("xdotool", ["getmouselocation", "--shell"], ct).ConfigureAwait(false);
+            int x = 0, y = 0;
+            foreach (var line in output.Split('\n'))
+            {
+                if (line.StartsWith("X=", StringComparison.Ordinal))
+                    _ = int.TryParse(line[2..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out x);
+                else if (line.StartsWith("Y=", StringComparison.Ordinal))
+                    _ = int.TryParse(line[2..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out y);
+            }
+            return (x, y);
+        }
+        catch
+        {
+            return (0, 0);
+        }
+    }
+
+    public async Task SetCursorPositionAsync(int x, int y, CancellationToken ct)
+    {
+        if (!CommandExists("xdotool")) return;
+        await RunProcessAsync("xdotool", ["mousemove", x.ToString(CultureInfo.InvariantCulture), y.ToString(CultureInfo.InvariantCulture)], ct).ConfigureAwait(false);
+    }
+
+    public async Task<string?> GetFocusedWindowIdAsync(CancellationToken ct)
+    {
+        if (!CommandExists("xdotool")) return null;
+        try
+        {
+            var active = (await RunProcessAsync("xdotool", ["getactivewindow"], ct).ConfigureAwait(false)).Trim();
+            if (long.TryParse(active, NumberStyles.Integer, CultureInfo.InvariantCulture, out var activeNum))
+            {
+                return string.Create(CultureInfo.InvariantCulture, $"0x{activeNum:X}");
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    public async Task<string> ReadClipboardTextAsync(CancellationToken ct)
+    {
+        if (IsWayland() && CommandExists("wl-paste"))
+        {
+            return await RunProcessAsync("wl-paste", ["--no-newline"], ct).ConfigureAwait(false);
+        }
+        if (CommandExists("xclip"))
+        {
+            return await RunProcessAsync("xclip", ["-selection", "clipboard", "-o"], ct).ConfigureAwait(false);
+        }
+        if (CommandExists("xsel"))
+        {
+            return await RunProcessAsync("xsel", ["--clipboard", "--output"], ct).ConfigureAwait(false);
+        }
+        throw new InvalidOperationException("Linux clipboard read requires 'wl-paste', 'xclip', or 'xsel'.");
+    }
+
+    public async Task WriteClipboardTextAsync(string text, CancellationToken ct)
+    {
+        string tool;
+        string[] args;
+        if (IsWayland() && CommandExists("wl-copy"))
+        {
+            tool = "wl-copy";
+            args = [];
+        }
+        else if (CommandExists("xclip"))
+        {
+            tool = "xclip";
+            args = ["-selection", "clipboard", "-i"];
+        }
+        else if (CommandExists("xsel"))
+        {
+            tool = "xsel";
+            args = ["--clipboard", "--input"];
+        }
+        else
+        {
+            throw new InvalidOperationException("Linux clipboard write requires 'wl-copy', 'xclip', or 'xsel'.");
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = tool,
+            RedirectStandardInput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {tool}.");
+        await proc.StandardInput.WriteAsync((text ?? string.Empty).AsMemory(), ct).ConfigureAwait(false);
+        proc.StandardInput.Close();
+        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+    }
+
+    public Task<List<ComputerUiNode>> GetUiTreeAsync(string? windowId, int maxNodes, CancellationToken ct) =>
+        Task.FromResult<List<ComputerUiNode>>([]);
+
+    public Task<bool> InvokeUiNodeAsync(string? windowId, ComputerUiNode node, CancellationToken ct) =>
+        Task.FromResult(false);
 
     private static string MapX11Key(string token) => token.Trim().ToUpperInvariant() switch
     {

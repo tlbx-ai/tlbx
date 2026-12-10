@@ -31,7 +31,11 @@ internal static class ComputerUseEndpoints
             try
             {
                 var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
-                var msg = svc.SetSessionApproval(sessionId, request.Approved);
+                var msg = svc.SetSessionApproval(
+                    sessionId,
+                    request.Approved,
+                    request.PreferredMonitorIndex,
+                    request.ProtectSensitiveWindows);
                 return Results.Json(msg, AppJsonContext.Default.ComputerSessionStateMessage);
             }
             catch (ComputerUseAccessException ex)
@@ -192,6 +196,72 @@ internal static class ComputerUseEndpoints
             {
                 return Results.Json(
                     new ComputerErrorResponse { ErrorCode = "TLBX_COMPUTER_CANCELLED", Error = "Computer Use batch was cancelled by kill switch or timeout." },
+                    AppJsonContext.Default.ComputerErrorResponse,
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return Results.Json(
+                    new ComputerErrorResponse { ErrorCode = "TLBX_COMPUTER_ERROR", Error = ex.Message },
+                    AppJsonContext.Default.ComputerErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/computer/ui-tree", async (HttpContext ctx, ComputerUiTreeRequest request, CancellationToken ct) =>
+        {
+            var isMcp = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var effectiveSessionId = ResolveSessionId(ctx, request.SessionId);
+            var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
+            try
+            {
+                var response = await svc.GetUiTreeAsync(effectiveSessionId, request, requireApproval: isMcp, ct).ConfigureAwait(false);
+                return Results.Json(response, AppJsonContext.Default.ComputerUiTreeResponse);
+            }
+            catch (ComputerUseAccessException ex)
+            {
+                return Results.Json(
+                    new ComputerErrorResponse { ErrorCode = ex.ErrorCode, Error = ex.Message },
+                    AppJsonContext.Default.ComputerErrorResponse,
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+            catch (OperationCanceledException)
+            {
+                return Results.Json(
+                    new ComputerErrorResponse { ErrorCode = "TLBX_COMPUTER_CANCELLED", Error = "Computer Use UI tree query was cancelled." },
+                    AppJsonContext.Default.ComputerErrorResponse,
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return Results.Json(
+                    new ComputerErrorResponse { ErrorCode = "TLBX_COMPUTER_ERROR", Error = ex.Message },
+                    AppJsonContext.Default.ComputerErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/computer/clipboard", async (HttpContext ctx, ComputerClipboardRequest request, CancellationToken ct) =>
+        {
+            var isMcp = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var effectiveSessionId = ResolveSessionId(ctx, request.SessionId);
+            var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
+            try
+            {
+                var response = await svc.ClipboardAsync(effectiveSessionId, request, requireApproval: isMcp, ct).ConfigureAwait(false);
+                return Results.Json(response, AppJsonContext.Default.ComputerClipboardResponse);
+            }
+            catch (ComputerUseAccessException ex)
+            {
+                return Results.Json(
+                    new ComputerErrorResponse { ErrorCode = ex.ErrorCode, Error = ex.Message },
+                    AppJsonContext.Default.ComputerErrorResponse,
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+            catch (OperationCanceledException)
+            {
+                return Results.Json(
+                    new ComputerErrorResponse { ErrorCode = "TLBX_COMPUTER_CANCELLED", Error = "Computer Use clipboard operation was cancelled." },
                     AppJsonContext.Default.ComputerErrorResponse,
                     statusCode: StatusCodes.Status409Conflict);
             }

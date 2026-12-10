@@ -229,4 +229,243 @@ internal static class ComputerUseImageProcessor
         var ch = Math.Clamp(height, 1, Math.Max(1, maxH - cy));
         return new ComputerRect { X = cx, Y = cy, Width = cw, Height = ch };
     }
+
+    internal static ulong ComputeFrameHash(byte[] rgba)
+    {
+        // Fast FNV-1a sampled across pixels for screen-change detection
+        ulong hash = 14695981039346656037UL;
+        var stride = Math.Max(4, (rgba.Length / 4096) & ~3);
+        for (var i = 0; i + 2 < rgba.Length; i += stride)
+        {
+            hash ^= rgba[i];
+            hash *= 1099511628211UL;
+            hash ^= rgba[i + 1];
+            hash *= 1099511628211UL;
+            hash ^= rgba[i + 2];
+            hash *= 1099511628211UL;
+        }
+        return hash;
+    }
+
+    internal static void RedactRects(
+        byte[] rgba,
+        int width,
+        int height,
+        ComputerRect captureBounds,
+        IReadOnlyList<ComputerRect> protectedScreenRects)
+    {
+        foreach (var screenRect in protectedScreenRects)
+        {
+            var x0 = Math.Clamp(screenRect.X - captureBounds.X, 0, width);
+            var y0 = Math.Clamp(screenRect.Y - captureBounds.Y, 0, height);
+            var x1 = Math.Clamp(screenRect.X + screenRect.Width - captureBounds.X, 0, width);
+            var y1 = Math.Clamp(screenRect.Y + screenRect.Height - captureBounds.Y, 0, height);
+            if (x1 <= x0 || y1 <= y0) continue;
+
+            FillRect(rgba, width, height, x0, y0, x1 - x0, y1 - y0, 14, 16, 22);
+            DrawRectBorder(rgba, width, height, x0, y0, x1 - x0, y1 - y0, 220, 38, 38, 2);
+        }
+    }
+
+    internal static void DrawCursorCrosshair(byte[] rgba, int width, int height, int localX, int localY)
+    {
+        if (localX < 0 || localY < 0 || localX >= width || localY >= height) return;
+        const int arm = 14;
+        for (var dx = -arm; dx <= arm; dx++)
+        {
+            SetPixel(rgba, width, height, localX + dx, localY, 239, 68, 68);
+            SetPixel(rgba, width, height, localX + dx, localY + 1, 239, 68, 68);
+        }
+        for (var dy = -arm; dy <= arm; dy++)
+        {
+            SetPixel(rgba, width, height, localX, localY + dy, 239, 68, 68);
+            SetPixel(rgba, width, height, localX + 1, localY + dy, 239, 68, 68);
+        }
+        DrawRectBorder(rgba, width, height, localX - 6, localY - 6, 13, 13, 255, 255, 255, 1);
+    }
+
+    internal static void DrawGridOverlay(byte[] rgba, int width, int height, int cols, int rows)
+    {
+        cols = Math.Clamp(cols, 2, 8);
+        rows = Math.Clamp(rows, 2, 8);
+        for (var c = 1; c < cols; c++)
+        {
+            var x = (int)Math.Round(c * (double)width / cols);
+            for (var y = 0; y < height; y++) BlendPixel(rgba, width, height, x, y, 56, 189, 248, 0.55);
+        }
+        for (var r = 1; r < rows; r++)
+        {
+            var y = (int)Math.Round(r * (double)height / rows);
+            for (var x = 0; x < width; x++) BlendPixel(rgba, width, height, x, y, 56, 189, 248, 0.55);
+        }
+
+        var cellNum = 1;
+        for (var r = 0; r < rows; r++)
+        {
+            for (var c = 0; c < cols; c++)
+            {
+                var x = (int)Math.Round(c * (double)width / cols) + 6;
+                var y = (int)Math.Round(r * (double)height / rows) + 6;
+                DrawNumberBadge(rgba, width, height, x, y, cellNum++, 14, 116, 144);
+            }
+        }
+    }
+
+    internal static void DrawSetOfMarks(
+        byte[] rgba,
+        int width,
+        int height,
+        ComputerRect captureBounds,
+        IReadOnlyList<ComputerUiNode> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            var lx = node.Bounds.X - captureBounds.X;
+            var ly = node.Bounds.Y - captureBounds.Y;
+            if (lx + node.Bounds.Width <= 0 || ly + node.Bounds.Height <= 0 || lx >= width || ly >= height) continue;
+            DrawRectBorder(rgba, width, height, lx, ly, node.Bounds.Width, node.Bounds.Height, 245, 158, 11, 1);
+            DrawNumberBadge(rgba, width, height, Math.Clamp(lx, 0, Math.Max(0, width - 24)), Math.Clamp(ly, 0, Math.Max(0, height - 16)), node.Mark, 180, 83, 9);
+        }
+    }
+
+    internal static (byte[] Rgba, int Width, int Height, double Scale) PreprocessForOcr(byte[] rgba, int width, int height)
+    {
+        // Sample mean luminance to detect dark-mode UIs
+        long lumSum = 0;
+        long samples = 0;
+        var stride = Math.Max(4, (rgba.Length / 4096) & ~3);
+        for (var i = 0; i + 2 < rgba.Length; i += stride)
+        {
+            lumSum += (rgba[i] * 299 + rgba[i + 1] * 587 + rgba[i + 2] * 114) / 1000;
+            samples++;
+        }
+        var isDark = samples > 0 && (lumSum / samples) < 110;
+
+        var processed = new byte[rgba.Length];
+        for (var i = 0; i + 3 < rgba.Length; i += 4)
+        {
+            var lum = (rgba[i] * 299 + rgba[i + 1] * 587 + rgba[i + 2] * 114) / 1000;
+            if (isDark) lum = 255 - lum;
+            // Mild contrast stretch for crisper glyph edges
+            var stretched = Math.Clamp((int)((lum - 128) * 1.35 + 128), 0, 255);
+            var b = (byte)stretched;
+            processed[i] = b;
+            processed[i + 1] = b;
+            processed[i + 2] = b;
+            processed[i + 3] = 255;
+        }
+
+        // 2x upscale small/medium captures (< 1000px edge) so Tesseract reads UI fonts accurately
+        if (width <= 1000 && height <= 1000)
+        {
+            var upW = width * 2;
+            var upH = height * 2;
+            return (ResizeRgbaBilinear(processed, width, height, upW, upH), upW, upH, 2.0);
+        }
+
+        return (processed, width, height, 1.0);
+    }
+
+    private static void DrawNumberBadge(byte[] rgba, int width, int height, int x, int y, int number, byte bgR, byte bgG, byte bgB)
+    {
+        var text = number.ToString(CultureInfo.InvariantCulture);
+        var padX = 3;
+        var padY = 2;
+        var charW = 6; // 5px glyph + 1px spacing
+        var boxW = (text.Length * charW) - 1 + (padX * 2);
+        var boxH = 7 + (padY * 2);
+        FillRect(rgba, width, height, x, y, boxW, boxH, bgR, bgG, bgB);
+        for (var i = 0; i < text.Length; i++)
+        {
+            DrawDigit5x7(rgba, width, height, x + padX + (i * charW), y + padY, text[i]);
+        }
+    }
+
+    private static readonly byte[][] Digits5x7 =
+    [
+        [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E], // 0
+        [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E], // 1
+        [0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F], // 2
+        [0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E], // 3
+        [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02], // 4
+        [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E], // 5
+        [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E], // 6
+        [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08], // 7
+        [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E], // 8
+        [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C]  // 9
+    ];
+
+    private static void DrawDigit5x7(byte[] rgba, int width, int height, int ox, int oy, char ch)
+    {
+        var idx = ch - '0';
+        if (idx < 0 || idx > 9) return;
+        var glyph = Digits5x7[idx];
+        for (var r = 0; r < 7; r++)
+        {
+            var bits = glyph[r];
+            for (var c = 0; c < 5; c++)
+            {
+                if ((bits & (1 << (4 - c))) != 0)
+                {
+                    SetPixel(rgba, width, height, ox + c, oy + r, 255, 255, 255);
+                }
+            }
+        }
+    }
+
+    private static void FillRect(byte[] rgba, int width, int height, int x, int y, int w, int h, byte r, byte g, byte b)
+    {
+        var x0 = Math.Clamp(x, 0, width);
+        var y0 = Math.Clamp(y, 0, height);
+        var x1 = Math.Clamp(x + w, 0, width);
+        var y1 = Math.Clamp(y + h, 0, height);
+        for (var py = y0; py < y1; py++)
+        {
+            for (var px = x0; px < x1; px++)
+            {
+                var idx = ((py * width) + px) * 4;
+                rgba[idx] = r;
+                rgba[idx + 1] = g;
+                rgba[idx + 2] = b;
+                rgba[idx + 3] = 255;
+            }
+        }
+    }
+
+    private static void DrawRectBorder(byte[] rgba, int width, int height, int x, int y, int w, int h, byte r, byte g, byte b, int thickness)
+    {
+        for (var t = 0; t < thickness; t++)
+        {
+            for (var px = x + t; px < x + w - t; px++)
+            {
+                SetPixel(rgba, width, height, px, y + t, r, g, b);
+                SetPixel(rgba, width, height, px, y + h - 1 - t, r, g, b);
+            }
+            for (var py = y + t; py < y + h - t; py++)
+            {
+                SetPixel(rgba, width, height, x + t, py, r, g, b);
+                SetPixel(rgba, width, height, x + w - 1 - t, py, r, g, b);
+            }
+        }
+    }
+
+    private static void SetPixel(byte[] rgba, int width, int height, int x, int y, byte r, byte g, byte b)
+    {
+        if (x < 0 || y < 0 || x >= width || y >= height) return;
+        var idx = ((y * width) + x) * 4;
+        rgba[idx] = r;
+        rgba[idx + 1] = g;
+        rgba[idx + 2] = b;
+        rgba[idx + 3] = 255;
+    }
+
+    private static void BlendPixel(byte[] rgba, int width, int height, int x, int y, byte r, byte g, byte b, double alpha)
+    {
+        if (x < 0 || y < 0 || x >= width || y >= height) return;
+        var idx = ((y * width) + x) * 4;
+        var inv = 1.0 - alpha;
+        rgba[idx] = (byte)Math.Clamp((int)Math.Round(rgba[idx] * inv + r * alpha), 0, 255);
+        rgba[idx + 1] = (byte)Math.Clamp((int)Math.Round(rgba[idx + 1] * inv + g * alpha), 0, 255);
+        rgba[idx + 2] = (byte)Math.Clamp((int)Math.Round(rgba[idx + 2] * inv + b * alpha), 0, 255);
+    }
 }

@@ -56,13 +56,45 @@ public sealed class ComputerUseTests
 
         var wordMatch = ComputerUseOcrService.FindTextMatch(parsed, "Cancel", "exact", 1);
         Assert.NotNull(wordMatch);
-        Assert.Equal(145, wordMatch.Value.CenterX); // 100 + 10 + 70/2
-        Assert.Equal(270, wordMatch.Value.CenterY); // 200 + 60 + 20/2
+        Assert.Equal(145, wordMatch.Value.CenterX);
+        Assert.Equal(270, wordMatch.Value.CenterY);
 
         var phraseMatch = ComputerUseOcrService.FindTextMatch(parsed, "Save Changes", "contains", 1);
         Assert.NotNull(phraseMatch);
-        Assert.Equal(185, phraseMatch.Value.CenterX); // (110 + 260) / 2
+        Assert.Equal(185, phraseMatch.Value.CenterX);
         Assert.Equal(230, phraseMatch.Value.CenterY);
+    }
+
+    [Fact]
+    public void ImageProcessorRedactsAndPreprocessesDarkUiForOcr()
+    {
+        // Dark UI 16x16 image -> PreprocessForOcr should invert dark pixels to light & upscale 2x
+        var rgba = new byte[16 * 16 * 4];
+        for (var i = 0; i < rgba.Length; i += 4)
+        {
+            rgba[i] = 20;
+            rgba[i + 1] = 20;
+            rgba[i + 2] = 20;
+            rgba[i + 3] = 255;
+        }
+        var (processed, w, h, scale) = ComputerUseImageProcessor.PreprocessForOcr(rgba, 16, 16);
+        Assert.Equal(2, scale);
+        Assert.Equal(32, w);
+        Assert.Equal(32, h);
+        Assert.True(processed[0] > 200);
+
+        // RedactRects draws a red border on the perimeter and blacks out the interior
+        var bright = new byte[16 * 16 * 4];
+        Array.Fill(bright, (byte)255);
+        ComputerUseImageProcessor.RedactRects(
+            bright,
+            16,
+            16,
+            new ComputerRect { X = 0, Y = 0, Width = 16, Height = 16 },
+            [new ComputerRect { X = 0, Y = 0, Width = 8, Height = 8 }]);
+        Assert.Equal(220, bright[0]); // red border at (0,0)
+        Assert.True(bright[(4 * 16 + 4) * 4] < 20); // redacted dark interior at (4,4)
+        Assert.Equal(255, bright[(12 * 16 + 12) * 4]); // untouched outside rect
     }
 
     [Fact]
@@ -79,12 +111,10 @@ public sealed class ComputerUseTests
             var stateEvents = new List<ComputerSessionStateMessage>();
             svc.OnStateChanged += msg => stateEvents.Add(msg);
 
-            // 1. Default global setting is OFF -> TLBX_COMPUTER_DISABLED
             var disabledEx = await Assert.ThrowsAsync<ComputerUseAccessException>(() =>
                 svc.ListWindowsAsync("sess-1", null, null, false, requireApproval: true, CancellationToken.None));
             Assert.Equal("TLBX_COMPUTER_DISABLED", disabledEx.ErrorCode);
 
-            // 2. Enable globally, start waiting MCP call, and approve from user -> wakes up immediately!
             var settings = settingsService.Load();
             settings.ComputerUseEnabled = true;
             settingsService.Save(settings);
@@ -93,32 +123,37 @@ public sealed class ComputerUseTests
             var waitEvents = new List<ComputerSessionStateMessage>();
             waitingSvc.OnStateChanged += msg => waitEvents.Add(msg);
             var waitingTask = waitingSvc.ListWindowsAsync("sess-wait", null, null, false, requireApproval: true, CancellationToken.None);
-            await Task.Delay(50);
+            await Task.Delay(50, TestContext.Current.CancellationToken);
             Assert.False(waitingTask.IsCompleted);
             Assert.Contains(waitEvents, e => e.SessionId == "sess-wait" && e.ApprovalState == "pending");
             waitingSvc.SetSessionApproval("sess-wait", approved: true);
             var waitResult = await waitingTask;
-            Assert.Single(waitResult.Windows);
+            Assert.Equal(2, waitResult.Windows.Count);
 
             var pendingEx = await Assert.ThrowsAsync<ComputerUseAccessException>(() =>
                 svc.ListWindowsAsync("sess-1", null, null, false, requireApproval: true, CancellationToken.None));
             Assert.Equal("TLBX_COMPUTER_APPROVAL_REQUIRED", pendingEx.ErrorCode);
             Assert.Contains(stateEvents, e => e.SessionId == "sess-1" && e.ApprovalState == "pending");
 
-            // 3. Approve session -> allows capture + chained batch with window-relative coordinates
             var approvedMsg = svc.SetSessionApproval("sess-1", approved: true);
             Assert.Equal("approved", approvedMsg.ApprovalState);
+            Assert.True(approvedMsg.ProtectSensitiveWindows);
 
             var cap = await svc.CaptureAsync("sess-1", new ComputerCaptureRequest
             {
                 Section = "top-left",
                 Format = "jpeg",
-                ReturnImage = true
+                ReturnImage = true,
+                DrawCursor = true,
+                DrawGrid = true,
+                DrawMarks = true
             }, requireApproval: true, CancellationToken.None);
             Assert.True(File.Exists(cap.FilePath));
             Assert.Equal("image/jpeg", cap.MimeType);
             Assert.NotNull(cap.McpImages);
             Assert.Single(cap.McpImages);
+            Assert.NotNull(cap.Marks);
+            Assert.Single(cap.Marks);
 
             var batch = await svc.ExecuteBatchAsync("sess-1", new ComputerBatchRequest
             {
@@ -142,18 +177,79 @@ public sealed class ComputerUseTests
             Assert.Equal("calc", backend.LastLaunchedCommand);
             Assert.NotNull(batch.Capture);
             Assert.NotNull(batch.McpImages);
-            // Window bounds in fake backend are (100, 200) -> click (10,20) becomes screen (110,220)
             Assert.Equal(110, batch.Steps[1].ClickedX);
             Assert.Equal(220, batch.Steps[1].ClickedY);
 
-            // 4. Kill switch revokes approval & releases input
-            var killed = svc.KillSession("sess-1");
-            Assert.Equal("unapproved", killed.ApprovalState);
-            Assert.True(backend.ReleasedInputCount > 0);
-
+            // Global kill hotkey immediately revokes active sessions
+            backend.TriggerGlobalKillHotkey();
             var postKillEx = await Assert.ThrowsAsync<ComputerUseAccessException>(() =>
                 svc.ListWindowsAsync("sess-1", null, null, false, requireApproval: true, CancellationToken.None));
             Assert.Equal("TLBX_COMPUTER_APPROVAL_REQUIRED", postKillEx.ErrorCode);
+            Assert.True(backend.ReleasedInputCount > 0);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task ProtectedWindowsPreferredMonitorUiInvokeAndClipboardWorkAsDesigned()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "tlbx-cu-v2-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var settingsService = new SettingsService(tempDir);
+            var settings = settingsService.Load();
+            settings.ComputerUseEnabled = true;
+            settingsService.Save(settings);
+
+            var allowlist = new SessionPathAllowlistService();
+            var backend = new FakeComputerUseBackend();
+            using var svc = new ComputerUseService(settingsService, allowlist, backend, new ComputerUseOcrService(), TimeSpan.FromMilliseconds(50));
+
+            // Approve with preferredMonitorIndex = 1 and protectSensitiveWindows = true (default)
+            var approval = svc.SetSessionApproval("sess-v2", approved: true, preferredMonitorIndex: 1, protectSensitiveWindows: true);
+            Assert.Equal(1, approval.PreferredMonitorIndex);
+            Assert.True(approval.ProtectSensitiveWindows);
+
+            // Read-only window listing still sees ALL monitors and flags 1Password as protected
+            var windows = await svc.ListWindowsAsync("sess-v2", null, null, false, requireApproval: true, CancellationToken.None);
+            Assert.Contains(windows.Windows, w => w.Id == "0x9999" && w.IsProtected);
+            Assert.Contains(windows.Windows, w => w.Id == "0x1234" && !w.IsProtected && w.MonitorIndex == 0);
+
+            // Direct capture of protected 1Password window is blocked
+            var protEx = await Assert.ThrowsAsync<ComputerUseAccessException>(() =>
+                svc.CaptureAsync("sess-v2", new ComputerCaptureRequest { WindowId = "0x9999" }, requireApproval: true, CancellationToken.None));
+            Assert.Equal("TLBX_COMPUTER_WINDOW_PROTECTED", protEx.ErrorCode);
+
+            // Opt-out allows capturing protected window
+            svc.SetSessionApproval("sess-v2", approved: true, preferredMonitorIndex: 1, protectSensitiveWindows: false);
+            var allowedCap = await svc.CaptureAsync("sess-v2", new ComputerCaptureRequest { WindowId = "0x9999" }, requireApproval: true, CancellationToken.None);
+            Assert.Equal("0x9999", allowedCap.WindowId);
+
+            // Write action (activate_window) auto-moves window from monitor 0 to preferred monitor 1 (X >= 1920)
+            var batch = await svc.ExecuteBatchAsync("sess-v2", new ComputerBatchRequest
+            {
+                Actions =
+                [
+                    new ComputerActionStep { Action = "activate_window", WindowId = "0x1234" },
+                    new ComputerActionStep { Action = "ui_tree", WindowId = "0x1234" },
+                    new ComputerActionStep { Action = "click_mark", Mark = 1, PreferNoCursor = true },
+                    new ComputerActionStep { Action = "clipboard_write", Text = "hello-clip" },
+                    new ComputerActionStep { Action = "clipboard_read" },
+                    new ComputerActionStep { Action = "wait_for_screen_change", WaitTimeoutMs = 1500 }
+                ]
+            }, requireApproval: true, CancellationToken.None);
+
+            Assert.True(batch.Success);
+            Assert.NotNull(backend.LastActivatedBounds);
+            Assert.True(backend.LastActivatedBounds!.X >= 1920);
+            Assert.Equal(1, backend.UiInvokeCount);
+            Assert.Contains("cursor-less", batch.Steps[2].Detail, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal("hello-clip", batch.Steps[4].ClipboardText);
+            Assert.Contains("changed", batch.Steps[5].Detail, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -169,20 +265,34 @@ public sealed class ComputerUseTests
         Assert.Contains("computer_windows", ops);
         Assert.Contains("computer_capture", ops);
         Assert.Contains("computer_ocr", ops);
+        Assert.Contains("computer_ui_tree", ops);
+        Assert.Contains("computer_clipboard", ops);
         Assert.Contains("computer_batch", ops);
         Assert.Equal("computer", TlbxMcpCatalog.ClassifyDomain("computer_batch"));
+        Assert.Equal("computer", TlbxMcpCatalog.ClassifyDomain("computer_ui_tree"));
     }
 
     private sealed class FakeComputerUseBackend : IComputerUseBackend
     {
+        private int _captureCounter;
+        private string _clipboard = string.Empty;
+        private (int X, int Y) _cursor = (50, 50);
+
         public string PlatformName => "fake";
         public int ReleasedInputCount { get; private set; }
+        public int UiInvokeCount { get; private set; }
         public string? LastLaunchedCommand { get; private set; }
+        public ComputerRect? LastActivatedBounds { get; private set; }
+
+        public event Action? OnGlobalKillHotkey;
+
+        public void TriggerGlobalKillHotkey() => OnGlobalKillHotkey?.Invoke();
 
         public Task<List<ComputerMonitorInfo>> GetMonitorsAsync(CancellationToken ct) =>
             Task.FromResult(new List<ComputerMonitorInfo>
             {
-                new() { Index = 0, Name = "FAKE1", IsPrimary = true, Bounds = new ComputerRect { X = 0, Y = 0, Width = 800, Height = 600 }, WorkArea = new ComputerRect { X = 0, Y = 0, Width = 800, Height = 600 }, ScaleFactor = 1.0 }
+                new() { Index = 0, Name = "FAKE0", IsPrimary = true, Bounds = new ComputerRect { X = 0, Y = 0, Width = 1920, Height = 1080 }, WorkArea = new ComputerRect { X = 0, Y = 0, Width = 1920, Height = 1040 }, ScaleFactor = 1.0 },
+                new() { Index = 1, Name = "FAKE1", IsPrimary = false, Bounds = new ComputerRect { X = 1920, Y = 0, Width = 1920, Height = 1080 }, WorkArea = new ComputerRect { X = 1920, Y = 0, Width = 1920, Height = 1040 }, ScaleFactor = 1.0 }
             });
 
         public Task<ComputerWindowsResponse> ListWindowsAsync(string? titleContains, string? processName, bool includeMinimized, CancellationToken ct) =>
@@ -199,23 +309,42 @@ public sealed class ComputerUseTests
                         ProcessName = "demo",
                         Pid = 42,
                         Bounds = new ComputerRect { X = 100, Y = 200, Width = 400, Height = 300 },
+                        MonitorIndex = 0,
                         IsVisible = true,
                         IsFocused = true
+                    },
+                    new ComputerWindowInfo
+                    {
+                        Id = "0x9999",
+                        Title = "1Password Vault",
+                        ProcessName = "1password",
+                        Pid = 99,
+                        Bounds = new ComputerRect { X = 20, Y = 20, Width = 20, Height = 20 },
+                        MonitorIndex = 0,
+                        IsVisible = true,
+                        IsFocused = false
                     }
                 ]
             });
 
-        public Task<ComputerWindowInfo?> ActivateWindowAsync(string windowId, bool restore, bool maximize, ComputerRect? bounds, CancellationToken ct) =>
-            Task.FromResult<ComputerWindowInfo?>(new ComputerWindowInfo
+        public Task<ComputerWindowInfo?> ActivateWindowAsync(string windowId, bool restore, bool maximize, ComputerRect? bounds, CancellationToken ct)
+        {
+            if (bounds is not null)
+            {
+                LastActivatedBounds = bounds;
+            }
+            return Task.FromResult<ComputerWindowInfo?>(new ComputerWindowInfo
             {
                 Id = windowId,
                 Title = "Demo Window",
                 ProcessName = "demo",
                 Pid = 42,
                 Bounds = bounds ?? new ComputerRect { X = 100, Y = 200, Width = 400, Height = 300 },
+                MonitorIndex = bounds is { X: >= 1920 } ? 1 : 0,
                 IsVisible = true,
                 IsFocused = true
             });
+        }
 
         public Task LaunchAppAsync(string command, string? arguments, string? workingDirectory, CancellationToken ct)
         {
@@ -225,12 +354,14 @@ public sealed class ComputerUseTests
 
         public Task<RawScreenCapture> CaptureAsync(int? monitorIndex, string? windowId, bool activateFirst, ComputerRect? region, CancellationToken ct)
         {
+            var seq = Interlocked.Increment(ref _captureCounter);
             const int w = 64;
             const int h = 64;
             var rgba = new byte[w * h * 4];
+            var r = (byte)((40 + seq * 17) % 255);
             for (var i = 0; i < rgba.Length; i += 4)
             {
-                rgba[i] = 40;
+                rgba[i] = r;
                 rgba[i + 1] = 120;
                 rgba[i + 2] = 200;
                 rgba[i + 3] = 255;
@@ -238,8 +369,58 @@ public sealed class ComputerUseTests
             return Task.FromResult(new RawScreenCapture(rgba, w, h, new ComputerRect { X = 0, Y = 0, Width = w, Height = h }, windowId, windowId is not null ? "Demo Window" : null));
         }
 
-        public Task ExecuteInputStepAsync(ComputerActionStep step, int? screenX, int? screenY, int? toScreenX, int? toScreenY, CancellationToken ct) =>
-            Task.CompletedTask;
+        public Task ExecuteInputStepAsync(ComputerActionStep step, int? screenX, int? screenY, int? toScreenX, int? toScreenY, CancellationToken ct)
+        {
+            if (toScreenX.HasValue && toScreenY.HasValue)
+            {
+                _cursor = (toScreenX.Value, toScreenY.Value);
+            }
+            else if (screenX.HasValue && screenY.HasValue)
+            {
+                _cursor = (screenX.Value, screenY.Value);
+            }
+            return Task.CompletedTask;
+        }
+
+        public Task<(int X, int Y)> GetCursorPositionAsync(CancellationToken ct) => Task.FromResult(_cursor);
+
+        public Task SetCursorPositionAsync(int x, int y, CancellationToken ct)
+        {
+            _cursor = (x, y);
+            return Task.CompletedTask;
+        }
+
+        public Task<string?> GetFocusedWindowIdAsync(CancellationToken ct) => Task.FromResult<string?>("0x1234");
+
+        public Task<string> ReadClipboardTextAsync(CancellationToken ct) => Task.FromResult(_clipboard);
+
+        public Task WriteClipboardTextAsync(string text, CancellationToken ct)
+        {
+            _clipboard = text;
+            return Task.CompletedTask;
+        }
+
+        public Task<List<ComputerUiNode>> GetUiTreeAsync(string? windowId, int maxNodes, CancellationToken ct) =>
+            Task.FromResult(new List<ComputerUiNode>
+            {
+                new()
+                {
+                    Mark = 1,
+                    Name = "OK",
+                    ControlType = "Button",
+                    Bounds = new ComputerRect { X = 10, Y = 10, Width = 30, Height = 20 },
+                    CenterX = 25,
+                    CenterY = 20,
+                    IsEnabled = true,
+                    CanInvoke = true
+                }
+            });
+
+        public Task<bool> InvokeUiNodeAsync(string? windowId, ComputerUiNode node, CancellationToken ct)
+        {
+            UiInvokeCount++;
+            return Task.FromResult(true);
+        }
 
         public void ReleaseAllInput() => ReleasedInputCount++;
     }

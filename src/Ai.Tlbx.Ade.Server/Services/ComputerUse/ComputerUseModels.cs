@@ -34,6 +34,51 @@ public sealed class ComputerWindowInfo
     public bool IsFocused { get; set; }
     public int MonitorIndex { get; set; }
     public int ZOrder { get; set; }
+    public bool IsProtected { get; set; }
+}
+
+public sealed class ComputerUiNode
+{
+    public int Mark { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string ControlType { get; set; } = string.Empty;
+    public string? AutomationId { get; set; }
+    public string? Value { get; set; }
+    public ComputerRect Bounds { get; set; } = new();
+    public int CenterX { get; set; }
+    public int CenterY { get; set; }
+    public bool IsEnabled { get; set; } = true;
+    public bool CanInvoke { get; set; }
+}
+
+public sealed class ComputerUiTreeRequest
+{
+    public string? SessionId { get; set; }
+    public string? WindowId { get; set; }
+    public int MaxNodes { get; set; } = 120;
+}
+
+public sealed class ComputerUiTreeResponse
+{
+    public string Platform { get; set; } = string.Empty;
+    public string? WindowId { get; set; }
+    public string? WindowTitle { get; set; }
+    public List<ComputerUiNode> Nodes { get; set; } = [];
+}
+
+public sealed class ComputerClipboardRequest
+{
+    public string? SessionId { get; set; }
+    /// <summary>Action: read (default) or write.</summary>
+    public string Action { get; set; } = "read";
+    public string? Text { get; set; }
+}
+
+public sealed class ComputerClipboardResponse
+{
+    public string Action { get; set; } = "read";
+    public string? Text { get; set; }
+    public bool Success { get; set; }
 }
 
 public sealed class ComputerGridSpec
@@ -89,6 +134,15 @@ public sealed class ComputerCaptureRequest
     /// <summary>Optionally run Tesseract OCR on the captured area.</summary>
     public bool RunOcr { get; set; }
 
+    /// <summary>Draw a red crosshair at cursorX/cursorY (or current cursor).</summary>
+    public bool DrawCursor { get; set; }
+
+    /// <summary>Draw a labeled coordinate/cell grid overlay (uses grid.cols x grid.rows or 3x3).</summary>
+    public bool DrawGrid { get; set; }
+
+    /// <summary>Draw numbered Set-of-Marks badges from the UI Automation tree and return marks.</summary>
+    public bool DrawMarks { get; set; }
+
     public string? OcrLanguage { get; set; }
     public int? OcrPsm { get; set; }
 }
@@ -109,6 +163,7 @@ public sealed class ComputerCaptureResult
     public string? WindowTitle { get; set; }
     public string? SectionLabel { get; set; }
     public ComputerOcrResult? Ocr { get; set; }
+    public List<ComputerUiNode>? Marks { get; set; }
 
     [JsonPropertyName("_mcpImages")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -163,7 +218,9 @@ public sealed class ComputerActionStep
 {
     /// <summary>
     /// Action type: click, double_click, right_click, middle_click, move, drag,
-    /// mousewheel, text_input, hotkey, activate_window, launch_app, ocr, click_text, capture, wait.
+    /// mousewheel, text_input, hotkey, activate_window, launch_app, ocr, click_text,
+    /// click_mark, ui_tree, clipboard_read, clipboard_write, wait_for_text, wait_for_screen_change,
+    /// capture, wait.
     /// </summary>
     public string Action { get; set; } = string.Empty;
 
@@ -193,8 +250,20 @@ public sealed class ComputerActionStep
     /// <summary>Drag interpolation steps (default 12).</summary>
     public int? Steps { get; set; }
 
-    /// <summary>Text to type (text_input) or search via OCR (click_text).</summary>
+    /// <summary>Text to type (text_input), search via OCR (click_text / wait_for_text), or write to clipboard.</summary>
     public string? Text { get; set; }
+
+    /// <summary>Input mode for text_input: auto (default; paste when &gt; 40 chars), type, or paste.</summary>
+    public string? Mode { get; set; }
+
+    /// <summary>Set-of-Marks 1-based control index for click_mark.</summary>
+    public int? Mark { get; set; }
+
+    /// <summary>Try cursor-less UIA Invoke() before falling back to mouse click in click_mark (default true).</summary>
+    public bool PreferNoCursor { get; set; } = true;
+
+    /// <summary>Invert condition for wait_for_text (wait until text disappears).</summary>
+    public bool Invert { get; set; }
 
     /// <summary>Press Enter after text_input.</summary>
     public bool PressEnter { get; set; }
@@ -243,6 +312,10 @@ public sealed class ComputerActionStep
     /// <summary>Wait duration in ms (for wait action) or post-step delay in ms.</summary>
     public int? Ms { get; set; }
     public int? DelayMs { get; set; }
+
+    public bool DrawCursor { get; set; }
+    public bool DrawGrid { get; set; }
+    public bool DrawMarks { get; set; }
 }
 
 public sealed class ComputerBatchRequest
@@ -274,6 +347,21 @@ public sealed class ComputerBatchRequest
     public ComputerRect? Region { get; set; }
     public int? MonitorIndex { get; set; }
     public bool StopOnError { get; set; } = true;
+
+    /// <summary>Restore previous cursor position after batch completes (defaults true when preferredMonitorIndex is set).</summary>
+    public bool? RestoreCursor { get; set; }
+
+    /// <summary>Restore previous foreground window after batch completes (default false).</summary>
+    public bool RestoreFocus { get; set; }
+
+    /// <summary>Draw red crosshair at last click coordinate on post-batch capture.</summary>
+    public bool DrawCursor { get; set; }
+
+    /// <summary>Draw coordinate/cell grid overlay on post-batch capture.</summary>
+    public bool DrawGrid { get; set; }
+
+    /// <summary>Draw Set-of-Marks badges from UI tree on post-batch capture.</summary>
+    public bool DrawMarks { get; set; }
 }
 
 public sealed class ComputerBatchStepResult
@@ -287,6 +375,8 @@ public sealed class ComputerBatchStepResult
     public string? MatchedText { get; set; }
     public int? ClickedX { get; set; }
     public int? ClickedY { get; set; }
+    public string? ClipboardText { get; set; }
+    public List<ComputerUiNode>? UiNodes { get; set; }
     public ComputerOcrResult? Ocr { get; set; }
     public ComputerCaptureResult? Capture { get; set; }
 }
@@ -319,6 +409,9 @@ public sealed class ComputerStatusResponse
     public string ApprovalState { get; set; } = "disabled";
     public bool IsExecuting { get; set; }
     public string? LastAction { get; set; }
+    public int? PreferredMonitorIndex { get; set; }
+    public bool ProtectSensitiveWindows { get; set; } = true;
+    public string KillHotkey { get; set; } = "Ctrl+Alt+Esc";
     public string Platform { get; set; } = string.Empty;
     public bool OcrAvailable { get; set; }
     public string? TesseractPath { get; set; }
@@ -328,6 +421,8 @@ public sealed class ComputerStatusResponse
 public sealed class ComputerApprovalRequest
 {
     public bool Approved { get; set; }
+    public int? PreferredMonitorIndex { get; set; }
+    public bool? ProtectSensitiveWindows { get; set; }
 }
 
 public sealed class ComputerSessionStateItem
@@ -336,6 +431,8 @@ public sealed class ComputerSessionStateItem
     public string ApprovalState { get; set; } = "unapproved";
     public bool IsExecuting { get; set; }
     public string? LastAction { get; set; }
+    public int? PreferredMonitorIndex { get; set; }
+    public bool ProtectSensitiveWindows { get; set; } = true;
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
@@ -347,6 +444,8 @@ public sealed class ComputerSessionStateMessage
     public string ApprovalState { get; set; } = "unapproved";
     public bool IsExecuting { get; set; }
     public string? LastAction { get; set; }
+    public int? PreferredMonitorIndex { get; set; }
+    public bool ProtectSensitiveWindows { get; set; } = true;
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
@@ -386,15 +485,24 @@ public sealed class ComputerHelperRequest
     public int? ScreenY { get; set; }
     public int? ToScreenX { get; set; }
     public int? ToScreenY { get; set; }
+    public string? ClipboardText { get; set; }
+    public int? MaxNodes { get; set; }
+    public int? MarkIndex { get; set; }
 }
 
 public sealed class ComputerHelperResponse
 {
     public bool Success { get; set; }
     public string? Error { get; set; }
+    public string? PipeEvent { get; set; }
     public List<ComputerMonitorInfo>? Monitors { get; set; }
     public List<ComputerWindowInfo>? Windows { get; set; }
+    public List<ComputerUiNode>? UiNodes { get; set; }
     public string? FocusedWindowId { get; set; }
+    public string? ClipboardText { get; set; }
+    public int? CursorX { get; set; }
+    public int? CursorY { get; set; }
+    public bool Invoked { get; set; }
     public ComputerRect? CaptureBounds { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
