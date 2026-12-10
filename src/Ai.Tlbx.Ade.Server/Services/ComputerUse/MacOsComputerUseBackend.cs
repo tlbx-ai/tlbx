@@ -9,6 +9,10 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
 {
     public string PlatformName => "macos";
 
+#pragma warning disable CS0067
+    public event Action? OnGlobalKillHotkey;
+#pragma warning restore CS0067
+
     public async Task<List<ComputerMonitorInfo>> GetMonitorsAsync(CancellationToken ct)
     {
         const string jxa = """
@@ -244,6 +248,108 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
     {
         // macOS CGEvents are posted atomically per step.
     }
+
+    public async Task<(int X, int Y)> GetCursorPositionAsync(CancellationToken ct)
+    {
+        const string jxa = """
+            ObjC.import('CoreGraphics');
+            const ev = $.CGEventCreate(null);
+            const pt = $.CGEventGetLocation(ev);
+            Math.round(pt.x) + ',' + Math.round(pt.y);
+            """;
+        var output = (await RunProcessAsync("osascript", ["-l", "JavaScript", "-e", jxa], ct).ConfigureAwait(false)).Trim();
+        var parts = output.Split(',');
+        if (parts.Length == 2 &&
+            int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var x) &&
+            int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var y))
+        {
+            return (x, y);
+        }
+        return (0, 0);
+    }
+
+    public async Task SetCursorPositionAsync(int x, int y, CancellationToken ct)
+    {
+        var jxa = string.Create(CultureInfo.InvariantCulture, $$"""
+            ObjC.import('CoreGraphics');
+            $.CGWarpMouseCursorPosition($.CGPointMake({{x}}, {{y}}));
+            """);
+        await RunProcessAsync("osascript", ["-l", "JavaScript", "-e", jxa], ct).ConfigureAwait(false);
+    }
+
+    public async Task<string?> GetFocusedWindowIdAsync(CancellationToken ct)
+    {
+        var list = await ListWindowsAsync(null, null, includeMinimized: false, ct).ConfigureAwait(false);
+        return list.FocusedWindowId;
+    }
+
+    public Task<string> ReadClipboardTextAsync(CancellationToken ct) =>
+        RunProcessAsync("pbpaste", [], ct);
+
+    public async Task WriteClipboardTextAsync(string text, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = "pbcopy",
+            RedirectStandardInput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start pbcopy.");
+        await proc.StandardInput.WriteAsync((text ?? string.Empty).AsMemory(), ct).ConfigureAwait(false);
+        proc.StandardInput.Close();
+        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<List<ComputerUiNode>> GetUiTreeAsync(string? windowId, int maxNodes, CancellationToken ct)
+    {
+        var limit = Math.Clamp(maxNodes, 1, 120);
+        var jxa = string.Create(CultureInfo.InvariantCulture, $$"""
+            const se = Application('System Events');
+            const front = se.processes.whose({ frontmost: true })[0];
+            if (!front) { '[]'; } else {
+              const win = front.windows[0];
+              const items = win ? win.entireContents() : [];
+              const out = [];
+              for (let i = 0; i < items.length && out.length < {{limit}}; i++) {
+                try {
+                  const el = items[i];
+                  const role = String(el.role() || '');
+                  if (!/Button|TextField|CheckBox|RadioButton|PopUpButton|Link|Tab|MenuItem/i.test(role)) continue;
+                  const pos = el.position();
+                  const sz = el.size();
+                  if (!pos || !sz || sz[0] < 6 || sz[1] < 6) continue;
+                  const name = String(el.title() || el.description() || el.value() || '').trim();
+                  if (!name) continue;
+                  out.push({
+                    mark: out.length + 1,
+                    name: name.slice(0, 120),
+                    controlType: role.replace(/^AX/, ''),
+                    bounds: { x: Math.round(pos[0]), y: Math.round(pos[1]), width: Math.round(sz[0]), height: Math.round(sz[1]) },
+                    centerX: Math.round(pos[0] + sz[0] / 2),
+                    centerY: Math.round(pos[1] + sz[1] / 2),
+                    isEnabled: true,
+                    canInvoke: false
+                  });
+                } catch (e) {}
+              }
+              JSON.stringify(out);
+            }
+            """);
+        try
+        {
+            var json = await RunProcessAsync("osascript", ["-l", "JavaScript", "-e", jxa], ct).ConfigureAwait(false);
+            return JsonSerializer.Deserialize(json.Trim(), AppJsonContext.Default.ListComputerUiNode) ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    public Task<bool> InvokeUiNodeAsync(string? windowId, ComputerUiNode node, CancellationToken ct) =>
+        Task.FromResult(false);
 
     private static string BuildMouseJxa(string kind, int x1, int y1, int x2, int y2, string button, int clicks, int durationMs, int steps)
     {

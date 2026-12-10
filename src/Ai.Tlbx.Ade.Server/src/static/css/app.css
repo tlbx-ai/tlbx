@@ -25306,8 +25306,37 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
 .computer-use-bar-actions > [hidden],
 .smart-input-computer-use-bar[data-state='approved'] .computer-use-allow-btn,
 .smart-input-computer-use-bar[data-state='approved'] .computer-use-deny-btn,
+.smart-input-computer-use-bar[data-state='approved'] .computer-use-monitor-select,
+.smart-input-computer-use-bar[data-state='approved'] .computer-use-protect-toggle,
 .smart-input-computer-use-bar[data-state='pending'] .computer-use-kill-btn {
   display: none;
+}
+
+.computer-use-monitor-select {
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary, var(--bg-primary));
+  color: var(--text-primary);
+  font-size: 0.72rem;
+}
+
+.computer-use-protect-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  color: var(--text-secondary, var(--text-primary));
+  font-size: 0.72rem;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.computer-use-protect-toggle > input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--accent-color, #2563eb);
 }
 
 .computer-use-kill-btn {

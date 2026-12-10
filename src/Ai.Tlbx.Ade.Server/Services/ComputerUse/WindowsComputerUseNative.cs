@@ -57,6 +57,20 @@ internal static partial class WindowsComputerUseNative
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG
+    {
+        public nint hwnd;
+        public uint message;
+        public nuint wParam;
+        public nint lParam;
+        public uint time;
+        public POINT pt;
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct MONITORINFOEX
     {
@@ -164,6 +178,30 @@ internal static partial class WindowsComputerUseNative
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
     [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(nint value);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT lpPoint);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern bool OpenClipboard(nint hWndNewOwner);
+    [DllImport("user32.dll")] private static extern bool CloseClipboard();
+    [DllImport("user32.dll")] private static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] private static extern nint GetClipboardData(uint uFormat);
+    [DllImport("user32.dll")] private static extern nint SetClipboardData(uint uFormat, nint hMem);
+    [DllImport("kernel32.dll")] private static extern nint GlobalAlloc(uint uFlags, nuint dwBytes);
+    [DllImport("kernel32.dll")] private static extern nint GlobalLock(nint hMem);
+    [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(nint hMem);
+    [DllImport("kernel32.dll")] private static extern nint GlobalFree(nint hMem);
+    [DllImport("user32.dll")] internal static extern bool RegisterHotKey(nint hWnd, int id, uint fsModifiers, uint vk);
+    [DllImport("user32.dll")] internal static extern bool UnregisterHotKey(nint hWnd, int id);
+    [DllImport("user32.dll")] private static extern int GetMessageW(out MSG lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+    [DllImport("user32.dll")] private static extern bool PostThreadMessageW(uint idThread, uint msg, nuint wParam, nint lParam);
+
+    private const uint CF_UNICODETEXT = 13;
+    private const uint GMEM_MOVEABLE = 0x0002;
+    private const uint MOD_ALT = 0x0001;
+    private const uint MOD_CONTROL = 0x0002;
+    private const uint MOD_NOREPEAT = 0x4000;
+    private const uint VK_ESCAPE = 0x1B;
+    private const uint WM_HOTKEY = 0x0312;
+    private const uint WM_QUIT = 0x0012;
 
     private static int _dpiAwareInitialized;
 
@@ -969,7 +1007,113 @@ internal static partial class WindowsComputerUseNative
 
     private static string FormatWindowId(nint hwnd) => string.Create(CultureInfo.InvariantCulture, $"0x{hwnd.ToInt64():X}");
 
-    private static nint ParseWindowId(string windowId)
+    internal static (int X, int Y) GetCursorPosition()
+    {
+        EnsureDpiAware();
+        return GetCursorPos(out var pt) ? (pt.X, pt.Y) : (0, 0);
+    }
+
+    internal static void SetCursorPosition(int x, int y)
+    {
+        EnsureDpiAware();
+        _ = SetCursorPos(x, y);
+    }
+
+    internal static string? GetFocusedWindowId()
+    {
+        var fg = GetForegroundWindow();
+        return fg != nint.Zero ? FormatWindowId(fg) : null;
+    }
+
+    internal static string ReadClipboardText()
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            if (OpenClipboard(nint.Zero))
+            {
+                try
+                {
+                    var handle = GetClipboardData(CF_UNICODETEXT);
+                    if (handle == nint.Zero)
+                    {
+                        return string.Empty;
+                    }
+                    var ptr = GlobalLock(handle);
+                    if (ptr == nint.Zero)
+                    {
+                        return string.Empty;
+                    }
+                    try
+                    {
+                        return Marshal.PtrToStringUni(ptr) ?? string.Empty;
+                    }
+                    finally
+                    {
+                        _ = GlobalUnlock(handle);
+                    }
+                }
+                finally
+                {
+                    _ = CloseClipboard();
+                }
+            }
+            Thread.Sleep(20);
+        }
+        return string.Empty;
+    }
+
+    internal static void WriteClipboardText(string text)
+    {
+        var value = text ?? string.Empty;
+        var byteCount = (nuint)((value.Length + 1) * sizeof(char));
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            if (OpenClipboard(nint.Zero))
+            {
+                try
+                {
+                    _ = EmptyClipboard();
+                    var hGlobal = GlobalAlloc(GMEM_MOVEABLE, byteCount);
+                    if (hGlobal == nint.Zero)
+                    {
+                        throw new InvalidOperationException("GlobalAlloc failed while writing clipboard.");
+                    }
+
+                    var ptr = GlobalLock(hGlobal);
+                    if (ptr == nint.Zero)
+                    {
+                        _ = GlobalFree(hGlobal);
+                        throw new InvalidOperationException("GlobalLock failed while writing clipboard.");
+                    }
+
+                    try
+                    {
+                        Marshal.Copy(value.ToCharArray(), 0, ptr, value.Length);
+                        Marshal.WriteInt16(ptr, value.Length * sizeof(char), 0);
+                    }
+                    finally
+                    {
+                        _ = GlobalUnlock(hGlobal);
+                    }
+
+                    if (SetClipboardData(CF_UNICODETEXT, hGlobal) == nint.Zero)
+                    {
+                        _ = GlobalFree(hGlobal);
+                        throw new InvalidOperationException("SetClipboardData failed.");
+                    }
+                    return;
+                }
+                finally
+                {
+                    _ = CloseClipboard();
+                }
+            }
+            Thread.Sleep(20);
+        }
+        throw new InvalidOperationException("Could not open Windows clipboard.");
+    }
+
+    internal static nint ParseWindowId(string windowId)
     {
         var trimmed = windowId.Trim();
         if (trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
@@ -981,6 +1125,77 @@ internal static partial class WindowsComputerUseNative
         return long.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var dec)
             ? (nint)dec
             : nint.Zero;
+    }
+
+    internal sealed class GlobalHotkeyMonitor : IDisposable
+    {
+        private const int HotkeyId = 0x544C; // 'TL'
+        private readonly Thread _thread;
+        private readonly ManualResetEventSlim _ready = new(false);
+        private uint _nativeThreadId;
+        private int _disposed;
+
+        public bool IsRegistered { get; private set; }
+
+        public GlobalHotkeyMonitor(Action onKillHotkey)
+        {
+            _thread = new Thread(() =>
+            {
+                _nativeThreadId = GetCurrentThreadId();
+                IsRegistered = RegisterHotKey(nint.Zero, HotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_ESCAPE);
+                _ready.Set();
+                if (!IsRegistered)
+                {
+                    return;
+                }
+
+                try
+                {
+                    while (GetMessageW(out var msg, nint.Zero, 0, 0) > 0)
+                    {
+                        if (msg.message == WM_HOTKEY && (int)msg.wParam == HotkeyId)
+                        {
+                            try
+                            {
+                                onKillHotkey();
+                            }
+                            catch
+                            {
+                                // Keep hotkey loop alive
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    _ = UnregisterHotKey(nint.Zero, HotkeyId);
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "tlbx-cu-hotkey"
+            };
+            _thread.Start();
+            _ready.Wait(TimeSpan.FromSeconds(2));
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            if (_nativeThreadId != 0)
+            {
+                _ = PostThreadMessageW(_nativeThreadId, WM_QUIT, 0, nint.Zero);
+            }
+            if (_thread.IsAlive)
+            {
+                _thread.Join(TimeSpan.FromSeconds(1));
+            }
+            _ready.Dispose();
+        }
     }
 }
 #endif
