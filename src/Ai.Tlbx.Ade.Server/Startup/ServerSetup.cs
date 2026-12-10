@@ -157,6 +157,7 @@ public static class ServerSetup
         builder.Services.AddSingleton<SessionContextSnapshotService>();
         builder.Services.AddSingleton<Services.Android.IosMacDeviceService>();
         builder.Services.AddSingleton<Services.Android.AndroidDeviceService>();
+        builder.Services.AddSingleton<Services.ComputerUse.ComputerUseService>();
         builder.Services.AddSingleton<Services.Android.DeviceStreamWebSocketHandler>();
         builder.Services.AddSingleton<Ai.Tlbx.Ade.Server.Services.Mcp.McpSessionEnvironmentTracker>();
         builder.Services.AddSingleton<SessionLayoutStateService>();

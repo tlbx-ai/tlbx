@@ -632,6 +632,7 @@ public sealed class SettingsService
         current.DevMode = old.DevMode;
         current.ShowChangelogAfterUpdate = old.ShowChangelogAfterUpdate;
         current.ShowUpdateNotification = old.ShowUpdateNotification;
+        current.ComputerUseEnabled = old.ComputerUseEnabled;
         current.UpdateChannel = old.UpdateChannel;
         current.Language = old.Language;
 

@@ -25183,6 +25183,83 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   width: auto;
 }
 
+.smart-input-computer-use-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  font-size: 0.82rem;
+}
+
+.smart-input-computer-use-bar[hidden] {
+  display: none;
+}
+
+.smart-input-computer-use-bar[data-state='pending'] {
+  background: color-mix(in srgb, var(--warning-badge, #d97706) 14%, transparent);
+}
+
+.smart-input-computer-use-bar[data-state='approved'] {
+  background: color-mix(in srgb, #dc2626 12%, transparent);
+}
+
+.computer-use-status-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning-badge, #d97706);
+}
+
+.smart-input-computer-use-bar[data-state='approved'] .computer-use-status-dot {
+  background: #ef4444;
+}
+
+.smart-input-computer-use-bar[data-executing='true'] .computer-use-status-dot {
+  animation: computer-use-pulse 1s ease-in-out infinite;
+}
+
+@keyframes computer-use-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.25);
+  }
+}
+
+.computer-use-status-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.computer-use-bar-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.computer-use-kill-btn {
+  border-color: color-mix(in srgb, #ef4444 65%, transparent);
+  background: #dc2626;
+  color: #fff;
+  font-weight: 600;
+}
+
+.computer-use-kill-btn:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
 .context-handoff-fields {
   display: grid;
   gap: 10px;

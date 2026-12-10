@@ -31,6 +31,14 @@ public static class CliCommands
             return true;
         }
 
+#if WINDOWS
+        if (args.Length > 0 && args[0] == "computer-use-helper" && OperatingSystem.IsWindows())
+        {
+            Environment.ExitCode = Services.ComputerUse.WindowsComputerUseBackend.RunHelperCli(args[1..]);
+            return true;
+        }
+#endif
+
         if (args.Length > 0 && args[0] == "mcp")
         {
             Environment.ExitCode = Services.Mcp.TlbxMcpStdioCommand.Run(args[1..]);

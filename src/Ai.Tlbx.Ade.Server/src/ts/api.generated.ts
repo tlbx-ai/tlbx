@@ -5150,6 +5150,7 @@ export interface components {
       codexLocalEchoEnabled: boolean;
       showChangelogAfterUpdate: boolean;
       showUpdateNotification: boolean;
+      computerUseEnabled: boolean;
       updateChannel: null | string;
       language: components['schemas']['LanguageSetting'];
       managerBarButtons: components['schemas']['ManagerBarButton'][];
