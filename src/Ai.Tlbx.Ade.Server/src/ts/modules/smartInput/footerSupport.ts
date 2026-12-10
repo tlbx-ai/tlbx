@@ -101,6 +101,7 @@ export function syncAppServerControlQuickSettingsControls(args: {
   appServerControlPermissionSelect: HTMLSelectElement | null;
   appServerControlSettingsSummaryBtn: HTMLButtonElement | null;
   dockedBar: HTMLDivElement | null;
+  controlsLocked?: boolean;
   getVisibilityState: () => SmartInputVisibilityState;
   setAppServerControlQuickSettingsSheetOpen: (open: boolean) => void;
 }): void {
@@ -115,16 +116,19 @@ export function syncAppServerControlQuickSettingsControls(args: {
     appServerControlSettingsSummaryBtn,
     dockedBar,
   } = args;
-  if (
-    !appServerControlQuickSettingsRow ||
-    !appServerControlQuickSettingsActions ||
-    !appServerControlModelSelect ||
-    !appServerControlEffortSelect ||
-    !appServerControlPlanSelect ||
-    !appServerControlPermissionSelect
-  ) {
+  if (!appServerControlQuickSettingsRow || !appServerControlQuickSettingsActions) {
     return;
   }
+  const requiredSelects = resolveQuickSettingsSelects(
+    appServerControlModelSelect,
+    appServerControlEffortSelect,
+    appServerControlPlanSelect,
+    appServerControlPermissionSelect,
+  );
+  if (!requiredSelects) {
+    return;
+  }
+  const { modelSelect, effortSelect, planSelect, permissionSelect } = requiredSelects;
 
   const visibilityState = args.getVisibilityState();
   if (!shouldShowAppServerControlQuickSettings(visibilityState)) {
@@ -144,11 +148,13 @@ export function syncAppServerControlQuickSettingsControls(args: {
   const draft = getAppServerControlQuickSettingsDraft(sessionId);
   const effective = getAppServerControlQuickSettingsEffective(sessionId);
   const resolvedProviderModel = getAppServerControlResolvedProviderModel(provider);
-  const nativeConfigLocked = hasInterruptibleAppServerControlTurnWork(sessionId);
+  const locked = Boolean(args.controlsLocked);
+  const nativeConfigLocked = locked || hasInterruptibleAppServerControlTurnWork(sessionId);
   if (dockedBar) {
     dockedBar.dataset.appServerControlSession = 'true';
   }
   appServerControlQuickSettingsRow.dataset.provider = provider ?? '';
+  appServerControlQuickSettingsRow.dataset.locked = locked ? 'true' : 'false';
   syncNativeConfigControls(
     appServerControlQuickSettingsRow,
     sessionId,
@@ -157,7 +163,7 @@ export function syncAppServerControlQuickSettingsControls(args: {
   );
 
   setAppServerControlQuickSettingsDropdownOptions(
-    appServerControlModelSelect,
+    modelSelect,
     getAppServerControlModelOptions({
       provider,
       currentValues: [draft.model, effective.model],
@@ -167,7 +173,7 @@ export function syncAppServerControlQuickSettingsControls(args: {
   );
 
   setAppServerControlQuickSettingsDropdownOptions(
-    appServerControlEffortSelect,
+    effortSelect,
     getAppServerControlEffortOptions({
       model: draft.model,
       modelOptions: preferQuickSettingsOptions(draft, effective, 'modelOptions'),
@@ -182,14 +188,14 @@ export function syncAppServerControlQuickSettingsControls(args: {
     })),
   );
 
-  syncAppServerControlQuickSettingSelect(appServerControlModelSelect, draft.model ?? '');
-  syncAppServerControlQuickSettingSelect(appServerControlEffortSelect, draft.effort ?? '');
-  syncAppServerControlQuickSettingSelect(appServerControlPlanSelect, draft.planMode);
-  syncPermissionOptions(appServerControlPermissionSelect, provider, draft, effective);
-  setAppServerControlQuickSettingsDropdownDisabled(appServerControlModelSelect, false);
-  syncEffortControlAvailability(appServerControlEffortSelect, false);
-  setAppServerControlQuickSettingsDropdownDisabled(appServerControlPlanSelect, false);
-  setAppServerControlQuickSettingsDropdownDisabled(appServerControlPermissionSelect, false);
+  syncAppServerControlQuickSettingSelect(modelSelect, draft.model ?? '');
+  syncAppServerControlQuickSettingSelect(effortSelect, draft.effort ?? '');
+  syncAppServerControlQuickSettingSelect(planSelect, draft.planMode);
+  syncPermissionOptions(permissionSelect, provider, draft, effective);
+  setAppServerControlQuickSettingsDropdownDisabled(modelSelect, locked);
+  syncEffortControlAvailability(effortSelect, locked);
+  setAppServerControlQuickSettingsDropdownDisabled(planSelect, locked);
+  setAppServerControlQuickSettingsDropdownDisabled(permissionSelect, locked);
   syncAppServerControlFastModeToggle({
     toggle: appServerControlFastToggle,
     available: supportsAppServerControlFastMode(
@@ -198,14 +204,14 @@ export function syncAppServerControlQuickSettingsControls(args: {
       preferQuickSettingsOptions(draft, effective, 'modelOptions'),
       draft.configOptions ?? effective.configOptions,
     ),
-    locked: false,
+    locked,
     enabled: draft.fastMode === 'on',
   });
 
-  syncRuntimeSettingControlStatus(appServerControlModelSelect, sessionId, 'model');
-  syncRuntimeSettingControlStatus(appServerControlEffortSelect, sessionId, 'effort');
-  syncRuntimeSettingControlStatus(appServerControlPlanSelect, sessionId, 'planMode');
-  syncRuntimeSettingControlStatus(appServerControlPermissionSelect, sessionId, 'permissionMode');
+  syncRuntimeSettingControlStatus(modelSelect, sessionId, 'model');
+  syncRuntimeSettingControlStatus(effortSelect, sessionId, 'effort');
+  syncRuntimeSettingControlStatus(planSelect, sessionId, 'planMode');
+  syncRuntimeSettingControlStatus(permissionSelect, sessionId, 'permissionMode');
   syncRuntimeSettingControlStatus(appServerControlFastToggle, sessionId, 'fastMode');
 
   syncSettingsSummaryButton(
@@ -215,6 +221,23 @@ export function syncAppServerControlQuickSettingsControls(args: {
     resolvedProviderModel,
     provider,
   );
+}
+
+function resolveQuickSettingsSelects(
+  modelSelect: HTMLSelectElement | null,
+  effortSelect: HTMLSelectElement | null,
+  planSelect: HTMLSelectElement | null,
+  permissionSelect: HTMLSelectElement | null,
+): {
+  modelSelect: HTMLSelectElement;
+  effortSelect: HTMLSelectElement;
+  planSelect: HTMLSelectElement;
+  permissionSelect: HTMLSelectElement;
+} | null {
+  if (!modelSelect || !effortSelect || !planSelect || !permissionSelect) {
+    return null;
+  }
+  return { modelSelect, effortSelect, planSelect, permissionSelect };
 }
 
 function syncSettingsSummaryButton(

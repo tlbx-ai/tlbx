@@ -2810,13 +2810,24 @@ function syncStatusRow(layoutState: AdaptiveFooterLayoutState): void {
 
   if (layoutState.appServerControlActive) {
     const startupState = getAppServerControlStartupState(layoutState.activeSessionId);
+    if (startupState === 'failed') {
+      footerStatusHost.dataset.appServerControlCompact = shouldUseCompactAppServerControlStatusRail(
+        layoutState,
+      )
+        ? 'true'
+        : 'false';
+      footerStatusHost.appendChild(createAgentStartupStatus(startupState));
+      return;
+    }
     const optimistic = canUseOptimisticAppServerControlSurface(
       layoutState.activeSessionId,
       startupState,
     );
-    if (startupState === 'ready' || optimistic)
-      renderAppServerControlStatusRow(layoutState, startupState === 'ready');
-    else footerStatusHost.appendChild(createAgentStartupStatus(startupState));
+    renderAppServerControlStatusRow(
+      layoutState,
+      startupState,
+      startupState !== 'ready' && !optimistic,
+    );
     return;
   }
 
@@ -2852,37 +2863,65 @@ function createAgentStartupStatus(state: 'loading' | 'resuming' | 'failed'): HTM
   return status;
 }
 
+function createInlineAgentStartupIndicator(state: 'loading' | 'resuming'): HTMLElement {
+  const status = document.createElement('span');
+  status.className = 'agent-startup-inline-status';
+  status.dataset.state = state;
+  status.setAttribute('role', 'status');
+  status.textContent = t(
+    state === 'resuming' ? 'smartInput.agentResuming' : 'smartInput.agentStarting',
+  );
+  return status;
+}
+
 function attachAgentSessionInfoToQuickSettingsRow(
   row: HTMLDivElement,
   sessionId: string,
-  showSessionInfo = true,
+  startupState: ReturnType<typeof getAppServerControlStartupState> = 'ready',
 ): void {
-  const existing = row.querySelector('.agent-session-info-trigger');
-  if (existing) existing.remove();
-  if (showSessionInfo) row.appendChild(createAgentSessionInfoButton(sessionId));
+  row.querySelector('.agent-session-info-trigger')?.remove();
+  row.querySelector('.agent-startup-inline-status')?.remove();
+  if (startupState === 'ready') {
+    row.appendChild(createAgentSessionInfoButton(sessionId));
+  } else if (startupState === 'loading' || startupState === 'resuming') {
+    row.appendChild(createInlineAgentStartupIndicator(startupState));
+  }
 }
 
-function appendAgentSessionInfoIfReady(
+function appendAgentSessionInfoOrStartup(
   host: HTMLElement,
   sessionId: string,
-  showSessionInfo: boolean,
+  startupState: ReturnType<typeof getAppServerControlStartupState>,
 ): void {
-  if (showSessionInfo) host.appendChild(createAgentSessionInfoButton(sessionId));
+  if (startupState === 'ready') {
+    host.appendChild(createAgentSessionInfoButton(sessionId));
+  } else if (startupState === 'loading' || startupState === 'resuming') {
+    host.appendChild(createInlineAgentStartupIndicator(startupState));
+  }
+}
+
+function hasAppServerControlStatusElements(): boolean {
+  return [
+    footerStatusHost,
+    appServerControlQuickSettingsRow,
+    appServerControlQuickSettingsActions,
+    appServerControlModelSelect,
+    appServerControlEffortSelect,
+    appServerControlFastToggle,
+    appServerControlPlanSelect,
+    appServerControlPermissionSelect,
+  ].every(Boolean);
 }
 
 function renderAppServerControlStatusRow(
   layoutState: AdaptiveFooterLayoutState,
-  showSessionInfo: boolean,
+  startupState: ReturnType<typeof getAppServerControlStartupState>,
+  controlsLocked = false,
 ): void {
   if (
+    !hasAppServerControlStatusElements() ||
     !footerStatusHost ||
-    !appServerControlQuickSettingsRow ||
-    !appServerControlQuickSettingsActions ||
-    !appServerControlModelSelect ||
-    !appServerControlEffortSelect ||
-    !appServerControlFastToggle ||
-    !appServerControlPlanSelect ||
-    !appServerControlPermissionSelect
+    !appServerControlQuickSettingsRow
   ) {
     return;
   }
@@ -2892,6 +2931,7 @@ function renderAppServerControlStatusRow(
   syncAppServerControlQuickSettingsActions(sessionId);
   const useCompactRail = shouldUseCompactAppServerControlStatusRail(layoutState);
   footerStatusHost.dataset.appServerControlCompact = useCompactRail ? 'true' : 'false';
+  appServerControlQuickSettingsRow.dataset.startupState = startupState;
 
   if (!useCompactRail) {
     appServerControlQuickSettingsRow.classList.remove(
@@ -2901,7 +2941,7 @@ function renderAppServerControlStatusRow(
     attachAgentSessionInfoToQuickSettingsRow(
       appServerControlQuickSettingsRow,
       sessionId,
-      showSessionInfo,
+      startupState,
     );
     footerStatusHost.appendChild(appServerControlQuickSettingsRow);
     return;
@@ -2911,6 +2951,7 @@ function renderAppServerControlStatusRow(
   summaryBtn.type = 'button';
   summaryBtn.className =
     'adaptive-footer-status-summary adaptive-footer-status-summary-appServerControl';
+  summaryBtn.disabled = controlsLocked;
   summaryBtn.textContent = formatAppServerControlQuickSettingsSummary(
     draft,
     getAppServerControlQuickSettingsProvider(sessionId),
@@ -2923,11 +2964,12 @@ function renderAppServerControlStatusRow(
   summaryBtn.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
+    if (controlsLocked) return;
     setAppServerControlQuickSettingsSheetOpen(!appServerControlQuickSettingsSheetOpen);
   });
   appServerControlSettingsSummaryBtn = summaryBtn;
   footerStatusHost.appendChild(summaryBtn);
-  appendAgentSessionInfoIfReady(footerStatusHost, sessionId, showSessionInfo);
+  appendAgentSessionInfoOrStartup(footerStatusHost, sessionId, startupState);
 
   setAutomationOverflowProxyAnchor(null);
   if (layoutState.isMobile && layoutState.showAutomation) {
@@ -3028,21 +3070,16 @@ function setAppServerControlQuickSettingsSheetOpen(open: boolean): void {
   if (appServerControlSettingsSummaryBtn) {
     appServerControlSettingsSummaryBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
-  if (appServerControlQuickSettingsRow) {
+  if (
+    appServerControlQuickSettingsRow &&
+    appServerControlQuickSettingsRow.classList.contains(
+      'smart-input-appServerControl-settings-sheet',
+    )
+  ) {
     appServerControlQuickSettingsRow.hidden = !open;
-    if (
-      appServerControlQuickSettingsRow.classList.contains(
-        'smart-input-appServerControl-settings-sheet',
-      )
-    ) {
-      footerStatusHost?.classList.toggle('adaptive-footer-status-sheet-open', open);
-      if (
-        open &&
-        footerStatusHost &&
-        !footerStatusHost.contains(appServerControlQuickSettingsRow)
-      ) {
-        footerStatusHost.appendChild(appServerControlQuickSettingsRow);
-      }
+    footerStatusHost?.classList.toggle('adaptive-footer-status-sheet-open', open);
+    if (open && footerStatusHost && !footerStatusHost.contains(appServerControlQuickSettingsRow)) {
+      footerStatusHost.appendChild(appServerControlQuickSettingsRow);
     }
   }
   if (!footerResizeObserver) {
@@ -3998,14 +4035,17 @@ function pinToolForSession(sessionId: string, tool: ToolKind): void {
 function syncAppServerControlQuickSettingsControls(): void {
   const sessionId = $activeSessionId.get();
   const startupState = sessionId ? getAppServerControlStartupState(sessionId) : 'loading';
-  if (
-    sessionId &&
-    isAppServerControlActiveSession(sessionId) &&
-    startupState !== 'ready' &&
-    !canUseOptimisticAppServerControlSurface(sessionId, startupState)
-  ) {
+  const appServerActive = Boolean(sessionId && isAppServerControlActiveSession(sessionId));
+  if (appServerActive && startupState === 'failed') {
     setAppServerControlQuickSettingsSheetOpen(false);
     return;
+  }
+  const controlsLocked =
+    appServerActive &&
+    startupState !== 'ready' &&
+    !canUseOptimisticAppServerControlSurface(sessionId, startupState);
+  if (controlsLocked) {
+    setAppServerControlQuickSettingsSheetOpen(false);
   }
   syncAppServerControlQuickSettingsControlsSupport({
     appServerControlQuickSettingsRow,
@@ -4017,6 +4057,7 @@ function syncAppServerControlQuickSettingsControls(): void {
     appServerControlPermissionSelect,
     appServerControlSettingsSummaryBtn,
     dockedBar,
+    controlsLocked,
     getVisibilityState: getSmartInputVisibilityState,
     setAppServerControlQuickSettingsSheetOpen,
   });
