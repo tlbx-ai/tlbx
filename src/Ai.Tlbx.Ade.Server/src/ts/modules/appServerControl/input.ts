@@ -26,6 +26,21 @@ export const APP_SERVER_CONTROL_TURN_SUBMITTED_EVENT = 'midterm:appServerControl
 export const APP_SERVER_CONTROL_TURN_ACCEPTED_EVENT = 'midterm:appServerControl-turn-accepted';
 export const APP_SERVER_CONTROL_TURN_FAILED_EVENT = 'midterm:appServerControl-turn-failed';
 export const APP_SERVER_CONTROL_STOP_CHANGED_EVENT = 'midterm:appServerControl-stop-changed';
+export const APP_SERVER_CONTROL_TURN_STATE_CHANGED_EVENT =
+  'midterm:appServerControl-turn-state-changed';
+
+const NATIVE_MID_TURN_STEER_PROVIDERS = new Set(['codex', 'claude']);
+
+/**
+ * True only for harnesses whose protocol natively injects mid-turn steering without
+ * cancelling the active turn. ACP v1 harnesses (Antigravity, Gemini, Copilot, etc.)
+ * and OpenCode emulate steering via cancel + reprompt, so prompts submitted mid-turn
+ * must be queued as pending unless the user explicitly chooses to interrupt.
+ */
+export function supportsNativeMidTurnSteer(provider: string | null | undefined): boolean {
+  if (!provider) return false;
+  return NATIVE_MID_TURN_STEER_PROVIDERS.has(provider.trim().toLowerCase());
+}
 
 export interface AppServerControlTurnSubmittedEventDetail {
   optimisticId: string;
@@ -229,11 +244,23 @@ export function syncAppServerControlTurnExecutionState(
   const state = getOrCreateAppServerControlTurnState(sessionId);
   const turnId = currentTurn?.turnId?.trim() || null;
   const running = isRunningAppServerControlTurnState(currentTurn?.state);
+  const wasRunning = state.currentTurnRunning;
   const wasStopping = isAppServerControlStopPending(sessionId);
   if (state.currentTurnId !== turnId || !running) state.interruptInFlight = false;
   state.currentTurnId = turnId;
   state.currentTurnRunning = running;
   if (wasStopping !== isAppServerControlStopPending(sessionId)) notifyStopChanged(sessionId);
+  if (
+    wasRunning !== running &&
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function'
+  ) {
+    window.dispatchEvent(
+      new CustomEvent(APP_SERVER_CONTROL_TURN_STATE_CHANGED_EVENT, {
+        detail: { sessionId, running, turnId },
+      }),
+    );
+  }
   if (turnId && running && state.pendingInterruptAfterSubmit)
     void requestAppServerControlTurnInterrupt(sessionId, state, turnId);
 }
