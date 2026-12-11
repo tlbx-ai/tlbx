@@ -502,6 +502,8 @@ public sealed class ComputerUseService : IDisposable
             }
 
             ComputerWindowInfo? scopedWindow = null;
+            string? scopedTitleQuery = null;
+            string? scopedProcessQuery = null;
             if (!string.IsNullOrWhiteSpace(request.WindowId))
             {
                 await EnsureWindowNotProtectedAsync(state, request.WindowId, exec.Token).ConfigureAwait(false);
@@ -619,6 +621,11 @@ public sealed class ComputerUseService : IDisposable
                                     activated = await MoveWindowToPreferredMonitorIfNeededAsync(activated, preferredMonitorIndex, exec.Token).ConfigureAwait(false);
                                 }
                                 scopedWindow = activated;
+                                if (!string.IsNullOrWhiteSpace(step.TitleContains)) scopedTitleQuery = step.TitleContains;
+                                if (!string.IsNullOrWhiteSpace(step.ProcessName) || !string.IsNullOrWhiteSpace(activated.ProcessName))
+                                {
+                                    scopedProcessQuery = step.ProcessName ?? activated.ProcessName;
+                                }
                                 stepResult.Detail = $"Activated '{activated.Title}' ({activated.Id})";
                             }
                             else
@@ -647,6 +654,8 @@ public sealed class ComputerUseService : IDisposable
                                     await EnsureWindowNotProtectedAsync(state, found.Id, exec.Token).ConfigureAwait(false);
                                     var activated = await _backend.ActivateWindowAsync(found.Id, restore: true, maximize: step.Maximize, bounds: step.Bounds, exec.Token).ConfigureAwait(false);
                                     scopedWindow = activated ?? found;
+                                    scopedTitleQuery = step.TitleContains;
+                                    scopedProcessQuery = step.ProcessName ?? scopedWindow.ProcessName;
                                     if (step.Bounds is null)
                                     {
                                         scopedWindow = await MoveWindowToPreferredMonitorIfNeededAsync(scopedWindow, preferredMonitorIndex, exec.Token).ConfigureAwait(false);
@@ -1266,6 +1275,20 @@ public sealed class ComputerUseService : IDisposable
                 if (step.DelayMs is > 0)
                 {
                     await Task.Delay(Math.Clamp(step.DelayMs.Value, 1, 30000), exec.Token).ConfigureAwait(false);
+                }
+            }
+
+            if (scopedWindow is not null && string.IsNullOrWhiteSpace(request.WindowId) && (request.CaptureAfter || request.UiTreeAfter))
+            {
+                var currentWins = await _backend.ListWindowsAsync(null, null, includeMinimized: true, exec.Token).ConfigureAwait(false);
+                var stillExists = currentWins.Windows.Any(w => string.Equals(w.Id, scopedWindow.Id, StringComparison.OrdinalIgnoreCase));
+                if (!stillExists && (!string.IsNullOrWhiteSpace(scopedTitleQuery) || !string.IsNullOrWhiteSpace(scopedProcessQuery)))
+                {
+                    var replacement = await WaitForMatchingWindowAsync(scopedTitleQuery, scopedProcessQuery, 2000, exec.Token).ConfigureAwait(false);
+                    if (replacement is not null)
+                    {
+                        scopedWindow = replacement;
+                    }
                 }
             }
 

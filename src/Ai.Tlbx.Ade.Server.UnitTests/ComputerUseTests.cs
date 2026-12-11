@@ -294,6 +294,8 @@ public sealed class ComputerUseTests
         Assert.Contains("computer_batch", ops);
         Assert.Equal("computer", TlbxMcpCatalog.ClassifyDomain("computer_batch"));
         Assert.Equal("computer", TlbxMcpCatalog.ClassifyDomain("computer_ui_tree"));
+        var batchOp = TlbxMcpApiTools.Operations().Single(static o => o.Name == "computer_batch");
+        Assert.Contains("faster model", batchOp.Description, StringComparison.OrdinalIgnoreCase);
     }
 
     private sealed class FakeComputerUseBackend : IComputerUseBackend
