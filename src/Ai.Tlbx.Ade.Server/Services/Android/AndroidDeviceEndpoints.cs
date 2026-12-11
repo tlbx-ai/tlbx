@@ -176,6 +176,46 @@ internal static class AndroidDeviceEndpoints
             }
         });
 
+        app.MapPost("/api/android/devices/{serial}/boot", async (HttpContext ctx, string serial, string? sessionId, CancellationToken ct) =>
+        {
+            var isMcpCall = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var effectiveSessionId = ResolveSessionId(ctx, sessionId);
+            var svc = ctx.RequestServices.GetRequiredService<AndroidDeviceService>();
+            try
+            {
+                await svc.BootIosSimulatorAsync(effectiveSessionId, serial, requireSessionApproval: isMcpCall, ct).ConfigureAwait(false);
+                return Results.Ok();
+            }
+            catch (AndroidApprovalRequiredException ex)
+            {
+                return Results.Json(new AndroidErrorResponse { Error = ex.Message }, AppJsonContext.Default.AndroidErrorResponse, statusCode: StatusCodes.Status403Forbidden);
+            }
+            catch (Exception ex) when (ex is AdbProtocolException or ArgumentException)
+            {
+                return Results.Json(new AndroidErrorResponse { Error = ex.Message }, AppJsonContext.Default.AndroidErrorResponse, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/android/devices/{serial}/shutdown", async (HttpContext ctx, string serial, string? sessionId, CancellationToken ct) =>
+        {
+            var isMcpCall = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var effectiveSessionId = ResolveSessionId(ctx, sessionId);
+            var svc = ctx.RequestServices.GetRequiredService<AndroidDeviceService>();
+            try
+            {
+                await svc.ShutdownIosSimulatorAsync(effectiveSessionId, serial, requireSessionApproval: isMcpCall, ct).ConfigureAwait(false);
+                return Results.Ok();
+            }
+            catch (AndroidApprovalRequiredException ex)
+            {
+                return Results.Json(new AndroidErrorResponse { Error = ex.Message }, AppJsonContext.Default.AndroidErrorResponse, statusCode: StatusCodes.Status403Forbidden);
+            }
+            catch (Exception ex) when (ex is AdbProtocolException or ArgumentException)
+            {
+                return Results.Json(new AndroidErrorResponse { Error = ex.Message }, AppJsonContext.Default.AndroidErrorResponse, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
         app.MapGet("/api/android/artifacts/{id}", (HttpContext ctx, string id) =>
         {
             var svc = ctx.RequestServices.GetRequiredService<AndroidDeviceService>();

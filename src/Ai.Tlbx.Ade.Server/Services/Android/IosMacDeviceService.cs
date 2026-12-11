@@ -1,12 +1,13 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 namespace Ai.Tlbx.Ade.Server.Services.Android;
 
 /// <summary>
-/// macOS-only iOS Simulator (xcrun simctl + optional idb) and physical iPhone (xcrun devicectl)
-/// provider that plugs into the unified TLBX Device viewer & MCP surface.
+/// macOS iOS Simulator (xcrun simctl + optional idb + native Simulator.app CGEvent fallback)
+/// and physical iPhone (xcrun devicectl) provider that plugs into the unified TLBX Device viewer &amp; MCP surface.
 /// Returns empty/unavailable on Windows and Linux without spawning any processes.
 /// </summary>
 public sealed class IosMacDeviceService
@@ -44,43 +45,75 @@ public sealed class IosMacDeviceService
         return devices;
     }
 
+    internal static List<AndroidDeviceInfo> ParseSimctlDevicesJson(string json)
+    {
+        var booted = new List<AndroidDeviceInfo>();
+        var shutdown = new List<AndroidDeviceInfo>();
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return booted;
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("devices", out var byRuntime) || byRuntime.ValueKind != JsonValueKind.Object)
+        {
+            return booted;
+        }
+
+        using var runtimeEnum = byRuntime.EnumerateObject();
+        foreach (var runtime in runtimeEnum)
+        {
+            if (runtime.Value.ValueKind != JsonValueKind.Array) continue;
+            if (!runtime.Name.Contains("iOS", StringComparison.OrdinalIgnoreCase)) continue;
+
+            using var itemEnum = runtime.Value.EnumerateArray();
+            foreach (var item in itemEnum)
+            {
+                if (item.TryGetProperty("isAvailable", out var avail) && avail.ValueKind == JsonValueKind.False)
+                {
+                    continue;
+                }
+
+                var udid = item.TryGetProperty("udid", out var u) ? u.GetString() : null;
+                if (string.IsNullOrWhiteSpace(udid)) continue;
+
+                var stateRaw = item.TryGetProperty("state", out var s) ? s.GetString() : null;
+                var isBooted = string.Equals(stateRaw, "Booted", StringComparison.OrdinalIgnoreCase);
+                var name = item.TryGetProperty("name", out var n) ? n.GetString() ?? "iOS Simulator" : "iOS Simulator";
+                var info = new AndroidDeviceInfo
+                {
+                    Serial = SimulatorPrefix + udid,
+                    State = isBooted ? "device" : "shutdown",
+                    Model = isBooted ? $"{name} (iOS Sim)" : $"{name} (iOS Sim · off)",
+                    Device = name,
+                    Product = runtime.Name,
+                    Platform = "ios",
+                    IsEmulator = true,
+                    SupportsTouchControl = true
+                };
+
+                if (isBooted)
+                {
+                    booted.Add(info);
+                }
+                else
+                {
+                    shutdown.Add(info);
+                }
+            }
+        }
+
+        // Booted simulators first, followed by up to 6 available shutdown simulators so users can 1-click boot
+        booted.AddRange(shutdown.Take(6));
+        return booted;
+    }
+
     private async Task AppendSimulatorsAsync(List<AndroidDeviceInfo> target, CancellationToken ct)
     {
         try
         {
-            var json = await RunProcessTextAsync("xcrun", ["simctl", "list", "devices", "booted", "-j"], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(json)) return;
-
-            using var doc = JsonDocument.Parse(json);
-            if (!doc.RootElement.TryGetProperty("devices", out var byRuntime) || byRuntime.ValueKind != JsonValueKind.Object)
-                return;
-
-            var canTap = _hasIdb.Value;
-            using var runtimeEnum = byRuntime.EnumerateObject();
-            foreach (var runtime in runtimeEnum)
-            {
-                if (runtime.Value.ValueKind != JsonValueKind.Array) continue;
-                using var itemEnum = runtime.Value.EnumerateArray();
-                foreach (var item in itemEnum)
-                {
-                    var state = item.TryGetProperty("state", out var s) ? s.GetString() : null;
-                    if (!string.Equals(state, "Booted", StringComparison.OrdinalIgnoreCase)) continue;
-                    var udid = item.TryGetProperty("udid", out var u) ? u.GetString() : null;
-                    if (string.IsNullOrWhiteSpace(udid)) continue;
-                    var name = item.TryGetProperty("name", out var n) ? n.GetString() : "iOS Simulator";
-                    target.Add(new AndroidDeviceInfo
-                    {
-                        Serial = SimulatorPrefix + udid,
-                        State = "device",
-                        Model = $"{name} (iOS Sim)",
-                        Device = name,
-                        Product = runtime.Name,
-                        Platform = "ios",
-                        IsEmulator = true,
-                        SupportsTouchControl = canTap
-                    });
-                }
-            }
+            var json = await RunProcessTextAsync("xcrun", ["simctl", "list", "devices", "available", "-j"], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+            target.AddRange(ParseSimctlDevicesJson(json));
         }
         catch
         {
@@ -152,6 +185,54 @@ public sealed class IosMacDeviceService
         }
     }
 
+    public async Task BootSimulatorAsync(string serial, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            throw new AdbProtocolException("iOS Simulator boot is only supported when tlbx-server runs on macOS.");
+        }
+        if (!IsSimulatorSerial(serial))
+        {
+            throw new AdbProtocolException("boot is only supported for iOS Simulators (ios-sim:<udid>).");
+        }
+
+        var udid = ExtractUdid(serial);
+        try
+        {
+            await RunProcessTextAsync("xcrun", ["simctl", "boot", udid], TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+        }
+        catch (AdbProtocolException ex) when (ex.Message.Contains("current state: Booted", StringComparison.OrdinalIgnoreCase))
+        {
+            // Already booted
+        }
+
+        try
+        {
+            await RunProcessTextAsync("open", ["-a", "Simulator", "--args", "-CurrentDeviceUDID", udid], TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Headless boot is still usable for simctl io screenshot/launch
+        }
+
+        await RunProcessTextAsync("xcrun", ["simctl", "bootstatus", udid, "-b"], TimeSpan.FromSeconds(45), ct).ConfigureAwait(false);
+    }
+
+    public async Task ShutdownSimulatorAsync(string serial, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            throw new AdbProtocolException("iOS Simulator shutdown is only supported when tlbx-server runs on macOS.");
+        }
+        if (!IsSimulatorSerial(serial))
+        {
+            throw new AdbProtocolException("shutdown is only supported for iOS Simulators (ios-sim:<udid>).");
+        }
+
+        var udid = ExtractUdid(serial);
+        await RunProcessTextAsync("xcrun", ["simctl", "shutdown", udid], TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+    }
+
     public async Task<(byte[] Bytes, string ContentType)> CaptureScreenshotBytesAsync(string serial, bool preferJpeg, CancellationToken ct)
     {
         if (!OperatingSystem.IsMacOS())
@@ -171,7 +252,6 @@ public sealed class IosMacDeviceService
             return (bytes, preferJpeg ? "image/jpeg" : "image/png");
         }
 
-        // Physical iOS device: try pymobiledevice3, then idevicescreenshot.
         var tempPng = Path.Combine(Path.GetTempPath(), $"tlbx-ios-shot-{Guid.NewGuid():N}.png");
         try
         {
@@ -196,6 +276,216 @@ public sealed class IosMacDeviceService
         }
     }
 
+    public async Task<List<AndroidUiNode>> DumpUiTreeAsync(string serial, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            throw new AdbProtocolException("iOS UI tree inspection is only supported when tlbx-server runs on macOS.");
+        }
+        if (!IsSimulatorSerial(serial))
+        {
+            throw new AdbProtocolException("UI tree inspection is currently only supported on iOS Simulators.");
+        }
+
+        var udid = ExtractUdid(serial);
+        if (_hasIdb.Value)
+        {
+            try
+            {
+                var json = await RunProcessTextAsync("idb", ["ui", "describe-all", "--udid", udid, "--json"], TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
+                return ParseIdbUiTreeJson(json);
+            }
+            catch
+            {
+                // Fall through to native Simulator.app Accessibility tree
+            }
+        }
+
+        const string jxa = """
+            const se = Application('System Events');
+            const sim = se.processes.byName('Simulator');
+            if (!sim.exists() || sim.windows.length === 0) { '[]'; } else {
+              const win = sim.windows[0];
+              const items = win.entireContents();
+              const out = [];
+              for (let i = 0; i < items.length && out.length < 100; i++) {
+                try {
+                  const el = items[i];
+                  const role = String(el.role() || '');
+                  const title = String(el.title() || el.description() || el.value() || '').trim();
+                  if (!title) continue;
+                  const pos = el.position();
+                  const sz = el.size();
+                  if (!pos || !sz || sz[0] < 4 || sz[1] < 4) continue;
+                  out.push({
+                    index: out.length,
+                    text: title.slice(0, 140),
+                    className: role,
+                    clickable: /Button|Link|Cell|CheckBox|TextField|Tab/i.test(role),
+                    enabled: true,
+                    focused: false,
+                    left: Math.round(pos[0]),
+                    top: Math.round(pos[1]),
+                    right: Math.round(pos[0] + sz[0]),
+                    bottom: Math.round(pos[1] + sz[1]),
+                    centerX: Math.round(pos[0] + sz[0] / 2),
+                    centerY: Math.round(pos[1] + sz[1] / 2)
+                  });
+                } catch (e) {}
+              }
+              JSON.stringify(out);
+            }
+            """;
+        var rawJson = await RunProcessTextAsync("osascript", ["-l", "JavaScript", "-e", jxa], TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+        return JsonSerializer.Deserialize(rawJson.Trim(), AppJsonContext.Default.ListAndroidUiNode) ?? [];
+    }
+
+    internal static List<AndroidUiNode> ParseIdbUiTreeJson(string json)
+    {
+        var nodes = new List<AndroidUiNode>();
+        if (string.IsNullOrWhiteSpace(json)) return nodes;
+
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return nodes;
+
+        var idx = 0;
+        using var arrEnum = doc.RootElement.EnumerateArray();
+        foreach (var el in arrEnum)
+        {
+            if (!el.TryGetProperty("frame", out var frame) || frame.ValueKind != JsonValueKind.Object) continue;
+            var x = frame.TryGetProperty("x", out var fx) ? (int)Math.Round(fx.GetDouble()) : 0;
+            var y = frame.TryGetProperty("y", out var fy) ? (int)Math.Round(fy.GetDouble()) : 0;
+            var w = frame.TryGetProperty("width", out var fw) ? (int)Math.Round(fw.GetDouble()) : 0;
+            var h = frame.TryGetProperty("height", out var fh) ? (int)Math.Round(fh.GetDouble()) : 0;
+            if (w <= 0 || h <= 0) continue;
+
+            var label = el.TryGetProperty("AXLabel", out var lbl) ? lbl.GetString() : null;
+            var title = el.TryGetProperty("title", out var ttl) ? ttl.GetString() : null;
+            var val = el.TryGetProperty("AXValue", out var av) && av.ValueKind == JsonValueKind.String ? av.GetString() : null;
+            var type = el.TryGetProperty("type", out var tp) ? tp.GetString() : null;
+            var text = !string.IsNullOrWhiteSpace(label) ? label : (!string.IsNullOrWhiteSpace(title) ? title : val);
+            if (string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(type)) continue;
+
+            nodes.Add(new AndroidUiNode
+            {
+                Index = idx++,
+                Text = text,
+                ClassName = type,
+                Clickable = type is "Button" or "Link" or "Cell" or "CheckBox" or "TextField" or "Tab",
+                Enabled = !el.TryGetProperty("enabled", out var en) || en.ValueKind != JsonValueKind.False,
+                Focused = false,
+                Left = x,
+                Top = y,
+                Right = x + w,
+                Bottom = y + h,
+                CenterX = x + (w / 2),
+                CenterY = y + (h / 2)
+            });
+        }
+        return nodes;
+    }
+
+    public async Task<byte[]> RecordScreenBytesAsync(string serial, int durationSeconds, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            throw new AdbProtocolException("iOS Simulator screen recording is only supported when tlbx-server runs on macOS.");
+        }
+        if (!IsSimulatorSerial(serial))
+        {
+            throw new AdbProtocolException("Screen recording is currently only supported on iOS Simulators.");
+        }
+
+        var udid = ExtractUdid(serial);
+        var duration = Math.Clamp(durationSeconds, 1, 30);
+        var tempMp4 = Path.Combine(Path.GetTempPath(), $"tlbx-ios-rec-{Guid.NewGuid():N}.mp4");
+        try
+        {
+            var psi = new ProcessStartInfo("xcrun")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("simctl");
+            psi.ArgumentList.Add("io");
+            psi.ArgumentList.Add(udid);
+            psi.ArgumentList.Add("recordVideo");
+            psi.ArgumentList.Add("--codec=h264");
+            psi.ArgumentList.Add("--force");
+            psi.ArgumentList.Add(tempMp4);
+
+            using var proc = Process.Start(psi) ?? throw new AdbProtocolException("Failed to start xcrun simctl recordVideo.");
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(duration), ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Send SIGINT so simctl cleanly flushes the MP4 moov atom
+                try
+                {
+                    await RunProcessTextAsync("kill", ["-INT", proc.Id.ToString(CultureInfo.InvariantCulture)], TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false);
+                }
+                catch { }
+                using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                try { await proc.WaitForExitAsync(waitCts.Token).ConfigureAwait(false); }
+                catch { try { proc.Kill(entireProcessTree: true); } catch { } }
+            }
+
+            if (!File.Exists(tempMp4))
+            {
+                throw new AdbProtocolException("iOS Simulator recordVideo did not produce an MP4 file.");
+            }
+            var bytes = await File.ReadAllBytesAsync(tempMp4, ct).ConfigureAwait(false);
+            if (bytes.Length < 64)
+            {
+                throw new AdbProtocolException("iOS Simulator recordVideo produced an empty MP4 file.");
+            }
+            return bytes;
+        }
+        finally
+        {
+            try { if (File.Exists(tempMp4)) File.Delete(tempMp4); } catch { }
+        }
+    }
+
+    public async Task<string> ReadSimulatorLogsAsync(string serial, string? packageName, string? tag, int maxLines, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            throw new AdbProtocolException("iOS Simulator logs are only supported when tlbx-server runs on macOS.");
+        }
+        if (!IsSimulatorSerial(serial))
+        {
+            throw new AdbProtocolException("Simulator log reading is currently only supported on iOS Simulators.");
+        }
+
+        var udid = ExtractUdid(serial);
+        var args = new List<string> { "simctl", "spawn", udid, "log", "show", "--last", "2m", "--style", "compact" };
+        if (!string.IsNullOrWhiteSpace(packageName))
+        {
+            var safePkg = packageName.Trim().Replace("\"", string.Empty, StringComparison.Ordinal);
+            args.Add("--predicate");
+            args.Add($"processImagePath CONTAINS[c] \"{safePkg}\" OR subsystem CONTAINS[c] \"{safePkg}\"");
+        }
+        else if (!string.IsNullOrWhiteSpace(tag))
+        {
+            var safeTag = tag.Trim().Replace("\"", string.Empty, StringComparison.Ordinal);
+            args.Add("--predicate");
+            args.Add($"category CONTAINS[c] \"{safeTag}\" OR eventMessage CONTAINS[c] \"{safeTag}\"");
+        }
+
+        var output = await RunProcessTextAsync("xcrun", [.. args], TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+        var lines = output.Split('\n');
+        if (lines.Length > maxLines)
+        {
+            return string.Join('\n', lines[^maxLines..]);
+        }
+        return output;
+    }
+
     public async Task ExecuteStepAsync(string serial, AndroidBatchStep step, CancellationToken ct)
     {
         if (!OperatingSystem.IsMacOS())
@@ -213,6 +503,14 @@ public sealed class IosMacDeviceService
                 var ms = Math.Clamp(step.DurationMs ?? step.DelayMs ?? 500, 10, 15_000);
                 await Task.Delay(ms, ct).ConfigureAwait(false);
                 step.DelayMs = null;
+                return;
+
+            case "boot":
+                await BootSimulatorAsync(serial, ct).ConfigureAwait(false);
+                return;
+
+            case "shutdown":
+                await ShutdownSimulatorAsync(serial, ct).ConfigureAwait(false);
                 return;
 
             case "open_url":
@@ -244,11 +542,18 @@ public sealed class IosMacDeviceService
         {
             throw new AdbProtocolException("Apple iOS security does not allow raw touch/key injection on physical iPhones without an XCTest runner. Live viewing, screenshots, and app launch are supported.");
         }
-        if (!_hasIdb.Value)
+
+        if (_hasIdb.Value)
         {
-            throw new AdbProtocolException("Touch/key injection on iOS Simulator requires 'idb' (install via: brew tap facebook/fb && brew install idb-companion && pip3 install fb-idb).");
+            await ExecuteIdbStepAsync(udid, action, step, ct).ConfigureAwait(false);
+            return;
         }
 
+        await ExecuteNativeSimulatorStepAsync(udid, serial, action, step, ct).ConfigureAwait(false);
+    }
+
+    private static async Task ExecuteIdbStepAsync(string udid, string action, AndroidBatchStep step, CancellationToken ct)
+    {
         switch (action)
         {
             case "tap":
@@ -296,6 +601,147 @@ public sealed class IosMacDeviceService
         }
     }
 
+    private async Task ExecuteNativeSimulatorStepAsync(string udid, string serial, string action, AndroidBatchStep step, CancellationToken ct)
+    {
+        switch (action)
+        {
+            case "text":
+            {
+                if (string.IsNullOrEmpty(step.Text)) throw new ArgumentException("text requires non-empty text.");
+                // Copy directly into the Simulator pasteboard via simctl pbcopy, then send Cmd+V
+                var psi = new ProcessStartInfo("xcrun")
+                {
+                    RedirectStandardInput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                psi.ArgumentList.Add("simctl");
+                psi.ArgumentList.Add("pbcopy");
+                psi.ArgumentList.Add(udid);
+                using (var proc = Process.Start(psi) ?? throw new AdbProtocolException("Failed to start xcrun simctl pbcopy."))
+                {
+                    await proc.StandardInput.WriteAsync(step.Text.AsMemory(), ct).ConfigureAwait(false);
+                    proc.StandardInput.Close();
+                    await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+                }
+
+                const string pasteJxa = """
+                    const se = Application('System Events');
+                    const sim = Application('Simulator');
+                    sim.activate();
+                    delay(0.08);
+                    se.keystroke('v', { using: ['command down'] });
+                    """;
+                await RunProcessTextAsync("osascript", ["-l", "JavaScript", "-e", pasteJxa], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                return;
+            }
+
+            case "key":
+            {
+                var k = (step.Key ?? string.Empty).Trim().ToUpperInvariant();
+                var keyJxa = k switch
+                {
+                    "HOME" => "se.keystroke('h', { using: ['command down', 'shift down'] });",
+                    "POWER" or "LOCK" => "se.keystroke('l', { using: ['command down'] });",
+                    "ENTER" or "RETURN" => "se.keyCode(36);",
+                    "DEL" or "BACKSPACE" => "se.keyCode(51);",
+                    "SHAKE" => "se.keystroke('z', { using: ['control down', 'command down'] });",
+                    _ => throw new ArgumentException($"Unsupported iOS Simulator key '{step.Key}'. Supported: HOME, LOCK, ENTER, DEL, SHAKE.")
+                };
+                var script = $"Application('Simulator').activate(); delay(0.06); const se = Application('System Events'); {keyJxa}";
+                await RunProcessTextAsync("osascript", ["-l", "JavaScript", "-e", script], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                return;
+            }
+
+            case "tap":
+            case "swipe":
+            {
+                // Map device screenshot pixel coordinates to Simulator.app window coordinates
+                var (shotBytes, _) = await CaptureScreenshotBytesAsync(serial, preferJpeg: false, ct).ConfigureAwait(false);
+                var (devW, devH) = ReadPngDimensions(shotBytes);
+                if (devW <= 0 || devH <= 0)
+                {
+                    devW = 1179;
+                    devH = 2556;
+                }
+
+                if (action == "tap")
+                {
+                    if (step.X is null || step.Y is null) throw new ArgumentException("tap requires x and y.");
+                    var rx = Math.Clamp((double)step.X.Value / devW, 0.0, 1.0).ToString("0.####", CultureInfo.InvariantCulture);
+                    var ry = Math.Clamp((double)step.Y.Value / devH, 0.0, 1.0).ToString("0.####", CultureInfo.InvariantCulture);
+                    var jxa = $$"""
+                        ObjC.import('CoreGraphics');
+                        Application('Simulator').activate();
+                        delay(0.06);
+                        const se = Application('System Events');
+                        const win = se.processes.byName('Simulator').windows[0];
+                        const pos = win.position();
+                        const sz = win.size();
+                        const titleBar = 28;
+                        const px = pos[0] + sz[0] * {{rx}};
+                        const py = pos[1] + titleBar + (sz[1] - titleBar) * {{ry}};
+                        const pt = $.CGPointMake(px, py);
+                        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, $.kCGMouseButtonLeft));
+                        delay(0.015);
+                        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft));
+                        delay(0.03);
+                        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft));
+                        """;
+                    await RunProcessTextAsync("osascript", ["-l", "JavaScript", "-e", jxa], TimeSpan.FromSeconds(6), ct).ConfigureAwait(false);
+                    return;
+                }
+
+                if (step.X1 is null || step.Y1 is null || step.X2 is null || step.Y2 is null)
+                    throw new ArgumentException("swipe requires x1, y1, x2, and y2.");
+                var rx1 = Math.Clamp((double)step.X1.Value / devW, 0.0, 1.0).ToString("0.####", CultureInfo.InvariantCulture);
+                var ry1 = Math.Clamp((double)step.Y1.Value / devH, 0.0, 1.0).ToString("0.####", CultureInfo.InvariantCulture);
+                var rx2 = Math.Clamp((double)step.X2.Value / devW, 0.0, 1.0).ToString("0.####", CultureInfo.InvariantCulture);
+                var ry2 = Math.Clamp((double)step.Y2.Value / devH, 0.0, 1.0).ToString("0.####", CultureInfo.InvariantCulture);
+                var durSec = (Math.Clamp(step.DurationMs ?? 300, 50, 5000) / 1000.0 / 10.0).ToString("0.###", CultureInfo.InvariantCulture);
+                var swipeJxa = $$"""
+                    ObjC.import('CoreGraphics');
+                    Application('Simulator').activate();
+                    delay(0.06);
+                    const se = Application('System Events');
+                    const win = se.processes.byName('Simulator').windows[0];
+                    const pos = win.position();
+                    const sz = win.size();
+                    const titleBar = 28;
+                    const x1 = pos[0] + sz[0] * {{rx1}}, y1 = pos[1] + titleBar + (sz[1] - titleBar) * {{ry1}};
+                    const x2 = pos[0] + sz[0] * {{rx2}}, y2 = pos[1] + titleBar + (sz[1] - titleBar) * {{ry2}};
+                    const p0 = $.CGPointMake(x1, y1);
+                    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, p0, $.kCGMouseButtonLeft));
+                    delay(0.02);
+                    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, p0, $.kCGMouseButtonLeft));
+                    for (let i = 1; i <= 10; i++) {
+                      const t = i / 10;
+                      $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDragged, $.CGPointMake(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t), $.kCGMouseButtonLeft));
+                      delay({{durSec}});
+                    }
+                    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, $.CGPointMake(x2, y2), $.kCGMouseButtonLeft));
+                    """;
+                await RunProcessTextAsync("osascript", ["-l", "JavaScript", "-e", swipeJxa], TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
+                return;
+            }
+
+            default:
+                throw new ArgumentException($"Unsupported iOS action '{step.Action}'.");
+        }
+    }
+
+    private static (int Width, int Height) ReadPngDimensions(byte[] png)
+    {
+        if (png.Length < 24 || png[0] != 0x89 || png[1] != 0x50 || png[2] != 0x4E || png[3] != 0x47)
+        {
+            return (0, 0);
+        }
+        var w = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
+        var h = (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23];
+        return (w, h);
+    }
+
     private static bool CheckIdbAvailable()
     {
         if (!OperatingSystem.IsMacOS()) return false;
@@ -321,7 +767,7 @@ public sealed class IosMacDeviceService
     private static async Task<string> RunProcessTextAsync(string fileName, string[] args, TimeSpan timeout, CancellationToken ct)
     {
         var bytes = await RunProcessBytesAsync(fileName, args, timeout, ct).ConfigureAwait(false);
-        return System.Text.Encoding.UTF8.GetString(bytes);
+        return Encoding.UTF8.GetString(bytes);
     }
 
     private static async Task<byte[]> RunProcessBytesAsync(string fileName, string[] args, TimeSpan timeout, CancellationToken ct)
@@ -347,7 +793,7 @@ public sealed class IosMacDeviceService
             await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
             await proc.WaitForExitAsync(linked.Token).ConfigureAwait(false);
         }
-        catch
+        catch (OperationCanceledException)
         {
             try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
             throw;
@@ -355,11 +801,10 @@ public sealed class IosMacDeviceService
 
         if (proc.ExitCode != 0)
         {
-            var err = (await stderrTask.ConfigureAwait(false)).Trim();
-            throw new AdbProtocolException(string.IsNullOrEmpty(err)
-                ? string.Create(CultureInfo.InvariantCulture, $"{fileName} exited with code {proc.ExitCode}.")
-                : err);
+            var err = stderrTask.Result.Trim();
+            throw new AdbProtocolException(string.IsNullOrWhiteSpace(err) ? string.Create(CultureInfo.InvariantCulture, $"'{fileName}' exited with code {proc.ExitCode}.") : err);
         }
+
         return stdout.ToArray();
     }
 }

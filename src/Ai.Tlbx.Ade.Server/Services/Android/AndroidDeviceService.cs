@@ -235,7 +235,7 @@ public sealed partial class AndroidDeviceService
         };
     }
 
-    public async Task<string> ResolveAuthorizedSerialAsync(string? sessionId, string? requestedSerial, bool requireSessionApproval, CancellationToken ct)
+    public async Task<string> ResolveAuthorizedSerialAsync(string? sessionId, string? requestedSerial, bool requireSessionApproval, CancellationToken ct, bool allowShutdown = false)
     {
         var devices = new List<AndroidDeviceInfo>();
         string? adbError = null;
@@ -268,9 +268,10 @@ public sealed partial class AndroidDeviceService
             {
                 throw new AdbProtocolException($"Device '{requestedSerial}' is not connected.");
             }
-            if (!string.Equals(match.State, "device", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(match.State, "device", StringComparison.OrdinalIgnoreCase) &&
+                !(allowShutdown && string.Equals(match.State, "shutdown", StringComparison.OrdinalIgnoreCase)))
             {
-                throw new AdbProtocolException($"Device '{match.Serial}' is in state '{match.State}' (expected 'device'). Accept USB debugging on the device if unauthorized.");
+                throw new AdbProtocolException($"Device '{match.Serial}' is in state '{match.State}' (expected 'device'). Accept USB debugging on the device if unauthorized, or boot the iOS Simulator first.");
             }
             serial = match.Serial;
         }
@@ -422,12 +423,42 @@ public sealed partial class AndroidDeviceService
 
     public bool TryGetArtifact(string id, out ArtifactEntry entry) => _artifacts.TryGetValue(id, out entry!);
 
+    public async Task BootIosSimulatorAsync(string? sessionId, string serial, bool requireSessionApproval, CancellationToken ct)
+    {
+        var resolved = await ResolveAuthorizedSerialAsync(sessionId, serial, requireSessionApproval, ct, allowShutdown: true).ConfigureAwait(false);
+        if (_iosService is null || !IosMacDeviceService.IsSimulatorSerial(resolved))
+        {
+            throw new AdbProtocolException("boot is only supported for macOS iOS Simulators.");
+        }
+        await _iosService.BootSimulatorAsync(resolved, ct).ConfigureAwait(false);
+    }
+
+    public async Task ShutdownIosSimulatorAsync(string? sessionId, string serial, bool requireSessionApproval, CancellationToken ct)
+    {
+        var resolved = await ResolveAuthorizedSerialAsync(sessionId, serial, requireSessionApproval, ct, allowShutdown: true).ConfigureAwait(false);
+        if (_iosService is null || !IosMacDeviceService.IsSimulatorSerial(resolved))
+        {
+            throw new AdbProtocolException("shutdown is only supported for macOS iOS Simulators.");
+        }
+        await _iosService.ShutdownSimulatorAsync(resolved, ct).ConfigureAwait(false);
+    }
+
     public async Task<AndroidUiTreeResponse> DumpUiTreeAsync(string? sessionId, string? requestedSerial, bool requireSessionApproval, CancellationToken ct)
     {
         var serial = await ResolveAuthorizedSerialAsync(sessionId, requestedSerial, requireSessionApproval, ct).ConfigureAwait(false);
         if (IosMacDeviceService.IsIosSerial(serial))
         {
-            throw new AdbProtocolException("UI hierarchy dump (uiautomator) is currently only supported on Android devices.");
+            if (_iosService is null)
+            {
+                throw new AdbProtocolException("iOS device provider is not available.");
+            }
+            var iosNodes = await _iosService.DumpUiTreeAsync(serial, ct).ConfigureAwait(false);
+            return new AndroidUiTreeResponse
+            {
+                Serial = serial,
+                NodeCount = iosNodes.Count,
+                Nodes = iosNodes
+            };
         }
         // Non-PTY ADB shell sessions have no /dev/tty on Android 14+, so dumping to a temp
         // file and streaming it back via cat works reliably across Android versions.
@@ -447,8 +478,9 @@ public sealed partial class AndroidDeviceService
 
     public async Task<AndroidBatchResponse> ExecuteBatchAsync(string? sessionId, AndroidBatchRequest request, bool requireSessionApproval, CancellationToken ct)
     {
-        var serial = await ResolveAuthorizedSerialAsync(sessionId, request.Serial, requireSessionApproval, ct).ConfigureAwait(false);
         var steps = request.Steps ?? [];
+        var startsWithBoot = steps.Count > 0 && string.Equals(steps[0].Action?.Trim(), "boot", StringComparison.OrdinalIgnoreCase);
+        var serial = await ResolveAuthorizedSerialAsync(sessionId, request.Serial, requireSessionApproval, ct, allowShutdown: startsWithBoot).ConfigureAwait(false);
         if (steps.Count > MaxBatchSteps)
         {
             throw new ArgumentException($"At most {MaxBatchSteps} steps are allowed per android_batch call.");
@@ -620,6 +652,25 @@ public sealed partial class AndroidDeviceService
     {
         var serial = await ResolveAuthorizedSerialAsync(sessionId, requestedSerial, requireSessionApproval, ct).ConfigureAwait(false);
         var duration = Math.Clamp(durationSeconds ?? 5, 1, 30);
+        if (IosMacDeviceService.IsIosSerial(serial))
+        {
+            if (_iosService is null)
+            {
+                throw new AdbProtocolException("iOS device provider is not available.");
+            }
+            var iosMp4 = await _iosService.RecordScreenBytesAsync(serial, duration, ct).ConfigureAwait(false);
+            var iosArtifact = SaveArtifact(iosMp4, ".mp4", "video/mp4", sessionId);
+            return new AndroidScreenrecordResponse
+            {
+                Serial = serial,
+                DurationSeconds = duration,
+                Bytes = iosMp4.Length,
+                ArtifactId = iosArtifact.Id,
+                ArtifactUrl = $"/api/android/artifacts/{iosArtifact.Id}",
+                FilePath = iosArtifact.FilePath,
+                CapturedAt = iosArtifact.CreatedAt
+            };
+        }
         var rate = Math.Clamp(bitRate ?? 4_000_000, 500_000, 16_000_000);
         var remotePath = $"/data/local/tmp/tlbx_rec_{Guid.NewGuid():N}.mp4";
 
@@ -670,6 +721,21 @@ public sealed partial class AndroidDeviceService
     {
         var serial = await ResolveAuthorizedSerialAsync(sessionId, requestedSerial, requireSessionApproval, ct).ConfigureAwait(false);
         var maxLines = Math.Clamp(lines ?? 120, 10, 500);
+        if (IosMacDeviceService.IsIosSerial(serial))
+        {
+            if (_iosService is null)
+            {
+                throw new AdbProtocolException("iOS device provider is not available.");
+            }
+            var iosLog = await _iosService.ReadSimulatorLogsAsync(serial, packageName, tag, maxLines, ct).ConfigureAwait(false);
+            var iosLines = string.IsNullOrEmpty(iosLog) ? 0 : iosLog.Split('\n').Length;
+            return new AndroidLogcatResponse
+            {
+                Serial = serial,
+                Lines = iosLines,
+                Output = iosLog
+            };
+        }
         var cmd = string.Create(CultureInfo.InvariantCulture, $"logcat -d -t {maxLines}");
 
         if (!string.IsNullOrWhiteSpace(packageName))
