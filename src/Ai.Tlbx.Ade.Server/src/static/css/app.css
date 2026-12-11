@@ -22163,7 +22163,7 @@ body.keyboard-visible .adaptive-footer-dock[data-device='mobile'] .adaptive-foot
   z-index: 2;
   order: 0;
   padding-top: 0;
-  padding-bottom: 2px;
+  padding-bottom: 0;
   background: linear-gradient(
     0deg,
     color-mix(in srgb, var(--terminal-ui-background, var(--terminal-bg)) 98%, transparent),
@@ -23503,8 +23503,7 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   }
 
   body.keyboard-visible .terminal-page {
-    /* Keep the composer clear of the keyboard edge in mobile Link frames. */
-    padding-bottom: 16px;
+    padding-bottom: 0;
   }
 
   body.keyboard-replacement .smart-input-mobile-touch-host:not([hidden]) {
@@ -25190,6 +25189,10 @@ button.tree-expand { height: 22px; padding: 0; border: 0; background: transparen
   .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) {
     --command-bay-gap: 3px;
     padding: 2px 4px calc(3px + var(--safe-area-inset-bottom));
+  }
+  body.keyboard-visible
+    .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) {
+    padding-bottom: 2px;
   }
   .adaptive-footer-dock[data-surface='appServerControl']:not([data-composer-expanded='true']) .adaptive-footer-status[data-appServerControl-compact='true'] {
     min-height: 24px;
