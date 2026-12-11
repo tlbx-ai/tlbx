@@ -18,7 +18,6 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -36,18 +35,17 @@ import android.widget.Toast
 import java.net.URI
 
 /**
- * Full-screen, high-performance browser shell for the provisioned tlbx Link tunnel.
- * - Zero permanent native chrome.
- * - Edge-to-edge system bar & display-cutout insets with consumed propagation (no double bottom padding).
- * - Dynamic status bar theming synchronized with the loaded tlbx theme.
- * - Just-in-time runtime permissions for Voice AI (microphone), camera, and multi-file uploads.
+ * Full-screen, edge-to-edge browser shell for tlbx Link (v3).
+ * - Launches directly into `https://lnk.tlbx.ai` (or the last visited machine deep link).
+ * - Persists `history.pushState` deep links (`/brain`, `/<scope>/<box>`) automatically.
+ * - Grants just-in-time microphone/camera permissions to both `lnk.tlbx.ai` and its `workspace.` origin.
+ * - Zero permanent native chrome; Link Settings are reachable via the app shortcut or error screen.
  */
 class MainActivity : Activity() {
 
     private lateinit var store: TunnelStore
     private lateinit var rootView: View
     private lateinit var webView: WebView
-    private lateinit var portalSettingsPill: Button
     private lateinit var errorOverlay: View
     private lateinit var errorDetail: TextView
 
@@ -55,8 +53,6 @@ class MainActivity : Activity() {
     private var pendingWebPermission: PermissionRequest? = null
     private var predictiveBackCallback: Any? = null
     private var backgroundedAt = 0L
-    private var pendingProvision: PendingKeyProvisioning.Payload? = null
-    private var provisioningInjected = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.AppTheme)
@@ -68,8 +64,8 @@ class MainActivity : Activity() {
         store = TunnelStore(this)
         val explicitSetup = intent?.action == SetupActivity.ACTION_TUNNEL_SETUP ||
             intent?.getBooleanExtra(SetupActivity.EXTRA_OPEN_SETUP, false) == true
-        if (explicitSetup || !store.isProvisioned) {
-            openTunnelSetup()
+        if (explicitSetup) {
+            openLinkSettings()
             return
         }
 
@@ -77,29 +73,39 @@ class MainActivity : Activity() {
 
         rootView = findViewById(R.id.workspace_root)
         webView = findViewById(R.id.webview)
-        portalSettingsPill = findViewById(R.id.btn_portal_settings)
         errorOverlay = findViewById(R.id.error_overlay)
         errorDetail = findViewById(R.id.error_detail)
 
         applySystemBarAppearance(DEFAULT_CHROME_BG)
         applyDeviceInsets(rootView)
 
-        portalSettingsPill.setOnClickListener { openTunnelSetup() }
         findViewById<Button>(R.id.btn_error_retry).setOnClickListener {
             errorOverlay.visibility = View.GONE
             webView.loadUrl(store.targetUrl())
         }
-        findViewById<Button>(R.id.btn_error_settings).setOnClickListener { openTunnelSetup() }
+        findViewById<Button>(R.id.btn_error_settings).setOnClickListener { openLinkSettings() }
 
-        pendingProvision = PendingKeyProvisioning.takeForOrigin(store.tunnelOrigin)
         configureWebView()
         registerPredictiveBack()
 
-        if (pendingProvision != null) {
-            webView.loadUrl("${store.tunnelOrigin}/")
+        val initialUrl = resolveLaunchUrl(intent)
+        if (initialUrl != null) {
+            webView.loadUrl(initialUrl)
         } else if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
             webView.loadUrl(store.targetUrl())
         }
+    }
+
+    private fun resolveLaunchUrl(intent: Intent?): String? {
+        if (intent?.getBooleanExtra(EXTRA_FORCE_OVERVIEW, false) == true) {
+            store.lastPath = null
+            return store.overviewUrl()
+        }
+        val data = intent?.dataString
+        if (!data.isNullOrBlank() && TunnelStore.sameOrigin(data, store.serverOrigin)) {
+            return data
+        }
+        return null
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -125,15 +131,13 @@ class MainActivity : Activity() {
             offscreenPreRaster = true
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             safeBrowsingEnabled = true
-            userAgentString = "$userAgentString tlbx-android/2.1"
+            userAgentString = "$userAgentString tlbx-android/3.0"
         }
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
-            setAcceptThirdPartyCookies(webView, false)
+            setAcceptThirdPartyCookies(webView, true)
         }
-
-        webView.addJavascriptInterface(KeyProvisionBridge(), JS_BRIDGE_NAME)
 
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             handleDownload(url, userAgent, contentDisposition, mimeType)
@@ -151,7 +155,7 @@ class MainActivity : Activity() {
             }
 
             override fun onPermissionRequest(request: PermissionRequest) {
-                if (!sameOrigin(request.origin?.toString(), store.tunnelOrigin)) {
+                if (!TunnelStore.isTrustedLinkOrigin(request.origin?.toString(), store.serverOrigin)) {
                     request.deny()
                     return
                 }
@@ -192,14 +196,15 @@ class MainActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                updatePortalChrome(url)
+                recordVisitedLinkPath(url)
                 syncStatusBarColorFromPage()
                 view.postDelayed({ syncStatusBarColorFromPage() }, 1500L)
                 view.postDelayed({ syncStatusBarColorFromPage() }, 4000L)
-                if (pendingProvision != null && !provisioningInjected && sameOrigin(url, store.tunnelOrigin)) {
-                    provisioningInjected = true
-                    injectOneShotKeyProvisioning()
-                }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                recordVisitedLinkPath(url)
             }
 
             override fun onReceivedError(
@@ -208,7 +213,7 @@ class MainActivity : Activity() {
                 error: WebResourceError
             ) {
                 if (request.isForMainFrame) {
-                    errorDetail.text = error.description?.toString() ?: store.tunnelOrigin
+                    errorDetail.text = error.description?.toString() ?: store.serverOrigin
                     errorOverlay.visibility = View.VISIBLE
                 }
             }
@@ -221,8 +226,9 @@ class MainActivity : Activity() {
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (!request.isForMainFrame) return false
                 val target = request.url
-                if (sameOrigin(target.toString(), store.tunnelOrigin)) return false
+                if (TunnelStore.isTrustedLinkOrigin(target.toString(), store.serverOrigin)) return false
                 return openExternally(target)
             }
 
@@ -233,6 +239,19 @@ class MainActivity : Activity() {
                 recreate()
                 return true
             }
+        }
+    }
+
+    private fun recordVisitedLinkPath(url: String?) {
+        if (!TunnelStore.sameOrigin(url, store.serverOrigin)) return
+        val path = runCatching { URI(url ?: return).path }.getOrNull().orEmpty()
+        if (path.isEmpty() || path == "/" || path.equals("/index.html", ignoreCase = true)) {
+            store.lastPath = null
+            return
+        }
+        val segments = path.trim('/').split('/').filter { it.isNotEmpty() }
+        if (segments.size in 1..2) {
+            store.lastPath = "/${segments.joinToString("/")}"
         }
     }
 
@@ -321,13 +340,6 @@ class MainActivity : Activity() {
         return Color.rgb(r, g, b)
     }
 
-    /**
-     * Device-accurate edge-to-edge inset handling:
-     * - Top/sides respect both status bar and display cutout (notch/punch-hole).
-     * - Bottom uses full IME height when keyboard is open; when closed, keeps only a compact
-     *   gesture-pill clearance (max 10dp for gesture nav) or full 3-button nav height.
-     * - Returns WindowInsets.CONSUMED so WebView does NOT double-apply env(safe-area-inset-*).
-     */
     private fun applyDeviceInsets(root: View) {
         val gestureThresholdPx = (32f * resources.displayMetrics.density).toInt()
 
@@ -341,9 +353,6 @@ class MainActivity : Activity() {
                 val left = maxOf(nav.left, cutout.left)
                 val top = maxOf(status.top, cutout.top)
                 val right = maxOf(nav.right, cutout.right)
-                // Edge-to-edge on gesture navigation: let the WebView draw all the way to the
-                // physical bottom edge behind the floating gesture pill (zero wasted black strip).
-                // Reserve full bottom height only for IME (keyboard) or 3-button nav bars.
                 val bottom = when {
                     ime.bottom > 0 -> ime.bottom
                     nav.bottom > gestureThresholdPx -> nav.bottom
@@ -372,90 +381,7 @@ class MainActivity : Activity() {
         root.requestApplyInsets()
     }
 
-    /**
-     * Provisions the staged root key into `lnk.tlbx.ai`'s IndexedDB (`tlbx-link` / `vault`)
-     * as a non-extractable HKDF CryptoKey, then navigates to the selected machine.
-     */
-    private fun injectOneShotKeyProvisioning() {
-        val script = """
-            (async () => {
-              try {
-                const rawJson = window.$JS_BRIDGE_NAME && window.$JS_BRIDGE_NAME.consumePayload();
-                if (!rawJson) return;
-                const payload = JSON.parse(rawJson);
-                const origin = location.origin;
-                const b64 = payload.rootB64u.replace(/-/g, '+').replace(/_/g, '/');
-                const pad = '='.repeat((4 - (b64.length % 4)) % 4);
-                const bin = atob(b64 + pad);
-                const rootBytes = new Uint8Array(bin.length);
-                for (let i = 0; i < bin.length; i++) rootBytes[i] = bin.charCodeAt(i);
-                const root = await crypto.subtle.importKey('raw', rootBytes, 'HKDF', false, ['deriveBits']);
-                rootBytes.fill(0);
-                const bits = await crypto.subtle.deriveBits(
-                  { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new TextEncoder().encode('tlbx-link/v2/vault|' + origin) },
-                  root,
-                  256
-                );
-                const tokenBytes = new Uint8Array(bits);
-                let tokenStr = '';
-                for (let i = 0; i < tokenBytes.length; i++) tokenStr += String.fromCharCode(tokenBytes[i]);
-                const vaultToken = btoa(tokenStr).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-                const db = await new Promise((resolve, reject) => {
-                  const req = indexedDB.open('tlbx-link', 1);
-                  req.onupgradeneeded = () => req.result.createObjectStore('vault');
-                  req.onsuccess = () => resolve(req.result);
-                  req.onerror = () => reject(req.error);
-                });
-                await new Promise((resolve, reject) => {
-                  const tx = db.transaction('vault', 'readwrite');
-                  const st = tx.objectStore('vault');
-                  st.put({ version: 2, origin, root, vaultToken, devices: payload.devices || [] }, 'k:' + vaultToken);
-                  if (payload.preferredDeviceId) {
-                    st.put({ deviceId: payload.preferredDeviceId, vaultToken }, 'current');
-                  }
-                  tx.oncomplete = () => { db.close(); resolve(); };
-                  tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
-                });
-                if (navigator.storage && navigator.storage.persist) {
-                  navigator.storage.persist().catch(() => {});
-                }
-                const nextPath = payload.preferredSlug ? ('/' + encodeURIComponent(payload.preferredSlug)) : '/';
-                location.replace(origin + nextPath);
-              } catch (e) {
-                console.error('tlbx key provisioning failed', e);
-              }
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(script, null)
-    }
-
-    inner class KeyProvisionBridge {
-        @JavascriptInterface
-        fun consumePayload(): String? {
-            val payload = pendingProvision ?: return null
-            pendingProvision = null
-            val b64u = LinkKeyCrypto.toBase64Url(payload.rootKeyBytes)
-            payload.zero()
-            return org.json.JSONObject().apply {
-                put("rootB64u", b64u)
-                put("devices", org.json.JSONArray(payload.devicesJson))
-                if (payload.preferredDeviceId != null) put("preferredDeviceId", payload.preferredDeviceId)
-                if (payload.preferredSlug != null) put("preferredSlug", payload.preferredSlug)
-            }.toString()
-        }
-    }
-
-    private fun updatePortalChrome(url: String?) {
-        val path = runCatching { URI(url ?: return).path }.getOrNull().orEmpty()
-        val isLandingPortal = path.isEmpty() || path == "/" || path.equals("/index.html", ignoreCase = true)
-        portalSettingsPill.visibility = if (isLandingPortal) View.VISIBLE else View.GONE
-        if (!isLandingPortal && sameOrigin(url, store.tunnelOrigin)) {
-            val slug = path.trim('/').takeIf { it.isNotEmpty() && !it.contains('/') }
-            if (slug != null) store.lastSlug = slug
-        }
-    }
-
-    private fun openTunnelSetup() {
+    private fun openLinkSettings() {
         startActivity(Intent(this, SetupActivity::class.java).apply {
             putExtra(SetupActivity.EXTRA_OPEN_SETUP, true)
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -493,20 +419,6 @@ class MainActivity : Activity() {
     } catch (_: ActivityNotFoundException) {
         Toast.makeText(this, R.string.no_app_for_link, Toast.LENGTH_SHORT).show()
         true
-    }
-
-    private fun sameOrigin(candidate: String?, configured: String): Boolean = runCatching {
-        val left = URI(candidate ?: return false)
-        val right = URI(configured)
-        left.scheme.equals(right.scheme, ignoreCase = true) &&
-            left.host.equals(right.host, ignoreCase = true) &&
-            effectivePort(left) == effectivePort(right)
-    }.getOrDefault(false)
-
-    private fun effectivePort(uri: URI): Int = when {
-        uri.port >= 0 -> uri.port
-        uri.scheme.equals("https", ignoreCase = true) -> 443
-        else -> 80
     }
 
     @Deprecated("Handled via startActivityForResult without AndroidX dependency")
@@ -565,7 +477,12 @@ class MainActivity : Activity() {
         if (intent?.action == SetupActivity.ACTION_TUNNEL_SETUP ||
             intent?.getBooleanExtra(SetupActivity.EXTRA_OPEN_SETUP, false) == true
         ) {
-            openTunnelSetup()
+            openLinkSettings()
+            return
+        }
+        val nextUrl = resolveLaunchUrl(intent)
+        if (nextUrl != null && ::webView.isInitialized) {
+            webView.loadUrl(nextUrl)
         }
     }
 
@@ -618,8 +535,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        pendingProvision?.zero()
-        pendingProvision = null
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
         pendingWebPermission?.deny()
@@ -634,8 +549,8 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val DEFAULT_CHROME_BG = Color.BLACK
-        private const val JS_BRIDGE_NAME = "__tlbxAndroidProvision"
+        const val EXTRA_FORCE_OVERVIEW = "force_overview"
+        private const val DEFAULT_CHROME_BG = 0xFF0B0D12.toInt()
         private const val REQ_FILE_CHOOSER = 1001
         private const val REQ_WEB_PERMISSIONS = 1002
     }

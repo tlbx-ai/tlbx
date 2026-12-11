@@ -10,23 +10,6 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Shown only on the tunnel landing portal (never over an active tlbx workspace) -->
-    <Button
-        android:id="@+id/btn_portal_settings"
-        android:layout_width="wrap_content"
-        android:layout_height="34dp"
-        android:layout_gravity="top|end"
-        android:layout_margin="10dp"
-        android:background="@drawable/bg_btn_secondary"
-        android:minWidth="0dp"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
-        android:text="@string/tunnel_settings_pill"
-        android:textAllCaps="false"
-        android:textColor="@color/text_primary"
-        android:textSize="12sp"
-        android:visibility="gone" />
-
     <LinearLayout
         android:id="@+id/error_overlay"
         android:layout_width="match_parent"

@@ -1,104 +1,92 @@
 package ai.tlbx.app
 
 import android.content.Context
-import org.json.JSONArray
-import java.util.concurrent.atomic.AtomicReference
+import java.net.URI
 
 /**
- * Stores non-secret tunnel configuration (tunnel server origin, provisioned flag,
- * and last selected machine slug). Raw `tlbx-k2-…` keys are NEVER persisted on disk;
- * they live only in WebView IndexedDB as non-extractable HKDF CryptoKeys.
+ * Stores non-secret Link v3 client configuration (server origin and last visited machine path).
+ * All PQ-hardened Scope/Node keys stay inside WebView IndexedDB (`tlbx-link-v3`) as WebCrypto keys.
  */
 class TunnelStore(context: Context) {
 
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    var tunnelOrigin: String
-        get() = prefs.getString(KEY_TUNNEL_ORIGIN, null) ?: LinkKeyCrypto.DEFAULT_TUNNEL_ORIGIN
+    var serverOrigin: String
+        get() = prefs.getString(KEY_SERVER_ORIGIN, null) ?: DEFAULT_LINK_ORIGIN
         set(value) {
-            prefs.edit().putString(KEY_TUNNEL_ORIGIN, value).apply()
+            prefs.edit().putString(KEY_SERVER_ORIGIN, normalizeOrigin(value)).apply()
         }
 
-    var isProvisioned: Boolean
-        get() = prefs.getBoolean(KEY_PROVISIONED, false)
+    var lastPath: String?
+        get() = prefs.getString(KEY_LAST_PATH, null)?.takeIf { it.startsWith("/") && it != "/" }
         set(value) {
-            prefs.edit().putBoolean(KEY_PROVISIONED, value).apply()
-        }
-
-    var lastSlug: String?
-        get() = prefs.getString(KEY_LAST_SLUG, null)?.takeIf { it.isNotBlank() }
-        set(value) {
-            prefs.edit().putString(KEY_LAST_SLUG, value).apply()
+            val normalized = value?.trim()?.takeIf { it.startsWith("/") && it != "/" }
+            prefs.edit().apply {
+                if (normalized == null) remove(KEY_LAST_PATH) else putString(KEY_LAST_PATH, normalized)
+            }.apply()
         }
 
     fun targetUrl(): String {
-        val origin = tunnelOrigin
-        val slug = lastSlug
-        return if (slug.isNullOrBlank()) "$origin/" else "$origin/$slug"
+        val origin = serverOrigin
+        val path = lastPath
+        return if (path.isNullOrBlank()) "$origin/" else "$origin$path"
     }
+
+    fun overviewUrl(): String = "$serverOrigin/"
 
     fun clear() {
         prefs.edit()
-            .remove(KEY_PROVISIONED)
-            .remove(KEY_LAST_SLUG)
+            .remove(KEY_LAST_PATH)
             .apply()
     }
 
     companion object {
-        private const val PREFS_NAME = "tlbx_tunnel_v2"
-        private const val KEY_TUNNEL_ORIGIN = "tunnel_origin"
-        private const val KEY_PROVISIONED = "provisioned"
-        private const val KEY_LAST_SLUG = "last_slug"
-    }
-}
+        const val DEFAULT_LINK_ORIGIN = "https://lnk.tlbx.ai"
+        private const val PREFS_NAME = "tlbx_link_v3"
+        private const val KEY_SERVER_ORIGIN = "server_origin"
+        private const val KEY_LAST_PATH = "last_path"
 
-/**
- * Ephemeral in-memory one-shot handoff for provisioning a Link key into WebView's IndexedDB.
- * Consumed once and immediately zeroed out.
- */
-object PendingKeyProvisioning {
-
-    data class Payload(
-        val origin: String,
-        val rootKeyBytes: ByteArray,
-        val devicesJson: String,
-        val preferredDeviceId: String?,
-        val preferredSlug: String?
-    ) {
-        fun zero() {
-            rootKeyBytes.fill(0)
+        fun normalizeOrigin(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return DEFAULT_LINK_ORIGIN
+            val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+            val uri = try {
+                URI(withScheme)
+            } catch (_: Exception) {
+                throw IllegalArgumentException("Invalid Link server URL.")
+            }
+            if (!uri.scheme.equals("https", ignoreCase = true)) {
+                throw IllegalArgumentException("Link server must use HTTPS.")
+            }
+            val host = uri.host?.lowercase()
+                ?: throw IllegalArgumentException("Missing host in Link server URL.")
+            val portSuffix = if (uri.port > 0 && uri.port != 443) ":${uri.port}" else ""
+            return "https://$host$portSuffix"
         }
-    }
 
-    private val pending = AtomicReference<Payload?>(null)
+        fun isTrustedLinkOrigin(candidateUrl: String?, configuredOrigin: String): Boolean = runCatching {
+            val candidate = URI(candidateUrl ?: return false)
+            val configured = URI(configuredOrigin)
+            if (!candidate.scheme.equals(configured.scheme, ignoreCase = true)) return false
+            if (effectivePort(candidate) != effectivePort(configured)) return false
+            val candHost = candidate.host?.lowercase() ?: return false
+            val confHost = configured.host?.lowercase() ?: return false
+            candHost == confHost || candHost == "workspace.$confHost"
+        }.getOrDefault(false)
 
-    fun stage(
-        origin: String,
-        rootKeyBytes: ByteArray,
-        devices: List<TunnelDevice>,
-        preferredDevice: TunnelDevice?
-    ) {
-        val json = JSONArray().apply {
-            devices.forEach { put(it.toVaultJson()) }
-        }.toString()
-        val next = Payload(
-            origin = origin,
-            rootKeyBytes = rootKeyBytes.copyOf(),
-            devicesJson = json,
-            preferredDeviceId = preferredDevice?.deviceId,
-            preferredSlug = preferredDevice?.linkSlug
-        )
-        pending.getAndSet(next)?.zero()
-    }
+        fun sameOrigin(candidateUrl: String?, configuredOrigin: String): Boolean = runCatching {
+            val candidate = URI(candidateUrl ?: return false)
+            val configured = URI(configuredOrigin)
+            candidate.scheme.equals(configured.scheme, ignoreCase = true) &&
+                candidate.host.equals(configured.host, ignoreCase = true) &&
+                effectivePort(candidate) == effectivePort(configured)
+        }.getOrDefault(false)
 
-    fun takeForOrigin(origin: String): Payload? {
-        val current = pending.get() ?: return null
-        if (!current.origin.equals(origin, ignoreCase = true)) return null
-        return pending.getAndSet(null)
-    }
-
-    fun clear() {
-        pending.getAndSet(null)?.zero()
+        private fun effectivePort(uri: URI): Int = when {
+            uri.port >= 0 -> uri.port
+            uri.scheme.equals("https", ignoreCase = true) -> 443
+            else -> 80
+        }
     }
 }
