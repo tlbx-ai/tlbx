@@ -245,6 +245,10 @@ function setControlsPopoverOpen(open: boolean): void {
   toggleBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 
+function isShutdownIosSimulator(dev: AndroidDeviceInfo): boolean {
+  return dev.platform === 'ios' && dev.state === 'shutdown';
+}
+
 function updateApprovalButton(): void {
   const btn = getButtonEl('android-device-approve-btn');
   const handle = getButtonEl('android-device-pulldown-handle');
@@ -259,12 +263,22 @@ function updateApprovalButton(): void {
     return;
   }
 
-  const approved = dev.approvedForSession;
+  const isShutdownIos = isShutdownIosSimulator(dev);
+  const approved = !isShutdownIos && dev.approvedForSession;
   if (btn) {
-    btn.disabled = dev.state !== 'device';
+    btn.disabled = !isShutdownIos && dev.state !== 'device';
     btn.classList.toggle('is-approved', approved);
-    btn.textContent = approved ? t('androidDevice.approved') : t('androidDevice.approve');
-    btn.title = approved ? t('androidDevice.revoke') : t('androidDevice.approve');
+    const label = isShutdownIos
+      ? 'Boot Simulator'
+      : approved
+        ? t('androidDevice.approved')
+        : t('androidDevice.approve');
+    btn.textContent = label;
+    btn.title = isShutdownIos
+      ? 'Boot this iOS Simulator and start live streaming'
+      : approved
+        ? t('androidDevice.revoke')
+        : label;
   }
   handle?.classList.toggle('is-approved', approved);
   handle?.classList.toggle('needs-approval', !approved && dev.state === 'device');
@@ -274,7 +288,14 @@ function applyActiveDeviceState(startStreamIfOnline: boolean): void {
   const active = getSelectedDevice();
   if (active && active.state !== 'device') {
     videoStream?.stop();
-    setStatusMessage(`${active.serial}: ${active.state}`, true);
+    if (isShutdownIosSimulator(active)) {
+      setStatusMessage(
+        `${active.device || active.serial} is off — click "Boot Simulator" to start it.`,
+        false,
+      );
+    } else {
+      setStatusMessage(`${active.serial}: ${active.state}`, true);
+    }
     return;
   }
   setStatusMessage('', false);
@@ -319,6 +340,28 @@ async function toggleSessionApproval(): Promise<void> {
   if (!dev) return;
 
   const nextApproved = !dev.approvedForSession;
+  if (dev.platform === 'ios' && dev.state === 'shutdown') {
+    if (busy) return;
+    busy = true;
+    setStatusMessage(`Booting ${dev.device || dev.serial}…`, false);
+    try {
+      const res = await fetch(`/api/android/devices/${encodeURIComponent(dev.serial)}/boot`, {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      if (!res.ok) {
+        setStatusMessage(`Simulator boot failed (${res.status})`, true);
+        return;
+      }
+      await refreshDevices(true);
+    } catch (error) {
+      setStatusMessage(String(error), true);
+    } finally {
+      busy = false;
+    }
+    return;
+  }
+
   try {
     const res = await fetch(`/api/android/sessions/${encodeURIComponent(sessionId)}/approve`, {
       method: 'POST',
