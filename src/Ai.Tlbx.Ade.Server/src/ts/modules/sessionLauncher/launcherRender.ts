@@ -1,7 +1,11 @@
 import { escapeHtml } from '../../utils/dom';
 import { t } from '../i18n';
 import type { LaunchEntry } from '../history/historyDropdown';
-import { getHistoryModeBadgeText } from '../history/launchMode';
+import {
+  getAgentDisplayName,
+  isAppServerControlHistoryEntry,
+  normalizeHistoryAppServerControlProfile,
+} from '../history/launchMode';
 import type { LauncherSurfaceMode } from './launcherCache';
 import {
   normalizeLauncherPathKey,
@@ -119,41 +123,152 @@ export function buildProviderBarHtml(args: {
   `;
 }
 
-export function buildBookmarksPaneHtml(entries: ReadonlyArray<LaunchEntry>): string {
-  const starred = entries.filter((entry) => entry.isStarred);
+export interface LauncherBookmarkItem {
+  entry: LaunchEntry;
+  originTargetId: string;
+  originLabel: string;
+  peerNodeId: string | null;
+}
+
+const TERMINAL_AGENT_MATCHERS: ReadonlyArray<[RegExp, () => string]> = [
+  [/codex/, () => `${t('sessionLauncher.codexTitle')} in Terminal`],
+  [/claude/, () => `${t('sessionLauncher.claudeTitle')} in Terminal`],
+  [/antigravity|\bagy\b/, () => 'Antigravity in Terminal'],
+  [/opencode/, () => 'OpenCode in Terminal'],
+  [/gemini/, () => 'Gemini CLI in Terminal'],
+];
+
+function formatBookmarkModeLabel(entry: LaunchEntry): string {
+  const surface = entry.surfaceType.trim().toLowerCase();
+  if (surface === 'cld') return `${t('sessionLauncher.claudeTitle')} ACP`;
+  if (surface === 'cdx') return `${t('sessionLauncher.codexTitle')} ACP`;
+  if (surface === 'grk') return 'Grok Build ACP';
+  if (surface === 'acp' || isAppServerControlHistoryEntry(entry)) {
+    return `${getAgentDisplayName(normalizeHistoryAppServerControlProfile(entry.profile))} ACP`;
+  }
+
+  const cmd = (entry.commandLine?.trim() || entry.executable.trim()).toLowerCase();
+  const matched = TERMINAL_AGENT_MATCHERS.find(([pattern]) => pattern.test(cmd));
+  return matched ? matched[1]() : t('session.terminal');
+}
+
+export function buildLauncherModalShellHtml(): string {
+  return `
+    <div class="modal session-launcher-modal" role="dialog" aria-modal="true" aria-labelledby="session-launcher-title">
+      <div class="modal-content session-launcher-content">
+        <div class="sl-header">
+          <div class="sl-header-left">
+            <h3 id="session-launcher-title">${escapeHtml(t('sessionLauncher.title'))}</h3>
+            <div class="sl-targets" data-role="targets" hidden></div>
+          </div>
+          <button class="modal-close" type="button" data-role="cancel" aria-label="${escapeHtml(t('dialog.cancel'))}">&times;</button>
+        </div>
+        <div class="sl-dialog-split">
+          <aside class="sl-bookmarks-pane" data-role="bookmarks-pane" aria-label="${escapeHtml(t('sessionLauncher.bookmarks'))}"></aside>
+          <div class="sl-new-session-pane">
+            <div class="sl-provider-bar" data-role="providers"></div>
+            <div class="sl-provider-hint" data-role="provider-hint" hidden></div>
+            <div class="sl-picker">
+              <div class="sl-toolbar">
+                <div class="sl-nav-group">
+                  <button type="button" class="sl-icon-btn" data-action="back" title="${escapeHtml(t('sessionLauncher.back'))}" aria-label="${escapeHtml(t('sessionLauncher.back'))}" disabled>
+                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5"/></svg>
+                  </button>
+                  <button type="button" class="sl-icon-btn" data-action="up" title="${escapeHtml(t('sessionLauncher.up'))}" aria-label="${escapeHtml(t('sessionLauncher.up'))}" disabled>
+                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15V5m0 0-4 4m4-4 4 4"/></svg>
+                  </button>
+                </div>
+                <div class="sl-address-bar" data-role="address-bar">
+                  <div class="sl-breadcrumbs" data-role="breadcrumbs"></div>
+                  <input type="text" class="sl-path-input" data-role="path" spellcheck="false" autocomplete="off" hidden />
+                </div>
+                <div class="sl-toolbar-actions">
+                  <input type="search" class="sl-filter-input" data-role="filter" placeholder="${escapeHtml(t('sessionLauncher.filterFolders'))}" aria-label="${escapeHtml(t('sessionLauncher.filterFolders'))}" spellcheck="false" autocomplete="off" />
+                  <button type="button" class="sl-icon-btn" data-action="new-folder" title="${escapeHtml(t('sessionLauncher.newFolder'))}" aria-label="${escapeHtml(t('sessionLauncher.newFolder'))}">
+                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.4l1.6 1.8H16A1.5 1.5 0 0 1 17.5 7.3v7.2A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5V5.5Z"/><path d="M10 8.5v4.5M7.75 10.75h4.5"/></svg>
+                  </button>
+                  <button type="button" class="sl-icon-btn" data-action="clone-repo" title="${escapeHtml(t('sessionLauncher.cloneRepo'))}" aria-label="${escapeHtml(t('sessionLauncher.cloneRepo'))}">
+                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5.5" r="1.8"/><circle cx="14" cy="5.5" r="1.8"/><circle cx="10" cy="14.5" r="1.8"/><path d="M6 7.3v1.5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V7.3M10 10.8v1.9"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="sl-panes">
+                <aside class="sl-places" data-role="places" aria-label="${escapeHtml(t('sessionLauncher.places'))}"></aside>
+                <div class="sl-main">
+                  <div class="sl-status" data-role="status" hidden></div>
+                  <div class="sl-folder-list" data-role="list" role="listbox"></div>
+                </div>
+              </div>
+            </div>
+            <div class="sl-footer">
+              <div class="sl-footer-path" data-role="footer-path"></div>
+              <div class="sl-footer-actions">
+                <button type="button" class="sl-btn sl-btn-ghost" data-role="cancel">${escapeHtml(t('dialog.cancel'))}</button>
+                <button type="button" class="sl-btn sl-btn-secondary" data-role="resume-btn" hidden>${escapeHtml(t('providerResume.title'))}</button>
+                <button type="button" class="sl-btn sl-btn-primary" data-role="launch-btn">${escapeHtml(t('sessionLauncher.startTerminal'))}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function buildBookmarksPaneHtml(
+  items: ReadonlyArray<LauncherBookmarkItem>,
+  selectedTargetId: string,
+): string {
+  const starred = items.filter((item) => item.entry.isStarred);
   const heading = `<div class="sl-bookmarks-heading">${STAR_SVG}<span>${escapeHtml(t('sessionLauncher.bookmarks'))}</span></div>`;
 
   if (starred.length === 0) {
     return `${heading}<div class="sl-bookmarks-empty">${escapeHtml(t('history.noBookmarks') || 'No bookmarks yet')}</div>`;
   }
 
-  const rows = starred
-    .map((entry) => {
+  const sorted = [...starred].sort((a, b) => {
+    const aSelected = a.originTargetId === selectedTargetId ? 0 : 1;
+    const bSelected = b.originTargetId === selectedTargetId ? 0 : 1;
+    if (aSelected !== bSelected) return aSelected - bSelected;
+    if (a.originTargetId !== b.originTargetId) {
+      if (a.originTargetId === 'local') return -1;
+      if (b.originTargetId === 'local') return 1;
+      return a.originLabel.localeCompare(b.originLabel);
+    }
+    return 0;
+  });
+
+  const rows = sorted
+    .map((item) => {
+      const { entry } = item;
       const label =
         entry.label?.trim() ||
         entry.commandLine?.trim() ||
         entry.workingDirectory.trim() ||
         t('session.terminal');
-      const badge = getHistoryModeBadgeText(entry);
+      const modeLabel = formatBookmarkModeLabel(entry);
       const dir = entry.workingDirectory.trim();
+      const isSelectedOrigin = item.originTargetId === selectedTargetId;
+      const key = `${item.originTargetId}:${entry.id}`;
       return `
-        <div class="sl-bookmark-row" data-bookmark-id="${escapeHtml(entry.id)}">
+        <div class="sl-bookmark-row${isSelectedOrigin ? ' is-selected-origin' : ''}" data-bookmark-key="${escapeHtml(key)}">
           <button
             type="button"
             class="sl-bookmark-launch-btn"
-            data-launch-bookmark-id="${escapeHtml(entry.id)}"
-            title="${escapeHtml(dir || label)}"
+            data-launch-bookmark-key="${escapeHtml(key)}"
+            title="${escapeHtml(dir ? `${item.originLabel} · ${modeLabel}\n${dir}` : `${item.originLabel} · ${modeLabel}`)}"
           >
             <div class="sl-bookmark-title-line">
               <span class="sl-bookmark-label">${escapeHtml(label)}</span>
-              ${badge ? `<span class="sl-bookmark-badge">${escapeHtml(badge)}</span>` : ''}
+              <span class="sl-bookmark-origin${isSelectedOrigin ? ' active' : ''}">${escapeHtml(item.originLabel)}</span>
             </div>
+            <div class="sl-bookmark-mode">${escapeHtml(modeLabel)}</div>
             ${dir ? `<div class="sl-bookmark-dir">${escapeHtml(dir)}</div>` : ''}
           </button>
           <button
             type="button"
             class="sl-bookmark-delete-btn"
-            data-delete-bookmark-id="${escapeHtml(entry.id)}"
+            data-delete-bookmark-key="${escapeHtml(key)}"
             title="${escapeHtml(t('dialog.delete') || 'Delete')}"
             aria-label="${escapeHtml(t('dialog.delete') || 'Delete')}"
           >&times;</button>

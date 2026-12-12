@@ -16,6 +16,10 @@ import { getSessionLaunchErrorMessage, showSessionLaunchFailure } from '../../se
 import { transferAppServerControlQuickSettingsSession } from './quickSettings';
 import { transferOptimisticAgentViewState } from '../agentView';
 import {
+  isAppServerControlHistoryEntry,
+  normalizeHistoryAppServerControlProfile,
+} from '../history/launchMode';
+import {
   buildLauncherSessionRequest,
   buildWorkerLaunchPayload,
   failPendingAcpLaunch,
@@ -85,6 +89,32 @@ function resolveRemotePeerTarget(target: SessionLauncherSelection['target']): {
   return { isRemote: true, peerNodeId: target.machineId, peerName: target.machineName };
 }
 
+function normalizeRemoteBookmarkSelection(
+  selection: SessionLauncherSelection,
+): SessionLauncherSelection {
+  if (!selection.bookmarkEntry || !selection.bookmarkPeerNodeId) {
+    return selection;
+  }
+  const entry = selection.bookmarkEntry;
+  const isBookmarkAcp = isAppServerControlHistoryEntry(entry);
+  const profile = normalizeHistoryAppServerControlProfile(entry.profile);
+  return {
+    provider: isBookmarkAcp && profile ? profile : 'terminal',
+    launchMode: 'new',
+    surfaceMode: isBookmarkAcp ? 'acp' : 'tui',
+    tuiCommand: !isBookmarkAcp ? entry.commandLine?.trim() || null : null,
+    workingDirectory: entry.workingDirectory.trim() || null,
+    target: {
+      id: `peer:${selection.bookmarkPeerNodeId}`,
+      kind: 'hub',
+      machineId: selection.bookmarkPeerNodeId,
+      machineName: selection.bookmarkPeerName ?? selection.bookmarkPeerNodeId,
+      baseUrl: '',
+      currentVersion: null,
+    },
+  };
+}
+
 export async function runCreateSessionFlow<TShell>(
   deps: CreateSessionFlowDeps<TShell>,
 ): Promise<void> {
@@ -97,11 +127,13 @@ export async function runCreateSessionFlow<TShell>(
   }
   if (!selection) return;
 
-  if (selection.bookmarkEntry && deps.launchFromBookmark) {
+  if (selection.bookmarkEntry && !selection.bookmarkPeerNodeId && deps.launchFromBookmark) {
     closeSidebar();
     deps.launchFromBookmark(selection.bookmarkEntry);
     return;
   }
+
+  const effectiveSelection = normalizeRemoteBookmarkSelection(selection);
 
   let dimensions: { cols: number; rows: number };
   try {
@@ -119,12 +151,13 @@ export async function runCreateSessionFlow<TShell>(
     isRemote: isRemotePeer,
     peerNodeId: remotePeerNodeId,
     peerName: remotePeerName,
-  } = resolveRemotePeerTarget(selection.target);
-  const isAcpLaunch = selection.provider !== 'terminal' && selection.surfaceMode !== 'tui';
+  } = resolveRemotePeerTarget(effectiveSelection.target);
+  const isAcpLaunch =
+    effectiveSelection.provider !== 'terminal' && effectiveSelection.surfaceMode !== 'tui';
   const tempId = createPendingSession(cols, rows, {
     appServerControlOnly: isAcpLaunch,
-    profileHint: isAcpLaunch ? selection.provider : null,
-    currentDirectory: selection.workingDirectory,
+    profileHint: isAcpLaunch ? effectiveSelection.provider : null,
+    currentDirectory: effectiveSelection.workingDirectory,
     originPeerName: remotePeerName,
     originPeerNodeId: remotePeerNodeId,
   });
@@ -132,8 +165,8 @@ export async function runCreateSessionFlow<TShell>(
     cols,
     rows,
     (isRemotePeer ? undefined : deps.resolveLauncherShell()) as never,
-    selection.workingDirectory,
-    selection.tuiCommand,
+    effectiveSelection.workingDirectory,
+    effectiveSelection.tuiCommand,
   );
   closeSidebar();
 
@@ -161,7 +194,11 @@ export async function runCreateSessionFlow<TShell>(
     return;
   }
 
-  const workerPayload = buildWorkerLaunchPayload(req, selection.provider, selection.resumeThreadId);
+  const workerPayload = buildWorkerLaunchPayload(
+    req,
+    effectiveSelection.provider,
+    effectiveSelection.resumeThreadId,
+  );
   runOptimisticAcpSessionLaunch({
     tempId,
     startBootstrap: () =>
