@@ -33,6 +33,13 @@ public static class ConnectEndpoints
         app.MapGet("/api/connect/v3/peers", (ConnectV3Service v3) =>
             Results.Json(v3.GetScopeBoxPeers(), ConnectV3JsonContext.Default.ConnectV3PeersResponse));
 
+        app.MapPost("/api/connect/v3/peers/{peer}/federate", (HttpContext context, string peer, ConnectV3PeerSessionService peerSessions) =>
+        {
+            var enabled = !string.Equals(context.Request.Query["enabled"].FirstOrDefault(), "false", StringComparison.OrdinalIgnoreCase);
+            peerSessions.SetPeerFederationEnabled(peer, enabled);
+            return Results.NoContent();
+        });
+
         app.MapGet("/api/connect/v3/peers/{peer}/sessions", async (HttpContext context, string peer, ConnectV3Service v3) =>
         {
             try

@@ -1,0 +1,94 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Ai.Tlbx.Ade.Server.Services.Connect;
+using Xunit;
+
+namespace Ai.Tlbx.Ade.Server.Tests;
+
+public sealed class ConnectOutgoingTunnelHandshakeTests
+{
+    [Fact]
+    public async Task OutgoingTunnel_SendsPlaintextAuthProof_AndCompletesEncryptedHttpRoundtrip()
+    {
+        using var initKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var respKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var initPub = ConnectV3Crypto.ExportUncompressed(initKey);
+        var respPub = ConnectV3Crypto.ExportUncompressed(respKey);
+        var scopePqPsk = RandomNumberGenerator.GetBytes(32);
+
+        const string scopeId = "scope-test";
+        const string connId = "conn-test-1";
+        const string initNode = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string respNode = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        var offerSdp = "v=0\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("aa", 32)) + "\n";
+        var answerSdp = "v=0\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("bb", 32)) + "\n";
+
+        using var initAuth = new ConnectV3PeerAuthentication(scopeId, connId, initNode, respNode, respPub, scopePqPsk, initKey, isInitiator: true);
+        using var respAuth = new ConnectV3PeerAuthentication(scopeId, connId, respNode, initNode, initPub, scopePqPsk, respKey, isInitiator: false);
+        initAuth.SetOffer(offerSdp);
+        initAuth.SetAnswer(answerSdp);
+        respAuth.SetOffer(offerSdp);
+        respAuth.SetAnswer(answerSdp);
+
+        var respFrames = new ConnectFrames();
+        ConnectOutgoingTunnel? outgoing = null;
+
+        async Task DeliverToResponderAsync(ReadOnlyMemory<byte> wireFrame, CancellationToken ct)
+        {
+            var plain = respAuth.OpenIncoming(wireFrame);
+            var completed = respFrames.ReceiveFrame(plain.Span);
+            if (completed is null) return;
+
+            var env = JsonSerializer.Deserialize(completed.Value.Payload, ConnectJsonContext.Default.ConnectEnvelope)!;
+            if (env.Type == "authProof")
+            {
+                respAuth.AcceptProof(env);
+                var okBytes = JsonSerializer.SerializeToUtf8Bytes(new ConnectEnvelope { Type = "authOk" }, ConnectJsonContext.Default.ConnectEnvelope);
+                using var okSender = new ConnectFrameSender(
+                    async (f, _) => await outgoing!.ReceiveFrameAsync(initAuth.OpenIncoming(respAuth.SealOutgoing(f))),
+                    ct);
+                await okSender.SendAsync(okBytes, ct);
+            }
+            else if (env.Type == "http")
+            {
+                Assert.True(respAuth.Authenticated);
+                var body = Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"ok\":true}"));
+                var resBytes = JsonSerializer.SerializeToUtf8Bytes(new ConnectEnvelope
+                {
+                    Type = "http-result",
+                    Id = env.Id,
+                    Status = 200,
+                    Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Content-Type"] = "application/json" },
+                    Body = body
+                }, ConnectJsonContext.Default.ConnectEnvelope);
+                using var resSender = new ConnectFrameSender(
+                    async (f, _) => await outgoing!.ReceiveFrameAsync(initAuth.OpenIncoming(respAuth.SealOutgoing(f))),
+                    ct);
+                await resSender.SendAsync(resBytes, ct);
+            }
+        }
+
+        await using var tunnel = new ConnectOutgoingTunnel(
+            send: async (frame, ct) => await DeliverToResponderAsync(initAuth.SealOutgoing(frame), ct),
+            sendPlaintext: async (frame, ct) => await DeliverToResponderAsync(frame, ct),
+            peer: initAuth,
+            ct: CancellationToken.None);
+        outgoing = tunnel;
+
+        // Responder sends plaintext authChallenge
+        var challenge = respAuth.CreateChallenge();
+        var challengeBytes = JsonSerializer.SerializeToUtf8Bytes(challenge, ConnectJsonContext.Default.ConnectEnvelope);
+        using var challengeSender = new ConnectFrameSender(
+            async (f, _) => await tunnel.ReceiveFrameAsync(initAuth.OpenIncoming(respAuth.SealOutgoing(f))),
+            CancellationToken.None);
+        await challengeSender.SendAsync(challengeBytes, CancellationToken.None);
+
+        await tunnel.WaitForAuthenticatedAsync(CancellationToken.None);
+        Assert.True(tunnel.IsAuthenticated);
+
+        var httpRes = await tunnel.SendHttpAsync("GET", "/api/sessions?localOnly=true", null, null, CancellationToken.None);
+        Assert.Equal(200, httpRes.Status);
+        Assert.Equal("{\"ok\":true}", Encoding.UTF8.GetString(httpRes.Body));
+    }
+}

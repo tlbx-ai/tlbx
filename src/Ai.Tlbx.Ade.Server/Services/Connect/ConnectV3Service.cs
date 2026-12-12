@@ -1066,7 +1066,7 @@ public sealed class ConnectV3Service : BackgroundService
 
     private async Task<OutgoingTunnelOwner> GetOrConnectOutgoingAsync(PeerState peer, CancellationToken ct)
     {
-        if (_outgoingByPeer.TryGetValue(peer.NodeId, out var existing) && existing.Tunnel.IsAuthenticated)
+        if (_outgoingByPeer.TryGetValue(peer.NodeId, out var existing))
         {
             return existing;
         }
@@ -1074,7 +1074,7 @@ public sealed class ConnectV3Service : BackgroundService
         await _outgoingConnectGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_outgoingByPeer.TryGetValue(peer.NodeId, out existing) && existing.Tunnel.IsAuthenticated)
+            if (_outgoingByPeer.TryGetValue(peer.NodeId, out existing))
             {
                 return existing;
             }
@@ -1183,6 +1183,7 @@ public sealed class ConnectV3Service : BackgroundService
 
             tunnel = new ConnectOutgoingTunnel(
                 send: (frame, token) => transport.SendAsync(auth.SealOutgoing(frame), token),
+                sendPlaintext: (frame, token) => transport.SendAsync(frame, token),
                 peer: auth,
                 ct: ct);
 
@@ -1214,6 +1215,23 @@ public sealed class ConnectV3Service : BackgroundService
             if (_outgoingByPeer.TryGetValue(owner.PeerNodeId, out var current) && ReferenceEquals(current, owner))
             {
                 _outgoingByPeer.TryRemove(owner.PeerNodeId, out _);
+            }
+            Func<ReadOnlyMemory<byte>, CancellationToken, Task>? sendSignal;
+            lock (_gate) sendSignal = _sendActiveSignal;
+            if (sendSignal is not null)
+            {
+                try
+                {
+                    var closeBytes = JsonSerializer.SerializeToUtf8Bytes(
+                        new ConnectV3WsCloseMessage("close", connId),
+                        ConnectV3JsonContext.Default.ConnectV3WsCloseMessage);
+                    using var closeCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    await sendSignal(closeBytes, closeCts.Token).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Best-effort broker slot release.
+                }
             }
             await owner.DisposeAsync();
         }
