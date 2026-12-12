@@ -18,7 +18,7 @@ internal sealed unsafe class ConnectNativeApi
     private readonly delegate* unmanaged[Cdecl]<int, nint, int> _opened, _closed, _error, _message, _low;
     private readonly delegate* unmanaged[Cdecl]<int, int, int> _threshold;
     private readonly delegate* unmanaged[Cdecl]<int, byte*, byte*, int> _remote, _addCandidate;
-    private readonly delegate* unmanaged[Cdecl]<int, byte*, int> _local;
+    private readonly delegate* unmanaged[Cdecl]<int, byte*, int> _local, _createChannel;
     private readonly delegate* unmanaged[Cdecl]<int, byte*, int, int> _label, _send;
     private readonly delegate* unmanaged[Cdecl]<int, Reliability*, int> _reliability;
     private readonly delegate* unmanaged[Cdecl]<int, byte> _isOpen;
@@ -45,6 +45,7 @@ internal sealed unsafe class ConnectNativeApi
         _remote = (delegate* unmanaged[Cdecl]<int, byte*, byte*, int>)NativeLibrary.GetExport(library, "rtcSetRemoteDescription");
         _addCandidate = (delegate* unmanaged[Cdecl]<int, byte*, byte*, int>)NativeLibrary.GetExport(library, "rtcAddRemoteCandidate");
         _local = (delegate* unmanaged[Cdecl]<int, byte*, int>)NativeLibrary.GetExport(library, "rtcSetLocalDescription");
+        _createChannel = (delegate* unmanaged[Cdecl]<int, byte*, int>)NativeLibrary.GetExport(library, "rtcCreateDataChannel");
         _label = (delegate* unmanaged[Cdecl]<int, byte*, int, int>)NativeLibrary.GetExport(library, "rtcGetDataChannelLabel");
         _send = (delegate* unmanaged[Cdecl]<int, byte*, int, int>)NativeLibrary.GetExport(library, "rtcSendMessage");
         _reliability = (delegate* unmanaged[Cdecl]<int, Reliability*, int>)NativeLibrary.GetExport(library, "rtcGetDataChannelReliability");
@@ -137,6 +138,28 @@ internal sealed unsafe class ConnectNativeApi
         fixed (byte* offer = bytes)
         fixed (byte* type = "offer\0"u8) Check(_remote(peer, offer, type));
         fixed (byte* type = "answer\0"u8) Check(_local(peer, type));
+    }
+
+    public int CreateDataChannel(int peer, string label, nint token)
+    {
+        var bytes = Encoding.UTF8.GetBytes(label + '\0');
+        int channel;
+        fixed (byte* ptr = bytes) channel = _createChannel(peer, ptr);
+        Check(channel);
+        AttachChannel(channel, token);
+        return channel;
+    }
+
+    public void StartOffer(int peer)
+    {
+        fixed (byte* type = "offer\0"u8) Check(_local(peer, type));
+    }
+
+    public void ApplyAnswer(int peer, string sdp)
+    {
+        var bytes = Encoding.UTF8.GetBytes(sdp + '\0');
+        fixed (byte* answer = bytes)
+        fixed (byte* type = "answer\0"u8) Check(_remote(peer, answer, type));
     }
 
     public void AddCandidate(int peer, string candidate, string? mid)

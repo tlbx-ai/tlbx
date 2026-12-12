@@ -25,6 +25,7 @@ internal sealed class ConnectSignal
     public string? ConnectionId { get; set; }
     public ConnectIceServer[]? IceServers { get; set; }
     public bool? RelayOnly { get; set; }
+    public bool? IsInitiator { get; set; }
     public string? Sdp { get; set; }
     public string? Candidate { get; set; }
     public string? SdpMid { get; set; }

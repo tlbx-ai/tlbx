@@ -136,6 +136,7 @@ public sealed record SwarmDiagnosticsSnapshot(
 internal sealed record ConnectV3WsAuthMessage(string Type, string ScopeId, string NodeId, string NodeToken);
 internal sealed record ConnectV3WsPresenceMessage(string Type, string Payload);
 internal sealed record ConnectV3WsCloseMessage(string Type, string ConnectionId);
+internal sealed record ConnectV3WsConnectPeerMessage(string Type, string RequestId, string TargetNodeId, bool RelayOnly = false);
 internal sealed record ConnectV3WsSignalMessage(
     string Type,
     string ConnectionId,
@@ -145,11 +146,51 @@ internal sealed record ConnectV3WsSignalMessage(
     int? SdpMLineIndex = null,
     string? State = null);
 
+public sealed record ConnectV3PeerInfo(
+    string NodeId,
+    string Name,
+    string? Os,
+    string? Version,
+    bool Online,
+    int SessionCount,
+    bool NeedsAttention,
+    bool TunnelConnected,
+    string EmbedUrl);
+
+public sealed record ConnectV3PeersResponse(
+    bool Enrolled,
+    string? ScopeName,
+    string? ServerUrl,
+    ConnectV3PeerInfo[] Peers);
+
+public sealed class ConnectV3PeerProxyRequest
+{
+    public string Peer { get; set; } = string.Empty;
+    public string Method { get; set; } = "GET";
+    public string Path { get; set; } = "/api/sessions";
+    public string? ContentType { get; set; }
+    public string? Body { get; set; }
+}
+
+public sealed class ConnectV3PeerProxyResponse
+{
+    public string PeerNodeId { get; set; } = string.Empty;
+    public string PeerName { get; set; } = string.Empty;
+    public int Status { get; set; }
+    public string? ContentType { get; set; }
+    public string Body { get; set; } = string.Empty;
+}
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(ConnectV3WsAuthMessage))]
 [JsonSerializable(typeof(ConnectV3WsPresenceMessage))]
 [JsonSerializable(typeof(ConnectV3WsCloseMessage))]
+[JsonSerializable(typeof(ConnectV3WsConnectPeerMessage))]
 [JsonSerializable(typeof(ConnectV3WsSignalMessage))]
+[JsonSerializable(typeof(ConnectV3PeerInfo))]
+[JsonSerializable(typeof(ConnectV3PeersResponse))]
+[JsonSerializable(typeof(ConnectV3PeerProxyRequest))]
+[JsonSerializable(typeof(ConnectV3PeerProxyResponse))]
 [JsonSerializable(typeof(ConnectV3ScopeConfiguration))]
 [JsonSerializable(typeof(ConnectV3InviteTokenPayload))]
 [JsonSerializable(typeof(ConnectV3RecoveryKeyPayload))]
