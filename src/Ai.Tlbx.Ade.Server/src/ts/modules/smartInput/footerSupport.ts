@@ -297,7 +297,7 @@ function syncPermissionOptions(
   if (provider === 'codex' && running && running !== draft.permissionMode) {
     const current = options.find((option) => option.value === running);
     const next = options.find((option) => option.value === draft.permissionMode);
-    if (current && next) next.label = `${current.label} â†’ ${next.label}`;
+    if (current && next) next.label = `${current.label} → ${next.label}`;
   }
   setAppServerControlQuickSettingsDropdownOptions(select, options);
   syncAppServerControlQuickSettingSelect(

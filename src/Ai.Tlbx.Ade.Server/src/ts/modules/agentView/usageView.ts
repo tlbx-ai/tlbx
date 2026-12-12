@@ -61,7 +61,7 @@ function parseBucketLabel(
   group: string;
   windowLabel: string;
 } {
-  const separator = ' Â· ';
+  const separator = ' · ';
   const raw = limit.label.trim();
   const idx = raw.indexOf(separator);
   if (idx > 0) {
@@ -159,7 +159,7 @@ function createBucketRow(bucket: QuotaBucket, text: UsageViewText): HTMLElement 
   if (bucket.resetsAt) {
     const { relative, absolute } = formatRelativeDuration(bucket.resetsAt);
     const left = document.createElement('span');
-    left.textContent = relative ? `${text('resets')} Â· ${relative}` : text('resets');
+    left.textContent = relative ? `${text('resets')} · ${relative}` : text('resets');
     const right = document.createElement('span');
     right.className = 'agent-usage-bucket-time';
     right.textContent = absolute;
@@ -236,8 +236,8 @@ function createContextCard(
   label.textContent = text('context');
   const value = document.createElement('span');
   value.className = 'agent-usage-context-value';
-  const ratio = `${used != null ? formatNumber(used) : 'â€”'} / ${total != null ? formatNumber(total) : 'â€”'}`;
-  value.textContent = pct == null ? ratio : `${ratio} Â· ${pct}%`;
+  const ratio = `${used != null ? formatNumber(used) : '—'} / ${total != null ? formatNumber(total) : '—'}`;
+  value.textContent = pct == null ? ratio : `${ratio} · ${pct}%`;
   head.append(label, value);
 
   const track = document.createElement('div');
@@ -349,7 +349,7 @@ function activityCard(
       const tokens = daily[date.toISOString().slice(0, 10)];
       const cell = document.createElement('span');
       if (tokens != null) {
-        cell.title = `${formatter.format(date)} Â· ${formatNumber(tokens)} tokens`;
+        cell.title = `${formatter.format(date)} · ${formatNumber(tokens)} tokens`;
         cell.style.setProperty(
           '--intensity',
           `${tokens ? 18 + 82 * Math.sqrt(tokens / peak) : 0}%`,
@@ -384,7 +384,7 @@ function appendAccount(
   data: AppServerControlUsageSummary,
   settings: AppServerControlQuickSettingsSummary,
 ): void {
-  const accountSummary = [data.accountLabel, data.accountPlan].filter(Boolean).join(' Â· ');
+  const accountSummary = [data.accountLabel, data.accountPlan].filter(Boolean).join(' · ');
   if (accountSummary || data.unlimitedCredits || data.creditBalance != null) {
     const pill = document.createElement('div');
     pill.className = 'agent-usage-account';
@@ -399,13 +399,13 @@ function appendAccount(
         fastLabel(settings.fastMode),
       ]
         .filter(Boolean)
-        .join(' Â· ');
+        .join(' · ');
       pill.prepend(model);
     }
     if (data.unlimitedCredits || data.creditBalance != null) {
       const credits = document.createElement('strong');
       credits.className = 'agent-usage-metric-value agent-usage-credit';
-      credits.textContent = `${data.unlimitedCredits ? 'âˆž' : formatNumber(Math.round(data.creditBalance ?? 0))} Credits`;
+      credits.textContent = `${data.unlimitedCredits ? '∞' : formatNumber(Math.round(data.creditBalance ?? 0))} Credits`;
       pill.append(credits);
     }
     fragment.append(pill);
@@ -599,7 +599,7 @@ export function renderUsageHistoryView(
     value.textContent = formatUsd(item.totals.costUsd, item.totals.hasEstimatedCost);
     const sub = document.createElement('span');
     sub.className = 'agent-usage-history-sub';
-    sub.textContent = `${formatCompactTokens(item.totals.totalTokens)} tok Â· ${item.totals.sessionCount}s`;
+    sub.textContent = `${formatCompactTokens(item.totals.totalTokens)} tok · ${item.totals.sessionCount}s`;
     tile.append(label, value, sub);
     summaryGrid.append(tile);
   }
@@ -617,7 +617,7 @@ export function renderUsageHistoryView(
   for (const bucket of recentDays) {
     const col = document.createElement('div');
     col.className = 'agent-usage-daily-col';
-    col.title = `${bucket.date}: ${formatNumber(bucket.totalTokens)} tok Â· ${formatUsd(bucket.costUsd)}`;
+    col.title = `${bucket.date}: ${formatNumber(bucket.totalTokens)} tok · ${formatUsd(bucket.costUsd)}`;
     const bar = document.createElement('div');
     bar.className = 'agent-usage-daily-bar';
     const heightPct =
@@ -634,7 +634,7 @@ export function renderUsageHistoryView(
     text('historyByHarness'),
     data.byProvider.map((row) => ({
       label: `${row.label} (${row.sessionCount})`,
-      value: `${formatCompactTokens(row.totalTokens)} Â· ${formatUsd(row.costUsd, row.hasEstimatedCost)}`,
+      value: `${formatCompactTokens(row.totalTokens)} · ${formatUsd(row.costUsd, row.hasEstimatedCost)}`,
     })),
   );
   if (byHarnessCard) fragment.append(byHarnessCard);
@@ -643,8 +643,8 @@ export function renderUsageHistoryView(
     text('historyByModel'),
     data.byModel.slice(0, 8).map((row) => ({
       label: row.label,
-      title: row.provider ? `${row.provider} Â· ${row.label}` : row.label,
-      value: `${formatCompactTokens(row.totalTokens)} Â· ${formatUsd(row.costUsd, row.hasEstimatedCost)}`,
+      title: row.provider ? `${row.provider} · ${row.label}` : row.label,
+      value: `${formatCompactTokens(row.totalTokens)} · ${formatUsd(row.costUsd, row.hasEstimatedCost)}`,
     })),
   );
   if (byModelCard) fragment.append(byModelCard);
@@ -653,8 +653,8 @@ export function renderUsageHistoryView(
     text('historySessions'),
     data.topSessions.slice(0, 8).map((s) => ({
       label: s.topic || s.model || s.provider,
-      title: [s.provider, s.model, s.workingDirectory].filter(Boolean).join(' Â· '),
-      value: `${formatCompactTokens(s.totalTokens)} Â· ${formatUsd(s.costUsd, s.costEstimated)}`,
+      title: [s.provider, s.model, s.workingDirectory].filter(Boolean).join(' · '),
+      value: `${formatCompactTokens(s.totalTokens)} · ${formatUsd(s.costUsd, s.costEstimated)}`,
     })),
   );
   if (sessionsCard) fragment.append(sessionsCard);
