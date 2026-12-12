@@ -4050,33 +4050,25 @@ Enable terminal key log to capture Enter and modifier events.</pre>
         <!-- Android Device Side-by-Side Dock -->
         <aside id="android-device-dock" class="android-device-dock hidden">
           <div class="android-device-dock-resize-grip"></div>
-          <button
-            type="button"
-            id="android-device-pulldown-handle"
-            class="android-device-pulldown-handle"
-            aria-expanded="false"
-            aria-controls="android-device-drawer"
-            title="Device settings"
-          >
-            <span class="android-device-pulldown-bar" aria-hidden="true"></span>
-          </button>
-          <button
-            type="button"
-            id="android-device-close"
-            class="android-device-close-overlay"
-            aria-label="Close"
-            title="Close"
-          >
-            ×
-          </button>
-          <div id="android-device-drawer" class="android-device-drawer hidden">
+          <div id="android-device-drawer" class="android-device-drawer">
             <div class="android-device-dock-header">
+              <select id="android-device-select" class="android-device-select" aria-label="Device"></select>
               <div class="android-device-dock-brand">
-                <span class="android-device-dock-title" data-i18n="androidDevice.title">Device</span>
                 <span id="android-device-dims" class="android-device-dims"></span>
                 <span id="android-device-stream-badge" class="android-device-stream-badge hidden"></span>
               </div>
               <div class="android-device-dock-actions">
+                <button type="button" id="android-device-boot-btn" class="btn-icon hidden" data-i18n-title="androidDevice.boot" title="Start simulator">▶</button>
+                <button type="button" id="android-device-portrait" class="btn-icon hidden" data-i18n-title="androidDevice.portrait" title="Portrait">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                    <rect x="4" y="1" width="8" height="14" rx="2"/><path d="M6.5 12.5h3"/>
+                  </svg>
+                </button>
+                <button type="button" id="android-device-landscape" class="btn-icon hidden" data-i18n-title="androidDevice.landscape" title="Landscape">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                    <rect x="1" y="4" width="14" height="8" rx="2"/><path d="M6 10h4"/>
+                  </svg>
+                </button>
                 <button
                   type="button"
                   id="android-device-controls-toggle"
@@ -4100,18 +4092,8 @@ Enable terminal key log to capture Enter and modifier events.</pre>
                 >
                   ↻
                 </button>
+                <button type="button" id="android-device-close" class="btn-icon" aria-label="Close" title="Close">×</button>
               </div>
-            </div>
-            <div class="android-device-toolbar">
-              <select id="android-device-select" class="android-device-select"></select>
-              <button
-                type="button"
-                id="android-device-approve-btn"
-                class="android-device-approve-btn"
-                data-i18n="androidDevice.approve"
-              >
-                Approve
-              </button>
             </div>
             <div id="android-device-controls-popover" class="android-device-controls-popover hidden" role="region" aria-label="Device controls">
               <div class="android-device-nav-row">

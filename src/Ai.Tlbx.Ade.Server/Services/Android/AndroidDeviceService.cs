@@ -11,7 +11,7 @@ using Ai.Tlbx.Ade.Server.Settings;
 namespace Ai.Tlbx.Ade.Server.Services.Android;
 
 public sealed class AndroidApprovalRequiredException(string serial, string sessionId)
-    : InvalidOperationException($"TLBX_ANDROID_APPROVAL_REQUIRED: Device '{serial}' is not approved for session '{sessionId}'. Open the Device tab in TLBX and approve this device once for the session.");
+    : InvalidOperationException($"TLBX_ANDROID_APPROVAL_REQUIRED: Device '{serial}' is not approved for session '{sessionId}'. Open the Device tab in this session and select the device.");
 
 /// <summary>
 /// Manages cross-platform ADB device control, per-session one-time device approval,

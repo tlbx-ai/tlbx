@@ -544,6 +544,12 @@ public sealed class IosMacDeviceService
                 await ShutdownSimulatorAsync(serial, ct).ConfigureAwait(false);
                 return;
 
+            case "portrait":
+            case "landscape":
+                if (!isSim) throw new AdbProtocolException("Rotation requires an iOS Simulator.");
+                await RunIdbAsync(["ui", "rotate", "--udid", udid, action == "portrait" ? "PORTRAIT" : "LANDSCAPE_LEFT"], ct).ConfigureAwait(false);
+                return;
+
             case "open_url":
                 if (string.IsNullOrWhiteSpace(step.Url)) throw new ArgumentException("open_url requires url.");
                 if (!isSim) throw new AdbProtocolException("open_url is currently supported on iOS Simulators.");
