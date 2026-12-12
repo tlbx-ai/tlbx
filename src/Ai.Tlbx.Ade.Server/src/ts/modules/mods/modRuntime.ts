@@ -279,16 +279,33 @@ async function reconcileActiveMod(item: ModRuntimeItem, allowScripts: boolean): 
   await mountMod(item, allowScripts);
 }
 
-function escapePathSegments(relPath: string): string {
-  return relPath
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-}
+const SAFE_MOD_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const SAFE_SEGMENT_RE = /^[a-zA-Z0-9._-]+$/;
 
 function buildAssetUrl(modId: string, revision: number, relativePath: string): string {
-  const clean = relativePath.replace(/^\/+/, '');
-  return `/api/mods/assets/${encodeURIComponent(modId)}/${revision}/${escapePathSegments(clean)}`;
+  if (!SAFE_MOD_ID_RE.test(modId)) {
+    throw new Error(`Invalid mod id: ${modId}`);
+  }
+  const safeRev = Math.max(0, Math.trunc(revision));
+  const segments = relativePath
+    .replace(/^\/+/, '')
+    .split('/')
+    .filter((segment) => segment.length > 0);
+  if (
+    segments.length === 0 ||
+    segments.some((s) => s === '.' || s === '..' || !SAFE_SEGMENT_RE.test(s))
+  ) {
+    throw new Error(`Invalid mod asset path: ${relativePath}`);
+  }
+  const path = `/api/mods/assets/${modId}/${safeRev}/${segments.join('/')}`;
+  const resolved = new URL(path, window.location.origin);
+  if (
+    resolved.origin !== window.location.origin ||
+    !resolved.pathname.startsWith('/api/mods/assets/')
+  ) {
+    throw new Error('Mod asset URL escaped local origin.');
+  }
+  return resolved.pathname;
 }
 
 function reconcileStylesheets(activeMods: ModRuntimeItem[]): void {
