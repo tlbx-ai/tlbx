@@ -214,8 +214,10 @@ public static class ServerSetup
         builder.Services.AddSingleton<CommandService>();
         builder.Services.AddSingleton<ShutdownService>();
         builder.Services.AddSingleton<Services.Connect.ConnectV3Service>();
+        builder.Services.AddSingleton<Services.Connect.ConnectV3PeerSessionService>();
         builder.Services.AddSingleton<Services.Connect.ConnectProvisioningGate>();
         builder.Services.AddHostedService(static services => services.GetRequiredService<Services.Connect.ConnectV3Service>());
+        builder.Services.AddHostedService(static services => services.GetRequiredService<Services.Connect.ConnectV3PeerSessionService>());
         builder.Services.AddSingleton(sp =>
         {
             return BrowserPreviewOriginService.Create(runtimeOptions.Port);

@@ -45,4 +45,7 @@ public sealed class SessionInfoDto
     public string? BackgroundSummary { get; set; }
     public string? BackgroundQuestion { get; set; }
     public SessionSupervisorInfoDto? Supervisor { get; set; }
+    public string? OriginPeerName { get; set; }
+    public string? OriginPeerNodeId { get; set; }
+    public string? OriginPeerPlatform { get; set; }
 }

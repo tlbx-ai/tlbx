@@ -636,6 +636,7 @@ public sealed class ConnectV3Service : BackgroundService
             while (enumerator.MoveNext())
                 UpsertVerifiedPeer(cfg, enumerator.Current);
         }
+        NotifyScopePeersChanged();
     }
 
     private void UpsertVerifiedPeer(ConnectV3ScopeConfiguration cfg, JsonElement p)
@@ -918,6 +919,20 @@ public sealed class ConnectV3Service : BackgroundService
         State = root.TryGetProperty("state", out var stEl) ? stEl.GetString() : null
     };
 
+    public event Action? ScopePeersChanged;
+
+    private void NotifyScopePeersChanged()
+    {
+        try
+        {
+            ScopePeersChanged?.Invoke();
+        }
+        catch
+        {
+            // Never let subscriber exceptions break signaling loop.
+        }
+    }
+
     public ConnectV3PeersResponse GetScopeBoxPeers()
     {
         ConnectV3ScopeConfiguration? cfg;
@@ -955,16 +970,37 @@ public sealed class ConnectV3Service : BackgroundService
         string? body,
         CancellationToken ct)
     {
+        var bodyBytes = string.IsNullOrEmpty(body) ? null : Encoding.UTF8.GetBytes(body);
+        var (res, peerNodeId, peerName, _) = await SendPeerHttpRawAsync(
+            peerNameOrId, method, path, contentType, bodyBytes, ct).ConfigureAwait(false);
+        res.Headers.TryGetValue("Content-Type", out var resCt);
+        return new ConnectV3PeerProxyResponse
+        {
+            PeerNodeId = peerNodeId,
+            PeerName = peerName,
+            Status = res.Status,
+            ContentType = resCt,
+            Body = Encoding.UTF8.GetString(res.Body)
+        };
+    }
+
+    internal async Task<(ConnectOutgoingHttpResult Result, string PeerNodeId, string PeerName, string? PeerOs)> SendPeerHttpRawAsync(
+        string peerNameOrId,
+        string method,
+        string path,
+        string? contentType,
+        byte[]? bodyBytes,
+        CancellationToken ct)
+    {
         if (string.IsNullOrWhiteSpace(peerNameOrId))
             throw new ArgumentException("peer is required (box name such as 'jomacneo' or 32-hex nodeId).");
         if (string.IsNullOrWhiteSpace(path) || !path.StartsWith("/", StringComparison.Ordinal))
             throw new ArgumentException("path must start with '/' (e.g. '/api/sessions').");
 
         var peer = ResolveBoxPeer(peerNameOrId);
-        var bodyBytes = string.IsNullOrEmpty(body) ? null : Encoding.UTF8.GetBytes(body);
         var effectiveContentType = !string.IsNullOrWhiteSpace(contentType)
             ? contentType
-            : (bodyBytes is not null ? "application/json" : null);
+            : (bodyBytes is { Length: > 0 } ? "application/json" : null);
 
         for (var attempt = 0; attempt < 2; attempt++)
         {
@@ -972,15 +1008,7 @@ public sealed class ConnectV3Service : BackgroundService
             try
             {
                 var res = await owner.Tunnel.SendHttpAsync(method, path, effectiveContentType, bodyBytes, ct).ConfigureAwait(false);
-                res.Headers.TryGetValue("Content-Type", out var resCt);
-                return new ConnectV3PeerProxyResponse
-                {
-                    PeerNodeId = peer.NodeId,
-                    PeerName = peer.Name,
-                    Status = res.Status,
-                    ContentType = resCt,
-                    Body = Encoding.UTF8.GetString(res.Body)
-                };
+                return (res, peer.NodeId, peer.Name, peer.Os);
             }
             catch (Exception) when (attempt == 0 && !ct.IsCancellationRequested)
             {
@@ -989,6 +1017,34 @@ public sealed class ConnectV3Service : BackgroundService
         }
 
         throw new IOException($"Failed to send tunneled HTTP request to peer '{peer.Name}'.");
+    }
+
+    public async Task<ConnectOutgoingWebSocket> OpenPeerWebSocketAsync(
+        string peerNameOrId,
+        string path,
+        string[]? protocols,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(peerNameOrId))
+            throw new ArgumentException("peer is required.");
+        if (string.IsNullOrWhiteSpace(path) || !path.StartsWith("/", StringComparison.Ordinal))
+            throw new ArgumentException("path must start with '/'.");
+
+        var peer = ResolveBoxPeer(peerNameOrId);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var owner = await GetOrConnectOutgoingAsync(peer, ct).ConfigureAwait(false);
+            try
+            {
+                return await owner.Tunnel.OpenWebSocketAsync(path, protocols, ct).ConfigureAwait(false);
+            }
+            catch (Exception) when (attempt == 0 && !ct.IsCancellationRequested)
+            {
+                await RemoveOutgoingAsync(owner.ConnectionId).ConfigureAwait(false);
+            }
+        }
+
+        throw new IOException($"Failed to open tunneled WebSocket '{path}' to peer '{peer.Name}'.");
     }
 
     private PeerState ResolveBoxPeer(string peerNameOrId)

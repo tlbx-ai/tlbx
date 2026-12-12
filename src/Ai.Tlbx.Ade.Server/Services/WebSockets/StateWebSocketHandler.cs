@@ -38,6 +38,8 @@ public sealed class StateWebSocketHandler
     private readonly ManagerBarQueueService _managerBarQueueService;
     private readonly SessionDraftSyncService _sessionDraftSyncService;
     private readonly Services.ComputerUse.ComputerUseService? _computerUseService;
+    private readonly Services.Connect.ConnectV3Service? _connectV3Service;
+    private readonly Services.Connect.ConnectV3PeerSessionService? _peerSessionService;
     private readonly TerminalNotificationDeliveryService _terminalNotificationDeliveryService;
     private readonly TmuxLayoutBridge? _tmuxLayoutBridge;
     private readonly BrowserUiBridge? _browserUiBridge;
@@ -61,7 +63,9 @@ public sealed class StateWebSocketHandler
         TerminalNotificationDeliveryService terminalNotificationDeliveryService,
         TmuxLayoutBridge? tmuxLayoutBridge = null,
         BrowserUiBridge? browserUiBridge = null,
-        Services.ComputerUse.ComputerUseService? computerUseService = null)
+        Services.ComputerUse.ComputerUseService? computerUseService = null,
+        Services.Connect.ConnectV3Service? connectV3Service = null,
+        Services.Connect.ConnectV3PeerSessionService? peerSessionService = null)
     {
         _sessionManager = sessionManager;
         _telemetry = telemetry;
@@ -79,6 +83,8 @@ public sealed class StateWebSocketHandler
         _managerBarQueueService = managerBarQueueService;
         _sessionDraftSyncService = sessionDraftSyncService;
         _computerUseService = computerUseService;
+        _connectV3Service = connectV3Service;
+        _peerSessionService = peerSessionService;
         _terminalNotificationDeliveryService = terminalNotificationDeliveryService;
         _tmuxLayoutBridge = tmuxLayoutBridge;
         _browserUiBridge = browserUiBridge;
@@ -233,6 +239,15 @@ public sealed class StateWebSocketHandler
             {
                 session.Supervisor = _sessionSupervisor.Describe(session);
                 session.HasAppServerControlHistory = _appServerControlRuntime.HasHistory(session.Id);
+            }
+
+            if (shareAccess is null && _peerSessionService is not null)
+            {
+                var federated = _peerSessionService.GetFederatedSessions();
+                if (federated.Count > 0)
+                {
+                    response.Sessions.AddRange(federated);
+                }
             }
 
             _terminalSizeControlService.PruneSessions(response.Sessions.Select(s => s.Id));
@@ -477,6 +492,10 @@ public sealed class StateWebSocketHandler
         _appServerControlRuntime.TextActivity += OnTextActivity;
         _appServerControlRuntime.StateChanged += OnAppServerControlStateChanged;
         var sessionListenerId = _sessionManager.AddStateListener(OnStateChange);
+        if (shareAccess is null && !isSizeControlOnly && _peerSessionService is not null)
+        {
+            _peerSessionService.SessionsChanged += OnStateChange;
+        }
         var updateListenerId = _updateService.AddUpdateListener(OnUpdateAvailable);
         _sessionLayoutStateService.OnChanged += OnLayoutChanged;
         _managerBarQueueService.OnChanged += OnManagerBarQueueChanged;
@@ -760,6 +779,10 @@ public sealed class StateWebSocketHandler
             _telemetry.TextActivity -= OnTextActivity;
             _appServerControlRuntime.TextActivity -= OnTextActivity;
             _appServerControlRuntime.StateChanged -= OnAppServerControlStateChanged;
+            if (shareAccess is null && !isSizeControlOnly && _peerSessionService is not null)
+            {
+                _peerSessionService.SessionsChanged -= OnStateChange;
+            }
             stateSendCts.Cancel();
             Task? pendingTextTask;
             lock (textSendGate) { pendingTextTask = textSendTask; pendingTextSessions.Clear(); }
@@ -1023,13 +1046,36 @@ public sealed class StateWebSocketHandler
             return;
         }
 
+        Func<CancellationToken, Task<bool>> resizeCallback;
+        if (_peerSessionService is not null && _connectV3Service is not null
+            && _peerSessionService.TryResolveAlias(sessionId, out var resizeRoute))
+        {
+            var body = System.Text.Encoding.UTF8.GetBytes(
+                string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{{\"cols\":{cols.Value},\"rows\":{rows.Value}}}"));
+            resizeCallback = async resizeCt =>
+            {
+                var (res, _, _, _) = await _connectV3Service.SendPeerHttpRawAsync(
+                    resizeRoute.PeerNodeId,
+                    "POST",
+                    $"/api/sessions/{resizeRoute.RemoteSessionId}/resize",
+                    "application/json",
+                    body,
+                    resizeCt).ConfigureAwait(false);
+                return res.Status is >= 200 and < 300;
+            };
+        }
+        else
+        {
+            resizeCallback = resizeCt => _sessionManager.ResizeSessionAsync(sessionId, cols.Value, rows.Value, resizeCt);
+        }
+
         var result = await _terminalSizeControlService.ResizeAsync(
             sessionId,
             browserId,
             expectedEpoch.Value,
             cols.Value,
             rows.Value,
-            resizeCt => _sessionManager.ResizeSessionAsync(sessionId, cols.Value, rows.Value, resizeCt),
+            resizeCallback,
             ct);
         if (!result.Status.IsOwner || result.Status.Epoch != expectedEpoch.Value)
         {
@@ -1058,6 +1104,22 @@ public sealed class StateWebSocketHandler
             return;
         }
 
+        if (_peerSessionService is not null && _connectV3Service is not null
+            && _peerSessionService.TryResolveAlias(sessionId, out var closeRoute))
+        {
+            var (res, _, _, _) = await _connectV3Service.SendPeerHttpRawAsync(
+                closeRoute.PeerNodeId,
+                "DELETE",
+                $"/api/sessions/{closeRoute.RemoteSessionId}",
+                null,
+                null,
+                ct).ConfigureAwait(false);
+            var ok = res.Status is >= 200 and < 300;
+            if (ok) _peerSessionService.RemoveRemoteSession(sessionId);
+            await sendResponse(cmd.Id, ok, null, ok ? null : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Remote close failed ({res.Status})"));
+            return;
+        }
+
         var closed = await _sessionManager.CloseSessionAsync(sessionId, ct);
         if (closed)
         {
@@ -1080,6 +1142,30 @@ public sealed class StateWebSocketHandler
 
         var name = cmd.Payload?.Name;
         var isManual = cmd.Payload?.Auto != true;
+        if (_peerSessionService is not null && _connectV3Service is not null
+            && _peerSessionService.TryResolveAlias(sessionId, out var renameRoute))
+        {
+            using var ms = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(ms))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("name", name ?? string.Empty);
+                writer.WriteBoolean("auto", !isManual);
+                writer.WriteEndObject();
+            }
+            var (res, _, _, _) = await _connectV3Service.SendPeerHttpRawAsync(
+                renameRoute.PeerNodeId,
+                "PUT",
+                $"/api/sessions/{renameRoute.RemoteSessionId}/name",
+                "application/json",
+                ms.ToArray(),
+                ct).ConfigureAwait(false);
+            var ok = res.Status is >= 200 and < 300;
+            if (ok) _peerSessionService.TriggerRefresh();
+            await sendResponse(cmd.Id, ok, null, ok ? null : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Remote rename failed ({res.Status})"));
+            return;
+        }
+
         var renamed = await _sessionManager.SetSessionNameAsync(sessionId, name, isManual, ct);
         await sendResponse(cmd.Id, renamed, null, renamed ? null : "Session not found");
     }

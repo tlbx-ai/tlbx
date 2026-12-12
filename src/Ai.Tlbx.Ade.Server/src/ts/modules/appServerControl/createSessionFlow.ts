@@ -1,5 +1,9 @@
-import { createRemoteSession, refreshHubState } from '../hub';
 import { createSession as apiCreateSession, bootstrapWorker } from '../../api/client';
+import type {
+  CreateSessionRequest,
+  WorkerBootstrapRequest,
+  WorkerBootstrapResponse,
+} from '../../api/types';
 import { createPendingSession, clearPendingSession } from '../../pendingSession';
 import { $stateWsConnected, setSession } from '../../stores';
 import { showAlert } from '../../utils/dialog';
@@ -14,11 +18,48 @@ import {
   buildLauncherSessionRequest,
   buildWorkerLaunchPayload,
   failPendingAcpLaunch,
-  runHubTerminalSessionLaunch,
   runLocalTerminalSessionLaunch,
   runOptimisticAcpSessionLaunch,
 } from './optimisticLaunch';
 import type { Session } from '../../types';
+
+async function createPeerSession(
+  peerNodeId: string,
+  request: CreateSessionRequest,
+): Promise<{ data: Session | undefined; response: Response }> {
+  const response = await fetch(
+    `/api/connect/v3/peer-proxy/${encodeURIComponent(peerNodeId)}/api/sessions`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(
+      (await response.text()) || `Remote session creation failed (${response.status})`,
+    );
+  }
+  return { data: (await response.json()) as Session, response };
+}
+
+async function bootstrapPeerWorker(
+  peerNodeId: string,
+  request: WorkerBootstrapRequest,
+): Promise<{ data: WorkerBootstrapResponse | undefined; response: Response }> {
+  const response = await fetch(
+    `/api/connect/v3/peer-proxy/${encodeURIComponent(peerNodeId)}/api/workers/bootstrap`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    },
+  );
+  if (!response.ok) {
+    throw new Error((await response.text()) || `Remote agent launch failed (${response.status})`);
+  }
+  return { data: (await response.json()) as WorkerBootstrapResponse, response };
+}
 
 export interface CreateSessionFlowDeps<TShell> {
   resolveNewSessionDimensions: () => Promise<{ cols: number; rows: number }>;
@@ -55,10 +96,11 @@ export async function runCreateSessionFlow<TShell>(
   }
 
   const { cols, rows } = dimensions;
-  const isAcpLaunch =
-    selection.target.kind !== 'hub' &&
-    selection.provider !== 'terminal' &&
-    selection.surfaceMode !== 'tui';
+  const remoteTarget = selection.target.kind === 'hub' ? selection.target : null;
+  const isRemotePeer = remoteTarget !== null;
+  const remotePeerNodeId = remoteTarget?.machineId ?? null;
+  const remotePeerName = remoteTarget?.machineName ?? null;
+  const isAcpLaunch = selection.provider !== 'terminal' && selection.surfaceMode !== 'tui';
   const tempId = createPendingSession(
     cols,
     rows,
@@ -67,45 +109,23 @@ export async function runCreateSessionFlow<TShell>(
           appServerControlOnly: true,
           profileHint: selection.provider,
           currentDirectory: selection.workingDirectory,
+          originPeerName: remotePeerName,
+          originPeerNodeId: remotePeerNodeId,
         }
-      : {},
+      : {
+          currentDirectory: selection.workingDirectory,
+          originPeerName: remotePeerName,
+          originPeerNodeId: remotePeerNodeId,
+        },
   );
   const req = buildLauncherSessionRequest(
     cols,
     rows,
-    deps.resolveLauncherShell() as never,
+    (isRemotePeer ? undefined : deps.resolveLauncherShell()) as never,
     selection.workingDirectory,
     selection.tuiCommand,
   );
   closeSidebar();
-
-  if (selection.target.kind === 'hub') {
-    const { machineId } = selection.target;
-    const title = t('sessionLauncher.createFailed');
-    runHubTerminalSessionLaunch({
-      tempId,
-      machineId,
-      provider: selection.provider,
-      title,
-      remoteTerminalOnlyMessage: t('sessionLauncher.remoteTerminalOnly'),
-      startRemote: () => createRemoteSession(machineId, req),
-      refreshHub: refreshHubState,
-      clearPending: clearPendingSession,
-      onSuccess: (mId, sId) => {
-        const compositeId = deps.toHubCompositeId(mId, sId);
-        deps.newlyCreatedSessions.add(compositeId);
-        deps.selectSession(compositeId);
-      },
-      onError: (e) => {
-        deps.logError(() => `Failed to create remote session: ${String(e)}`);
-        void showAlert(getSessionLaunchErrorMessage(e), { title });
-      },
-      onInvalidProvider: (msg, alertTitle) => {
-        void showAlert(msg, { title: alertTitle });
-      },
-    });
-    return;
-  }
 
   const fail = (label: string, e: unknown): void => {
     failPendingAcpLaunch(tempId, e);
@@ -116,7 +136,8 @@ export async function runCreateSessionFlow<TShell>(
   if (!isAcpLaunch) {
     runLocalTerminalSessionLaunch({
       tempId,
-      startLocal: () => apiCreateSession(req),
+      startLocal: () =>
+        remotePeerNodeId ? createPeerSession(remotePeerNodeId, req) : apiCreateSession(req),
       clearPending: clearPendingSession,
       onSuccess: (data) => {
         setSession(data);
@@ -124,16 +145,19 @@ export async function runCreateSessionFlow<TShell>(
         deps.selectSession(data.id);
       },
       onError: (e) => {
-        fail('Failed to create session', e);
+        fail(remotePeerNodeId ? 'Failed to create remote session' : 'Failed to create session', e);
       },
     });
     return;
   }
 
+  const workerPayload = buildWorkerLaunchPayload(req, selection.provider, selection.resumeThreadId);
   runOptimisticAcpSessionLaunch({
     tempId,
     startBootstrap: () =>
-      bootstrapWorker(buildWorkerLaunchPayload(req, selection.provider, selection.resumeThreadId)),
+      remotePeerNodeId
+        ? bootstrapPeerWorker(remotePeerNodeId, workerPayload)
+        : bootstrapWorker(workerPayload),
     openPending: (id) => {
       setSessionAppServerControlAvailability(id, true);
       deps.selectSession(id);
@@ -146,7 +170,12 @@ export async function runCreateSessionFlow<TShell>(
     clearPending: clearPendingSession,
     activateReal: deps.activateNewAppServerControlSession,
     onError: (e) => {
-      fail('Failed to create worker session', e);
+      fail(
+        remotePeerNodeId
+          ? 'Failed to create remote worker session'
+          : 'Failed to create worker session',
+        e,
+      );
     },
   });
 }

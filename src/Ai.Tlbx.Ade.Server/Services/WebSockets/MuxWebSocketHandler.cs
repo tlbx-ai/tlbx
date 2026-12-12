@@ -31,6 +31,8 @@ public sealed class MuxWebSocketHandler
     private readonly ShareGrantService _shareGrantService;
     private readonly ShutdownService _shutdownService;
     private readonly TerminalSizeControlService _sizeControl;
+    private readonly Services.Connect.ConnectV3Service? _connectV3;
+    private readonly Services.Connect.ConnectV3PeerSessionService? _peerSessions;
 
     public MuxWebSocketHandler(
         TtyHostSessionManager sessionManager,
@@ -38,7 +40,10 @@ public sealed class MuxWebSocketHandler
         SettingsService settingsService,
         AuthService authService,
         ShareGrantService shareGrantService,
-        ShutdownService shutdownService, TerminalSizeControlService sizeControl)
+        ShutdownService shutdownService,
+        TerminalSizeControlService sizeControl,
+        Services.Connect.ConnectV3Service? connectV3 = null,
+        Services.Connect.ConnectV3PeerSessionService? peerSessions = null)
     {
         _sessionManager = sessionManager;
         _muxManager = muxManager;
@@ -47,6 +52,8 @@ public sealed class MuxWebSocketHandler
         _shareGrantService = shareGrantService;
         _shutdownService = shutdownService;
         _sizeControl = sizeControl;
+        _connectV3 = connectV3;
+        _peerSessions = peerSessions;
     }
 
     public async Task HandleAsync(HttpContext context)
@@ -649,6 +656,9 @@ public sealed class MuxWebSocketHandler
             Log.Warn(() => $"[MuxHandler] Input lane failed: {ex.Message}");
             ws.Abort();
         }, shutdownToken);
+        await using var remoteBridge = _connectV3 is not null && _peerSessions is not null
+            ? new RemoteMuxBridge(_connectV3, _peerSessions, client, shutdownToken)
+            : null;
 
         try
         {
@@ -694,6 +704,24 @@ public sealed class MuxWebSocketHandler
                     if (!MuxProtocol.TryParseFrame(data.Span, out var type, out var sessionId, out _) ||
                         (shareAccess is not null && !string.Equals(sessionId, shareAccess.SessionId, StringComparison.Ordinal)))
                         continue;
+
+                    if (remoteBridge is not null && _peerSessions!.TryResolveAlias(sessionId, out var remoteRoute))
+                    {
+                        if (MuxProtocol.IsInput(type))
+                        {
+                            if (shareAccess is not null && !ShareGrantService.CanWrite(shareAccess)) continue;
+                            client.SetActiveSession(sessionId);
+                            if (type == MuxProtocol.TypeUserInput && shareAccess is null && data.Length > MuxProtocol.HeaderSize)
+                            {
+                                await _sizeControl.RecordInputAsync(sessionId, browserId, browserLabel, shutdownToken);
+                            }
+                        }
+                        var ownedRemote = data.ToArray();
+                        await inbound.EnqueueAsync($"remote:{remoteRoute.PeerNodeId}:{sessionId}",
+                            ct => remoteBridge.ForwardFrameAsync(remoteRoute, ownedRemote, ct), ownedRemote.Length);
+                        continue;
+                    }
+
                     if (MuxProtocol.IsInput(type) || type is MuxProtocol.TypeInputTraceMarker or MuxProtocol.TypePing)
                     {
                         // The receive buffer is reused immediately. Each admitted
@@ -1053,6 +1081,121 @@ public sealed class MuxWebSocketHandler
             catch
             {
             }
+        }
+    }
+
+    private sealed class RemoteMuxBridge : IAsyncDisposable
+    {
+        private readonly Services.Connect.ConnectV3Service _connectV3;
+        private readonly Services.Connect.ConnectV3PeerSessionService _peerSessions;
+        private readonly MuxClient _client;
+        private readonly CancellationToken _ct;
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        private readonly Dictionary<string, Services.Connect.ConnectOutgoingWebSocket> _sockets = new(StringComparer.Ordinal);
+        private readonly List<Task> _readers = [];
+
+        public RemoteMuxBridge(
+            Services.Connect.ConnectV3Service connectV3,
+            Services.Connect.ConnectV3PeerSessionService peerSessions,
+            MuxClient client,
+            CancellationToken ct)
+        {
+            _connectV3 = connectV3;
+            _peerSessions = peerSessions;
+            _client = client;
+            _ct = ct;
+        }
+
+        public async Task ForwardFrameAsync(Services.Connect.PeerSessionRoute route, byte[] frame, CancellationToken ct)
+        {
+            if (frame.Length < MuxProtocol.HeaderSize) return;
+            try
+            {
+                var remoteWs = await GetOrOpenAsync(route.PeerNodeId, ct).ConfigureAwait(false);
+                var remoteIdBytes = Encoding.ASCII.GetBytes(route.RemoteSessionId);
+                if (remoteIdBytes.Length >= 8)
+                {
+                    Array.Copy(remoteIdBytes, 0, frame, 1, 8);
+                }
+                await remoteWs.SendAsync(frame, isBinary: true, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Log.Verbose(() => $"[MuxHandler] Remote forward to '{route.PeerName}' failed: {ex.Message}");
+            }
+        }
+
+        private async Task<Services.Connect.ConnectOutgoingWebSocket> GetOrOpenAsync(string peerNodeId, CancellationToken ct)
+        {
+            await _gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (_sockets.TryGetValue(peerNodeId, out var existing) && !existing.IsClosed)
+                {
+                    return existing;
+                }
+
+                var opened = await _connectV3.OpenPeerWebSocketAsync(peerNodeId, "/ws/mux", null, ct).ConfigureAwait(false);
+                _sockets[peerNodeId] = opened;
+
+                var reader = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await foreach (var msg in opened.Incoming.ReadAllAsync(_ct).ConfigureAwait(false))
+                        {
+                            if (!msg.IsBinary || msg.Payload.Length < MuxProtocol.HeaderSize) continue;
+                            var frameType = msg.Payload[0];
+                            if (frameType is 0xFF or MuxProtocol.TypeSyncComplete or MuxProtocol.TypeResync) continue;
+
+                            if (!MuxProtocol.TryParseFrame(msg.Payload, out _, out var remoteSid, out _)) continue;
+                            if (!_peerSessions.TryGetAlias(peerNodeId, remoteSid, out var aliasId)) continue;
+
+                            var aliasBytes = Encoding.ASCII.GetBytes(aliasId);
+                            if (aliasBytes.Length >= 8)
+                            {
+                                Array.Copy(aliasBytes, 0, msg.Payload, 1, 8);
+                            }
+                            await _client.TrySendAsync(msg.Payload).ConfigureAwait(false);
+                        }
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex)
+                    {
+                        Log.Verbose(() => $"[MuxHandler] Remote mux reader ended for peer {peerNodeId}: {ex.Message}");
+                    }
+                }, CancellationToken.None);
+                _readers.Add(reader);
+                return opened;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                foreach (var ws in _sockets.Values)
+                {
+                    await ws.DisposeAsync().ConfigureAwait(false);
+                }
+                _sockets.Clear();
+            }
+            finally
+            {
+                _gate.Release();
+            }
+
+            if (_readers.Count > 0)
+            {
+                try { await Task.WhenAll(_readers).ConfigureAwait(false); } catch { }
+            }
+            _gate.Dispose();
         }
     }
 }
