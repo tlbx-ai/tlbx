@@ -26,6 +26,7 @@ public sealed class ModSlotDefinition
     public string Slot { get; set; } = "";
     public string Html { get; set; } = "";
     public bool Shadow { get; set; }
+    public string? HtmlContent { get; set; }
 }
 
 public sealed class ModSettingDefinition

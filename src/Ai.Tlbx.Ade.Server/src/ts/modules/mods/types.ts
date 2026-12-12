@@ -4,6 +4,7 @@ export interface ModSlotDefinition {
   slot: string;
   html: string;
   shadow?: boolean;
+  htmlContent?: string | null;
 }
 
 export interface ModSettingDefinition {

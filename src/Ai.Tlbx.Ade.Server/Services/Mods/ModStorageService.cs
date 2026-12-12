@@ -1060,6 +1060,37 @@ public sealed partial class ModStorageService
                 continue;
             }
 
+            var runtimeSlots = new List<ModSlotDefinition>();
+            if (registry.AllowScriptMods && manifest.Slots is { Count: > 0 })
+            {
+                var modDir = GetModDirectoryLocked(entry.Id);
+                foreach (var slot in manifest.Slots)
+                {
+                    string? htmlContent = null;
+                    try
+                    {
+                        var rel = NormalizeRelativePath(slot.Html);
+                        var full = ResolveSafePath(modDir, rel);
+                        if (File.Exists(full) && !File.GetAttributes(full).HasFlag(FileAttributes.ReparsePoint) && new FileInfo(full).Length <= 256 * 1024)
+                        {
+                            htmlContent = File.ReadAllText(full, Encoding.UTF8);
+                        }
+                    }
+                    catch
+                    {
+                        htmlContent = null;
+                    }
+
+                    runtimeSlots.Add(new ModSlotDefinition
+                    {
+                        Slot = slot.Slot,
+                        Html = slot.Html,
+                        Shadow = slot.Shadow,
+                        HtmlContent = htmlContent
+                    });
+                }
+            }
+
             active.Add(new ModRuntimeItem
             {
                 Id = entry.Id,
@@ -1070,7 +1101,7 @@ public sealed partial class ModStorageService
                 Capabilities = manifest.Capabilities ?? [],
                 Styles = manifest.Styles ?? [],
                 Scripts = registry.AllowScriptMods ? (manifest.Scripts ?? []) : [],
-                Slots = registry.AllowScriptMods ? (manifest.Slots ?? []) : [],
+                Slots = runtimeSlots,
                 TerminalTheme = manifest.TerminalTheme,
                 Settings = BuildEffectiveSettings(manifest, entry.Settings),
                 SettingDefinitions = manifest.Settings ?? []

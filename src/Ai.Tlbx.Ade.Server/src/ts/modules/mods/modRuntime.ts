@@ -401,23 +401,15 @@ function applyMergedTerminalTheme(activeMods: ModRuntimeItem[]): void {
   applyXtermThemeToTerminals();
 }
 
-async function mountModSlots(state: MountedModState): Promise<void> {
-  const { item, abortController } = state;
+function mountModSlots(state: MountedModState): void {
+  const { item } = state;
   for (const slotDef of item.slots) {
     const slotHost = document.querySelector<HTMLElement>(`[data-tlbx-slot="${slotDef.slot}"]`);
     if (!slotHost) continue;
 
-    const htmlUrl = buildAssetUrl(item.id, item.revision, slotDef.html);
-    const res = await fetch(htmlUrl, {
-      credentials: 'same-origin',
-      signal: abortController.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`Failed to load slot HTML '${slotDef.html}' (HTTP ${res.status})`);
+    if (typeof slotDef.htmlContent !== 'string') {
+      throw new Error(`Slot HTML '${slotDef.html}' could not be loaded from mod '${item.id}'.`);
     }
-
-    const htmlText = await res.text();
-    if (abortController.signal.aborted) return;
 
     const container = document.createElement('div');
     container.className = 'tlbx-mod-slot-host';
@@ -426,10 +418,10 @@ async function mountModSlots(state: MountedModState): Promise<void> {
 
     if (slotDef.shadow) {
       const shadow = container.attachShadow({ mode: 'open' });
-      shadow.innerHTML = htmlText;
+      shadow.innerHTML = slotDef.htmlContent;
       state.slotContainers.set(slotDef.slot, shadow);
     } else {
-      container.innerHTML = htmlText;
+      container.innerHTML = slotDef.htmlContent;
       state.slotContainers.set(slotDef.slot, container);
     }
 
@@ -484,7 +476,7 @@ async function mountMod(item: ModRuntimeItem, allowScripts: boolean): Promise<vo
   }
 
   try {
-    await mountModSlots(state);
+    mountModSlots(state);
     await mountModScripts(state);
   } catch (err: unknown) {
     if (abortController.signal.aborted) return;
