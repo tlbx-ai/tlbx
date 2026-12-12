@@ -876,6 +876,9 @@ async function createSession(): Promise<void> {
     newlyCreatedSessions,
     selectSession,
     activateNewAppServerControlSession,
+    launchFromBookmark: (entry) => {
+      void spawnFromHistory(entry);
+    },
     logError: (msg) => {
       log.error(msg);
     },

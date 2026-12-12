@@ -1,5 +1,7 @@
 import { escapeHtml } from '../../utils/dom';
 import { t } from '../i18n';
+import type { LaunchEntry } from '../history/historyDropdown';
+import { getHistoryModeBadgeText } from '../history/launchMode';
 import type { LauncherSurfaceMode } from './launcherCache';
 import {
   normalizeLauncherPathKey,
@@ -117,6 +119,52 @@ export function buildProviderBarHtml(args: {
   `;
 }
 
+export function buildBookmarksPaneHtml(entries: ReadonlyArray<LaunchEntry>): string {
+  const starred = entries.filter((entry) => entry.isStarred);
+  const heading = `<div class="sl-bookmarks-heading">${STAR_SVG}<span>${escapeHtml(t('sessionLauncher.bookmarks'))}</span></div>`;
+
+  if (starred.length === 0) {
+    return `${heading}<div class="sl-bookmarks-empty">${escapeHtml(t('history.noBookmarks') || 'No bookmarks yet')}</div>`;
+  }
+
+  const rows = starred
+    .map((entry) => {
+      const label =
+        entry.label?.trim() ||
+        entry.commandLine?.trim() ||
+        entry.workingDirectory.trim() ||
+        t('session.terminal');
+      const badge = getHistoryModeBadgeText(entry);
+      const dir = entry.workingDirectory.trim();
+      return `
+        <div class="sl-bookmark-row" data-bookmark-id="${escapeHtml(entry.id)}">
+          <button
+            type="button"
+            class="sl-bookmark-launch-btn"
+            data-launch-bookmark-id="${escapeHtml(entry.id)}"
+            title="${escapeHtml(dir || label)}"
+          >
+            <div class="sl-bookmark-title-line">
+              <span class="sl-bookmark-label">${escapeHtml(label)}</span>
+              ${badge ? `<span class="sl-bookmark-badge">${escapeHtml(badge)}</span>` : ''}
+            </div>
+            ${dir ? `<div class="sl-bookmark-dir">${escapeHtml(dir)}</div>` : ''}
+          </button>
+          <button
+            type="button"
+            class="sl-bookmark-delete-btn"
+            data-delete-bookmark-id="${escapeHtml(entry.id)}"
+            title="${escapeHtml(t('dialog.delete') || 'Delete')}"
+            aria-label="${escapeHtml(t('dialog.delete') || 'Delete')}"
+          >&times;</button>
+        </div>
+      `;
+    })
+    .join('');
+
+  return `${heading}<div class="sl-bookmarks-list">${rows}</div>`;
+}
+
 export function buildPlacesSidebarHtml(args: {
   bookmarks: ReadonlyArray<LauncherPlaceItem>;
   recent: ReadonlyArray<LauncherPlaceItem>;
@@ -125,7 +173,7 @@ export function buildPlacesSidebarHtml(args: {
   currentPath: string;
   isLocal: boolean;
 }): string {
-  const { bookmarks, recent, homePath, roots, currentPath, isLocal } = args;
+  const { recent, homePath, roots, currentPath, isLocal } = args;
   const activeKey = normalizeLauncherPathKey(currentPath);
 
   const renderPlaceRow = (
@@ -154,15 +202,6 @@ export function buildPlacesSidebarHtml(args: {
   };
 
   const sections: string[] = [];
-
-  if (isLocal && bookmarks.length > 0) {
-    sections.push(`
-      <div class="sl-places-group">
-        <div class="sl-places-heading">${escapeHtml(t('sessionLauncher.bookmarks'))}</div>
-        ${bookmarks.map((item) => renderPlaceRow(item, STAR_SVG, true)).join('')}
-      </div>
-    `);
-  }
 
   if (isLocal && recent.length > 0) {
     sections.push(`
