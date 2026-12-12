@@ -455,7 +455,7 @@ function patchSidebarRootNode(node: HTMLElement, item: SidebarRootItem): void {
 
 function createRemotePeerCategorySection(nodeId: string): HTMLElement {
   const wrapper = document.createElement('section');
-  wrapper.className = 'sidebar-peer-category';
+  wrapper.className = 'sidebar-peer-category session-group session-group-flat';
   wrapper.dataset.peerNodeId = nodeId;
 
   const header = document.createElement('button');
@@ -474,7 +474,7 @@ function createRemotePeerCategorySection(nodeId: string): HTMLElement {
   wrapper.appendChild(header);
 
   const list = document.createElement('div');
-  list.className = 'sidebar-peer-sessions';
+  list.className = 'sidebar-peer-sessions session-group-items';
   wrapper.appendChild(list);
 
   const status = document.createElement('div');
@@ -1100,7 +1100,6 @@ function createSidebarSessionNode(
   if (topic) {
     titleRow.appendChild(topic);
   }
-  syncSessionOriginChip(titleRow, entry.session);
   syncTerminalSizeControlIndicator(titleRow, entry);
 
   info.appendChild(titleRow);
@@ -1134,7 +1133,6 @@ function patchSidebarSessionNode(
 
   const titleRow = item.querySelector<HTMLElement>('.session-title-row');
   if (titleRow) {
-    syncSessionOriginChip(titleRow, entry.session);
     syncTerminalSizeControlIndicator(titleRow, entry);
   }
 
@@ -1231,25 +1229,6 @@ function syncSidebarSessionItemDisplayText(item: HTMLElement, session: Session):
   syncSidebarSessionTopic(item, session.topic);
 
   return true;
-}
-
-function syncSessionOriginChip(titleRow: HTMLElement, session: Session): void {
-  const peerName = session.originPeerName?.trim() || '';
-  let chip = titleRow.querySelector<HTMLSpanElement>('.session-origin-chip');
-  if (!peerName) {
-    chip?.remove();
-    return;
-  }
-  if (!chip) {
-    chip = document.createElement('span');
-    chip.className = 'session-origin-chip';
-    titleRow.appendChild(chip);
-  }
-  if (chip.textContent !== peerName) {
-    chip.textContent = peerName;
-  }
-  const platform = session.originPeerPlatform?.trim();
-  chip.title = platform ? `${peerName} (${platform})` : peerName;
 }
 
 function syncTerminalSizeControlIndicator(titleRow: HTMLElement, entry: SidebarSessionRef): void {
@@ -1887,9 +1866,25 @@ function resizeSessionNotesInput(textarea: HTMLTextAreaElement): void {
   textarea.style.height = `${String(textarea.scrollHeight)}px`;
 }
 
+let localSessionsExpanded = true;
+
 function createAdHocSection(): HTMLElement {
   const section = document.createElement('section');
   section.className = 'spaces-tree-target spaces-tree-adhoc session-group session-group-flat';
+
+  const header = document.createElement('button');
+  header.type = 'button';
+  header.className = 'sidebar-peer-header sidebar-local-header';
+  header.innerHTML =
+    '<span class="sidebar-peer-chevron" aria-hidden="true">&#9656;</span>' +
+    '<span class="sidebar-peer-dot online" aria-hidden="true"></span>' +
+    `<span class="sidebar-peer-name">${t('sessionLauncher.localTargetTitle')}</span>` +
+    '<span class="sidebar-peer-count"></span>';
+  header.addEventListener('click', () => {
+    localSessionsExpanded = !localSessionsExpanded;
+    renderSessionList();
+  });
+  section.appendChild(header);
 
   const list = document.createElement('div');
   list.className = 'spaces-tree-adhoc-list session-group-items';
@@ -1898,10 +1893,25 @@ function createAdHocSection(): HTMLElement {
 }
 
 function patchAdHocSection(section: HTMLElement, sessions: SidebarSessionRef[]): void {
+  const hasRemotePeers = getSidebarRemotePeers().length > 0;
   section.className = 'spaces-tree-target spaces-tree-adhoc session-group session-group-flat';
+  section.classList.toggle('expanded', localSessionsExpanded);
+
+  const header = section.querySelector<HTMLButtonElement>('.sidebar-local-header');
+  if (header) {
+    header.hidden = !hasRemotePeers;
+    header.setAttribute('aria-expanded', localSessionsExpanded ? 'true' : 'false');
+    setElementTextIfChanged(
+      header.querySelector<HTMLElement>('.sidebar-peer-count'),
+      sessions.length > 0 ? `(${sessions.length})` : '',
+    );
+  }
+
   const list = section.querySelector<HTMLElement>('.spaces-tree-adhoc-list');
   if (list) {
-    reconcileSidebarSessions(list, sessions, { reorderScope: 'adhoc' });
+    const showList = !hasRemotePeers || localSessionsExpanded;
+    list.hidden = !showList;
+    reconcileSidebarSessions(list, showList ? sessions : [], { reorderScope: 'adhoc' });
   }
 }
 

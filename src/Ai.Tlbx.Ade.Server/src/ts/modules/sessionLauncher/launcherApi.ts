@@ -177,6 +177,31 @@ export async function fetchLauncherHistoryEntries(): Promise<LaunchEntry[]> {
   }
 }
 
+export async function fetchPeerHistoryEntries(peerNodeId: string): Promise<LaunchEntry[]> {
+  try {
+    const response = await fetch(
+      `/api/connect/v3/peer-proxy/${encodeURIComponent(peerNodeId)}/api/history`,
+      { cache: 'no-store' },
+    );
+    if (!response.ok) return [];
+    const data = (await response.json()) as { entries?: LaunchEntry[] } | LaunchEntry[];
+    if (Array.isArray(data)) return data;
+    return Array.isArray(data.entries) ? data.entries : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function deletePeerHistoryEntry(peerNodeId: string, entryId: string): Promise<void> {
+  const response = await fetch(
+    `/api/connect/v3/peer-proxy/${encodeURIComponent(peerNodeId)}/api/history/${encodeURIComponent(entryId)}`,
+    { method: 'DELETE' },
+  );
+  if (!response.ok) {
+    throw new Error(`Failed to delete remote bookmark (${response.status})`);
+  }
+}
+
 export async function fetchLauncherConversationDirs(): Promise<
   Array<{ path: string; providerHint?: string | null }>
 > {

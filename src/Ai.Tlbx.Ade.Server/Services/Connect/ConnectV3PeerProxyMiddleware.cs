@@ -102,6 +102,32 @@ public static class ConnectV3PeerProxyMiddleware
                 }
             }
 
+            // 2c) JSON body-based session proxy: /api/command-bay/queue and /api/manager-bar/queue
+            if (HttpMethods.IsPost(context.Request.Method)
+                && (string.Equals(path, "/api/command-bay/queue", StringComparison.Ordinal)
+                    || string.Equals(path, "/api/manager-bar/queue", StringComparison.Ordinal))
+                && context.Request.HasJsonContentType())
+            {
+                context.Request.EnableBuffering();
+                var rawBody = await ReadRequestBodyAsync(context).ConfigureAwait(false);
+                if (rawBody is { Length: > 0 } && TryExtractJsonSessionId(rawBody, out var bodySid)
+                    && ConnectV3PeerSessionService.IsPeerAliasId(bodySid)
+                    && peerSessions.TryResolveAlias(bodySid, out var bodyRoute))
+                {
+                    var rewrittenJson = System.Text.Encoding.UTF8.GetString(rawBody)
+                        .Replace($"\"{bodyRoute.AliasId}\"", $"\"{bodyRoute.RemoteSessionId}\"", StringComparison.Ordinal);
+                    var rewrittenBytes = System.Text.Encoding.UTF8.GetBytes(rewrittenJson);
+                    var targetPath = path + context.Request.QueryString.Value;
+                    await ForwardBodySessionScopedRequestAsync(
+                        context,
+                        bodyRoute,
+                        targetPath,
+                        rewrittenBytes).ConfigureAwait(false);
+                    return;
+                }
+                context.Request.Body.Position = 0;
+            }
+
             await next().ConfigureAwait(false);
         });
     }
@@ -200,6 +226,71 @@ public static class ConnectV3PeerProxyMiddleware
                 {
                     var rewritten = peerSessions.RewriteRemoteSession(route.PeerNodeId, route.PeerName, route.PeerPlatform, dto);
                     outBody = JsonSerializer.SerializeToUtf8Bytes(rewritten, AppJsonContext.Default.SessionInfoDto);
+                }
+            }
+
+            await WriteProxyResponseAsync(context, res.Status, res.Headers, outBody).ConfigureAwait(false);
+        }
+        catch (ArgumentException ex)
+        {
+            await WriteProblemAsync(context, 400, ex.Message).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex)
+        {
+            await WriteProblemAsync(context, 409, ex.Message).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException)
+        {
+            await WriteProblemAsync(context, 502, ex.Message).ConfigureAwait(false);
+        }
+    }
+
+    private static bool TryExtractJsonSessionId(byte[] utf8Json, out string? sessionId)
+    {
+        sessionId = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(utf8Json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("sessionId", out var prop)
+                && prop.ValueKind == JsonValueKind.String)
+            {
+                sessionId = prop.GetString();
+                return !string.IsNullOrEmpty(sessionId);
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignore malformed JSON; local endpoint will validate.
+        }
+        return false;
+    }
+
+    private static async Task ForwardBodySessionScopedRequestAsync(
+        HttpContext context,
+        PeerSessionRoute route,
+        string targetPath,
+        byte[] rewrittenBody)
+    {
+        var connectV3 = context.RequestServices.GetRequiredService<ConnectV3Service>();
+        try
+        {
+            var (res, _, _, _) = await connectV3.SendPeerHttpRawAsync(
+                route.PeerNodeId,
+                context.Request.Method,
+                targetPath,
+                context.Request.ContentType ?? "application/json",
+                rewrittenBody,
+                context.RequestAborted).ConfigureAwait(false);
+
+            var outBody = res.Body;
+            if (outBody.Length > 0)
+            {
+                var text = System.Text.Encoding.UTF8.GetString(outBody);
+                if (text.Contains(route.RemoteSessionId, StringComparison.Ordinal))
+                {
+                    outBody = System.Text.Encoding.UTF8.GetBytes(
+                        text.Replace($"\"{route.RemoteSessionId}\"", $"\"{route.AliasId}\"", StringComparison.Ordinal));
                 }
             }
 
