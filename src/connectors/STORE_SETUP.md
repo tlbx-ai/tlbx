@@ -1,6 +1,6 @@
 # tlbx mobile app: manual store handoff
 
-The source is ready for the manual signing and store-account steps below. The native app is a connection manager for multiple user-configured tlbx instances. It keeps the selected WebView and browser session in memory while the operating system permits, performs best-effort background health refreshes, and reconnects the page when the app returns to the foreground.
+Android and iOS open tlbx Link v3. Use the Link Settings shortcut on the app icon to change servers or return to the scopes overview.
 
 ## Fixed application identity
 
@@ -16,15 +16,12 @@ The application identity is final for the first store publication. Do not create
 
 ## What the app does natively
 
-- saves, edits, removes, and switches between multiple tlbx instances;
-- opens the last-used instance automatically after initial setup;
-- isolates in-app navigation to the configured HTTPS origin and opens external links in the system browser;
-- allows private/self-signed TLS only after an explicit per-instance opt-in;
-- retains WebView cookies and local storage on the device;
-- requests a periodic network health refresh and actively reconnects the page on foreground return;
-- collects no analytics, advertising identifier, contacts, location, photos, or other native personal data.
+- Opens the last machine on the configured HTTPS Link server and preserves WebView data locally.
+- Uses the Link portal for invitations and scope keys. Reset removes all local WebView data after confirmation.
+- Opens external links outside the app and uses system TLS validation.
+- Requests camera and microphone access when needed and resumes Link on foreground return.
 
-Background execution is always best-effort. Android schedules periodic work no more often than every 15 minutes. iOS chooses whether and when to grant `BGAppRefreshTask` time. Neither store platform permits an ordinary WebView app to promise permanent background execution.
+The iOS workspace requires a service worker. For a self-hosted build, include the portal, workspace and preview hosts in `WKAppBoundDomains` before signing. Changing the server URL alone cannot grant service worker access to a new domain.
 
 ## Google Play: manual path
 
@@ -64,14 +61,14 @@ Outputs:
 - Play upload: `app/build/outputs/bundle/release/app-release.aab`
 - Direct test install: `app/build/outputs/apk/release/app-release.apk`
 
-Upload the AAB to Internal testing first. Add at least one tester, install from the Play-generated link, and verify initial setup, instance switching, login persistence, external links, background/foreground return, rotation, and the software keyboard.
+Upload the AAB to Internal testing first. Add at least one tester, install from the Play-generated link, and verify scope invitations, machine switching, login persistence, external links, background/foreground return, rotation, and the software keyboard.
 
 ### 4. Complete Play Console declarations
 
 - App category: Tools
 - Ads: No
 - Target audience: adults/general productivity; do not target children
-- Data safety: the native layer has no analytics or ad SDK and stores instance addresses locally. It transmits WebView traffic only to the instance selected by the user. Recheck the declaration against the actual tlbx server features and privacy policy before submitting.
+- Data safety: the native layer has no analytics or ad SDK and stores the Link origin and machine path locally. Recheck the declaration against the actual tlbx server features and privacy policy before submitting.
 - App access: provide a reachable review instance and test credentials in the review instructions. A reviewer cannot validate a blank user-supplied URL without them.
 - Add the privacy-policy URL, support URL, screenshots, 512x512 icon, feature graphic, short description, full description, and content rating.
 
@@ -87,7 +84,7 @@ Apple has required uploads to use Xcode 26 and the iOS 26 SDK since 28 April 202
 4. Select team `FK7G5C74WH` if it is still the correct developer team. Keep Automatically manage signing enabled for the shortest path.
 5. For manual signing instead, create an Apple Distribution certificate and an App Store distribution profile for `ai.tlbx.app`, install both on the Mac, disable automatic signing for Release, and select that profile.
 
-The project already contains the Background fetch mode, the permitted refresh-task identifier, the local-network usage description, and `PrivacyInfo.xcprivacy` for its local preferences access.
+The project already contains camera, microphone and local-network usage descriptions, and `PrivacyInfo.xcprivacy` for its local preferences access.
 
 ### 2. Archive and upload
 
@@ -103,24 +100,22 @@ The project already contains the Background fetch mode, the permitted refresh-ta
 - Subtitle: `Your tlbx connections`
 - Category: Developer Tools or Productivity
 - Privacy: the native layer does not track and declares no collected data. Recheck this against the reachable tlbx instance and published privacy policy.
-- Export compliance: answer for the standard HTTPS encryption used by WebKit; complete App Store Connect's current questionnaire rather than copying an old answer.
+- Export compliance: review Link v3 end-to-end encryption and HTTPS; complete App Store Connect's current questionnaire rather than copying an old answer.
 - EU distribution: complete the current DSA trader-status fields before submission.
 - Age rating: complete the current questionnaire.
 - App Review information: provide a reachable review instance, test credentials, and the notes below.
 
 Suggested review note:
 
-> tlbx is a native connection manager for user-owned tlbx terminal workspaces. The native UI stores and switches multiple HTTPS instances, constrains embedded navigation to the selected origin, manages private-certificate opt-in, preserves the authenticated WebView session, performs best-effort background health refresh, and reconnects on foreground return. Review URL and credentials are provided in App Review Information.
-
-This native connection-management value is important for App Review guideline 4.2; do not describe the product as only a website wrapper.
+> tlbx connects to user-owned terminal workspaces through tlbx Link. Open Join Scope and use the review invitation provided in App Review Information. Select the online machine to open its terminal. Long-press the app icon for Link Settings.
 
 ## Store assets still requiring real devices
 
 Capture final screenshots only after the signed builds run on a representative Android phone, iPhone, and iPad. Show:
 
-1. the native multi-instance connection manager;
+1. the Link scopes overview;
 2. a connected tlbx terminal;
-3. switching between two tlbx instances;
+3. switching between two machines;
 4. return from background with the session restored.
 
 Do not submit placeholder servers, dead URLs, or fabricated review credentials.

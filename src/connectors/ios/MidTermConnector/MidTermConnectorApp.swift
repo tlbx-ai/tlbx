@@ -1,74 +1,52 @@
-import BackgroundTasks
-import Foundation
-import SwiftUI
+import UIKit
 
 @main
-struct TlbxApp: App {
-    @StateObject private var store = ServerStore()
-    @Environment(\.scenePhase) private var scenePhase
-
-    var body: some Scene {
-        WindowGroup {
-            ConnectionManagerView(store: store)
-                .preferredColorScheme(.dark)
-        }
-        .onChange(of: scenePhase) { phase in
-            switch phase {
-            case .active:
-                store.reload()
-            case .background:
-                BackgroundRefresh.schedule()
-            default:
-                break
-            }
-        }
-        .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
-            await BackgroundRefresh.run()
-        }
+final class TlbxApp: UIResponder, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication, configurationForConnecting session: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        config.delegateClass = LinkScene.self
+        return config
     }
 }
 
-enum BackgroundRefresh {
-    static let identifier = "ai.tlbx.app.refresh"
+final class LinkScene: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    private var showSettingsOnActivation = false
+    private let controller = LinkController()
 
-    static func schedule() {
-        let request = BGAppRefreshTaskRequest(identifier: identifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
-        try? BGTaskScheduler.shared.submit(request)
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        self.window = window
+        window.makeKeyAndVisible()
+        if options.shortcutItem != nil {
+            showSettingsOnActivation = true
+        } else if let url = options.userActivities.first?.webpageURL {
+            controller.open(url)
+        }
     }
 
-    static func run() async {
-        schedule()
-        let servers = ServerStore.loadPersistedServers()
-        let refreshed = await withTaskGroup(of: UUID?.self, returning: Set<UUID>.self) { group in
-            for server in servers {
-                group.addTask { await probe(server) ? server.id : nil }
-            }
-            var ids = Set<UUID>()
-            for await id in group {
-                if let id { ids.insert(id) }
-            }
-            return ids
-        }
-        if !refreshed.isEmpty { ServerStore.markRefreshed(refreshed) }
+    func windowScene(
+        _ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        controller.settings()
+        completionHandler(true)
     }
 
-    private static func probe(_ server: Server) async -> Bool {
-        guard var components = URLComponents(string: server.url) else { return false }
-        components.path = "/api/version"
-        components.query = nil
-        components.fragment = nil
-        guard let url = components.url else { return false }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 10
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("tlbx-app-background-refresh", forHTTPHeaderField: "User-Agent")
-        do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            return response is HTTPURLResponse
-        } catch {
-            return false
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        if let url = userActivity.webpageURL { controller.open(url) }
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        if showSettingsOnActivation {
+            showSettingsOnActivation = false
+            controller.settings()
         }
+        controller.resume()
     }
 }
