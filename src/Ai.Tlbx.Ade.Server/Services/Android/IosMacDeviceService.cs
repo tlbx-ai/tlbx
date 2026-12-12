@@ -17,7 +17,6 @@ public sealed class IosMacDeviceService
 
     // A cold idb invocation starts the companion before it can process the command.
     private static readonly TimeSpan IdbTimeout = TimeSpan.FromSeconds(20);
-    private readonly Lazy<bool> _hasIdb = new(CheckIdbAvailable);
 
     public static bool IsIosSerial(string? serial) =>
         !string.IsNullOrWhiteSpace(serial) &&
@@ -127,7 +126,7 @@ public sealed class IosMacDeviceService
         try
         {
             var json = await RunProcessTextAsync("xcrun", ["simctl", "list", "devices", "available", "-j"], TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
-            var supportsInput = _hasIdb.Value || await HasSimulatorAppAsync(ct).ConfigureAwait(false);
+            var supportsInput = FindIdb() is not null || await HasSimulatorAppAsync(ct).ConfigureAwait(false);
             foreach (var simulator in ParseSimctlDevicesJson(json))
             {
                 simulator.SupportsTouchControl = supportsInput;
@@ -217,7 +216,7 @@ public sealed class IosMacDeviceService
             // Already booted
         }
 
-        if (!_hasIdb.Value && await HasSimulatorAppAsync(ct).ConfigureAwait(false))
+        if (FindIdb() is null && await HasSimulatorAppAsync(ct).ConfigureAwait(false))
         {
             try
             {
@@ -320,11 +319,11 @@ public sealed class IosMacDeviceService
         }
 
         var udid = ExtractUdid(serial);
-        if (_hasIdb.Value)
+        if (FindIdb() is not null)
         {
             try
             {
-                var json = await RunProcessTextAsync("idb", ["ui", "describe-all", "--udid", udid, "--json"], IdbTimeout, ct).ConfigureAwait(false);
+                var json = await RunIdbAsync(["ui", "describe-all", "--udid", udid, "--json"], ct).ConfigureAwait(false);
                 return ParseIdbUiTreeJson(json, await GetIdbDensityAsync(udid, ct).ConfigureAwait(false));
             }
             catch
@@ -575,7 +574,7 @@ public sealed class IosMacDeviceService
             throw new AdbProtocolException("Apple iOS security does not allow raw touch/key injection on physical iPhones without an XCTest runner. Live viewing, screenshots, and app launch are supported.");
         }
 
-        if (_hasIdb.Value)
+        if (FindIdb() is not null)
         {
             await ExecuteIdbStepAsync(udid, action, step, ct).ConfigureAwait(false);
             return;
@@ -592,7 +591,7 @@ public sealed class IosMacDeviceService
     // The Device API uses screenshot pixels. idb consumes and reports logical points.
     private static async Task<double> GetIdbDensityAsync(string udid, CancellationToken ct)
     {
-        var json = await RunProcessTextAsync("idb", ["describe", "--udid", udid, "--json"], IdbTimeout, ct).ConfigureAwait(false);
+        var json = await RunIdbAsync(["describe", "--udid", udid, "--json"], ct).ConfigureAwait(false);
         using var doc = JsonDocument.Parse(json);
         if (doc.RootElement.TryGetProperty("screen_dimensions", out var screen) &&
             screen.ValueKind == JsonValueKind.Object &&
@@ -604,6 +603,23 @@ public sealed class IosMacDeviceService
         throw new AdbProtocolException("idb did not report the simulator display density.");
     }
 
+    private static async Task CopySimulatorTextAsync(string udid, string text, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo("xcrun")
+        {
+            ArgumentList = { "simctl", "pbcopy", udid },
+            RedirectStandardInput = true,
+            StandardInputEncoding = new UTF8Encoding(false),
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        using var proc = Process.Start(psi) ?? throw new AdbProtocolException("Failed to start xcrun simctl pbcopy.");
+        await proc.StandardInput.WriteAsync(text.AsMemory(), ct).ConfigureAwait(false);
+        proc.StandardInput.Close();
+        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+        if (proc.ExitCode != 0) throw new AdbProtocolException("Failed to copy text to the simulator.");
+    }
+
     private static async Task ExecuteIdbStepAsync(string udid, string action, AndroidBatchStep step, CancellationToken ct)
     {
         var density = action is "tap" or "swipe" ? await GetIdbDensityAsync(udid, ct).ConfigureAwait(false) : 1;
@@ -613,41 +629,62 @@ public sealed class IosMacDeviceService
         {
             case "tap":
                 if (step.X is null || step.Y is null) throw new ArgumentException("tap requires x and y.");
-                await RunProcessTextAsync("idb", ["ui", "tap", "--udid", udid, Point(step.X.Value), Point(step.Y.Value)], IdbTimeout, ct).ConfigureAwait(false);
+                await RunIdbAsync(["ui", "tap", "--udid", udid, Point(step.X.Value), Point(step.Y.Value)], ct).ConfigureAwait(false);
                 break;
 
             case "swipe":
                 if (step.X1 is null || step.Y1 is null || step.X2 is null || step.Y2 is null)
                     throw new ArgumentException("swipe requires x1, y1, x2, and y2.");
                 var durSec = (Math.Clamp(step.DurationMs ?? 300, 50, 5000) / 1000.0).ToString("0.00", CultureInfo.InvariantCulture);
-                await RunProcessTextAsync("idb", [
+                await RunIdbAsync([
                     "ui", "swipe", "--udid", udid,
                     Point(step.X1.Value),
                     Point(step.Y1.Value),
                     Point(step.X2.Value),
                     Point(step.Y2.Value),
                     "--duration", durSec
-                ], IdbTimeout, ct).ConfigureAwait(false);
+                ], ct).ConfigureAwait(false);
                 break;
 
             case "text":
                 if (string.IsNullOrEmpty(step.Text)) throw new ArgumentException("text requires non-empty text.");
-                await RunProcessTextAsync("idb", ["ui", "text", "--udid", udid, step.Text], IdbTimeout, ct).ConfigureAwait(false);
+                if (step.Text.Any(c => c < ' ' || c > '~'))
+                {
+                    // idb's HID text map only covers printable US keyboard characters.
+                    await CopySimulatorTextAsync(udid, step.Text, ct).ConfigureAwait(false);
+                    await RunIdbAsync(["ui", "key", "--udid", udid, "--command", "25"], ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    await RunIdbAsync(["ui", "text", "--udid", udid, "--", step.Text], ct).ConfigureAwait(false);
+                }
                 break;
 
             case "key":
             {
                 var k = (step.Key ?? string.Empty).Trim().ToUpperInvariant();
                 if (k is "HOME")
-                    await RunProcessTextAsync("idb", ["ui", "button", "--udid", udid, "HOME"], IdbTimeout, ct).ConfigureAwait(false);
+                    await RunIdbAsync(["ui", "button", "--udid", udid, "HOME"], ct).ConfigureAwait(false);
                 else if (k is "POWER" or "LOCK")
-                    await RunProcessTextAsync("idb", ["ui", "button", "--udid", udid, "LOCK"], IdbTimeout, ct).ConfigureAwait(false);
-                else if (k is "ENTER" or "RETURN")
-                    await RunProcessTextAsync("idb", ["ui", "key", "--udid", udid, "40"], IdbTimeout, ct).ConfigureAwait(false);
-                else if (k is "DEL" or "BACKSPACE")
-                    await RunProcessTextAsync("idb", ["ui", "key", "--udid", udid, "42"], IdbTimeout, ct).ConfigureAwait(false);
+                    await RunIdbAsync(["ui", "button", "--udid", udid, "LOCK"], ct).ConfigureAwait(false);
                 else
-                    throw new ArgumentException($"Unsupported iOS Simulator key '{step.Key}'. Supported: HOME, LOCK, ENTER, DEL.");
+                {
+                    var code = k switch
+                    {
+                        "ENTER" or "RETURN" => "40",
+                        "ESC" or "ESCAPE" => "41",
+                        "DEL" or "BACKSPACE" => "42",
+                        "TAB" => "43",
+                        "SPACE" => "44",
+                        "FORWARD_DEL" => "76",
+                        "RIGHT" => "79",
+                        "LEFT" => "80",
+                        "DOWN" => "81",
+                        "UP" => "82",
+                        _ => throw new ArgumentException($"Unsupported iOS Simulator key '{step.Key}'.")
+                    };
+                    await RunIdbAsync(["ui", "key", "--udid", udid, code], ct).ConfigureAwait(false);
+                }
                 break;
             }
 
@@ -664,23 +701,7 @@ public sealed class IosMacDeviceService
             {
                 if (string.IsNullOrEmpty(step.Text)) throw new ArgumentException("text requires non-empty text.");
                 // Copy directly into the Simulator pasteboard via simctl pbcopy, then send Cmd+V
-                var psi = new ProcessStartInfo("xcrun")
-                {
-                    RedirectStandardInput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                psi.ArgumentList.Add("simctl");
-                psi.ArgumentList.Add("pbcopy");
-                psi.ArgumentList.Add(udid);
-                using (var proc = Process.Start(psi) ?? throw new AdbProtocolException("Failed to start xcrun simctl pbcopy."))
-                {
-                    await proc.StandardInput.WriteAsync(step.Text.AsMemory(), ct).ConfigureAwait(false);
-                    proc.StandardInput.Close();
-                    await proc.WaitForExitAsync(ct).ConfigureAwait(false);
-                }
-
+                await CopySimulatorTextAsync(udid, step.Text, ct).ConfigureAwait(false);
                 const string pasteJxa = """
                     const se = Application('System Events');
                     const sim = Application('Simulator');
@@ -701,8 +722,16 @@ public sealed class IosMacDeviceService
                     "POWER" or "LOCK" => "se.keystroke('l', { using: ['command down'] });",
                     "ENTER" or "RETURN" => "se.keyCode(36);",
                     "DEL" or "BACKSPACE" => "se.keyCode(51);",
+                    "ESC" or "ESCAPE" => "se.keyCode(53);",
+                    "TAB" => "se.keyCode(48);",
+                    "SPACE" => "se.keyCode(49);",
+                    "FORWARD_DEL" => "se.keyCode(117);",
+                    "RIGHT" => "se.keyCode(124);",
+                    "LEFT" => "se.keyCode(123);",
+                    "DOWN" => "se.keyCode(125);",
+                    "UP" => "se.keyCode(126);",
                     "SHAKE" => "se.keystroke('z', { using: ['control down', 'command down'] });",
-                    _ => throw new ArgumentException($"Unsupported iOS Simulator key '{step.Key}'. Supported: HOME, LOCK, ENTER, DEL, SHAKE.")
+                    _ => throw new ArgumentException($"Unsupported iOS Simulator key '{step.Key}'.")
                 };
                 var script = $"Application('Simulator').activate(); delay(0.06); const se = Application('System Events'); {keyJxa}";
                 await RunProcessTextAsync("osascript", ["-l", "JavaScript", "-e", script], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
@@ -797,26 +826,25 @@ public sealed class IosMacDeviceService
         return (w, h);
     }
 
-    private static bool CheckIdbAvailable()
+    // A simulator can already be visible when idb is installed. Recheck on
+    // refresh and dispatch, including Homebrew paths missing from launchd.
+    private static string? FindIdb()
     {
-        if (!OperatingSystem.IsMacOS()) return false;
-        try
+        if (!OperatingSystem.IsMacOS()) return null;
+        var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var dir in path.Split(Path.PathSeparator).Concat(["/opt/homebrew/bin", "/usr/local/bin"]))
         {
-            using var proc = Process.Start(new ProcessStartInfo("which", "idb")
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            });
-            if (proc is null) return false;
-            proc.WaitForExit(1500);
-            return proc.ExitCode == 0;
+            if (!Path.IsPathFullyQualified(dir)) continue;
+            var candidate = Path.Combine(dir, "idb");
+            if (File.Exists(candidate)) return candidate;
         }
-        catch
-        {
-            return false;
-        }
+        return null;
+    }
+
+    private static Task<string> RunIdbAsync(string[] args, CancellationToken ct)
+    {
+        var idb = FindIdb() ?? throw new AdbProtocolException("Simulator control requires idb on the Mac.");
+        return RunProcessTextAsync(idb, args, IdbTimeout, ct);
     }
 
     private static async Task<string> RunProcessTextAsync(string fileName, string[] args, TimeSpan timeout, CancellationToken ct)
@@ -834,6 +862,11 @@ public sealed class IosMacDeviceService
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        if (Path.GetFileName(fileName) == "idb")
+        {
+            // The CLI also launches idb_companion by name.
+            psi.Environment["PATH"] = Path.GetDirectoryName(fileName) + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+        }
         foreach (var arg in args) psi.ArgumentList.Add(arg);
 
         using var proc = Process.Start(psi) ?? throw new AdbProtocolException($"Failed to start '{fileName}'.");

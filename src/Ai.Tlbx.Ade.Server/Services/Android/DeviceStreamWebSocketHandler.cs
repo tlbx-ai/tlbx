@@ -413,12 +413,15 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
                     continue;
                 }
 
+                if (msgBuf.Length + res.Count > 64 * 1024)
+                    throw new InvalidDataException("Device control message too large.");
                 msgBuf.Write(buf, 0, res.Count);
                 if (!res.EndOfMessage) continue;
 
                 var json = Encoding.UTF8.GetString(msgBuf.ToArray());
                 msgBuf.SetLength(0);
-                _ = ExecuteControlCommandAsync(ws, serial, json, sendLock, cts.Token);
+                // Keep tap, text and key events in wire order while frames stream independently.
+                await ExecuteControlCommandAsync(ws, serial, json, sendLock, cts.Token).ConfigureAwait(false);
             }
         }
         catch
