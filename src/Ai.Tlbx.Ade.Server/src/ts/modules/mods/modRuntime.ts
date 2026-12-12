@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify';
 import { $activeSessionId, $currentSettings, $sessions } from '../../stores';
 import { createLogger } from '../logging';
 import { applyXtermThemeToTerminals, setModTerminalThemeOverrides } from '../theming/themes';
@@ -416,12 +417,18 @@ function mountModSlots(state: MountedModState): void {
     container.dataset.tlbxMod = item.id;
     container.dataset.tlbxSlot = slotDef.slot;
 
+    const fragment = DOMPurify.sanitize(slotDef.htmlContent, {
+      RETURN_DOM_FRAGMENT: true,
+      ADD_TAGS: ['style', 'canvas'],
+      FORBID_TAGS: ['script'],
+    });
+
     if (slotDef.shadow) {
       const shadow = container.attachShadow({ mode: 'open' });
-      shadow.innerHTML = slotDef.htmlContent;
+      shadow.appendChild(fragment);
       state.slotContainers.set(slotDef.slot, shadow);
     } else {
-      container.innerHTML = slotDef.htmlContent;
+      container.appendChild(fragment);
       state.slotContainers.set(slotDef.slot, container);
     }
 
