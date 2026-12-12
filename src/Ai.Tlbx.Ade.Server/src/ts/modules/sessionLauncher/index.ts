@@ -45,10 +45,12 @@ import {
   fetchHomePath,
   fetchLauncherConversationDirs,
   fetchLauncherHistoryEntries,
+  fetchScopeBoxPeers,
   fetchTargetRoots,
   fetchWritableDirectory,
   type LauncherDirectoryEntry,
   type LauncherDirectoryListResponse,
+  type ScopeBoxPeerInfo,
 } from './launcherApi';
 import {
   buildBreadcrumbsHtml,
@@ -146,25 +148,39 @@ interface LauncherState {
 
 export function buildSessionLauncherTargets(
   machines: ReadonlyArray<HubMachineState>,
+  scopePeers: ReadonlyArray<ScopeBoxPeerInfo> = [],
 ): SessionLauncherTarget[] {
-  return [
-    { id: LOCAL_TARGET_ID, kind: 'local' },
-    ...machines.map((machine) => ({
+  const peerTargets: HubSessionLauncherTarget[] = scopePeers
+    .filter((peer) => peer.online)
+    .map((peer) => ({
+      id: `peer:${peer.nodeId}`,
+      kind: 'hub' as const,
+      machineId: peer.nodeId,
+      machineName: peer.name,
+      baseUrl: peer.linkUrl,
+      currentVersion: peer.version ?? null,
+    }));
+
+  const seenIds = new Set(peerTargets.map((target) => target.machineId));
+  const hubTargets: HubSessionLauncherTarget[] = machines
+    .filter((machine) => !seenIds.has(machine.machine.id))
+    .map((machine) => ({
       id: `hub:${machine.machine.id}`,
       kind: 'hub' as const,
       machineId: machine.machine.id,
       machineName: machine.machine.name,
       baseUrl: machine.machine.baseUrl,
       currentVersion: machine.currentVersion ?? null,
-    })),
-  ];
+    }));
+
+  return [{ id: LOCAL_TARGET_ID, kind: 'local' }, ...peerTargets, ...hubTargets];
 }
 
 export function isProviderSupportedOnTarget(
-  provider: LauncherProvider,
-  target: SessionLauncherTarget,
+  _provider: LauncherProvider,
+  _target: SessionLauncherTarget,
 ): boolean {
-  return target.kind === 'local' || provider === 'terminal';
+  return true;
 }
 
 function getMajorMinorVersion(version: string | null | undefined): string | null {
@@ -257,14 +273,11 @@ function getLauncherTargetWarning(target: SessionLauncherTarget): string | null 
   if (target.kind !== 'hub') {
     return null;
   }
-  const messages = [t('sessionLauncher.remoteTerminalOnly')];
   const localVersion = JS_BUILD_VERSION;
   if (!hasMatchingMajorMinorVersion(localVersion, target.currentVersion)) {
-    messages.push(
-      `${t('sessionLauncher.remoteVersionWarning')} (${target.currentVersion ?? '?'} vs ${localVersion})`,
-    );
+    return `${t('sessionLauncher.remoteVersionWarning')} (${target.currentVersion ?? '?'} vs ${localVersion})`;
   }
-  return messages.join('\n');
+  return null;
 }
 
 function buildModalShellHtml(): string {
@@ -455,8 +468,10 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
       return filterLauncherDirectoryEntries(state.entries, state.filterQuery);
     }
 
+    let scopeBoxPeers: ScopeBoxPeerInfo[] = [];
+
     function renderTargets(): void {
-      state.targets = buildSessionLauncherTargets(getLaunchableHubMachines());
+      state.targets = buildSessionLauncherTargets(getLaunchableHubMachines(), scopeBoxPeers);
       if (!state.targets.some((target) => target.id === state.selectedTargetId)) {
         state.selectedTargetId = LOCAL_TARGET_ID;
       }
@@ -989,6 +1004,34 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
       }
     });
 
+    function loadInstallationsForTarget(target: SessionLauncherTarget): void {
+      const targetId = target.id;
+      state.providersLoaded = false;
+      renderProvidersAndFooter();
+      void fetchAgentControllerInstallations(target)
+        .then((installations) => {
+          if (state.selectedTargetId !== targetId) return;
+          if (target.kind === 'local') {
+            setCachedInstallations(installations);
+          }
+          state.agentControllerInstallations = installations;
+          state.providersLoaded = true;
+          const exists = getSessionLauncherProviderDefinitions(installations).some(
+            (def) => def.provider === state.selectedProvider,
+          );
+          if (!exists) {
+            state.selectedProvider = 'terminal';
+            rememberSessionLauncherProvider(state.selectedProvider);
+          }
+          renderProvidersAndFooter();
+        })
+        .catch(() => {
+          if (state.selectedTargetId !== targetId) return;
+          state.providersLoaded = true;
+          renderProvidersAndFooter();
+        });
+    }
+
     targetsEl.addEventListener('click', (event) => {
       const targetId = (event.target as HTMLElement | null)?.closest<HTMLElement>(
         '[data-target-id]',
@@ -999,9 +1042,14 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
       state.pathDirty = false;
       state.pathEditing = false;
       state.pathHistory = [];
+      state.currentPath = '';
+      state.pathDraft = '';
+      state.entries = [];
       state.roots = getCachedTargetRoots(targetId) ?? [];
       renderAll();
-      void loadSelectedTargetBrowser(getSelectedTarget());
+      const nextTarget = getSelectedTarget();
+      void loadSelectedTargetBrowser(nextTarget);
+      loadInstallationsForTarget(nextTarget);
     });
 
     addressBarEl.addEventListener('click', (event) => {
@@ -1175,24 +1223,11 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
     // Background revalidation (non-blocking)
     void loadSelectedTargetBrowser(getSelectedTarget(), openingPresetPath);
     void refreshHubState().catch(() => {});
-    void fetchAgentControllerInstallations()
-      .then((installations) => {
-        setCachedInstallations(installations);
-        state.agentControllerInstallations = installations;
-        state.providersLoaded = true;
-        const exists = getSessionLauncherProviderDefinitions(installations).some(
-          (def) => def.provider === state.selectedProvider,
-        );
-        if (!exists) {
-          state.selectedProvider = 'terminal';
-          rememberSessionLauncherProvider(state.selectedProvider);
-        }
-        renderProvidersAndFooter();
-      })
-      .catch(() => {
-        state.providersLoaded = true;
-        renderProvidersAndFooter();
-      });
+    void fetchScopeBoxPeers().then((peers) => {
+      scopeBoxPeers = peers;
+      renderTargets();
+    });
+    loadInstallationsForTarget(getSelectedTarget());
 
     void fetchLauncherHistoryEntries().then((entries) => {
       if (entries.length > 0) {

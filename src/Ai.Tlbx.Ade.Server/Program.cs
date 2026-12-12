@@ -274,6 +274,7 @@ public class Program
             }
             await next(context);
         });
+        Services.Connect.ConnectV3PeerProxyMiddleware.UseConnectV3PeerProxy(app);
         var layoutStateService = app.Services.GetRequiredService<SessionLayoutStateService>();
         var muxManager = app.Services.GetRequiredService<TtyHostMuxConnectionManager>();
         var sessionTelemetry = app.Services.GetRequiredService<SessionTelemetryService>();

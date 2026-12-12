@@ -5310,6 +5310,9 @@ export interface components {
       backgroundSummary: null | string;
       backgroundQuestion: null | string;
       supervisor: null | components['schemas']['SessionSupervisorInfoDto'];
+      originPeerName: null | string;
+      originPeerNodeId: null | string;
+      originPeerPlatform: null | string;
     };
     SessionInputRequest: {
       text?: null | string;

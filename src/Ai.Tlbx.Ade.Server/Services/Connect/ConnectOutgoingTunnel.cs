@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 
 namespace Ai.Tlbx.Ade.Server.Services.Connect;
 
@@ -10,9 +11,86 @@ internal sealed record ConnectOutgoingHttpResult(
     Dictionary<string, string> Headers,
     byte[] Body);
 
+public readonly record struct ConnectOutgoingWsMessage(byte[] Payload, bool IsBinary);
+
 /// <summary>
-/// Initiator-side Link v3 E2EE HTTP tunnel client speaking the exact ConnectFrames/ConnectEnvelope protocol
-/// to a peer box's ConnectTunnel over WebRTC DataChannel.
+/// Initiator-side tunneled WebSocket multiplexed over a Link v3 E2EE WebRTC DataChannel.
+/// </summary>
+public sealed class ConnectOutgoingWebSocket : IAsyncDisposable
+{
+    private readonly string _id;
+    private readonly Func<string, ReadOnlyMemory<byte>, bool, CancellationToken, Task> _sendData;
+    private readonly Func<string, int, string?, Task> _sendClose;
+    private readonly TaskCompletionSource<string?> _opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Channel<ConnectOutgoingWsMessage> _incoming = Channel.CreateUnbounded<ConnectOutgoingWsMessage>(
+        new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+    private int _closed;
+
+    internal ConnectOutgoingWebSocket(
+        string id,
+        Func<string, ReadOnlyMemory<byte>, bool, CancellationToken, Task> sendData,
+        Func<string, int, string?, Task> sendClose)
+    {
+        _id = id;
+        _sendData = sendData;
+        _sendClose = sendClose;
+    }
+
+    public string? SubProtocol { get; private set; }
+    public bool IsClosed => Volatile.Read(ref _closed) != 0;
+    public ChannelReader<ConnectOutgoingWsMessage> Incoming => _incoming.Reader;
+
+    internal Task<string?> WaitForOpenedAsync(CancellationToken ct) => _opened.Task.WaitAsync(ct);
+
+    internal void MarkOpened(string? protocol)
+    {
+        SubProtocol = protocol;
+        _opened.TrySetResult(protocol);
+    }
+
+    internal void PushMessage(byte[] payload, bool isBinary)
+    {
+        if (Volatile.Read(ref _closed) == 0)
+        {
+            _incoming.Writer.TryWrite(new ConnectOutgoingWsMessage(payload, isBinary));
+        }
+    }
+
+    internal void MarkClosed(int code, string? reason)
+    {
+        if (Interlocked.Exchange(ref _closed, 1) != 0) return;
+        _opened.TrySetException(new IOException(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Remote WebSocket closed before opening (code {code}: {reason ?? "closed"}).")));
+        _incoming.Writer.TryComplete();
+    }
+
+    public Task SendAsync(ReadOnlyMemory<byte> payload, bool isBinary, CancellationToken ct)
+    {
+        if (Volatile.Read(ref _closed) != 0)
+        {
+            throw new IOException("Tunneled WebSocket is closed.");
+        }
+        return _sendData(_id, payload, isBinary, ct);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _closed, 1) != 0) return;
+        _opened.TrySetCanceled();
+        _incoming.Writer.TryComplete();
+        try
+        {
+            await _sendClose(_id, 1000, "Client closed").ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort close notification.
+        }
+    }
+}
+
+/// <summary>
+/// Initiator-side Link v3 E2EE HTTP + WebSocket tunnel client speaking the exact ConnectFrames/ConnectEnvelope
+/// protocol to a peer box's ConnectTunnel over WebRTC DataChannel.
 /// </summary>
 internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
 {
@@ -22,6 +100,7 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
     private readonly ConnectFrameSender _sender;
     private readonly TaskCompletionSource _authenticated = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<ConnectOutgoingHttpResult>> _pending = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ConnectOutgoingWebSocket> _sockets = new(StringComparer.Ordinal);
     private bool _disposed;
 
     public bool IsAuthenticated => _authenticated.Task.IsCompletedSuccessfully;
@@ -74,34 +153,64 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
 
         if (message.Type == "http-result" && !string.IsNullOrEmpty(message.Id) && _pending.TryRemove(message.Id, out var tcs))
         {
-            byte[] bodyBytes;
-            if (rawPayload is { } bin)
-            {
-                bodyBytes = bin.ToArray();
-            }
-            else if (!string.IsNullOrEmpty(message.Body))
-            {
-                bodyBytes = Convert.FromBase64String(message.Body);
-            }
-            else
-            {
-                bodyBytes = [];
-            }
-
-            if (string.Equals(message.BodyEncoding, "gzip", StringComparison.OrdinalIgnoreCase) && bodyBytes.Length > 0)
-            {
-                using var input = new MemoryStream(bodyBytes);
-                using var gzip = new GZipStream(input, CompressionMode.Decompress);
-                using var output = new MemoryStream();
-                await gzip.CopyToAsync(output, _lifetime.Token).ConfigureAwait(false);
-                bodyBytes = output.ToArray();
-            }
-
+            var bodyBytes = await ExtractPayloadAsync(rawPayload, message.Body, message.BodyEncoding, _lifetime.Token).ConfigureAwait(false);
             tcs.TrySetResult(new ConnectOutgoingHttpResult(
                 message.Status ?? 200,
                 message.Headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                 bodyBytes));
+            return;
         }
+
+        if (message.Type == "ws-opened" && !string.IsNullOrEmpty(message.Id) && _sockets.TryGetValue(message.Id, out var openedWs))
+        {
+            openedWs.MarkOpened(message.Protocol);
+            return;
+        }
+
+        if (message.Type == "ws-data" && !string.IsNullOrEmpty(message.Id) && _sockets.TryGetValue(message.Id, out var dataWs))
+        {
+            var wsBytes = await ExtractPayloadAsync(rawPayload, message.Data, message.BodyEncoding, _lifetime.Token).ConfigureAwait(false);
+            dataWs.PushMessage(wsBytes, message.Binary == true);
+            return;
+        }
+
+        if (message.Type == "ws-close" && !string.IsNullOrEmpty(message.Id) && _sockets.TryRemove(message.Id, out var closedWs))
+        {
+            closedWs.MarkClosed(message.Code ?? 1000, message.Reason);
+            await closedWs.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<byte[]> ExtractPayloadAsync(
+        ReadOnlyMemory<byte>? rawPayload,
+        string? base64Fallback,
+        string? bodyEncoding,
+        CancellationToken ct)
+    {
+        byte[] bytes;
+        if (rawPayload is { } bin)
+        {
+            bytes = bin.ToArray();
+        }
+        else if (!string.IsNullOrEmpty(base64Fallback))
+        {
+            bytes = Convert.FromBase64String(base64Fallback);
+        }
+        else
+        {
+            bytes = [];
+        }
+
+        if (string.Equals(bodyEncoding, "gzip", StringComparison.OrdinalIgnoreCase) && bytes.Length > 0)
+        {
+            using var input = new MemoryStream(bytes);
+            using var gzip = new GZipStream(input, CompressionMode.Decompress);
+            using var output = new MemoryStream();
+            await gzip.CopyToAsync(output, ct).ConfigureAwait(false);
+            bytes = output.ToArray();
+        }
+
+        return bytes;
     }
 
     public async Task<ConnectOutgoingHttpResult> SendHttpAsync(
@@ -153,6 +262,73 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
         }
     }
 
+    public async Task<ConnectOutgoingWebSocket> OpenWebSocketAsync(
+        string path,
+        string[]? protocols,
+        CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await WaitForAuthenticatedAsync(ct).ConfigureAwait(false);
+
+        var id = Guid.NewGuid().ToString("N")[..16];
+        var socket = new ConnectOutgoingWebSocket(
+            id,
+            SendWsDataAsync,
+            SendWsCloseAsync);
+
+        if (!_sockets.TryAdd(id, socket))
+        {
+            throw new InvalidOperationException("Duplicate outgoing Connect WebSocket ID.");
+        }
+
+        try
+        {
+            await SendEnvelopeAsync(new ConnectEnvelope
+            {
+                Type = "ws-open",
+                Id = id,
+                Path = path,
+                Protocols = protocols is { Length: > 0 } ? protocols : null,
+                AcceptBodyEncoding = "gzip"
+            }, ct).ConfigureAwait(false);
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+            await socket.WaitForOpenedAsync(timeoutCts.Token).ConfigureAwait(false);
+            return socket;
+        }
+        catch
+        {
+            _sockets.TryRemove(id, out _);
+            await socket.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private Task SendWsDataAsync(string id, ReadOnlyMemory<byte> payload, bool isBinary, CancellationToken ct)
+    {
+        return SendEnvelopeAsync(new ConnectEnvelope
+        {
+            Type = "ws-data",
+            Id = id,
+            Binary = isBinary,
+            Data = Convert.ToBase64String(payload.Span)
+        }, ct);
+    }
+
+    private Task SendWsCloseAsync(string id, int code, string? reason)
+    {
+        _sockets.TryRemove(id, out _);
+        if (_disposed || _lifetime.IsCancellationRequested) return Task.CompletedTask;
+        return SendEnvelopeAsync(new ConnectEnvelope
+        {
+            Type = "ws-close",
+            Id = id,
+            Code = code,
+            Reason = reason
+        }, _lifetime.Token);
+    }
+
     private Task SendEnvelopeAsync(ConnectEnvelope envelope, CancellationToken ct)
     {
         var payload = JsonSerializer.SerializeToUtf8Bytes(envelope, ConnectJsonContext.Default.ConnectEnvelope);
@@ -170,6 +346,11 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
             kv.Value.TrySetCanceled(_lifetime.Token);
         }
         _pending.Clear();
+        foreach (var kv in _sockets)
+        {
+            kv.Value.MarkClosed(1001, "Tunnel closed");
+        }
+        _sockets.Clear();
         _sender.Dispose();
         _lifetime.Dispose();
         return ValueTask.CompletedTask;
