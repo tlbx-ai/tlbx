@@ -9,6 +9,9 @@ export interface PendingSessionDetails {
   bookmarkId?: string | null;
   appServerControlOnly?: boolean;
   profileHint?: string | null;
+  originPeerName?: string | null;
+  originPeerNodeId?: string | null;
+  originPeerPlatform?: string | null;
 }
 
 export function createPendingSession(
@@ -72,6 +75,9 @@ export function createPendingSession(
     appServerControlResumeThreadId: null,
     hasAppServerControlHistory: false,
     agentAttachPoint: null,
+    originPeerName: details.originPeerName ?? null,
+    originPeerNodeId: details.originPeerNodeId ?? null,
+    originPeerPlatform: details.originPeerPlatform ?? null,
   };
 
   // Store subscribers may open the Agent pane synchronously. Mark it first.

@@ -938,6 +938,7 @@ function createSidebarSessionNode(
     subtitle.textContent = displayInfo.secondary;
     titleRow.appendChild(subtitle);
   }
+  syncSessionOriginChip(titleRow, entry.session);
   syncTerminalSizeControlIndicator(titleRow, entry);
 
   info.appendChild(titleRow);
@@ -975,6 +976,7 @@ function patchSidebarSessionNode(
 
   const titleRow = item.querySelector<HTMLElement>('.session-title-row');
   if (titleRow) {
+    syncSessionOriginChip(titleRow, entry.session);
     syncTerminalSizeControlIndicator(titleRow, entry);
   }
 
@@ -1071,6 +1073,25 @@ function syncSidebarSessionItemDisplayText(item: HTMLElement, session: Session):
   syncSidebarSessionTopic(item, session.topic);
 
   return true;
+}
+
+function syncSessionOriginChip(titleRow: HTMLElement, session: Session): void {
+  const peerName = session.originPeerName?.trim() || '';
+  let chip = titleRow.querySelector<HTMLSpanElement>('.session-origin-chip');
+  if (!peerName) {
+    chip?.remove();
+    return;
+  }
+  if (!chip) {
+    chip = document.createElement('span');
+    chip.className = 'session-origin-chip';
+    titleRow.appendChild(chip);
+  }
+  if (chip.textContent !== peerName) {
+    chip.textContent = peerName;
+  }
+  const platform = session.originPeerPlatform?.trim();
+  chip.title = platform ? `${peerName} (${platform})` : peerName;
 }
 
 function syncTerminalSizeControlIndicator(titleRow: HTMLElement, entry: SidebarSessionRef): void {

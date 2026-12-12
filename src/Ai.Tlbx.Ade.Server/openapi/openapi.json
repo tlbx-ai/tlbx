@@ -7611,7 +7611,10 @@
           "backgroundState",
           "backgroundSummary",
           "backgroundQuestion",
-          "supervisor"
+          "supervisor",
+          "originPeerName",
+          "originPeerNodeId",
+          "originPeerPlatform"
         ],
         "type": "object",
         "properties": {
@@ -7814,6 +7817,24 @@
               {
                 "$ref": "#/components/schemas/SessionSupervisorInfoDto"
               }
+            ]
+          },
+          "originPeerName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "originPeerNodeId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "originPeerPlatform": {
+            "type": [
+              "null",
+              "string"
             ]
           }
         }

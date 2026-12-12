@@ -10,7 +10,6 @@ import { t } from '../i18n';
 import { openSettings } from '../settings/panel';
 import { getActiveSettingsTab, switchSettingsTab } from '../settings/tabs';
 import { initConnectSetup, isLocalConnectSetup } from '../settings/connectSetup';
-import { initRemotePeerEmbed } from './remotePeerEmbed';
 
 const log = createLogger('networkSection');
 
@@ -65,7 +64,6 @@ export function initNetworkSection(): void {
   });
 
   log.info(() => `Network section initialized (untrusted=${isUntrusted})`);
-  initRemotePeerEmbed();
 }
 
 async function openConnectSettings(): Promise<void> {

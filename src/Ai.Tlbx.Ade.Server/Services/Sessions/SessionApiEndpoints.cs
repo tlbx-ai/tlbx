@@ -239,9 +239,23 @@ public static partial class SessionApiEndpoints
         app.MapDelete("/api/manager-bar/queue/{queueId}", RemoveCommandBayQueueItem);
         app.MapDelete("/api/command-bay/queue/{queueId}", RemoveCommandBayQueueItem);
 
-        app.MapGet("/api/sessions", () =>
+        app.MapGet("/api/sessions", (HttpContext context) =>
         {
-            return Results.Json(GetSessionListDto(sessionManager, sessionSupervisor, appServerControlRuntime), AppJsonContext.Default.SessionListDto);
+            var dto = GetSessionListDto(sessionManager, sessionSupervisor, appServerControlRuntime);
+            var localOnly = string.Equals(context.Request.Query["localOnly"].FirstOrDefault(), "true", StringComparison.OrdinalIgnoreCase);
+            if (!localOnly)
+            {
+                var peerSessions = app.Services.GetService<Services.Connect.ConnectV3PeerSessionService>();
+                if (peerSessions is not null)
+                {
+                    var federated = peerSessions.GetFederatedSessions();
+                    if (federated.Count > 0)
+                    {
+                        dto.Sessions.AddRange(federated);
+                    }
+                }
+            }
+            return Results.Json(dto, AppJsonContext.Default.SessionListDto);
         });
 
         app.MapGet("/api/sessions/process-context", async (HttpContext context, int processId,

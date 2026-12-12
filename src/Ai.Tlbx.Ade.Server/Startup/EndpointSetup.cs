@@ -832,7 +832,9 @@ Start-Service -Name $serviceName -ErrorAction Stop
         TmuxLayoutBridge? tmuxLayoutBridge = null,
         BrowserUiBridge? browserUiBridge = null)
     {
-        var muxHandler = new MuxWebSocketHandler(sessionManager, muxManager, settingsService, authService, shareGrantService, shutdownService, terminalSizeControlService);
+        var connectV3Service = app.Services.GetService<Services.Connect.ConnectV3Service>();
+        var peerSessionService = app.Services.GetService<Services.Connect.ConnectV3PeerSessionService>();
+        var muxHandler = new MuxWebSocketHandler(sessionManager, muxManager, settingsService, authService, shareGrantService, shutdownService, terminalSizeControlService, connectV3Service, peerSessionService);
         var stateHandler = new StateWebSocketHandler(
             sessionManager,
             app.Services.GetRequiredService<SessionTelemetryService>(),
@@ -852,8 +854,10 @@ Start-Service -Name $serviceName -ErrorAction Stop
             app.Services.GetRequiredService<TerminalNotificationDeliveryService>(),
             tmuxLayoutBridge,
             browserUiBridge,
-            app.Services.GetService<Services.ComputerUse.ComputerUseService>());
-        var appServerControlHandler = new AppServerControlWebSocketHandler(sessionManager, sessionSupervisor, app.Services.GetRequiredService<SessionAppServerControlRuntimeService>(), app.Services.GetRequiredService<SessionCodexHandoffService>(), app.Services.GetRequiredService<AiCliProfileService>(), authService, shutdownService);
+            app.Services.GetService<Services.ComputerUse.ComputerUseService>(),
+            connectV3Service,
+            peerSessionService);
+        var appServerControlHandler = new AppServerControlWebSocketHandler(sessionManager, sessionSupervisor, app.Services.GetRequiredService<SessionAppServerControlRuntimeService>(), app.Services.GetRequiredService<SessionCodexHandoffService>(), app.Services.GetRequiredService<AiCliProfileService>(), authService, shutdownService, connectV3Service, peerSessionService);
         var settingsHandler = new SettingsWebSocketHandler(settingsService, updateService, authService, shutdownService);
         var gitHandler = new GitWebSocketHandler(
             gitWatcher,
