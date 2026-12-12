@@ -283,6 +283,34 @@ public static class TtyHostSpawner
         return marked;
     }
 
+    internal static bool TryStartAgentHost(
+        string fileName,
+        IReadOnlyList<string> args,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?>? environmentOverrides,
+        IReadOnlyList<string>? pathPrependEntries,
+        string? runAsUser,
+        string? runAsUserSid,
+        out RedirectedProcessHandle? launchedProcess,
+        out string? failure)
+    {
+#if !WINDOWS
+        // A per-user LaunchDaemon has the right UID but still belongs to the system
+        // audit session. Only IPC hosts can move to launchd without losing stdio.
+        var uid = geteuid();
+        if (OperatingSystem.IsMacOS() && uid != 0 &&
+            RunProcessSync("/bin/launchctl", ["managername"], out var manager, out _, false) &&
+            manager.Trim() == "System" &&
+            RunProcessSync("/bin/launchctl", ["print", $"gui/{uid}"], out _, out _, false))
+        {
+            return TryStartMacOsAgentHost(uid, fileName, args, workingDirectory, environmentOverrides,
+                pathPrependEntries, out launchedProcess, out failure);
+        }
+#endif
+        return TryStartRedirectedProcess(fileName, args, workingDirectory, environmentOverrides,
+            pathPrependEntries, runAsUser, runAsUserSid, out launchedProcess, out failure);
+    }
+
     internal static bool TryStartRedirectedProcess(
         string fileName,
         IReadOnlyList<string> args,
@@ -590,6 +618,17 @@ public static class TtyHostSpawner
         private bool _outputDetached;
         private bool _errorDetached;
         private bool _disposed;
+
+        internal RedirectedProcessHandle(int processId)
+        {
+            _process = Process.GetProcessById(processId);
+            _process.EnableRaisingEvents = true;
+            ApplyRuntimePriority(processId, "mtagenthost");
+            // launchd owns stdio. The agent transport connects to the PID-specific IPC endpoint.
+            _input = new StreamWriter(Stream.Null);
+            _output = new StreamReader(Stream.Null);
+            _error = new StreamReader(Stream.Null);
+        }
 
         private RedirectedProcessHandle(ProcessStartInfo startInfo)
         {
@@ -925,6 +964,71 @@ public static class TtyHostSpawner
         }
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("macos")]
+    private static bool TryStartMacOsAgentHost(
+        uint uid, string fileName, IReadOnlyList<string> args, string workingDirectory,
+        IReadOnlyDictionary<string, string?>? environmentOverrides, IReadOnlyList<string>? pathPrependEntries,
+        out RedirectedProcessHandle? launchedProcess, out string? failure)
+    {
+        launchedProcess = null;
+        failure = null;
+        var label = $"ai.tlbx.agent.{Guid.NewGuid():N}";
+        var domain = $"gui/{uid}";
+        var plist = Path.Combine(Path.GetTempPath(), label + ".plist");
+        var created = false;
+        try
+        {
+            var environment = new Dictionary<string, string?>(StringComparer.Ordinal);
+            ApplyEnvironmentOverrides(environment, environmentOverrides);
+            ApplyPathPrependEntries(environment, pathPrependEntries);
+            var contents = BuildMacOsLaunchAgentPlist(label, [fileName, .. args], "/dev/null", "/dev/null",
+                environmentOverrides: environment, workingDirectory: workingDirectory);
+            // The arguments include the private IPC owner token.
+            using (var stream = new FileStream(plist, new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew, Access = FileAccess.Write,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+            }))
+            {
+                created = true;
+                stream.Write(Encoding.UTF8.GetBytes(contents));
+            }
+
+            if (!RunProcessSync("/bin/launchctl", ["bootstrap", domain, plist], out _, out var error, false))
+            {
+                failure = $"Could not start agent in {domain}: {error.Trim()}";
+                return false;
+            }
+            if (TryGetMacOsLaunchAgentPid(uid, label, timeoutMs: 2000) is not int pid)
+            {
+                failure = $"Agent in {domain} did not report a PID.";
+                return false;
+            }
+            launchedProcess = new RedirectedProcessHandle(pid);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            failure = $"Could not start agent in {domain}: {ex.Message}";
+            return false;
+        }
+        finally
+        {
+            if (created)
+            {
+                try { File.Delete(plist); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log.Warn(() => $"Unable to remove temporary agent file {plist}");
+                }
+                if (launchedProcess is null)
+                {
+                    _ = RunProcessSync("/bin/launchctl", ["bootout", $"{domain}/{label}"], out _, out _, false);
+                }
+            }
+        }
+    }
+
     private static bool TrySpawnMacOsViaLaunchAgent(
         string sessionId,
         string args,
@@ -995,7 +1099,7 @@ public static class TtyHostSpawner
             TimeSpan.FromMilliseconds(100),
             () =>
             {
-                if (RunProcessSync("launchctl", ["print", $"gui/{uid}/{label}"], out var stdout, out _, logFailures: false))
+                if (RunProcessSync("/bin/launchctl", ["print", $"gui/{uid}/{label}"], out var stdout, out _, logFailures: false))
                 {
                     var match = MacOsPidRegex.Match(stdout);
                     if (match.Success &&
@@ -1046,7 +1150,8 @@ public static class TtyHostSpawner
         string stdoutPath,
         string stderrPath,
         string? mtBinaryPath = null,
-        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null,
+        string? workingDirectory = null)
     {
         var argsBuilder = new StringBuilder();
         foreach (var argument in programArguments)
@@ -1100,6 +1205,7 @@ public static class TtyHostSpawner
 {{argsBuilder}}    </array>
     <key>RunAtLoad</key>
     <true/>
+    {{(workingDirectory is null ? "" : $"<key>LaunchOnlyOnce</key><true/><key>WorkingDirectory</key><string>{EscapeXml(workingDirectory)}</string>")}}
     <key>AbandonProcessGroup</key>
     <true/>
     <key>StandardOutPath</key>
@@ -1190,6 +1296,8 @@ public static class TtyHostSpawner
 
             process.Start();
 
+            var outputTask = process.StandardOutput.ReadToEndAsync();
+            var errorTask = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(5000))
             {
                 try { process.Kill(); } catch { }
@@ -1200,8 +1308,8 @@ public static class TtyHostSpawner
                 return false;
             }
 
-            stdout = process.StandardOutput.ReadToEnd();
-            stderr = process.StandardError.ReadToEnd();
+            stdout = outputTask.GetAwaiter().GetResult();
+            stderr = errorTask.GetAwaiter().GetResult();
 
             if (process.ExitCode == 0)
             {

@@ -109,7 +109,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                 $"appServerControl-host-sessions-{_instanceIdentity.InstanceId}.json"));
         _preserveHostsOnDispose = !IsTestBinaryBaseDirectory(AppContext.BaseDirectory);
         _mode = NormalizeMode(mode ?? Environment.GetEnvironmentVariable(HostModeEnvironmentVariable));
-        _launcher = launcher ?? TtyHostSpawner.TryStartRedirectedProcess;
+        _launcher = launcher ?? TtyHostSpawner.TryStartAgentHost;
     }
 
     public bool IsEnabledFor(string? profile)
