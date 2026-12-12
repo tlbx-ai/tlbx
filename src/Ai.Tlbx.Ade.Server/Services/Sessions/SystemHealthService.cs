@@ -829,14 +829,26 @@ public sealed partial class SystemHealthService : IDisposable
 
             var workspace = ResolveWorkspaceDirectory(request.Workspace);
             var report = await GetHealthAsync(workspace, refresh: true, ct).ConfigureAwait(false);
-            var afterVersion = report.Harnesses
-                .FirstOrDefault(h => string.Equals(h.Profile, profile, StringComparison.OrdinalIgnoreCase))
-                ?.InstalledVersion;
+            var afterHarness = report.Harnesses
+                .FirstOrDefault(h => string.Equals(h.Profile, profile, StringComparison.OrdinalIgnoreCase));
+            var afterVersion = afterHarness?.InstalledVersion;
             var ok = process.ExitCode == 0;
+            var versionUnchanged = ok &&
+                afterHarness?.UpdateAvailable == true &&
+                !string.IsNullOrWhiteSpace(beforeVersion) &&
+                !string.IsNullOrWhiteSpace(afterVersion) &&
+                string.Equals(beforeVersion, afterVersion, StringComparison.OrdinalIgnoreCase);
             string message;
             if (!ok)
             {
                 message = string.Create(CultureInfo.InvariantCulture, $"Updater exited with code {process.ExitCode} ({updateSpec.DisplayCommand}).");
+            }
+            else if (versionUnchanged)
+            {
+                var expected = !string.IsNullOrWhiteSpace(afterHarness?.LatestVersion)
+                    ? $"v{afterHarness!.LatestVersion}"
+                    : "a newer version";
+                message = $"Updater exited 0, but {harnessSpec.Name} is still v{afterVersion} (expected {expected}).";
             }
             else if (!string.IsNullOrWhiteSpace(beforeVersion) &&
                      !string.IsNullOrWhiteSpace(afterVersion) &&
@@ -859,6 +871,10 @@ public sealed partial class SystemHealthService : IDisposable
                 Command = updateSpec.DisplayCommand,
                 Output = combined,
                 Message = message,
+                BeforeVersion = beforeVersion,
+                AfterVersion = afterVersion,
+                ExecutablePath = exePath,
+                VersionUnchanged = versionUnchanged,
                 Report = report
             };
         }
@@ -868,6 +884,8 @@ public sealed partial class SystemHealthService : IDisposable
             {
                 Success = false,
                 Command = updateSpec.DisplayCommand,
+                BeforeVersion = beforeVersion,
+                ExecutablePath = exePath,
                 Message = $"Update failed safely: {ex.Message}"
             };
         }

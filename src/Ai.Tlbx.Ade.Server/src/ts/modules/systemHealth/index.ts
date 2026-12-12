@@ -1,4 +1,16 @@
-import { $activeSessionId, $sessions } from '../../stores';
+import { bootstrapWorker } from '../../api/client';
+import { $activeSessionId, $sessions, setSession } from '../../stores';
+import type { Session } from '../../types';
+import {
+  createAppServerControlTurnRequest,
+  submitAppServerControlTurn,
+} from '../appServerControl/input';
+import {
+  buildSelfHealPrompt,
+  didUpdateLeaveVersionUnchanged,
+  resolveLastUsedAgentProfile,
+  type SelfHealContext,
+} from './selfHeal';
 
 interface HarnessMcpWiring {
   status: string;
@@ -46,14 +58,30 @@ interface SystemHealthUpdateResponse {
   message: string;
   command?: string | null;
   output?: string | null;
+  beforeVersion?: string | null;
+  afterVersion?: string | null;
+  executablePath?: string | null;
+  versionUnchanged?: boolean;
   report?: SystemHealthReport | null;
 }
 
 interface ActiveAction {
+  key: string;
   profile: string;
-  kind: 'update' | 'repair';
+  name: string;
+  kind: 'update' | 'repair' | 'self-heal';
   label: string;
 }
+
+interface RowFeedback {
+  tone: 'ok' | 'warn' | 'error';
+  text: string;
+  selfHeal?: SelfHealContext;
+  selfHealSession?: Session;
+  selfHealProfile?: string;
+}
+
+const AUTO_SELF_HEAL_STORAGE_KEY = 'tlbx:system-health:auto-self-heal';
 
 let dialogEl: HTMLDialogElement | null = null;
 let triggerBtn: HTMLButtonElement | null = null;
@@ -62,11 +90,42 @@ let refreshBtnEl: HTMLButtonElement | null = null;
 let progressBarEl: HTMLDivElement | null = null;
 let lastReport: SystemHealthReport | null = null;
 let loading = false;
-let activeAction: ActiveAction | null = null;
-let bannerMessage: { tone: 'ok' | 'error'; text: string } | null = null;
+const activeActions = new Map<string, ActiveAction>();
+const rowFeedback = new Map<string, RowFeedback>();
 
-function isBusy(): boolean {
-  return loading || activeAction !== null;
+function isAutoSelfHealEnabled(): boolean {
+  try {
+    return localStorage.getItem(AUTO_SELF_HEAL_STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function setAutoSelfHealEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(AUTO_SELF_HEAL_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage quota / privacy mode failures.
+  }
+}
+
+function actionKey(profile: string, kind: ActiveAction['kind']): string {
+  return `${profile}:${kind}`;
+}
+
+function isActionRunning(profile: string, kind: ActiveAction['kind']): boolean {
+  return activeActions.has(actionKey(profile, kind));
+}
+
+function hasAnyProfileAction(profile: string): boolean {
+  for (const action of activeActions.values()) {
+    if (action.profile === profile) return true;
+  }
+  return false;
+}
+
+function hasRunningActions(): boolean {
+  return activeActions.size > 0;
 }
 
 function getActiveWorkspace(): string | null {
@@ -78,26 +137,36 @@ function getActiveWorkspace(): string | null {
 
 function updateTriggerDot(status: string): void {
   if (!statusDotEl || !triggerBtn) return;
+  const runningCount = activeActions.size;
   statusDotEl.dataset.status = status;
+  statusDotEl.dataset.running = runningCount > 0 ? 'true' : 'false';
   const label =
-    status === 'error'
-      ? 'System Health: issues detected'
-      : status === 'warning'
-        ? 'System Health: updates or warnings available'
-        : 'System Health: all systems healthy';
+    runningCount > 0
+      ? `System Health: ${runningCount} operation${runningCount === 1 ? '' : 's'} running in background`
+      : status === 'error'
+        ? 'System Health: issues detected'
+        : status === 'warning'
+          ? 'System Health: updates or warnings available'
+          : 'System Health: all systems healthy';
   triggerBtn.title = label;
   triggerBtn.setAttribute('aria-label', label);
 }
 
 function updateHeaderBusyState(): void {
-  const busy = isBusy();
+  const busy = loading || hasRunningActions();
   if (progressBarEl) {
     progressBarEl.classList.toggle('is-active', busy);
   }
   if (refreshBtnEl) {
-    refreshBtnEl.disabled = busy;
+    refreshBtnEl.disabled = loading;
     refreshBtnEl.textContent = loading ? 'Checking…' : 'Refresh';
   }
+  updateTriggerDot(lastReport?.overallStatus ?? 'healthy');
+}
+
+function applyReport(report: SystemHealthReport): void {
+  lastReport = report;
+  updateTriggerDot(report.overallStatus);
 }
 
 async function fetchHealth(refresh: boolean): Promise<SystemHealthReport | null> {
@@ -112,23 +181,111 @@ async function fetchHealth(refresh: boolean): Promise<SystemHealthReport | null>
     const res = await fetch(url, { credentials: 'same-origin' });
     if (!res.ok) return null;
     const report = (await res.json()) as SystemHealthReport;
-    lastReport = report;
-    updateTriggerDot(report.overallStatus);
+    applyReport(report);
     return report;
   } catch {
     return null;
   }
 }
 
+function openSessionInWorkspace(session: Session): void {
+  if (dialogEl?.open) dialogEl.close();
+  window.dispatchEvent(new CustomEvent('tlbx:activate-agent-session', { detail: { session } }));
+}
+
+async function launchSelfHealSession(
+  ctx: SelfHealContext,
+  options: { focusSession: boolean },
+): Promise<void> {
+  const key = actionKey(ctx.profile, 'self-heal');
+  if (activeActions.has(key)) return;
+
+  const targetAgent = resolveLastUsedAgentProfile(
+    $sessions.get(),
+    $activeSessionId.get(),
+    lastReport?.harnesses ?? [],
+  );
+  activeActions.set(key, {
+    key,
+    profile: ctx.profile,
+    name: ctx.harnessName,
+    kind: 'self-heal',
+    label: `Starting ${targetAgent} self-heal for ${ctx.harnessName}…`,
+  });
+  renderDialogBody();
+
+  try {
+    const { data } = await bootstrapWorker({
+      cols: 120,
+      rows: 30,
+      shell: null,
+      workingDirectory: ctx.workspace ?? getActiveWorkspace(),
+      agentControlled: false,
+      injectGuidance: false,
+      profile: targetAgent,
+      appServerControlOnly: true,
+      launchCommand: null,
+      launchDelayMs: 0,
+      slashCommands: [],
+      slashCommandDelayMs: 0,
+    });
+    const session = data?.session;
+    if (!session) throw new Error('Could not create self-heal agent session.');
+
+    setSession(session);
+    const prompt = buildSelfHealPrompt(ctx);
+    rowFeedback.set(ctx.profile, {
+      tone: 'warn',
+      text: `${ctx.message} — Self-Heal started in ${targetAgent}.`,
+      selfHeal: ctx,
+      selfHealSession: session,
+      selfHealProfile: targetAgent,
+    });
+    if (options.focusSession) {
+      openSessionInWorkspace(session);
+    }
+
+    // Dispatch the diagnostic prompt immediately (waits for runtime readiness internally if needed).
+    void submitAppServerControlTurn(
+      session.id,
+      createAppServerControlTurnRequest(prompt, [], session.id),
+    ).catch((err: unknown) => {
+      const reason = err instanceof Error ? err.message : 'Failed to dispatch self-heal prompt.';
+      rowFeedback.set(ctx.profile, {
+        tone: 'error',
+        text: `${ctx.message} — ${reason}`,
+        selfHeal: ctx,
+        selfHealSession: session,
+        selfHealProfile: targetAgent,
+      });
+      renderDialogBody();
+    });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : 'Self-Heal launch failed.';
+    rowFeedback.set(ctx.profile, {
+      tone: 'error',
+      text: `${ctx.message} — Self-Heal failed: ${reason}`,
+      selfHeal: ctx,
+    });
+  } finally {
+    activeActions.delete(key);
+    renderDialogBody();
+  }
+}
+
 async function repairHarnessMcp(harness: HarnessHealth): Promise<void> {
-  if (isBusy()) return;
+  const key = actionKey(harness.profile, 'repair');
+  if (activeActions.has(key)) return;
   const ws = lastReport?.workspace ?? getActiveWorkspace();
-  bannerMessage = null;
-  activeAction = {
+
+  rowFeedback.delete(harness.profile);
+  activeActions.set(key, {
+    key,
     profile: harness.profile,
+    name: harness.name,
     kind: 'repair',
-    label: `Repairing MCP for ${harness.name} and re-evaluating…`,
-  };
+    label: `Repairing MCP for ${harness.name}…`,
+  });
   renderDialogBody();
 
   try {
@@ -139,39 +296,136 @@ async function repairHarnessMcp(harness: HarnessHealth): Promise<void> {
       body: JSON.stringify({ profile: harness.profile, workspace: ws }),
     });
     const data = (await res.json()) as SystemHealthRepairResponse;
-    bannerMessage = {
+    rowFeedback.set(harness.profile, {
       tone: data.success ? 'ok' : 'error',
       text: data.message || (data.success ? 'MCP configuration repaired.' : 'MCP repair failed.'),
-    };
+    });
     if (data.report) {
-      lastReport = data.report;
-      updateTriggerDot(data.report.overallStatus);
+      applyReport(data.report);
     } else {
       await fetchHealth(true);
     }
   } catch (err) {
-    bannerMessage = {
+    rowFeedback.set(harness.profile, {
       tone: 'error',
       text: err instanceof Error ? err.message : 'Repair request failed.',
-    };
+    });
   } finally {
-    activeAction = null;
+    activeActions.delete(key);
     renderDialogBody();
   }
 }
 
-async function updateHarness(harness: HarnessHealth): Promise<void> {
-  if (isBusy()) return;
-  const ws = lastReport?.workspace ?? getActiveWorkspace();
-  bannerMessage = null;
-  const cmdHint = harness.updateCommand ? ` (${harness.updateCommand})` : '';
-  activeAction = {
+function firstNonNull(...values: Array<string | null | undefined>): string | null {
+  for (const value of values) {
+    if (value) return value;
+  }
+  return null;
+}
+
+function buildUpdateFailureContext(args: {
+  harness: HarnessHealth;
+  beforeVersion: string | null;
+  expectedLatest: string | null;
+  ws: string | null;
+  data?: SystemHealthUpdateResponse;
+  afterHarness?: HarnessHealth;
+  message: string;
+  reason: 'failed' | 'version_unchanged';
+}): SelfHealContext {
+  const { harness, beforeVersion, expectedLatest, ws, data, afterHarness, message, reason } = args;
+  return {
     profile: harness.profile,
-    kind: 'update',
-    label: `Updating ${harness.name}${cmdHint} and re-evaluating…`,
+    harnessName: harness.name,
+    beforeVersion: firstNonNull(data?.beforeVersion, beforeVersion),
+    afterVersion: firstNonNull(data?.afterVersion, afterHarness?.installedVersion, beforeVersion),
+    latestVersion: firstNonNull(afterHarness?.latestVersion, expectedLatest),
+    executablePath: firstNonNull(
+      data?.executablePath,
+      afterHarness?.executablePath,
+      harness.executablePath,
+    ),
+    updateCommand: firstNonNull(data?.command, harness.updateCommand),
+    message,
+    output: data?.output,
+    workspace: ws,
+    reason,
   };
+}
+
+function formatUpdateFailureMessage(
+  data: SystemHealthUpdateResponse,
+  versionUnchanged: boolean,
+  afterVersion: string | null,
+): string {
+  if (data.message) return data.message;
+  if (versionUnchanged) {
+    return `Version is still ${afterVersion ?? 'unchanged'} after update.`;
+  }
+  return 'Update failed.';
+}
+
+function handleUpdateResponse(
+  harness: HarnessHealth,
+  data: SystemHealthUpdateResponse,
+  beforeVersion: string | null,
+  expectedLatest: string | null,
+  ws: string | null,
+): SelfHealContext | null {
+  const afterHarness = lastReport?.harnesses.find((h) => h.profile === harness.profile);
+  const afterVersion = firstNonNull(data.afterVersion, afterHarness?.installedVersion);
+  const versionUnchanged = didUpdateLeaveVersionUnchanged({
+    backendFlag: data.versionUnchanged,
+    beforeVersion: firstNonNull(data.beforeVersion, beforeVersion),
+    afterVersion,
+    afterUpdateAvailable: afterHarness?.updateAvailable ?? false,
+  });
+
+  if (data.success && !versionUnchanged) {
+    rowFeedback.set(harness.profile, {
+      tone: 'ok',
+      text: data.message || `${harness.name} updated.`,
+    });
+    return null;
+  }
+
+  const message = formatUpdateFailureMessage(data, versionUnchanged, afterVersion);
+  const ctx = buildUpdateFailureContext({
+    harness,
+    beforeVersion,
+    expectedLatest,
+    ws,
+    data,
+    ...(afterHarness ? { afterHarness } : {}),
+    message,
+    reason: versionUnchanged ? 'version_unchanged' : 'failed',
+  });
+  rowFeedback.set(harness.profile, {
+    tone: versionUnchanged ? 'warn' : 'error',
+    text: message,
+    selfHeal: ctx,
+  });
+  return isAutoSelfHealEnabled() ? ctx : null;
+}
+
+async function updateHarness(harness: HarnessHealth): Promise<void> {
+  const key = actionKey(harness.profile, 'update');
+  if (activeActions.has(key)) return;
+  const ws = lastReport?.workspace ?? getActiveWorkspace();
+  const beforeVersion = harness.installedVersion ?? null;
+  const expectedLatest = harness.latestVersion ?? null;
+
+  rowFeedback.delete(harness.profile);
+  activeActions.set(key, {
+    key,
+    profile: harness.profile,
+    name: harness.name,
+    kind: 'update',
+    label: `Updating ${harness.name}…`,
+  });
   renderDialogBody();
 
+  let autoHealTarget: SelfHealContext | null = null;
   try {
     const res = await fetch('/api/system-health/update-harness', {
       method: 'POST',
@@ -180,25 +434,31 @@ async function updateHarness(harness: HarnessHealth): Promise<void> {
       body: JSON.stringify({ profile: harness.profile, workspace: ws }),
     });
     const data = (await res.json()) as SystemHealthUpdateResponse;
-    const outputHint = !data.success && data.output ? ` — ${data.output.slice(-240)}` : '';
-    bannerMessage = {
-      tone: data.success ? 'ok' : 'error',
-      text: `${data.message || (data.success ? 'Harness updated.' : 'Update failed.')}${outputHint}`,
-    };
     if (data.report) {
-      lastReport = data.report;
-      updateTriggerDot(data.report.overallStatus);
+      applyReport(data.report);
     } else {
       await fetchHealth(true);
     }
+    autoHealTarget = handleUpdateResponse(harness, data, beforeVersion, expectedLatest, ws);
   } catch (err) {
-    bannerMessage = {
-      tone: 'error',
-      text: err instanceof Error ? err.message : 'Update request failed.',
-    };
+    const message = err instanceof Error ? err.message : 'Update request failed.';
+    const ctx = buildUpdateFailureContext({
+      harness,
+      beforeVersion,
+      expectedLatest,
+      ws,
+      message,
+      reason: 'failed',
+    });
+    rowFeedback.set(harness.profile, { tone: 'error', text: message, selfHeal: ctx });
+    if (isAutoSelfHealEnabled()) autoHealTarget = ctx;
   } finally {
-    activeAction = null;
+    activeActions.delete(key);
     renderDialogBody();
+  }
+
+  if (autoHealTarget) {
+    void launchSelfHealSession(autoHealTarget, { focusSession: false });
   }
 }
 
@@ -251,13 +511,49 @@ function createActionButton(
   return btn;
 }
 
+function appendSelfHealAction(actions: HTMLElement, harness: HarnessHealth): void {
+  const feedback = rowFeedback.get(harness.profile);
+  const isHealing = isActionRunning(harness.profile, 'self-heal');
+  if (feedback?.selfHealSession) {
+    const session = feedback.selfHealSession;
+    actions.append(
+      createActionButton(
+        'Open Self-Heal',
+        'system-health-action-btn is-primary',
+        false,
+        false,
+        () => {
+          openSessionInWorkspace(session);
+        },
+        `Open ${feedback.selfHealProfile ?? 'agent'} self-heal session`,
+      ),
+    );
+    return;
+  }
+  if (!feedback?.selfHeal) return;
+  const ctx = feedback.selfHeal;
+  actions.append(
+    createActionButton(
+      isHealing ? 'Starting…' : 'Self-Heal',
+      'system-health-action-btn is-primary',
+      isHealing,
+      isHealing,
+      () => {
+        void launchSelfHealSession(ctx, { focusSession: true });
+      },
+      'Start last-used agent session to diagnose and fix this update failure',
+    ),
+  );
+}
+
 function createHarnessActions(harness: HarnessHealth): HTMLElement {
   const actions = document.createElement('div');
   actions.className = 'system-health-row-actions';
-  const busy = isBusy();
+
+  appendSelfHealAction(actions, harness);
 
   if (harness.mcp.canRepair && harness.mcp.status !== 'ok' && harness.mcp.status !== 'auto') {
-    const isRepairing = activeAction?.profile === harness.profile && activeAction.kind === 'repair';
+    const isRepairing = isActionRunning(harness.profile, 'repair');
     const label = isRepairing
       ? 'Repairing…'
       : harness.mcp.status === 'not_configured'
@@ -268,7 +564,7 @@ function createHarnessActions(harness: HarnessHealth): HTMLElement {
         label,
         'system-health-action-btn is-primary',
         isRepairing,
-        busy,
+        isRepairing,
         () => {
           void repairHarnessMcp(harness);
         },
@@ -278,7 +574,7 @@ function createHarnessActions(harness: HarnessHealth): HTMLElement {
   }
 
   if (harness.installed && harness.updateCommand) {
-    const isUpdating = activeAction?.profile === harness.profile && activeAction.kind === 'update';
+    const isUpdating = isActionRunning(harness.profile, 'update');
     const label = isUpdating ? 'Updating…' : 'Update';
     const cls = harness.updateAvailable
       ? 'system-health-action-btn is-accent'
@@ -288,7 +584,7 @@ function createHarnessActions(harness: HarnessHealth): HTMLElement {
         label,
         cls,
         isUpdating,
-        busy,
+        isUpdating,
         () => {
           void updateHarness(harness);
         },
@@ -304,7 +600,7 @@ function createHarnessRow(harness: HarnessHealth): HTMLElement {
   const row = document.createElement('div');
   row.className = 'system-health-row';
   if (!harness.installed) row.classList.add('is-uninstalled');
-  if (activeAction?.profile === harness.profile) row.classList.add('is-busy');
+  if (hasAnyProfileAction(harness.profile)) row.classList.add('is-busy');
 
   const main = document.createElement('div');
   main.className = 'system-health-row-main';
@@ -355,6 +651,14 @@ function createHarnessRow(harness: HarnessHealth): HTMLElement {
   }
   main.append(detailEl);
 
+  const feedback = rowFeedback.get(harness.profile);
+  if (feedback) {
+    const feedbackEl = document.createElement('div');
+    feedbackEl.className = `system-health-row-feedback is-${feedback.tone}`;
+    feedbackEl.textContent = feedback.text;
+    main.append(feedbackEl);
+  }
+
   row.append(main);
 
   const actions = createHarnessActions(harness);
@@ -372,23 +676,19 @@ function formatCheckedTime(iso: string): string | null {
 }
 
 function renderStatusBanner(body: HTMLElement): void {
-  if (activeAction) {
-    const banner = document.createElement('div');
-    banner.className = 'system-health-banner is-progress';
-    banner.append(createSpinnerEl());
-    const text = document.createElement('span');
-    text.textContent = activeAction.label;
-    banner.append(text);
-    body.append(banner);
-    return;
-  }
-
-  if (bannerMessage) {
-    const banner = document.createElement('div');
-    banner.className = `system-health-banner is-${bannerMessage.tone}`;
-    banner.textContent = bannerMessage.text;
-    body.append(banner);
-  }
+  if (activeActions.size === 0) return;
+  const actions = Array.from(activeActions.values());
+  const banner = document.createElement('div');
+  banner.className = 'system-health-banner is-progress';
+  banner.append(createSpinnerEl());
+  const text = document.createElement('span');
+  const firstAction = actions[0];
+  text.textContent =
+    actions.length === 1 && firstAction
+      ? `${firstAction.label} You can close this dialog — it will keep running in the background.`
+      : `${actions.length} operations running in parallel (${actions.map((a) => a.name).join(', ')}). You can close this dialog safely.`;
+  banner.append(text);
+  body.append(banner);
 }
 
 function renderDialogBody(): void {
@@ -444,6 +744,26 @@ function renderDialogBody(): void {
   body.append(list);
 }
 
+function createAutoSelfHealToggle(): HTMLLabelElement {
+  const wrap = document.createElement('label');
+  wrap.className = 'system-health-autoheal-toggle';
+  wrap.title =
+    'Automatically launch a self-heal agent session if an update fails or leaves the version unchanged';
+
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.checked = isAutoSelfHealEnabled();
+  checkbox.addEventListener('change', () => {
+    setAutoSelfHealEnabled(checkbox.checked);
+  });
+
+  const label = document.createElement('span');
+  label.textContent = 'Auto Self-Heal';
+
+  wrap.append(checkbox, label);
+  return wrap;
+}
+
 function ensureDialog(): HTMLDialogElement {
   if (dialogEl) return dialogEl;
   const dialog = document.createElement('dialog');
@@ -472,7 +792,7 @@ function ensureDialog(): HTMLDialogElement {
   refreshBtn.className = 'system-health-action-btn';
   refreshBtn.textContent = 'Refresh';
   refreshBtn.addEventListener('click', () => {
-    if (!isBusy()) {
+    if (!loading) {
       void refreshDialog(true);
     }
   });
@@ -481,13 +801,14 @@ function ensureDialog(): HTMLDialogElement {
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'system-health-close-btn';
-  closeBtn.setAttribute('aria-label', 'Close');
+  closeBtn.setAttribute('aria-label', 'Close (runs in background)');
+  closeBtn.title = 'Close (running updates continue in background)';
   closeBtn.textContent = '×';
   closeBtn.addEventListener('click', () => {
     dialog.close();
   });
 
-  headerActions.append(refreshBtn, closeBtn);
+  headerActions.append(createAutoSelfHealToggle(), refreshBtn, closeBtn);
   header.append(headingWrap, headerActions);
 
   const progress = document.createElement('div');
@@ -516,10 +837,12 @@ async function refreshDialog(forceRefresh: boolean): Promise<void> {
 }
 
 export function openSystemHealthModal(): void {
-  bannerMessage = null;
   const dialog = ensureDialog();
   if (!dialog.open) dialog.showModal();
-  void refreshDialog(false);
+  renderDialogBody();
+  if (!lastReport || !hasRunningActions()) {
+    void refreshDialog(false);
+  }
 }
 
 export function initSystemHealth(): void {
