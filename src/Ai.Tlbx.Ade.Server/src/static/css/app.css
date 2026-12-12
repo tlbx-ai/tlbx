@@ -691,7 +691,7 @@
   --text-primary: #d4d7e8; /* Warm lavender-white */
   --text-terminal: #e0e2f0; /* Slightly cooler for terminal */
   --text-secondary: #8b8fa6; /* Better contrast: 5.2:1 */
-  --text-muted: #767b94; /* 4.0:1 — readable at small sizes */
+  --text-muted: #767b94; /* 4.0:1 â€” readable at small sizes */
 
   /* === PRIMARY ACCENTS === */
   --accent-blue: #7ba2f7; /* Signature blue */
@@ -722,7 +722,7 @@
   --border-error: #5a3538;
   --bg-warning: #2a2215; /* Dark amber */
   --border-warning: #5a4a2a;
-  --accent-warning: #f5a962; /* Orange — distinct from gold CTA */
+  --accent-warning: #f5a962; /* Orange â€” distinct from gold CTA */
 
   /* === DIAGNOSTIC COLORS === */
   --diag-exception: #f07a8d;
@@ -813,7 +813,7 @@
   --radius-2xl: 12px;
   --radius-3xl: 16px;
 
-  /* Font stacks — change UI font in one place */
+  /* Font stacks â€” change UI font in one place */
   --font-ui:
     'ui-sans-serif', '-apple-system', 'system-ui', 'Segoe UI', 'Helvetica', 'Apple Color Emoji',
     'Arial', 'sans-serif', 'Segoe UI Emoji', 'Segoe UI Symbol';
@@ -3445,7 +3445,7 @@ body::before {
   background-color: transparent;
 }
 
-/* Terminal scrollbar visibility — controlled by scrollbarStyle setting */
+/* Terminal scrollbar visibility â€” controlled by scrollbarStyle setting */
 .terminal-container.scrollbar-off .xterm-viewport {
   scrollbar-width: none;
   overflow-y: hidden;
@@ -11365,7 +11365,7 @@ body.shared-session-mode .session-tab-bar {
 
 .tool-group-header::before,
 .tool-group-entry-header::before {
-  content: '›';
+  content: 'â€º';
   flex-shrink: 0;
   color: var(--text-secondary);
   transition: transform 0.12s ease;
@@ -11755,6 +11755,18 @@ body.shared-session-mode .session-tab-bar {
   white-space: nowrap;
 }
 
+.smart-input-setting-name,
+[data-provider='codex'] .smart-input-appServerControl-field .smart-input-appServerControl-label-icon svg {
+  display: none;
+}
+
+[data-provider='codex'] .smart-input-appServerControl-label-icon .smart-input-setting-name {
+  display: inline;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
 .adaptive-footer-dock .smart-input-appServerControl-label-icon {
   opacity: 0.78;
 }
@@ -11850,20 +11862,13 @@ body.shared-session-mode .session-tab-bar {
   bottom: calc(100% + 8px);
 }
 
-.smart-input-appServerControl-field[data-configure-state]
+.smart-input-appServerControl-field:is([data-configure-state="pending"], [data-configure-state="partial"], [data-configure-state="unconfirmed"], [data-configure-state="targetUnavailable"])
   .smart-input-appServerControl-label::after {
   margin-left: 5px;
 }
 .smart-input-appServerControl-field[data-configure-state='pending']
   .smart-input-appServerControl-label::after {
-  content: '…';
-}
-.smart-input-appServerControl-field:is(
-    [data-configure-state='applied'],
-    [data-configure-state='acknowledged']
-  )
-  .smart-input-appServerControl-label::after {
-  content: '✓';
+  content: 'â€¦';
 }
 .smart-input-appServerControl-field:is(
     [data-configure-state='partial'],
@@ -16036,13 +16041,13 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   display: none;
 }
 .agent-tool-activity > summary::before {
-  content: '▸';
+  content: 'â–¸';
   flex: 0 0 auto;
   color: color-mix(in srgb, var(--accent-blue) 74%, var(--text-secondary) 26%);
   font-size: 11px;
 }
 .agent-tool-activity[open] > summary::before {
-  content: '▾';
+  content: 'â–¾';
 }
 .agent-tool-activity-label {
   flex: 0 0 auto;
@@ -16165,7 +16170,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   font-size: 11.5px;
 }
 .agent-tool-server::after {
-  content: '·';
+  content: 'Â·';
   margin-inline-start: 6px;
   opacity: 0.6;
 }
@@ -17052,12 +17057,12 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   min-width: 0;
 }
 .agent-mcp-heading::before {
-  content: '▸';
+  content: 'â–¸';
   color: var(--text-muted);
   flex: 0 0 auto;
 }
 .agent-mcp-tool[open] .agent-mcp-heading::before {
-  content: '▾';
+  content: 'â–¾';
 }
 .agent-mcp-protocol {
   color: color-mix(in srgb, var(--accent-violet) 72%, var(--text-secondary));
@@ -17207,14 +17212,14 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 }
 
 .agent-history-disclosure-summary::before {
-  content: '▸';
+  content: 'â–¸';
   color: color-mix(in srgb, var(--text-secondary) 88%, transparent);
   font-size: 0.82rem;
   line-height: 1;
 }
 
 .agent-history-disclosure[open] > .agent-history-disclosure-summary::before {
-  content: '▾';
+  content: 'â–¾';
 }
 
 .agent-history-disclosure-summary::-webkit-details-marker {
@@ -17325,7 +17330,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 }
 
 .agent-history-markdown ul > li::before {
-  content: '•';
+  content: 'â€¢';
   inset-inline-start: 0.2rem;
   inline-size: 0.95rem;
   text-align: center;
@@ -17340,11 +17345,11 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 }
 
 .agent-history-markdown ul ul > li::before {
-  content: '◦';
+  content: 'â—¦';
 }
 
 .agent-history-markdown ul ul ul > li::before {
-  content: '▪';
+  content: 'â–ª';
   font-size: 0.78em;
 }
 
@@ -18928,7 +18933,7 @@ button.agent-history-attachment-image {
 }
 
 .file-browser-breadcrumbs button + button::before {
-  content: '›';
+  content: 'â€º';
   margin-right: 10px;
   color: var(--text-muted);
 }
@@ -23465,7 +23470,7 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   }
 }
 
-/* Action Graphs canvas — agent-curated boards */
+/* Action Graphs canvas â€” agent-curated boards */
 .action-graphs-view {
   position: absolute;
   inset: 0;
@@ -27812,6 +27817,28 @@ button.tree-expand {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.agent-usage-credit {
+  display: block;
+  margin-top: 4px;
+}
+.agent-usage-year {
+  display: grid;
+  grid-template: repeat(7, 1fr) / repeat(53, minmax(0, 1fr));
+  grid-auto-flow: column;
+  gap: 2px;
+}
+.agent-usage-year span {
+  aspect-ratio: 1;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--accent-color, #8caaff) var(--intensity, 0%), rgb(128 128 128 / 15%));
+}
+.agent-usage-year span[title]:hover {
+  outline: 1px solid currentcolor;
+}
+.agent-usage-account .agent-usage-metric-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .agent-usage-account {
   padding: 7px 11px;

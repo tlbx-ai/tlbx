@@ -50,6 +50,9 @@ export function syncNativeConfigControls(
     row.appendChild(container);
   }
   const visible = getAdditionalNativeConfigOptions(options ?? []);
+  if (row.dataset.provider === 'codex') {
+    for (const [index, option] of visible.entries()) visible[index] = describeCodexSetting(option);
+  }
   const signature = JSON.stringify([sessionId, visible, locked]);
   if (container.dataset.signature === signature) return;
   container.dataset.signature = signature;
@@ -67,6 +70,27 @@ export function syncNativeConfigControls(
   panel.replaceChildren(...visible.map((option) => createControl(sessionId, option, locked)));
   details.append(summary, panel);
   container.replaceChildren(details);
+}
+
+function describeCodexSetting(option: AppServerControlConfigOption): AppServerControlConfigOption {
+  const id = option.configId ?? option.id;
+  if (id !== 'summary' && id !== 'approvalsReviewer') return option;
+  const labels: Record<string, string> = {
+    user: 'codexUser',
+    auto_review: 'codexReview',
+    auto: 'codexAuto',
+    concise: 'codexBrief',
+    detailed: 'codexDetailed',
+    none: 'codexNone',
+  };
+  return {
+    ...option,
+    name: t(id === 'summary' ? 'smartInput.codexSummary' : 'smartInput.codexReviewer'),
+    options: (option.options ?? []).map((choice) => {
+      const key = typeof choice.value === 'string' ? labels[choice.value] : undefined;
+      return key ? { ...choice, name: t(`smartInput.${key}`) } : choice;
+    }),
+  };
 }
 
 function createControl(

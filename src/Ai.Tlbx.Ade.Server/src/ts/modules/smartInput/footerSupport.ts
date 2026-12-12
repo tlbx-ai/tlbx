@@ -5,6 +5,7 @@ import type {
 } from '../../api/types';
 import { t } from '../i18n';
 import {
+  getRunningTurnPermission,
   getAppServerControlRuntimeSettingStatus,
   type AppServerControlRuntimeSettingStatus,
   type AppServerControlRuntimeSettingField,
@@ -191,7 +192,13 @@ export function syncAppServerControlQuickSettingsControls(args: {
   syncAppServerControlQuickSettingSelect(modelSelect, draft.model ?? '');
   syncAppServerControlQuickSettingSelect(effortSelect, draft.effort ?? '');
   syncAppServerControlQuickSettingSelect(planSelect, draft.planMode);
-  syncPermissionOptions(permissionSelect, provider, draft, effective);
+  syncPermissionOptions(
+    permissionSelect,
+    provider,
+    draft,
+    effective,
+    getRunningTurnPermission(sessionId),
+  );
   setAppServerControlQuickSettingsDropdownDisabled(modelSelect, locked);
   syncEffortControlAvailability(effortSelect, locked);
   setAppServerControlQuickSettingsDropdownDisabled(planSelect, locked);
@@ -264,12 +271,21 @@ function syncPermissionOptions(
   provider: string | null,
   draft: AppServerControlQuickSettingsSummary,
   effective: AppServerControlQuickSettingsSummary,
+  running: string | undefined,
 ): void {
   const options: AppServerControlQuickSettingsOption[] = [
-    { value: 'manual', label: t('smartInput.permissionManual') },
+    {
+      value: 'manual',
+      label: t(provider === 'codex' ? 'smartInput.codexWorkspace' : 'smartInput.permissionManual'),
+    },
   ];
   if (provider !== 'antigravity' || supportsAntigravityAutoMode(effective)) {
-    options.push({ value: 'auto', label: t('smartInput.permissionAuto') });
+    options.push({
+      value: 'auto',
+      label: t(
+        provider === 'codex' ? 'smartInput.permissionFullAccess' : 'smartInput.permissionAuto',
+      ),
+    });
   }
   if (provider === 'antigravity') {
     options.push({
@@ -277,6 +293,11 @@ function syncPermissionOptions(
       label: t('smartInput.permissionFullAccess'),
       description: t('smartInput.permissionFullAccessDescription'),
     });
+  }
+  if (provider === 'codex' && running && running !== draft.permissionMode) {
+    const current = options.find((option) => option.value === running);
+    const next = options.find((option) => option.value === draft.permissionMode);
+    if (current && next) next.label = `${current.label} â†’ ${next.label}`;
   }
   setAppServerControlQuickSettingsDropdownOptions(select, options);
   syncAppServerControlQuickSettingSelect(
@@ -315,7 +336,8 @@ function syncRuntimeSettingControlStatus(
   if (!container) return;
   const status = getAppServerControlRuntimeSettingStatus(sessionId, field);
   const description = formatRuntimeSettingStatus(status);
-  container.title = description;
+  const name = container.dataset.settingName ?? '';
+  container.title = [name, description].filter(Boolean).join(' · ');
   container.dataset.configureState = status?.state ?? '';
   container.setAttribute('aria-busy', status?.state === 'pending' ? 'true' : 'false');
   const trigger =

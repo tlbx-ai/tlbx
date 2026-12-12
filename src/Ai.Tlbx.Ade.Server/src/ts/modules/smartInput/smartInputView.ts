@@ -512,7 +512,15 @@ export function formatAppServerControlQuickSettingsSummary(
     modelValue ||
     t('smartInput.effortDefault');
   const parts = [modelLabel, localizeEffortLabel(draft.effort)];
-  if (provider === 'antigravity') {
+  if (provider === 'codex') {
+    parts.push(
+      t(
+        draft.permissionMode === 'auto'
+          ? 'smartInput.permissionFullAccess'
+          : 'smartInput.codexWorkspace',
+      ),
+    );
+  } else if (provider === 'antigravity') {
     if (draft.permissionMode === 'full-access') {
       parts.push(t('smartInput.permissionFullAccess'));
     } else if (draft.permissionMode === 'auto') {
@@ -593,6 +601,7 @@ function createAppServerControlQuickSettingsField(
   const field = document.createElement('div');
   field.className = 'smart-input-appServerControl-field';
   field.title = labelText;
+  field.dataset.settingName = labelText;
 
   if (iconKind) {
     const label = document.createElement('span');
@@ -603,6 +612,13 @@ function createAppServerControlQuickSettingsField(
   }
 
   field.appendChild(control);
+  const icon = field.querySelector('.smart-input-appServerControl-label-icon');
+  if (icon) {
+    const name = document.createElement('span');
+    name.className = 'smart-input-setting-name';
+    name.textContent = labelText;
+    icon.append(name);
+  }
   return field;
 }
 

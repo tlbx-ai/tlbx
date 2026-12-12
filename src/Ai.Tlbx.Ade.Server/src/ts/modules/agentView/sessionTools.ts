@@ -7,7 +7,7 @@ import { getAppServerControlUsage, getUsageHistory } from '../../api/client';
 import { $activeSessionId, getSession } from '../../stores';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
-import { t } from '../i18n';
+import { getCurrentLocale, t } from '../i18n';
 import { renderUsageHistoryView, renderUsageView } from './usageView';
 
 export type SessionDetailsSection = 'status' | 'usage' | 'history' | 'help';
@@ -39,6 +39,7 @@ export interface AgentCommand {
 interface SessionView {
   snapshot: AppServerControlHistorySnapshot;
   connected: boolean;
+  activity?: AppServerControlUsageSummary['activity'];
   refreshing: boolean;
   error: string;
 }
@@ -238,6 +239,7 @@ export function syncAgentSessionTools(
 ): void {
   const view = views.get(snapshot.sessionId);
   if (view) {
+    if (view.snapshot.thread.threadId !== snapshot.thread.threadId) view.activity = null;
     view.snapshot = snapshot;
     view.connected = connected;
   } else views.set(snapshot.sessionId, { snapshot, connected, refreshing: false, error: '' });
@@ -274,7 +276,7 @@ function updateTrigger(sessionId: string): void {
   const view = views.get(sessionId);
   const usage = view?.snapshot.session.usage;
   const percent = contextPercent(usage);
-  button.textContent = `${sessionToolText('context')}${percent === null ? '' : ` ${percent}%`} ⓘ`;
+  button.textContent = `${sessionToolText('context')}${percent === null ? '' : ` ${percent}%`} â“˜`;
   button.title = sessionToolText('title');
   button.setAttribute('aria-label', sessionToolText('title'));
   button.disabled = !view;
@@ -318,7 +320,7 @@ export function openAgentSessionDetails(
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'agent-session-close';
-  close.textContent = '×';
+  close.textContent = 'Ã—';
   close.setAttribute('aria-label', sessionToolText('close'));
   close.addEventListener('click', closeAgentSessionDetails);
   const header = document.createElement('header');
@@ -436,6 +438,7 @@ async function refreshUsage(sessionId: string): Promise<void> {
   try {
     const usage = await getAppServerControlUsage(sessionId);
     if (views.get(sessionId) !== view || view.snapshot.thread.threadId !== threadId) return;
+    view.activity = usage.activity;
     view.snapshot = { ...view.snapshot, session: { ...view.snapshot.session, usage } };
     updateTrigger(sessionId);
   } catch (error) {
@@ -519,7 +522,7 @@ function syncUsageFooter(dialog: HTMLDialogElement, view: SessionView, isUsage: 
     footerMeta.hidden = !isUsage;
     footerMeta.textContent =
       isUsage && checkedAt
-        ? `${sessionToolText('checked')} · ${new Date(checkedAt).toLocaleTimeString()}`
+        ? `${sessionToolText('checked')} Â· ${new Date(checkedAt).toLocaleTimeString(getCurrentLocale())}`
         : '';
   }
 }
@@ -532,10 +535,11 @@ function renderUsageOrHistory(
   if (section === 'usage') {
     renderUsageView(
       usageHost,
-      view.snapshot.session.usage,
+      { ...view.snapshot.session.usage, activity: view.activity ?? null },
       view.refreshing,
       view.error,
       sessionToolText,
+      view.snapshot.quickSettings,
     );
     return;
   }
@@ -617,7 +621,7 @@ function renderDetails(): void {
       return button;
     },
     patch: (button, command) => {
-      button.textContent = `/${command.name} — ${command.description}`;
+      button.textContent = `/${command.name} â€” ${command.description}`;
     },
   });
   syncUsageFooter(dialog, view, isUsageOrHistory);

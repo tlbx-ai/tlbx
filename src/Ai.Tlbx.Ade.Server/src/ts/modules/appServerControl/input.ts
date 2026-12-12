@@ -13,7 +13,7 @@ import {
   acceptAppServerControlQuickSettings,
   createAppServerControlTurnRequestWithQuickSettings,
   getAppServerControlStartupState,
-  waitForAntigravityQuickSettings,
+  waitForTurnQuickSettings,
   waitForAppServerControlSessionReady,
 } from './quickSettings';
 import {
@@ -331,7 +331,7 @@ async function sendAppServerControlTurnWithLifecycle(
     if (getAppServerControlStartupState(targetSessionId) === 'loading') {
       await waitForAppServerControlSessionReady(targetSessionId);
     }
-    await waitForAntigravityQuickSettings(targetSessionId);
+    await waitForTurnQuickSettings(targetSessionId);
     const response = await sendAppServerControlTurn(targetSessionId, request);
     acceptAppServerControlQuickSettings(targetSessionId, response.provider, response.quickSettings);
     dispatchAppServerControlTurnEvent(APP_SERVER_CONTROL_TURN_ACCEPTED_EVENT, {
