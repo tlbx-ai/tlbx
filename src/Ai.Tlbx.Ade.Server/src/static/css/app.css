@@ -23669,6 +23669,12 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   box-shadow: 0 0 0 2px rgb(248 113 113 / 28%);
 }
 
+.system-health-dot[data-running='true'] {
+  background: #60a5fa;
+  box-shadow: 0 0 0 3px rgb(96 165 250 / 32%);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
 /* Search stays quiet until explicitly opened. The dialog does not resize PTYs. */
 .command-search-trigger {
   font-size: 0;
@@ -23860,6 +23866,43 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
 
 .system-health-row.is-busy {
   opacity: 0.92;
+}
+
+.system-health-autoheal-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  margin-right: 4px;
+}
+
+.system-health-autoheal-toggle input {
+  margin: 0;
+  accent-color: var(--accent-blue);
+  cursor: pointer;
+}
+
+.system-health-row-feedback {
+  margin-top: 5px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.system-health-row-feedback.is-ok {
+  color: #34d399;
+}
+
+.system-health-row-feedback.is-warn {
+  color: #fbbf24;
+}
+
+.system-health-row-feedback.is-error {
+  color: #f87171;
 }
 
 .system-health-row-main {
