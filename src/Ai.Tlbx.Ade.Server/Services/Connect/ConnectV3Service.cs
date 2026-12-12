@@ -879,6 +879,17 @@ public sealed class ConnectV3Service : BackgroundService
         var connId = root.TryGetProperty("connectionId", out var cEl) ? cEl.GetString() : null;
         if (string.IsNullOrEmpty(connId)) return;
 
+        if (type == "state")
+        {
+            var st = root.TryGetProperty("state", out var stEl) ? stEl.GetString() : null;
+            if (st is "failed" or "closed" or "authentication-timeout")
+            {
+                if (_outgoingByConnId.ContainsKey(connId)) await RemoveOutgoingAsync(connId);
+                else if (_incoming.ContainsKey(connId)) await RemoveIncomingAsync(connId);
+            }
+            return;
+        }
+
         if (_outgoingByConnId.TryGetValue(connId, out var outOwner))
         {
             if (type == "close")
