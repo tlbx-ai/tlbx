@@ -48,7 +48,11 @@ async function notifyServerFederation(nodeId: string, enabled: boolean): Promise
   try {
     await fetch(
       `/api/connect/v3/peers/${encodeURIComponent(nodeId)}/federate?enabled=${enabled ? 'true' : 'false'}`,
-      { method: 'POST' },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      },
     );
   } catch {
     // Best-effort toggle.
