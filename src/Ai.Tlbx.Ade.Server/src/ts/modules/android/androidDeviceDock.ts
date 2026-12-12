@@ -14,6 +14,7 @@ import { setActionButtonActive, setDeviceClickHandler } from '../sessionTabs';
 import { autoResizeAllTerminalsImmediate } from '../terminal/scaling';
 import { adjustInnerDockPositions, updateAllDockMargins } from '../web/webDock';
 import { createLogger } from '../logging';
+import { DeviceKeyboard } from './deviceKeyboard';
 import { DeviceVideoStream } from './deviceVideoStream';
 
 const log = createLogger('androidDeviceDock');
@@ -84,6 +85,8 @@ let devices: AndroidDeviceInfo[] = [];
 let busy = false;
 let initialized = false;
 let videoStream: DeviceVideoStream | null = null;
+let keyboard: DeviceKeyboard | undefined;
+let fallbackQueue = Promise.resolve();
 let pointerStart: PointerStartState | null = null;
 let lastWheelSwipeAt = 0;
 
@@ -281,6 +284,7 @@ function updateControls(dev: AndroidDeviceInfo | null): void {
   const ios = dev?.platform === 'ios';
   const online = dev?.state === 'device';
   const input = canControl(dev);
+  if (!input) keyboard?.reset();
   const simulator = ios && dev.isEmulator;
   const show = (suffix: string, visible: boolean): void => {
     getEl(`android-device-${suffix}`)?.classList.toggle('hidden', !visible);
@@ -334,6 +338,8 @@ function updateApprovalButton(): void {
 let displayedSerial: string | null = null;
 
 function clearDevicePreview(): void {
+  keyboard?.reset();
+  fallbackQueue = Promise.resolve();
   pointerStart = null;
   getEl('android-device-canvas')?.classList.add('hidden');
   getEl('android-device-screen')?.classList.add('hidden');
@@ -610,7 +616,11 @@ function sendControlOrBatch(
   if (videoStream?.sendControl(wsPayload)) {
     return;
   }
-  void sendBatchSteps(batchSteps);
+  const { signal } = requests;
+  const serial = selectedSerial;
+  fallbackQueue = fallbackQueue.then(async () => {
+    if (!signal.aborted && serial === selectedSerial && isOpen) await sendBatchSteps(batchSteps);
+  });
 }
 
 function mapPointerToDevice(
@@ -662,6 +672,11 @@ function handleSurfacePointerDown(
   const mapped = mapPointerToDevice(target, event.clientX, event.clientY);
   if (!mapped) return;
 
+  keyboard?.flush();
+  if (event.pointerType === 'mouse') {
+    event.preventDefault();
+    keyboard?.focus();
+  }
   pointerStart = {
     clientX: event.clientX,
     clientY: event.clientY,
@@ -895,6 +910,13 @@ function bindNavigationControls(): void {
 }
 
 function bindTextInputControls(): void {
+  const surfaceInput = document.getElementById('android-device-keyboard');
+  if (surfaceInput instanceof HTMLTextAreaElement) {
+    keyboard = new DeviceKeyboard(surfaceInput, (action, value) => {
+      if (!isOpen || owner !== $activeSessionId.get() || !canControl(getSelectedDevice())) return;
+      sendControlOrBatch({ type: action, [action]: value }, [{ action, [action]: value }]);
+    });
+  }
   const textInput = getInputEl('android-device-text-input');
   const sendTextAction = (): void => {
     const value = textInput?.value ?? '';
@@ -907,7 +929,7 @@ function bindTextInputControls(): void {
   };
   getButtonEl('android-device-text-send')?.addEventListener('click', sendTextAction);
   textInput?.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
       sendTextAction();
     }

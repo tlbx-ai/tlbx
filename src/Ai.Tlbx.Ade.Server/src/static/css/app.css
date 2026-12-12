@@ -29774,6 +29774,19 @@ button.tree-expand {
   min-height: 0;
 }
 
+.android-device-keyboard {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.android-device-viewport:focus-within .android-device-screen {
+  outline: 2px solid var(--accent-blue, #38bdf8);
+  outline-offset: 1px;
+}
+
 .android-device-ripple {
   position: absolute;
   width: 26px;

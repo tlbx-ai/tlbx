@@ -20,7 +20,7 @@ internal static class AndroidDeviceEndpoints
 
         app.MapPost("/api/android/sessions/{sessionId}/approve", (HttpContext ctx, string sessionId, AndroidApprovalRequest request) =>
         {
-            if (ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem))
+            if (IsAutomation(ctx))
             {
                 return Results.Json(
                     new AndroidErrorResponse { Error = "TLBX_ANDROID_APPROVAL_USER_ONLY: Device approval must be granted by the user in the TLBX UI Device tab." },
@@ -51,7 +51,7 @@ internal static class AndroidDeviceEndpoints
 
         app.MapGet("/api/android/devices/{serial}/screenshot.png", async (HttpContext ctx, string serial, string? sessionId, bool? fresh, CancellationToken ct) =>
         {
-            var isMcpCall = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var isMcpCall = IsAutomation(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, sessionId);
             var svc = ctx.RequestServices.GetRequiredService<AndroidDeviceService>();
             try
@@ -82,7 +82,7 @@ internal static class AndroidDeviceEndpoints
 
         app.MapPost("/api/android/devices/{serial}/boot", async (HttpContext ctx, string serial, string? sessionId, CancellationToken ct) =>
         {
-            var isMcpCall = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var isMcpCall = IsAutomation(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, sessionId);
             var svc = ctx.RequestServices.GetRequiredService<AndroidDeviceService>();
             try
@@ -102,7 +102,7 @@ internal static class AndroidDeviceEndpoints
 
         app.MapPost("/api/android/devices/{serial}/shutdown", async (HttpContext ctx, string serial, string? sessionId, CancellationToken ct) =>
         {
-            var isMcpCall = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var isMcpCall = IsAutomation(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, sessionId);
             var svc = ctx.RequestServices.GetRequiredService<AndroidDeviceService>();
             try
@@ -145,7 +145,7 @@ internal static class AndroidDeviceEndpoints
 
         app.MapPost("/batch", async (HttpContext ctx, AndroidBatchRequest request, CancellationToken ct) =>
         {
-            var isMcpCall = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var isMcpCall = IsAutomation(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, request.SessionId);
             var svc = ctx.RequestServices.GetRequiredService<AndroidDeviceService>();
             try
@@ -165,7 +165,7 @@ internal static class AndroidDeviceEndpoints
 
         app.MapPost("/screenshot", async (HttpContext ctx, string? sessionId, string? serial, CancellationToken ct) =>
         {
-            var isMcpCall = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var isMcpCall = IsAutomation(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, sessionId);
             var svc = ctx.RequestServices.GetRequiredService<AndroidDeviceService>();
             try
@@ -185,7 +185,7 @@ internal static class AndroidDeviceEndpoints
 
         app.MapGet("/ui-tree", async (HttpContext ctx, string? sessionId, string? serial, CancellationToken ct) =>
         {
-            var isMcpCall = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var isMcpCall = IsAutomation(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, sessionId);
             var svc = ctx.RequestServices.GetRequiredService<AndroidDeviceService>();
             try
@@ -205,7 +205,7 @@ internal static class AndroidDeviceEndpoints
 
         app.MapPost("/screenrecord", async (HttpContext ctx, AndroidScreenrecordRequest request, CancellationToken ct) =>
         {
-            var isMcpCall = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var isMcpCall = IsAutomation(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, request.SessionId);
             var svc = ctx.RequestServices.GetRequiredService<AndroidDeviceService>();
             try
@@ -225,7 +225,7 @@ internal static class AndroidDeviceEndpoints
 
         app.MapGet("/logcat", async (HttpContext ctx, string? sessionId, string? serial, string? package, string? tag, int? lines, CancellationToken ct) =>
         {
-            var isMcpCall = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var isMcpCall = IsAutomation(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, sessionId);
             var svc = ctx.RequestServices.GetRequiredService<AndroidDeviceService>();
             try
@@ -243,6 +243,10 @@ internal static class AndroidDeviceEndpoints
             }
         });
     }
+
+    // Explicit MCP operators supply a target without a runtime session binding.
+    private static bool IsAutomation(HttpContext ctx) =>
+        ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem) || ctx.Items.ContainsKey(TlbxMcpEndpoints.CallerModeItem);
 
     private static string? ResolveSessionId(HttpContext ctx, string? explicitSessionId)
     {
