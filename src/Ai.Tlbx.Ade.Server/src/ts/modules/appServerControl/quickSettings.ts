@@ -57,6 +57,7 @@ interface RuntimeSettingsState {
   confirmedDefaults: Partial<Record<AppServerControlRuntimeSettingField, string | null>>;
   confirmedValues: Partial<Record<AppServerControlRuntimeSettingField, string | null>>;
   observedDefaults: Set<AppServerControlRuntimeSettingField>;
+  turnPermission?: AppServerControlPermissionMode;
   managed: boolean;
   queue: Promise<void>;
 }
@@ -725,6 +726,7 @@ function syncRuntimeSettingsTarget(
 
 function syncRuntimeTurnScope(runtime: RuntimeSettingsState, turnId: string | null): void {
   if (!runtime.target || runtime.target.turnId === turnId) return;
+  delete runtime.turnPermission;
   for (const field of runtimeFields) {
     if (!Object.prototype.hasOwnProperty.call(runtime.confirmedDefaults, field)) {
       runtime.confirmedValues = Object.fromEntries(
@@ -1111,27 +1113,45 @@ function isConfigurationForCurrentThread(
     receipt.status !== 'targetUnavailable'
   );
 }
-export async function waitForAntigravityQuickSettings(sessionId: string): Promise<void> {
+export function getRunningTurnPermission(sessionId: string): string | undefined {
+  return sessionStates.get(sessionId)?.runtime?.turnPermission;
+}
+
+export async function waitForTurnQuickSettings(sessionId: string): Promise<void> {
   const state = sessionStates.get(sessionId);
   const runtime = state?.runtime;
-  if (state?.provider !== 'antigravity' || !runtime) return;
-
-  const fields = (['permissionMode', 'planMode', 'model', 'effort'] as const).filter(
-    (field) => runtime.statuses[field]?.state === 'pending',
-  );
+  if (!runtime || !['antigravity', 'codex'].includes(state.provider ?? '')) return;
+  const required: AppServerControlRuntimeSettingField[] =
+    state.provider === 'codex'
+      ? ['permissionMode']
+      : ['permissionMode', 'planMode', 'model', 'effort'];
+  const fields = required.filter((field) => runtime.statuses[field]?.state === 'pending');
   if (!fields.length) return;
 
+  await settleSettingsQueue(runtime);
+  for (const field of fields) {
+    const status = runtime.statuses[field];
+    if (status?.state !== 'applied' && status?.state !== 'acknowledged') {
+      throw new Error(status?.detail ?? `${state.provider} did not confirm ${field}.`);
+    }
+  }
+}
+
+async function settleSettingsQueue(runtime: RuntimeSettingsState): Promise<void> {
   let queue: Promise<void>;
   do {
     queue = runtime.queue;
     await queue;
   } while (queue !== runtime.queue);
+}
 
-  for (const field of fields) {
-    const status = runtime.statuses[field];
-    if (status?.state !== 'applied' && status?.state !== 'acknowledged') {
-      throw new Error(status?.detail ?? `Antigravity did not confirm ${field}.`);
-    }
+function rememberTurnPermission(
+  state: AppServerControlQuickSettingsSessionState,
+  runtime: RuntimeSettingsState,
+  fields: readonly AppServerControlRuntimeSettingField[],
+): void {
+  if (state.provider === 'codex' && runtime.target?.turnId && fields.includes('permissionMode')) {
+    runtime.turnPermission ??= state.effective.permissionMode;
   }
 }
 
@@ -1157,6 +1177,7 @@ export function configureAppServerControlQuickSettings(
   )
     fields.push('effort');
   dropConflictingAntigravityModeDraft(state, fields);
+  rememberTurnPermission(state, runtime, fields);
   const requestedTarget = runtime.target ? { ...runtime.target } : null;
   const revision = ++runtime.revision;
   const settings: Record<string, string | null> = {};

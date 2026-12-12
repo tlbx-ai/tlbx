@@ -1,4 +1,7 @@
+import { getCurrentLocale, t } from '../i18n';
+import { localizeEffortLabel } from '../smartInput/smartInputView';
 import type {
+  AppServerControlQuickSettingsSummary,
   AppServerControlUsageLimit,
   AppServerControlUsageSummary,
   UsageHistoryResponse,
@@ -22,7 +25,7 @@ interface QuotaGroup {
 }
 
 function formatNumber(value: number): string {
-  return new Intl.NumberFormat().format(value);
+  return new Intl.NumberFormat(getCurrentLocale()).format(value);
 }
 
 function formatPercent(value: number): string {
@@ -32,7 +35,7 @@ function formatPercent(value: number): string {
 function formatRelativeDuration(isoDate: string): { relative: string; absolute: string } {
   const targetMs = Date.parse(isoDate);
   if (!Number.isFinite(targetMs)) return { relative: '', absolute: isoDate };
-  const absolute = new Intl.DateTimeFormat(undefined, {
+  const absolute = new Intl.DateTimeFormat(getCurrentLocale(), {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
@@ -58,7 +61,7 @@ function parseBucketLabel(
   group: string;
   windowLabel: string;
 } {
-  const separator = ' · ';
+  const separator = ' Â· ';
   const raw = limit.label.trim();
   const idx = raw.indexOf(separator);
   if (idx > 0) {
@@ -71,7 +74,10 @@ function parseBucketLabel(
   const duration = window ? (window >= 1440 ? `${window / 1440}d` : `${window / 60}h`) : '';
   return {
     group: fallbackGroup,
-    windowLabel: raw || duration || limit.id,
+    windowLabel:
+      duration && (raw === 'primary' || raw === 'secondary')
+        ? duration
+        : raw || duration || limit.id,
   };
 }
 
@@ -128,12 +134,14 @@ function createBucketRow(bucket: QuotaBucket, text: UsageViewText): HTMLElement 
   head.className = 'agent-usage-bucket-head';
   const label = document.createElement('span');
   label.className = 'agent-usage-bucket-label';
-  label.textContent = bucket.windowLabel;
+  label.textContent = bucket.windowLabel === '7d' ? text('weekly') : bucket.windowLabel;
   const pct = document.createElement('span');
   pct.className = 'agent-usage-bucket-pct';
   pct.dataset.tone = bucket.tone;
   pct.textContent =
-    bucket.remainingPercent == null ? text('notReported') : formatPercent(bucket.remainingPercent);
+    bucket.remainingPercent == null
+      ? text('notReported')
+      : `${formatPercent(bucket.remainingPercent)} ${text('remaining')}`;
   head.append(label, pct);
 
   const track = document.createElement('div');
@@ -151,7 +159,7 @@ function createBucketRow(bucket: QuotaBucket, text: UsageViewText): HTMLElement 
   if (bucket.resetsAt) {
     const { relative, absolute } = formatRelativeDuration(bucket.resetsAt);
     const left = document.createElement('span');
-    left.textContent = relative ? `${text('resets')} · ${relative}` : text('resets');
+    left.textContent = relative ? `${text('resets')} Â· ${relative}` : text('resets');
     const right = document.createElement('span');
     right.className = 'agent-usage-bucket-time';
     right.textContent = absolute;
@@ -228,8 +236,8 @@ function createContextCard(
   label.textContent = text('context');
   const value = document.createElement('span');
   value.className = 'agent-usage-context-value';
-  const ratio = `${used != null ? formatNumber(used) : '—'} / ${total != null ? formatNumber(total) : '—'}`;
-  value.textContent = pct == null ? ratio : `${ratio} · ${pct}%`;
+  const ratio = `${used != null ? formatNumber(used) : 'â€”'} / ${total != null ? formatNumber(total) : 'â€”'}`;
+  value.textContent = pct == null ? ratio : `${ratio} Â· ${pct}%`;
   head.append(label, value);
 
   const track = document.createElement('div');
@@ -261,13 +269,17 @@ function createMetricsGrid(
   if (usage.reasoningTokens != null)
     items.push({ label: text('reasoning'), value: formatNumber(usage.reasoningTokens) });
   if (usage.costAmount != null && usage.costCurrency) {
-    const formatted = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 5 }).format(
-      usage.costAmount,
-    );
+    const formatted = new Intl.NumberFormat(getCurrentLocale(), {
+      maximumSignificantDigits: 5,
+    }).format(usage.costAmount);
     items.push({ label: text('cost'), value: `${formatted} ${usage.costCurrency}` });
   }
   if (items.length === 0) return null;
 
+  return metricTiles(items);
+}
+
+function metricTiles(items: Array<{ label: string; value: string }>): HTMLElement {
   const grid = document.createElement('div');
   grid.className = 'agent-usage-metrics';
   for (const item of items) {
@@ -285,24 +297,133 @@ function createMetricsGrid(
   return grid;
 }
 
+function activityCard(
+  activity: NonNullable<AppServerControlUsageSummary['activity']>,
+  text: UsageViewText,
+): HTMLElement | null {
+  const card = document.createElement('section');
+  card.className = 'agent-usage-card';
+  const compact = new Intl.NumberFormat(getCurrentLocale(), {
+    notation: 'compact',
+    maximumSignificantDigits: 3,
+  });
+  const items: Array<{ label: string; value: string }> = [];
+  const add = (key: string, value: number | null | undefined, format = formatNumber): void => {
+    if (value != null) items.push({ label: text(key), value: format(value) });
+  };
+  add('lifetime', activity.lifetimeTokens, (n) => compact.format(n));
+  add('peak', activity.peakDailyTokens, (n) => compact.format(n));
+  add('streak', activity.currentStreakDays);
+  add('record', activity.longestStreakDays);
+  add('longestTurn', activity.longestRunningTurnSec, (n) =>
+    n < 60 ? `${n}s` : `${Math.floor(n / 3600)}h ${Math.floor(n / 60) % 60}m`,
+  );
+
+  const daily = activity.daily;
+  const last = Object.keys(daily).sort().pop();
+  if (!last && !items.length) return null;
+  const header = document.createElement('div');
+  header.className = 'agent-usage-card-header';
+  const title = document.createElement('span');
+  title.className = 'agent-usage-card-title';
+  title.textContent = text('activity');
+  header.append(title);
+  card.append(header);
+  if (last) {
+    const date = new Date(last);
+    const formatter = new Intl.DateTimeFormat(getCurrentLocale(), {
+      dateStyle: 'medium',
+      timeZone: 'UTC',
+    });
+    const readout = document.createElement('span');
+    readout.className = 'agent-usage-metric-label';
+    const end = formatter.format(date);
+    readout.textContent = end;
+    header.append(readout);
+    const chart = document.createElement('div');
+    chart.className = 'agent-usage-year';
+    const peak = Math.max(1, ...Object.values(daily));
+    const count = 52 * 7 + date.getUTCDay() + 1;
+    date.setUTCDate(date.getUTCDate() - count + 1);
+    for (let i = 0; i < count; i++, date.setUTCDate(date.getUTCDate() + 1)) {
+      const tokens = daily[date.toISOString().slice(0, 10)];
+      const cell = document.createElement('span');
+      if (tokens != null) {
+        cell.title = `${formatter.format(date)} Â· ${formatNumber(tokens)} tokens`;
+        cell.style.setProperty(
+          '--intensity',
+          `${tokens ? 18 + 82 * Math.sqrt(tokens / peak) : 0}%`,
+        );
+      }
+      chart.append(cell);
+    }
+    chart.onpointerover = (event) => {
+      if (event.target instanceof HTMLElement) readout.textContent = event.target.title || end;
+    };
+    chart.onpointerleave = () => {
+      readout.textContent = end;
+    };
+    card.append(chart);
+  }
+  if (items.length) card.append(metricTiles(items));
+  return card;
+}
+
+function fastLabel(mode: string | undefined): string | null {
+  if (mode !== 'on' && mode !== 'off') return null;
+  const state = t(
+    mode === 'on'
+      ? 'smartInput.appServerControlFastModeOn'
+      : 'smartInput.appServerControlFastModeOff',
+  );
+  return `${t('smartInput.appServerControlFastMode')} ${state}`;
+}
+
+function appendAccount(
+  fragment: DocumentFragment,
+  data: AppServerControlUsageSummary,
+  settings: AppServerControlQuickSettingsSummary,
+): void {
+  const accountSummary = [data.accountLabel, data.accountPlan].filter(Boolean).join(' Â· ');
+  if (accountSummary || data.unlimitedCredits || data.creditBalance != null) {
+    const pill = document.createElement('div');
+    pill.className = 'agent-usage-account';
+    pill.textContent = accountSummary;
+    if (settings.model) {
+      const model = document.createElement('div');
+      model.className = 'agent-usage-metric-value';
+      model.textContent = [
+        settings.modelOptions?.find((option) => option.value === settings.model)?.label ??
+          settings.model,
+        settings.effort ? localizeEffortLabel(settings.effort) : null,
+        fastLabel(settings.fastMode),
+      ]
+        .filter(Boolean)
+        .join(' Â· ');
+      pill.prepend(model);
+    }
+    if (data.unlimitedCredits || data.creditBalance != null) {
+      const credits = document.createElement('strong');
+      credits.className = 'agent-usage-metric-value agent-usage-credit';
+      credits.textContent = `${data.unlimitedCredits ? 'âˆž' : formatNumber(Math.round(data.creditBalance ?? 0))} Credits`;
+      pill.append(credits);
+    }
+    fragment.append(pill);
+  }
+}
+
 export function renderUsageView(
   container: HTMLElement,
   usage: AppServerControlUsageSummary | null | undefined,
   refreshing: boolean,
   error: string,
   text: UsageViewText,
+  settings: AppServerControlQuickSettingsSummary,
 ): void {
   const data = usage ?? {};
   const fragment = document.createDocumentFragment();
 
-  const accountSummary = [data.accountLabel, data.accountPlan].filter(Boolean).join(' · ');
-  if (accountSummary) {
-    const pill = document.createElement('div');
-    pill.className = 'agent-usage-account';
-    pill.textContent = accountSummary;
-    fragment.append(pill);
-  }
-
+  appendAccount(fragment, data, settings);
   const limits = data.limits ?? [];
   if (refreshing && limits.length === 0) {
     const status = document.createElement('div');
@@ -353,6 +474,8 @@ export function renderUsageView(
     fragment.append(empty);
   }
 
+  const activity = data.activity && activityCard(data.activity, text);
+  if (activity) fragment.append(activity);
   const contextCard = createContextCard(data, text);
   if (contextCard) fragment.append(contextCard);
 
@@ -476,7 +599,7 @@ export function renderUsageHistoryView(
     value.textContent = formatUsd(item.totals.costUsd, item.totals.hasEstimatedCost);
     const sub = document.createElement('span');
     sub.className = 'agent-usage-history-sub';
-    sub.textContent = `${formatCompactTokens(item.totals.totalTokens)} tok · ${item.totals.sessionCount}s`;
+    sub.textContent = `${formatCompactTokens(item.totals.totalTokens)} tok Â· ${item.totals.sessionCount}s`;
     tile.append(label, value, sub);
     summaryGrid.append(tile);
   }
@@ -494,7 +617,7 @@ export function renderUsageHistoryView(
   for (const bucket of recentDays) {
     const col = document.createElement('div');
     col.className = 'agent-usage-daily-col';
-    col.title = `${bucket.date}: ${formatNumber(bucket.totalTokens)} tok · ${formatUsd(bucket.costUsd)}`;
+    col.title = `${bucket.date}: ${formatNumber(bucket.totalTokens)} tok Â· ${formatUsd(bucket.costUsd)}`;
     const bar = document.createElement('div');
     bar.className = 'agent-usage-daily-bar';
     const heightPct =
@@ -511,7 +634,7 @@ export function renderUsageHistoryView(
     text('historyByHarness'),
     data.byProvider.map((row) => ({
       label: `${row.label} (${row.sessionCount})`,
-      value: `${formatCompactTokens(row.totalTokens)} · ${formatUsd(row.costUsd, row.hasEstimatedCost)}`,
+      value: `${formatCompactTokens(row.totalTokens)} Â· ${formatUsd(row.costUsd, row.hasEstimatedCost)}`,
     })),
   );
   if (byHarnessCard) fragment.append(byHarnessCard);
@@ -520,8 +643,8 @@ export function renderUsageHistoryView(
     text('historyByModel'),
     data.byModel.slice(0, 8).map((row) => ({
       label: row.label,
-      title: row.provider ? `${row.provider} · ${row.label}` : row.label,
-      value: `${formatCompactTokens(row.totalTokens)} · ${formatUsd(row.costUsd, row.hasEstimatedCost)}`,
+      title: row.provider ? `${row.provider} Â· ${row.label}` : row.label,
+      value: `${formatCompactTokens(row.totalTokens)} Â· ${formatUsd(row.costUsd, row.hasEstimatedCost)}`,
     })),
   );
   if (byModelCard) fragment.append(byModelCard);
@@ -530,8 +653,8 @@ export function renderUsageHistoryView(
     text('historySessions'),
     data.topSessions.slice(0, 8).map((s) => ({
       label: s.topic || s.model || s.provider,
-      title: [s.provider, s.model, s.workingDirectory].filter(Boolean).join(' · '),
-      value: `${formatCompactTokens(s.totalTokens)} · ${formatUsd(s.costUsd, s.costEstimated)}`,
+      title: [s.provider, s.model, s.workingDirectory].filter(Boolean).join(' Â· '),
+      value: `${formatCompactTokens(s.totalTokens)} Â· ${formatUsd(s.costUsd, s.costEstimated)}`,
     })),
   );
   if (sessionsCard) fragment.append(sessionsCard);

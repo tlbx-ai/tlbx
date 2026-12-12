@@ -155,6 +155,9 @@ public sealed class AppServerControlUsageSummary
     public double? SecondaryRateLimitUsedPercent { get; set; }
 
     public string? AccountLabel { get; set; }
+    public decimal? CreditBalance { get; set; }
+    public bool? UnlimitedCredits { get; set; }
+    public AccountTokenActivity? Activity { get; set; }
     public string? AccountPlan { get; set; }
     public string? LimitsStatus { get; set; }
     public DateTimeOffset? LimitsCheckedAt { get; set; }
@@ -166,6 +169,16 @@ public sealed class AppServerControlUsageSummary
         copy.Limits = Limits.Select(static limit => limit.Clone()).ToList();
         return copy;
     }
+}
+
+public sealed class AccountTokenActivity
+{
+    public long? LifetimeTokens { get; init; }
+    public long? PeakDailyTokens { get; init; }
+    public long? LongestRunningTurnSec { get; init; }
+    public long? CurrentStreakDays { get; init; }
+    public long? LongestStreakDays { get; init; }
+    public Dictionary<string, long> Daily { get; init; } = new(StringComparer.Ordinal);
 }
 
 public sealed class AppServerControlUsageLimit

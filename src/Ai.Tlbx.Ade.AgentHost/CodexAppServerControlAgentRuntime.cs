@@ -314,6 +314,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             _quickSettings.PlanMode = GetString(openedCollaboration, "mode") == "plan"
                 ? AppServerControlQuickSettings.PlanModeOn
                 : AppServerControlQuickSettings.PlanModeOff;
+        ApplyPermissionReadback(threadResult, "sandbox");
         if (threadResult.TryGetProperty("approvalsReviewer", out var openedReviewer) &&
             openedReviewer.ValueKind == JsonValueKind.String)
             _approvalsReviewer = openedReviewer.GetString() ?? _approvalsReviewer;

@@ -202,6 +202,14 @@ internal sealed partial class CodexAppServerControlAgentRuntime
         return document.RootElement.Clone();
     }
 
+    private void ApplyPermissionReadback(JsonElement actual, string sandboxField)
+    {
+        if (actual.TryGetProperty("approvalPolicy", out var approval) &&
+            actual.TryGetProperty(sandboxField, out var sandbox))
+            _quickSettings.PermissionMode = approval.ValueKind == JsonValueKind.String && approval.GetString() == "never" &&
+                GetString(sandbox, "type") == "dangerFullAccess" ? "auto" : "manual";
+    }
+
     private void ApplyConfirmedThreadSettings(JsonElement actual)
     {
         if (actual.TryGetProperty("model", out var model))
@@ -214,10 +222,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime
             _quickSettings.PlanMode = GetString(collaboration, "mode") == "plan" ? "on" : "off";
         if (actual.TryGetProperty("serviceTier", out var tier))
             _quickSettings.FastMode = tier.GetString() == "fast" ? "on" : "off";
-        if (actual.TryGetProperty("approvalPolicy", out var approval) &&
-            actual.TryGetProperty("sandboxPolicy", out var sandbox))
-            _quickSettings.PermissionMode = approval.ValueKind == JsonValueKind.String && approval.GetString() == "never" &&
-                GetString(sandbox, "type") == "dangerFullAccess" ? "auto" : "manual";
+        ApplyPermissionReadback(actual, "sandboxPolicy");
         if (actual.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.String)
             _summary = summary.GetString() ?? _summary;
         if (actual.TryGetProperty("approvalsReviewer", out var reviewer) && reviewer.ValueKind == JsonValueKind.String)

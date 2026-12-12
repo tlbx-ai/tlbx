@@ -439,6 +439,16 @@ export interface AppServerControlUsageLimit {
 export interface AppServerControlUsageSummary {
   accountLabel?: string | null;
   accountPlan?: string | null;
+  creditBalance?: number | null;
+  unlimitedCredits?: boolean | null;
+  activity?: {
+    lifetimeTokens?: number | null;
+    peakDailyTokens?: number | null;
+    longestRunningTurnSec?: number | null;
+    currentStreakDays?: number | null;
+    longestStreakDays?: number | null;
+    daily: Record<string, number>;
+  } | null;
   limitsStatus?: string | null;
   limitsCheckedAt?: string | null;
   limits?: AppServerControlUsageLimit[];
