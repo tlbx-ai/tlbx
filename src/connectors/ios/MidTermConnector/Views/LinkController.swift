@@ -7,23 +7,24 @@ final class LinkController: UIViewController {
     private let activity = UIActivityIndicatorView(style: .large)
     private let message = UILabel()
     private let errorPanel = UIStackView()
-    private var color = UIColor(red: 11 / 255, green: 13 / 255, blue: 18 / 255, alpha: 1) {
-        didSet {
-            view.backgroundColor = color
-            setNeedsStatusBarAppearanceUpdate()
-        }
-    }
-
-    override var preferredStatusBarStyle: UIStatusBarStyle {
-        var brightness: CGFloat = 0
-        color.getHue(nil, saturation: nil, brightness: &brightness, alpha: nil)
-        return brightness > 0.7 ? .darkContent : .lightContent
-    }
+    private static let launchColor = UIColor(red: 11 / 255, green: 13 / 255, blue: 18 / 255, alpha: 1)
+    private let bottomFill = UIView()
+    private var statusStyle: UIStatusBarStyle = .lightContent
+    override var preferredStatusBarStyle: UIStatusBarStyle { statusStyle }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         overrideUserInterfaceStyle = .dark
-        view.backgroundColor = color
+        view.backgroundColor = Self.launchColor
+        bottomFill.isUserInteractionEnabled = false
+        bottomFill.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bottomFill)
+        NSLayoutConstraint.activate([
+            bottomFill.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bottomFill.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottomFill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            bottomFill.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
         let title = UILabel()
         title.text = "Could not reach Link server"
         title.font = .preferredFont(forTextStyle: .headline)
@@ -75,11 +76,14 @@ final class LinkController: UIViewController {
         web.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(web, at: 0)
         let guide = view.safeAreaLayoutGuide
+        // UIKit owns the safe area. Floating iPad keyboards must not shrink the entire workspace.
+        let keyboard = view.keyboardLayoutGuide
+        keyboard.followsUndockedKeyboard = false
         NSLayoutConstraint.activate([
             web.topAnchor.constraint(equalTo: guide.topAnchor),
             web.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-            web.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+            web.bottomAnchor.constraint(equalTo: keyboard.topAnchor),
         ])
         open(session.target)
     }
@@ -114,7 +118,23 @@ final class LinkController: UIViewController {
     }
 
     func theme(_ background: UIColor) {
-        if errorPanel.isHidden && background.cgColor.alpha == 1 { color = background }
+        guard errorPanel.isHidden, background.cgColor.alpha == 1 else { return }
+        applyChrome(top: background, bottom: background)
+    }
+
+    func applyChrome(top: UIColor, bottom: UIColor) {
+        view.backgroundColor = top
+        bottomFill.backgroundColor = bottom
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        top.getRed(&r, green: &g, blue: &b, alpha: nil)
+        func linear(_ x: CGFloat) -> CGFloat {
+            x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        statusStyle = luminance > 0.179 ? .darkContent : .lightContent
+        setNeedsStatusBarAppearanceUpdate()
     }
 
     func failed(_ reason: String) {
@@ -122,6 +142,6 @@ final class LinkController: UIViewController {
         browser?.web.isHidden = true
         message.text = reason
         errorPanel.isHidden = false
-        color = UIColor(white: 0.06, alpha: 1)
+        applyChrome(top: Self.launchColor, bottom: Self.launchColor)
     }
 }

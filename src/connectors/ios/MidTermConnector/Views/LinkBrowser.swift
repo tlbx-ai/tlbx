@@ -2,7 +2,7 @@ import UIKit
 import WebKit
 
 @MainActor
-final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     let web: WKWebView
     private let session: LinkSession
     private weak var owner: LinkController?
@@ -55,6 +55,14 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         }
         web = WKWebView(frame: .zero, configuration: config)
         super.init()
+        if config.limitsNavigationsToAppBoundDomains {
+            let scripts = config.userContentController
+            scripts.add(self, contentWorld: .defaultClient, name: "tlbxChrome")
+            scripts.addUserScript(
+                WKUserScript(
+                    source: Self.workspaceLayout, injectionTime: .atDocumentEnd,
+                    forMainFrameOnly: false, in: .defaultClient))
+        }
         web.navigationDelegate = self
         web.uiDelegate = self
         web.isOpaque = false
@@ -64,7 +72,11 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         // Link changes machines with history.pushState, without a new document.
         location = web.observe(\.url) { [weak self] view, _ in
             MainActor.assumeIsolated {
-                if let url = view.url, !view.isLoading { self?.session.record(url) }
+                guard let self, let url = view.url, !view.isLoading else { return }
+                self.session.record(url)
+                if self.session.origin.allows(url, workspace: false) && (url.path == "/" || url.path.isEmpty) {
+                    self.owner?.theme(view.underPageBackgroundColor)
+                }
             }
         }
         background = web.observe(\.underPageBackgroundColor) { [weak self] view, _ in
@@ -72,7 +84,78 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         }
     }
 
+    // Link embeds the server across origins. Run in WebKit's isolated world in the
+    // actual terminal document and send only its two resolved chrome colors to UIKit.
+    private static let workspaceLayout = """
+        (() => {
+          const app = document.querySelector('#app.terminal-page');
+          const header = document.querySelector('#mobile-topbar');
+          if (!app || !header) return;
+          const style = document.createElement('style');
+          style.textContent = `
+            #app.terminal-page { padding-bottom: 0 !important; }
+            @media (max-width: 768px) {
+              #app .adaptive-footer-dock:not([data-composer-expanded="true"]) { padding-bottom: 4px; }
+            }
+            #app .smart-input-textarea, #app .smart-input-rich-composer .ProseMirror {
+              font-size: max(16px, var(--terminal-font-size, 16px)) !important;
+            }
+          `;
+          document.head.append(style);
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 1;
+          const ctx = canvas.getContext('2d');
+          let pending = false, previous = '';
+          function sync() {
+            pending = false;
+            const css = getComputedStyle(app);
+            const base = css.getPropertyValue('--bg-terminal').trim() || '#0b0d12';
+            const headerColor = getComputedStyle(header).backgroundColor;
+            const footerColor = css.getPropertyValue('--terminal-ui-background').trim() || base;
+            const key = [base,headerColor,footerColor].join('|');
+            if (previous === key) return;
+            previous = key;
+            function rgb(color) {
+              ctx.fillStyle = '#0b0d12';
+              ctx.fillRect(0,0,1,1);
+              for (const layer of [base, color]) {
+                ctx.fillStyle = layer;
+                ctx.fillRect(0,0,1,1);
+              }
+              return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3);
+            }
+            window.webkit.messageHandlers.tlbxChrome.postMessage([rgb(headerColor),rgb(footerColor)]);
+          }
+          function schedule() {
+            if (!pending) { pending = true; requestAnimationFrame(sync); }
+          }
+          const observer = new MutationObserver(schedule);
+          for (const node of [document.documentElement, document.body, app, header])
+            observer.observe(node, {attributes:true, attributeFilter:['class','style','data-theme']});
+          window.addEventListener('resize', schedule);
+          window.addEventListener('pageshow', schedule);
+          window.addEventListener('load', schedule);
+          schedule();
+        })();
+        """
+
+    func userContentController(
+        _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+    ) {
+        guard let url = message.frameInfo.request.url, session.origin.allows(url),
+            let colors = message.body as? [[Int]], colors.count == 2,
+            colors.allSatisfy({ $0.count == 3 && $0.allSatisfy { (0...255).contains($0) } })
+        else { return }
+        func color(_ rgb: [Int]) -> UIColor {
+            UIColor(
+                red: CGFloat(rgb[0]) / 255, green: CGFloat(rgb[1]) / 255, blue: CGFloat(rgb[2]) / 255, alpha: 1)
+        }
+        owner?.applyChrome(top: color(colors[0]), bottom: color(colors[1]))
+    }
+
     func stop() {
+        web.configuration.userContentController.removeScriptMessageHandler(
+            forName: "tlbxChrome", contentWorld: .defaultClient)
         location = nil
         background = nil
         web.navigationDelegate = nil
