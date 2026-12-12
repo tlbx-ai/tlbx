@@ -8,6 +8,7 @@ import { registerBackButtonLayer } from '../navigation/backButtonGuard';
 import { getLaunchableHubMachines, refreshHubState, subscribeHubState } from '../hub/runtime';
 import type { HubMachineState } from '../hub/types';
 import type { LaunchEntry } from '../history/historyDropdown';
+import { removeHistoryEntry } from '../history/historyApi';
 import { openProviderResumePicker } from '../providerResume';
 import {
   applyLauncherBrowserDefaults,
@@ -53,6 +54,7 @@ import {
   type ScopeBoxPeerInfo,
 } from './launcherApi';
 import {
+  buildBookmarksPaneHtml,
   buildBreadcrumbsHtml,
   buildFolderListHtml,
   buildPlacesSidebarHtml,
@@ -115,6 +117,7 @@ export interface SessionLauncherSelection {
   workingDirectory: string | null;
   resumeThreadId?: string | null;
   target: SessionLauncherTarget;
+  bookmarkEntry?: LaunchEntry | null;
 }
 
 let activeLauncherPromise: Promise<SessionLauncherSelection | null> | null = null;
@@ -291,61 +294,66 @@ function buildModalShellHtml(): string {
           </div>
           <button class="modal-close" type="button" data-role="cancel" aria-label="${escapeHtml(t('dialog.cancel'))}">&times;</button>
         </div>
-        <div class="sl-provider-bar" data-role="providers"></div>
-        <div class="sl-provider-hint" data-role="provider-hint" hidden></div>
-        <div class="sl-picker">
-          <div class="sl-toolbar">
-            <div class="sl-nav-group">
-              <button type="button" class="sl-icon-btn" data-action="back" title="${escapeHtml(t('sessionLauncher.back'))}" aria-label="${escapeHtml(t('sessionLauncher.back'))}" disabled>
-                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5"/></svg>
-              </button>
-              <button type="button" class="sl-icon-btn" data-action="up" title="${escapeHtml(t('sessionLauncher.up'))}" aria-label="${escapeHtml(t('sessionLauncher.up'))}" disabled>
-                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15V5m0 0-4 4m4-4 4 4"/></svg>
-              </button>
+        <div class="sl-dialog-split">
+          <aside class="sl-bookmarks-pane" data-role="bookmarks-pane" aria-label="${escapeHtml(t('sessionLauncher.bookmarks'))}"></aside>
+          <div class="sl-new-session-pane">
+            <div class="sl-provider-bar" data-role="providers"></div>
+            <div class="sl-provider-hint" data-role="provider-hint" hidden></div>
+            <div class="sl-picker">
+              <div class="sl-toolbar">
+                <div class="sl-nav-group">
+                  <button type="button" class="sl-icon-btn" data-action="back" title="${escapeHtml(t('sessionLauncher.back'))}" aria-label="${escapeHtml(t('sessionLauncher.back'))}" disabled>
+                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5"/></svg>
+                  </button>
+                  <button type="button" class="sl-icon-btn" data-action="up" title="${escapeHtml(t('sessionLauncher.up'))}" aria-label="${escapeHtml(t('sessionLauncher.up'))}" disabled>
+                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15V5m0 0-4 4m4-4 4 4"/></svg>
+                  </button>
+                </div>
+                <div class="sl-address-bar" data-role="address-bar">
+                  <div class="sl-breadcrumbs" data-role="breadcrumbs"></div>
+                  <input
+                    type="text"
+                    class="sl-path-input"
+                    data-role="path"
+                    spellcheck="false"
+                    autocomplete="off"
+                    hidden
+                  />
+                </div>
+                <div class="sl-toolbar-actions">
+                  <input
+                    type="search"
+                    class="sl-filter-input"
+                    data-role="filter"
+                    placeholder="${escapeHtml(t('sessionLauncher.filterFolders'))}"
+                    aria-label="${escapeHtml(t('sessionLauncher.filterFolders'))}"
+                    spellcheck="false"
+                    autocomplete="off"
+                  />
+                  <button type="button" class="sl-icon-btn" data-action="new-folder" title="${escapeHtml(t('sessionLauncher.newFolder'))}" aria-label="${escapeHtml(t('sessionLauncher.newFolder'))}">
+                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.4l1.6 1.8H16A1.5 1.5 0 0 1 17.5 7.3v7.2A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5V5.5Z"/><path d="M10 8.5v4.5M7.75 10.75h4.5"/></svg>
+                  </button>
+                  <button type="button" class="sl-icon-btn" data-action="clone-repo" title="${escapeHtml(t('sessionLauncher.cloneRepo'))}" aria-label="${escapeHtml(t('sessionLauncher.cloneRepo'))}">
+                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5.5" r="1.8"/><circle cx="14" cy="5.5" r="1.8"/><circle cx="10" cy="14.5" r="1.8"/><path d="M6 7.3v1.5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V7.3M10 10.8v1.9"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="sl-panes">
+                <aside class="sl-places" data-role="places" aria-label="${escapeHtml(t('sessionLauncher.places'))}"></aside>
+                <div class="sl-main">
+                  <div class="sl-status" data-role="status" hidden></div>
+                  <div class="sl-folder-list" data-role="list" role="listbox"></div>
+                </div>
+              </div>
             </div>
-            <div class="sl-address-bar" data-role="address-bar">
-              <div class="sl-breadcrumbs" data-role="breadcrumbs"></div>
-              <input
-                type="text"
-                class="sl-path-input"
-                data-role="path"
-                spellcheck="false"
-                autocomplete="off"
-                hidden
-              />
+            <div class="sl-footer">
+              <div class="sl-footer-path" data-role="footer-path"></div>
+              <div class="sl-footer-actions">
+                <button type="button" class="sl-btn sl-btn-ghost" data-role="cancel">${escapeHtml(t('dialog.cancel'))}</button>
+                <button type="button" class="sl-btn sl-btn-secondary" data-role="resume-btn" hidden>${escapeHtml(t('providerResume.title'))}</button>
+                <button type="button" class="sl-btn sl-btn-primary" data-role="launch-btn">${escapeHtml(t('sessionLauncher.startTerminal'))}</button>
+              </div>
             </div>
-            <div class="sl-toolbar-actions">
-              <input
-                type="search"
-                class="sl-filter-input"
-                data-role="filter"
-                placeholder="${escapeHtml(t('sessionLauncher.filterFolders'))}"
-                aria-label="${escapeHtml(t('sessionLauncher.filterFolders'))}"
-                spellcheck="false"
-                autocomplete="off"
-              />
-              <button type="button" class="sl-icon-btn" data-action="new-folder" title="${escapeHtml(t('sessionLauncher.newFolder'))}" aria-label="${escapeHtml(t('sessionLauncher.newFolder'))}">
-                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.4l1.6 1.8H16A1.5 1.5 0 0 1 17.5 7.3v7.2A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5V5.5Z"/><path d="M10 8.5v4.5M7.75 10.75h4.5"/></svg>
-              </button>
-              <button type="button" class="sl-icon-btn" data-action="clone-repo" title="${escapeHtml(t('sessionLauncher.cloneRepo'))}" aria-label="${escapeHtml(t('sessionLauncher.cloneRepo'))}">
-                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5.5" r="1.8"/><circle cx="14" cy="5.5" r="1.8"/><circle cx="10" cy="14.5" r="1.8"/><path d="M6 7.3v1.5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V7.3M10 10.8v1.9"/></svg>
-              </button>
-            </div>
-          </div>
-          <div class="sl-panes">
-            <aside class="sl-places" data-role="places" aria-label="${escapeHtml(t('sessionLauncher.places'))}"></aside>
-            <div class="sl-main">
-              <div class="sl-status" data-role="status" hidden></div>
-              <div class="sl-folder-list" data-role="list" role="listbox"></div>
-            </div>
-          </div>
-        </div>
-        <div class="sl-footer">
-          <div class="sl-footer-path" data-role="footer-path"></div>
-          <div class="sl-footer-actions">
-            <button type="button" class="sl-btn sl-btn-ghost" data-role="cancel">${escapeHtml(t('dialog.cancel'))}</button>
-            <button type="button" class="sl-btn sl-btn-secondary" data-role="resume-btn" hidden>${escapeHtml(t('providerResume.title'))}</button>
-            <button type="button" class="sl-btn sl-btn-primary" data-role="launch-btn">${escapeHtml(t('sessionLauncher.startTerminal'))}</button>
           </div>
         </div>
       </div>
@@ -416,6 +424,7 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
       return el;
     }
 
+    const bookmarksPaneEl = requireEl('[data-role="bookmarks-pane"]');
     const targetsEl = requireEl('[data-role="targets"]');
     const providersEl = requireEl('[data-role="providers"]');
     const providerHintEl = requireEl('[data-role="provider-hint"]');
@@ -541,6 +550,7 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
     }
 
     function renderPlaces(): void {
+      bookmarksPaneEl.innerHTML = buildBookmarksPaneHtml(state.historyEntries);
       const target = getSelectedTarget();
       const { bookmarks, recent } = collectLauncherPlaces(state);
       placesEl.innerHTML = buildPlacesSidebarHtml({
@@ -1164,6 +1174,36 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
         clearPendingPathFollow();
         void loadDirectory(openPath);
       }
+    });
+
+    bookmarksPaneEl.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement | null;
+      const deleteBtn = target?.closest<HTMLElement>('[data-delete-bookmark-id]');
+      const deleteId = deleteBtn?.dataset.deleteBookmarkId;
+      if (deleteId) {
+        event.stopPropagation();
+        void removeHistoryEntry(deleteId)
+          .then(() => {
+            state.historyEntries = state.historyEntries.filter((entry) => entry.id !== deleteId);
+            setCachedHistoryEntries(state.historyEntries);
+            renderPlaces();
+          })
+          .catch(() => {});
+        return;
+      }
+
+      const launchBtnEl = target?.closest<HTMLElement>('[data-launch-bookmark-id]');
+      const bookmarkId = launchBtnEl?.dataset.launchBookmarkId;
+      if (!bookmarkId) return;
+      const entry = state.historyEntries.find((candidate) => candidate.id === bookmarkId);
+      if (!entry) return;
+      close({
+        provider: 'terminal',
+        launchMode: 'new',
+        workingDirectory: entry.workingDirectory || null,
+        target: getSelectedTarget(),
+        bookmarkEntry: entry,
+      });
     });
 
     launchBtn.addEventListener('click', () => {

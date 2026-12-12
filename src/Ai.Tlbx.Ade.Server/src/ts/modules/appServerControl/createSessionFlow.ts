@@ -1,6 +1,7 @@
 import { createSession as apiCreateSession, bootstrapWorker } from '../../api/client';
 import type {
   CreateSessionRequest,
+  LaunchEntry,
   WorkerBootstrapRequest,
   WorkerBootstrapResponse,
 } from '../../api/types';
@@ -69,7 +70,19 @@ export interface CreateSessionFlowDeps<TShell> {
   newlyCreatedSessions: Set<string>;
   selectSession: (sessionId: string) => void;
   activateNewAppServerControlSession: (session: Session) => void;
+  launchFromBookmark?: (entry: LaunchEntry) => void;
   logError: (message: () => string) => void;
+}
+
+function resolveRemotePeerTarget(target: SessionLauncherSelection['target']): {
+  isRemote: boolean;
+  peerNodeId: string | null;
+  peerName: string | null;
+} {
+  if (target.kind !== 'hub') {
+    return { isRemote: false, peerNodeId: null, peerName: null };
+  }
+  return { isRemote: true, peerNodeId: target.machineId, peerName: target.machineName };
 }
 
 export async function runCreateSessionFlow<TShell>(
@@ -84,6 +97,12 @@ export async function runCreateSessionFlow<TShell>(
   }
   if (!selection) return;
 
+  if (selection.bookmarkEntry && deps.launchFromBookmark) {
+    closeSidebar();
+    deps.launchFromBookmark(selection.bookmarkEntry);
+    return;
+  }
+
   let dimensions: { cols: number; rows: number };
   try {
     const reachability = $stateWsConnected.get()
@@ -96,28 +115,19 @@ export async function runCreateSessionFlow<TShell>(
   }
 
   const { cols, rows } = dimensions;
-  const remoteTarget = selection.target.kind === 'hub' ? selection.target : null;
-  const isRemotePeer = remoteTarget !== null;
-  const remotePeerNodeId = remoteTarget?.machineId ?? null;
-  const remotePeerName = remoteTarget?.machineName ?? null;
+  const {
+    isRemote: isRemotePeer,
+    peerNodeId: remotePeerNodeId,
+    peerName: remotePeerName,
+  } = resolveRemotePeerTarget(selection.target);
   const isAcpLaunch = selection.provider !== 'terminal' && selection.surfaceMode !== 'tui';
-  const tempId = createPendingSession(
-    cols,
-    rows,
-    isAcpLaunch
-      ? {
-          appServerControlOnly: true,
-          profileHint: selection.provider,
-          currentDirectory: selection.workingDirectory,
-          originPeerName: remotePeerName,
-          originPeerNodeId: remotePeerNodeId,
-        }
-      : {
-          currentDirectory: selection.workingDirectory,
-          originPeerName: remotePeerName,
-          originPeerNodeId: remotePeerNodeId,
-        },
-  );
+  const tempId = createPendingSession(cols, rows, {
+    appServerControlOnly: isAcpLaunch,
+    profileHint: isAcpLaunch ? selection.provider : null,
+    currentDirectory: selection.workingDirectory,
+    originPeerName: remotePeerName,
+    originPeerNodeId: remotePeerNodeId,
+  });
   const req = buildLauncherSessionRequest(
     cols,
     rows,

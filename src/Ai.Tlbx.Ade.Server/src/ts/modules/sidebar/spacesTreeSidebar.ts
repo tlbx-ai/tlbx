@@ -1096,14 +1096,14 @@ function createSidebarSessionNode(
     subtitle.textContent = displayInfo.secondary;
     titleRow.appendChild(subtitle);
   }
+  const topic = createSessionTopicElement(entry.session);
+  if (topic) {
+    titleRow.appendChild(topic);
+  }
   syncSessionOriginChip(titleRow, entry.session);
   syncTerminalSizeControlIndicator(titleRow, entry);
 
   info.appendChild(titleRow);
-  const topic = createSessionTopicElement(entry.session);
-  if (topic) {
-    info.appendChild(topic);
-  }
 
   const processInfo = document.createElement('div');
   processInfo.className = 'session-process-info';
@@ -1278,37 +1278,39 @@ function syncTerminalSizeControlIndicator(titleRow: HTMLElement, entry: SidebarS
   indicator.setAttribute('aria-label', label);
 }
 
-function createSessionTopicElement(session: Session): HTMLDivElement | null {
+function createSessionTopicElement(session: Session): HTMLSpanElement | null {
   const topic = normalizeSessionTopic(session.topic);
   if (!topic) {
     return null;
   }
 
-  const element = document.createElement('div');
+  const element = document.createElement('span');
   element.className = 'session-topic';
-  element.textContent = topic;
+  element.textContent = `· ${topic}`;
   element.title = topic;
   return element;
 }
 
 function syncSidebarSessionTopic(item: HTMLElement, value: string | null | undefined): void {
   const topic = normalizeSessionTopic(value);
-  let element = item.querySelector<HTMLDivElement>('.session-topic');
-  const info = item.querySelector<HTMLElement>('.session-info');
+  const titleRow = item.querySelector<HTMLElement>('.session-title-row');
+  let element = item.querySelector<HTMLElement>('.session-topic');
 
   if (!topic) {
     element?.remove();
     return;
   }
 
-  if (!element && info) {
-    element = document.createElement('div');
+  if (!element && titleRow) {
+    element = document.createElement('span');
     element.className = 'session-topic';
-    const processInfo = info.querySelector<HTMLElement>('.session-process-info');
-    if (processInfo) {
-      info.insertBefore(element, processInfo);
+    const originChip = titleRow.querySelector<HTMLElement>('.session-origin-chip');
+    const sizeIndicator = titleRow.querySelector<HTMLElement>('.session-size-control-indicator');
+    const anchor = originChip ?? sizeIndicator;
+    if (anchor) {
+      titleRow.insertBefore(element, anchor);
     } else {
-      info.appendChild(element);
+      titleRow.appendChild(element);
     }
   }
 
@@ -1316,8 +1318,9 @@ function syncSidebarSessionTopic(item: HTMLElement, value: string | null | undef
     return;
   }
 
-  if (element.textContent !== topic) {
-    element.textContent = topic;
+  const formatted = `· ${topic}`;
+  if (element.textContent !== formatted) {
+    element.textContent = formatted;
   }
   if (element.title !== topic) {
     element.title = topic;
