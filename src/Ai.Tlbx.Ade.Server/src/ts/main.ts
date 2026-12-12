@@ -14,6 +14,7 @@ import { initShortcuts } from './modules/shortcuts';
 import { initSystemHealth } from './modules/systemHealth';
 import { initTrustPage } from './modules/trust';
 import { initThemeFromBrowserCache } from './modules/theming';
+import { initModRuntime } from './modules/mods';
 import { initAuthSessionLifetime } from './modules/auth/sessionLifetime';
 import { createLogger, initLogConcerns } from './modules/logging';
 import {
@@ -361,6 +362,7 @@ document.addEventListener('DOMContentLoaded', () => {
 async function init(): Promise<void> {
   initAuthSessionLifetime();
   initLogConcerns();
+  initModRuntime();
   log.info(() => 'tlbx frontend initializing');
   initBackButtonGuard();
 

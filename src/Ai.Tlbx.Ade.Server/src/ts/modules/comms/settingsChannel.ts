@@ -17,6 +17,7 @@ import {
 } from '../../stores';
 import { applyReceivedSettings } from '../settings/persistence';
 import { handleUpdateInfo } from '../updating/checker';
+import { applyModRuntimeSnapshot, type ModRuntimeSnapshot } from '../mods';
 import { resumeProbeTimeoutMs, SocketReadiness } from './socketReadiness';
 
 const log = createLogger('settings-ws');
@@ -25,9 +26,10 @@ const settingsReadiness = new SocketReadiness();
 
 /** Message wrapper from server */
 interface SettingsWsMessage {
-  type: 'settings' | 'update';
+  type: 'settings' | 'update' | 'mods';
   settings?: MidTermSettingsPublic;
   update?: UpdateInfo;
+  mods?: ModRuntimeSnapshot;
 }
 
 let settingsWs: WebSocket | null = null;
@@ -140,6 +142,8 @@ function handleMessage(message: SettingsWsMessage): void {
       return;
     }
     handleUpdateInfo(message.update);
+  } else if (message.type === 'mods' && message.mods) {
+    applyModRuntimeSnapshot(message.mods);
   }
 }
 
