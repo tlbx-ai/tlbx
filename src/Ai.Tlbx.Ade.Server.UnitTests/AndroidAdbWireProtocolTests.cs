@@ -81,17 +81,18 @@ public sealed class AndroidAdbWireProtocolTests
     }
 
     [Fact]
-    public void DeviceApproval_PersistsAcrossSessionsAndRevokesCleanly()
+    public void DeviceApproval_IsIsolatedAndClearedOnSessionClose()
     {
         var svc = new AndroidDeviceService(sessionManager: null);
 
         Assert.False(svc.IsApprovedForSession("sess-a", "emulator-5554"));
         svc.SetSessionApproval("sess-a", "emulator-5554", true);
         Assert.True(svc.IsApprovedForSession("sess-a", "emulator-5554"));
-        Assert.True(svc.IsApprovedForSession("sess-b", "emulator-5554"));
+        Assert.False(svc.IsApprovedForSession("sess-b", "emulator-5554"));
 
-        // Closing a session does not revoke a once-approved device.
+        svc.SetSessionApproval("sess-b", "emulator-5554", true);
         svc.ClearSessionApprovals("sess-a");
+        Assert.False(svc.IsApprovedForSession("sess-a", "emulator-5554"));
         Assert.True(svc.IsApprovedForSession("sess-b", "emulator-5554"));
 
         // Explicit revoke clears the device approval.
@@ -227,7 +228,7 @@ public sealed class AndroidAdbWireProtocolTests
     }
 
     [Fact]
-    public void AndroidDeviceService_PersistsApprovedDevicesAcrossRestartsAndSessions()
+    public void AndroidDeviceService_PersistsApprovalOnlyForTheOriginalSession()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"tlbx-android-approval-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -239,19 +240,20 @@ public sealed class AndroidAdbWireProtocolTests
 
             first.SetSessionApproval("session-a", "18281JECB03533", true);
             Assert.True(first.IsApprovedForSession("session-a", "18281JECB03533"));
-            Assert.True(first.IsApprovedForSession("session-b", "18281JECB03533"));
+            Assert.False(first.IsApprovedForSession("session-b", "18281JECB03533"));
             Assert.True(File.Exists(approvalFile));
 
-            // Simulate server restart + new session
+            // Restart and reconnect the same session.
             var restarted = new AndroidDeviceService(artifactDir: tempDir, approvedDevicesPath: approvalFile);
-            Assert.True(restarted.IsApprovedForSession("session-c", "18281JECB03533"));
+            Assert.False(restarted.IsApprovedForSession("session-c", "18281JECB03533"));
+            Assert.True(restarted.IsApprovedForSession("session-a", "18281JECB03533"));
 
             // Revoke removes persisted approval across restarts
-            restarted.SetSessionApproval("session-c", "18281JECB03533", false);
+            restarted.SetSessionApproval("session-a", "18281JECB03533", false);
             Assert.False(restarted.IsApprovedForSession("session-c", "18281JECB03533"));
 
             var afterRevoke = new AndroidDeviceService(artifactDir: tempDir, approvedDevicesPath: approvalFile);
-            Assert.False(afterRevoke.IsApprovedForSession("session-d", "18281JECB03533"));
+            Assert.False(afterRevoke.IsApprovedForSession("session-a", "18281JECB03533"));
         }
         finally
         {

@@ -37,6 +37,22 @@ $NodeModulesRoot = Join-Path $PSScriptRoot "node_modules"
 $esbuildCommand = Join-Path $NodeModulesRoot $(if ($IsWindows) { ".bin/esbuild.cmd" } else { ".bin/esbuild" })
 $AssetVersionPlaceholder = "__MIDTERM_ASSET_VERSION__"
 
+# Validate before minification turns corrupted text into valid ASCII escapes.
+# UTF-8 bytes read as Windows-1252 and saved again are still valid UTF-8.
+$strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
+$badText = [regex]'\uFFFD|\u00C2[\u00A0\u00B7]|\u00C3\u2014|\u00E2[\u20AC\u2013\u2014\u201C\u02C6\u2020][\u0080-\u00BF\u0152\u0153\u0160\u0161\u0178\u017D\u017E\u0192\u02C6\u02DC\u2010-\u203A\u20AC]'
+foreach ($root in @($TsSource, $StaticSource)) {
+    foreach ($file in Get-ChildItem -LiteralPath $root -File -Recurse) {
+        if ($file.Extension -notin '.ts', '.js', '.css', '.html', '.json') { continue }
+        $sourceText = $strictUtf8.GetString([System.IO.File]::ReadAllBytes($file.FullName))
+        $badMatch = $badText.Match($sourceText)
+        if ($badMatch.Success) {
+            $line = 1 + [regex]::Matches($sourceText.Substring(0, $badMatch.Index), "\n").Count
+            throw "Suspected text encoding corruption in $($file.FullName) at line $line. Check the original UTF-8 source."
+        }
+    }
+}
+
 if ($StaticOnly -and $Publish) {
     throw "-StaticOnly is a source-dev operation and cannot be combined with -Publish."
 }

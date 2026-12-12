@@ -30,14 +30,17 @@ public sealed partial class AndroidDeviceService
     private readonly string _artifactDir;
     private readonly string? _approvedDevicesPath;
     private readonly Lock _approvalFileLock = new();
-    private readonly ConcurrentDictionary<string, byte> _persistedApprovedDevices = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _approvals = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, CachedScreenshot> _latestScreenshots = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string? Session, string Serial), CachedScreenshot> _latestScreenshots = new();
     private readonly ConcurrentDictionary<string, ArtifactEntry> _artifacts = new(StringComparer.Ordinal);
     private long _revisionCounter;
 
     private sealed record CachedScreenshot(byte[] PngBytes, AndroidScreenshotInfo Info);
-    public sealed record ArtifactEntry(string Id, string FilePath, string ContentType, DateTimeOffset CreatedAt);
+    public sealed record ArtifactEntry(string Id, string FilePath, string ContentType, DateTimeOffset CreatedAt, string? SessionId)
+    {
+        public string Url => $"/api/android/artifacts/{Id}" +
+            (SessionId is null ? string.Empty : QueryString.Create("sessionId", SessionId).ToUriComponent());
+    }
 
     public AndroidDeviceService(
         TtyHostSessionManager? sessionManager = null,
@@ -71,10 +74,6 @@ public sealed partial class AndroidDeviceService
         {
             return false;
         }
-        if (_persistedApprovedDevices.ContainsKey(serial))
-        {
-            return true;
-        }
         if (string.IsNullOrWhiteSpace(sessionId))
         {
             return false;
@@ -89,17 +88,12 @@ public sealed partial class AndroidDeviceService
 
         if (approved)
         {
-            _persistedApprovedDevices[serial] = 1;
             var set = _approvals.GetOrAdd(sessionId, static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal));
             set[serial] = 1;
         }
-        else
+        else if (_approvals.TryGetValue(sessionId, out var existing))
         {
-            _persistedApprovedDevices.TryRemove(serial, out _);
-            foreach (var sessionSet in _approvals.Values)
-            {
-                sessionSet.TryRemove(serial, out _);
-            }
+            existing.TryRemove(serial, out _);
         }
 
         SavePersistedApprovals();
@@ -122,22 +116,20 @@ public sealed partial class AndroidDeviceService
         try
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(_approvedDevicesPath, Encoding.UTF8));
-            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            // The old serial-only array has no trustworthy session association.
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
+            using var sessions = doc.RootElement.EnumerateObject();
+            foreach (var session in sessions)
             {
-                return;
-            }
-            var count = doc.RootElement.GetArrayLength();
-            for (var i = 0; i < count; i++)
-            {
-                var elem = doc.RootElement[i];
-                if (elem.ValueKind == JsonValueKind.String)
+                if (session.Value.ValueKind != JsonValueKind.Array) continue;
+                var set = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+                using var devices = session.Value.EnumerateArray();
+                foreach (var device in devices)
                 {
-                    var serial = elem.GetString();
-                    if (!string.IsNullOrWhiteSpace(serial))
-                    {
-                        _persistedApprovedDevices[serial.Trim()] = 1;
-                    }
+                    if (device.ValueKind == JsonValueKind.String && device.GetString() is { Length: > 0 } serial)
+                        set[serial] = 1;
                 }
+                if (!set.IsEmpty) _approvals[session.Name] = set;
             }
         }
         catch (Exception ex)
@@ -163,16 +155,19 @@ public sealed partial class AndroidDeviceService
                     Directory.CreateDirectory(dir);
                 }
 
-                var serials = _persistedApprovedDevices.Keys.OrderBy(static s => s, StringComparer.Ordinal).ToArray();
                 using var ms = new MemoryStream();
                 using (var writer = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
                 {
-                    writer.WriteStartArray();
-                    foreach (var s in serials)
+                    writer.WriteStartObject();
+                    foreach (var (session, devices) in _approvals)
                     {
-                        writer.WriteStringValue(s);
+                        if (devices.IsEmpty) continue;
+                        writer.WriteStartArray(session);
+                        foreach (var serial in devices.Keys.Order(StringComparer.Ordinal))
+                            writer.WriteStringValue(serial);
+                        writer.WriteEndArray();
                     }
-                    writer.WriteEndArray();
+                    writer.WriteEndObject();
                 }
 
                 var tmpPath = _approvedDevicesPath + ".tmp";
@@ -190,7 +185,9 @@ public sealed partial class AndroidDeviceService
     {
         if (!string.IsNullOrWhiteSpace(sessionId))
         {
-            _approvals.TryRemove(sessionId, out _);
+            if (_approvals.TryRemove(sessionId, out _)) SavePersistedApprovals();
+            foreach (var key in _latestScreenshots.Keys)
+                if (key.Session == sessionId) _latestScreenshots.TryRemove(key, out _);
         }
     }
 
@@ -341,11 +338,11 @@ public sealed partial class AndroidDeviceService
             Bytes = png.Length,
             CapturedAt = artifact.CreatedAt,
             ArtifactId = artifact.Id,
-            ArtifactUrl = $"/api/android/artifacts/{artifact.Id}",
+            ArtifactUrl = artifact.Url,
             FilePath = artifact.FilePath,
             Revision = rev
         };
-        _latestScreenshots[serial] = new CachedScreenshot(png, info);
+        _latestScreenshots[(sessionId, serial)] = new CachedScreenshot(png, info);
         return info;
     }
 
@@ -408,9 +405,9 @@ public sealed partial class AndroidDeviceService
         return _iosService.CaptureScreenshotBytesAsync(serial, preferJpeg, ct);
     }
 
-    public bool TryGetLatestScreenshot(string serial, out byte[] pngBytes, out AndroidScreenshotInfo info)
+    public bool TryGetLatestScreenshot(string? sessionId, string serial, out byte[] pngBytes, out AndroidScreenshotInfo info)
     {
-        if (_latestScreenshots.TryGetValue(serial, out var cached))
+        if (_latestScreenshots.TryGetValue((sessionId, serial), out var cached))
         {
             pngBytes = cached.PngBytes;
             info = cached.Info;
@@ -666,7 +663,7 @@ public sealed partial class AndroidDeviceService
                 DurationSeconds = duration,
                 Bytes = iosMp4.Length,
                 ArtifactId = iosArtifact.Id,
-                ArtifactUrl = $"/api/android/artifacts/{iosArtifact.Id}",
+                ArtifactUrl = iosArtifact.Url,
                 FilePath = iosArtifact.FilePath,
                 CapturedAt = iosArtifact.CreatedAt
             };
@@ -691,7 +688,7 @@ public sealed partial class AndroidDeviceService
                 DurationSeconds = duration,
                 Bytes = mp4.Length,
                 ArtifactId = artifact.Id,
-                ArtifactUrl = $"/api/android/artifacts/{artifact.Id}",
+                ArtifactUrl = artifact.Url,
                 FilePath = artifact.FilePath,
                 CapturedAt = artifact.CreatedAt
             };
@@ -773,7 +770,7 @@ public sealed partial class AndroidDeviceService
         {
             _allowlistService?.RegisterPath(sessionId, path);
         }
-        var entry = new ArtifactEntry(id, path, contentType, DateTimeOffset.UtcNow);
+        var entry = new ArtifactEntry(id, path, contentType, DateTimeOffset.UtcNow, sessionId);
         _artifacts[id] = entry;
         PruneArtifacts();
         return entry;

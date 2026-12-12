@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Ai.Tlbx.Ade.Server.Models.Sessions;
 
 namespace Ai.Tlbx.Ade.Server.Services.Connect;
@@ -45,6 +46,13 @@ public static class ConnectV3PeerProxyMiddleware
                     await ForwardExplicitPeerRequestAsync(context, peerSelector, targetPath).ConfigureAwait(false);
                     return;
                 }
+            }
+
+            if (context.Request.Path.StartsWithSegments("/api/android", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!await TryForwardDeviceAsync(context, automation: false).ConfigureAwait(false))
+                    await next().ConfigureAwait(false);
+                return;
             }
 
             var peerSessions = context.RequestServices.GetService<ConnectV3PeerSessionService>();
@@ -130,6 +138,109 @@ public static class ConnectV3PeerProxyMiddleware
 
             await next().ConfigureAwait(false);
         });
+    }
+
+    internal static string DeviceQuery(HttpRequest request, PeerSessionRoute route)
+    {
+        var query = QueryString.Create(request.Query.Where(pair =>
+            !pair.Key.Equals("sessionId", StringComparison.OrdinalIgnoreCase)));
+        return query.Add("sessionId", route.RemoteSessionId).ToUriComponent();
+    }
+
+    // MCP invokes endpoint delegates directly, so both dispatch paths enter here.
+    internal static async Task<bool> TryForwardDeviceAsync(HttpContext context, bool automation)
+    {
+        var request = context.Request;
+        var path = request.Path.Value!;
+        const string approvals = "/api/android/sessions/";
+        var approval = path.StartsWith(approvals, StringComparison.OrdinalIgnoreCase)
+            && path.EndsWith("/approve", StringComparison.OrdinalIgnoreCase);
+        var query = request.Query["sessionId"];
+        var session = query.FirstOrDefault();
+        var pathSession = approval ? path[approvals.Length..].Split('/')[0] : null;
+        JsonObject? body = null;
+        string? bodySession = null;
+        if ((path.Equals("/api/android/batch", StringComparison.OrdinalIgnoreCase) || path.Equals("/api/android/screenrecord", StringComparison.OrdinalIgnoreCase))
+            && request.HasJsonContentType())
+        {
+            request.EnableBuffering();
+            var bytes = await ReadRequestBodyAsync(context).ConfigureAwait(false);
+            request.Body.Position = 0;
+            if (bytes is { Length: > 0 })
+            {
+                try
+                {
+                    body = JsonNode.Parse(bytes, new JsonNodeOptions { PropertyNameCaseInsensitive = true }) as JsonObject;
+                    if (body?["sessionId"] is JsonValue value) value.TryGetValue(out bodySession);
+                }
+                catch (Exception ex) when (ex is JsonException or ArgumentException)
+                {
+                    await WriteProblemAsync(context, 400, "Invalid device request body.").ConfigureAwait(false);
+                    return true;
+                }
+            }
+        }
+
+        session ??= pathSession ?? bodySession;
+        if (query.Count > 1 || (pathSession is not null && pathSession != session)
+            || (bodySession is not null && bodySession != session))
+        {
+            await WriteProblemAsync(context, 400, "Conflicting device session identifiers.").ConfigureAwait(false);
+            return true;
+        }
+        if (!ConnectV3PeerSessionService.IsPeerAliasId(session)) return false;
+
+        var peers = context.RequestServices.GetRequiredService<ConnectV3PeerSessionService>();
+        if (!peers.TryResolveAlias(session, out var route))
+        {
+            await WriteProblemAsync(context, 404, "The Link device session is unavailable.").ConfigureAwait(false);
+            return true;
+        }
+
+        if (approval) path = approvals + Uri.EscapeDataString(route.RemoteSessionId) + "/approve";
+        // An older target must reject remote tool calls instead of running them as UI requests.
+        if (automation) path = "/api/android/automation" + path["/api/android".Length..];
+        byte[]? payload;
+        if (body is not null)
+        {
+            body["sessionId"] = route.RemoteSessionId;
+            payload = JsonSerializer.SerializeToUtf8Bytes(body, Mcp.McpJsonContext.Default.JsonObject);
+        }
+        else
+        {
+            payload = await ReadRequestBodyAsync(context).ConfigureAwait(false);
+        }
+
+        var link = context.RequestServices.GetRequiredService<ConnectV3Service>();
+        try
+        {
+            var (response, _, _, _) = await link.SendPeerHttpRawAsync(route.PeerNodeId, request.Method,
+                path + DeviceQuery(request, route), request.ContentType, payload, context.RequestAborted).ConfigureAwait(false);
+            var result = response.Body;
+            if (response.Status is >= 200 and < 300 && result.Length > 0 &&
+                (approval || path.EndsWith("/batch", StringComparison.Ordinal) ||
+                 path.EndsWith("/screenshot", StringComparison.Ordinal) || path.EndsWith("/screenrecord", StringComparison.Ordinal))
+                && JsonNode.Parse(result) is JsonObject data)
+            {
+                if (approval) data["sessionId"] = route.AliasId;
+                ScopeArtifact(data, route.AliasId);
+                if (data["screenshot"] is JsonObject screenshot) ScopeArtifact(screenshot, route.AliasId);
+                result = JsonSerializer.SerializeToUtf8Bytes(data, Mcp.McpJsonContext.Default.JsonObject);
+            }
+            await WriteProxyResponseAsync(context, response.Status, response.Headers, result).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested &&
+            ex is ArgumentException or InvalidOperationException or IOException or TimeoutException or OperationCanceledException or JsonException)
+        {
+            await WriteProblemAsync(context, 502, ex.Message).ConfigureAwait(false);
+        }
+        return true;
+    }
+
+    private static void ScopeArtifact(JsonObject data, string alias)
+    {
+        if (data["artifactUrl"]?.GetValue<string>() is { } url && url.StartsWith("/api/android/artifacts/", StringComparison.Ordinal))
+            data["artifactUrl"] = url.Split('?')[0] + QueryString.Create("sessionId", alias).ToUriComponent();
     }
 
     private static async Task ForwardExplicitPeerRequestAsync(

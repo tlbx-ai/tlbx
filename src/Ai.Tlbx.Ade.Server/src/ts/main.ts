@@ -507,7 +507,9 @@ async function init(): Promise<void> {
   gitModule.connectGitWebSocket();
   initCommandsPanel();
   initWebPreview();
-  initAndroidDeviceDock();
+  initAndroidDeviceDock((id) => {
+    selectSession(id, { userInitiated: true, focusTerminal: false });
+  });
   initSessionShareButton();
   initDockState();
   initHubRuntime();

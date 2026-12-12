@@ -276,7 +276,7 @@ function updateTrigger(sessionId: string): void {
   const view = views.get(sessionId);
   const usage = view?.snapshot.session.usage;
   const percent = contextPercent(usage);
-  button.textContent = `${sessionToolText('context')}${percent === null ? '' : ` ${percent}%`} â“˜`;
+  button.textContent = `${sessionToolText('context')}${percent === null ? '' : ` ${percent}%`} ⓘ`;
   button.title = sessionToolText('title');
   button.setAttribute('aria-label', sessionToolText('title'));
   button.disabled = !view;
@@ -320,7 +320,7 @@ export function openAgentSessionDetails(
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'agent-session-close';
-  close.textContent = 'Ã—';
+  close.textContent = '×';
   close.setAttribute('aria-label', sessionToolText('close'));
   close.addEventListener('click', closeAgentSessionDetails);
   const header = document.createElement('header');
@@ -522,7 +522,7 @@ function syncUsageFooter(dialog: HTMLDialogElement, view: SessionView, isUsage: 
     footerMeta.hidden = !isUsage;
     footerMeta.textContent =
       isUsage && checkedAt
-        ? `${sessionToolText('checked')} Â· ${new Date(checkedAt).toLocaleTimeString(getCurrentLocale())}`
+        ? `${sessionToolText('checked')} · ${new Date(checkedAt).toLocaleTimeString(getCurrentLocale())}`
         : '';
   }
 }
@@ -621,7 +621,7 @@ function renderDetails(): void {
       return button;
     },
     patch: (button, command) => {
-      button.textContent = `/${command.name} â€” ${command.description}`;
+      button.textContent = `/${command.name} — ${command.description}`;
     },
   });
   syncUsageFooter(dialog, view, isUsageOrHistory);

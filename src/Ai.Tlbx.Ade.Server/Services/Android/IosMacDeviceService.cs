@@ -15,6 +15,8 @@ public sealed class IosMacDeviceService
     public const string SimulatorPrefix = "ios-sim:";
     public const string PhysicalPrefix = "ios-dev:";
 
+    // A cold idb invocation starts the companion before it can process the command.
+    private static readonly TimeSpan IdbTimeout = TimeSpan.FromSeconds(20);
     private readonly Lazy<bool> _hasIdb = new(CheckIdbAvailable);
 
     public static bool IsIosSerial(string? serial) =>
@@ -322,8 +324,8 @@ public sealed class IosMacDeviceService
         {
             try
             {
-                var json = await RunProcessTextAsync("idb", ["ui", "describe-all", "--udid", udid, "--json"], TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
-                return ParseIdbUiTreeJson(json);
+                var json = await RunProcessTextAsync("idb", ["ui", "describe-all", "--udid", udid, "--json"], IdbTimeout, ct).ConfigureAwait(false);
+                return ParseIdbUiTreeJson(json, await GetIdbDensityAsync(udid, ct).ConfigureAwait(false));
             }
             catch
             {
@@ -370,7 +372,7 @@ public sealed class IosMacDeviceService
         return JsonSerializer.Deserialize(rawJson.Trim(), AppJsonContext.Default.ListAndroidUiNode) ?? [];
     }
 
-    internal static List<AndroidUiNode> ParseIdbUiTreeJson(string json)
+    internal static List<AndroidUiNode> ParseIdbUiTreeJson(string json, double density = 1)
     {
         var nodes = new List<AndroidUiNode>();
         if (string.IsNullOrWhiteSpace(json)) return nodes;
@@ -383,10 +385,10 @@ public sealed class IosMacDeviceService
         foreach (var el in arrEnum)
         {
             if (!el.TryGetProperty("frame", out var frame) || frame.ValueKind != JsonValueKind.Object) continue;
-            var x = frame.TryGetProperty("x", out var fx) ? (int)Math.Round(fx.GetDouble()) : 0;
-            var y = frame.TryGetProperty("y", out var fy) ? (int)Math.Round(fy.GetDouble()) : 0;
-            var w = frame.TryGetProperty("width", out var fw) ? (int)Math.Round(fw.GetDouble()) : 0;
-            var h = frame.TryGetProperty("height", out var fh) ? (int)Math.Round(fh.GetDouble()) : 0;
+            var x = frame.TryGetProperty("x", out var fx) ? (int)Math.Round(fx.GetDouble() * density) : 0;
+            var y = frame.TryGetProperty("y", out var fy) ? (int)Math.Round(fy.GetDouble() * density) : 0;
+            var w = frame.TryGetProperty("width", out var fw) ? (int)Math.Round(fw.GetDouble() * density) : 0;
+            var h = frame.TryGetProperty("height", out var fh) ? (int)Math.Round(fh.GetDouble() * density) : 0;
             if (w <= 0 || h <= 0) continue;
 
             var label = el.TryGetProperty("AXLabel", out var lbl) ? lbl.GetString() : null;
@@ -587,13 +589,31 @@ public sealed class IosMacDeviceService
         await ExecuteNativeSimulatorStepAsync(udid, serial, action, step, ct).ConfigureAwait(false);
     }
 
+    // The Device API uses screenshot pixels. idb consumes and reports logical points.
+    private static async Task<double> GetIdbDensityAsync(string udid, CancellationToken ct)
+    {
+        var json = await RunProcessTextAsync("idb", ["describe", "--udid", udid, "--json"], IdbTimeout, ct).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.TryGetProperty("screen_dimensions", out var screen) &&
+            screen.ValueKind == JsonValueKind.Object &&
+            screen.TryGetProperty("density", out var scale) && scale.TryGetDouble(out var density) &&
+            double.IsFinite(density) && density > 0)
+        {
+            return density;
+        }
+        throw new AdbProtocolException("idb did not report the simulator display density.");
+    }
+
     private static async Task ExecuteIdbStepAsync(string udid, string action, AndroidBatchStep step, CancellationToken ct)
     {
+        var density = action is "tap" or "swipe" ? await GetIdbDensityAsync(udid, ct).ConfigureAwait(false) : 1;
+        string Point(int pixel) => Math.Floor(pixel / density).ToString(CultureInfo.InvariantCulture);
+
         switch (action)
         {
             case "tap":
                 if (step.X is null || step.Y is null) throw new ArgumentException("tap requires x and y.");
-                await RunProcessTextAsync("idb", ["ui", "tap", "--udid", udid, step.X.Value.ToString(CultureInfo.InvariantCulture), step.Y.Value.ToString(CultureInfo.InvariantCulture)], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                await RunProcessTextAsync("idb", ["ui", "tap", "--udid", udid, Point(step.X.Value), Point(step.Y.Value)], IdbTimeout, ct).ConfigureAwait(false);
                 break;
 
             case "swipe":
@@ -602,30 +622,30 @@ public sealed class IosMacDeviceService
                 var durSec = (Math.Clamp(step.DurationMs ?? 300, 50, 5000) / 1000.0).ToString("0.00", CultureInfo.InvariantCulture);
                 await RunProcessTextAsync("idb", [
                     "ui", "swipe", "--udid", udid,
-                    step.X1.Value.ToString(CultureInfo.InvariantCulture),
-                    step.Y1.Value.ToString(CultureInfo.InvariantCulture),
-                    step.X2.Value.ToString(CultureInfo.InvariantCulture),
-                    step.Y2.Value.ToString(CultureInfo.InvariantCulture),
+                    Point(step.X1.Value),
+                    Point(step.Y1.Value),
+                    Point(step.X2.Value),
+                    Point(step.Y2.Value),
                     "--duration", durSec
-                ], TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
+                ], IdbTimeout, ct).ConfigureAwait(false);
                 break;
 
             case "text":
                 if (string.IsNullOrEmpty(step.Text)) throw new ArgumentException("text requires non-empty text.");
-                await RunProcessTextAsync("idb", ["ui", "text", "--udid", udid, step.Text], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                await RunProcessTextAsync("idb", ["ui", "text", "--udid", udid, step.Text], IdbTimeout, ct).ConfigureAwait(false);
                 break;
 
             case "key":
             {
                 var k = (step.Key ?? string.Empty).Trim().ToUpperInvariant();
                 if (k is "HOME")
-                    await RunProcessTextAsync("idb", ["ui", "button", "--udid", udid, "HOME"], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                    await RunProcessTextAsync("idb", ["ui", "button", "--udid", udid, "HOME"], IdbTimeout, ct).ConfigureAwait(false);
                 else if (k is "POWER" or "LOCK")
-                    await RunProcessTextAsync("idb", ["ui", "button", "--udid", udid, "LOCK"], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                    await RunProcessTextAsync("idb", ["ui", "button", "--udid", udid, "LOCK"], IdbTimeout, ct).ConfigureAwait(false);
                 else if (k is "ENTER" or "RETURN")
-                    await RunProcessTextAsync("idb", ["ui", "key", "--udid", udid, "40"], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                    await RunProcessTextAsync("idb", ["ui", "key", "--udid", udid, "40"], IdbTimeout, ct).ConfigureAwait(false);
                 else if (k is "DEL" or "BACKSPACE")
-                    await RunProcessTextAsync("idb", ["ui", "key", "--udid", udid, "42"], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                    await RunProcessTextAsync("idb", ["ui", "key", "--udid", udid, "42"], IdbTimeout, ct).ConfigureAwait(false);
                 else
                     throw new ArgumentException($"Unsupported iOS Simulator key '{step.Key}'. Supported: HOME, LOCK, ENTER, DEL.");
                 break;

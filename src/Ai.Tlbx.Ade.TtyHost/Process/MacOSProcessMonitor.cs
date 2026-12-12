@@ -20,7 +20,8 @@ public sealed class MacOSProcessMonitor : IProcessMonitor
     private string? _currentForegroundCwd;
     private readonly object _stateLock = new();
     private Thread? _eventThread;
-    private Timer? _pollTimer;
+    private readonly Timer _pollTimer;
+    private bool _started;
     private volatile bool _disposed;
 
     // Reusable buffers (thread-safe via ThreadStatic)
@@ -34,10 +35,18 @@ public sealed class MacOSProcessMonitor : IProcessMonitor
 
     public event Action<ForegroundProcessInfo>? OnForegroundChanged;
 
+    public MacOSProcessMonitor()
+    {
+        _pollTimer = new Timer(_ => RefreshForeground(), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
     public void StartMonitoring(int shellPid, int ptyMasterFd = -1)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(MacOSProcessMonitor));
 
+        if (_started) throw new InvalidOperationException("Monitoring already started.");
+
+        _started = true;
         _shellPid = shellPid;
         _ptyMasterFd = ptyMasterFd;
         _kq = kqueue();
@@ -45,7 +54,7 @@ public sealed class MacOSProcessMonitor : IProcessMonitor
         if (_kq < 0)
         {
             Log.Warn(() => "kqueue() failed, falling back to polling");
-            _pollTimer = new Timer(_ => RefreshForeground(), null, 0, 500);
+            _pollTimer.Change(0, 500);
             return;
         }
 
@@ -55,7 +64,7 @@ public sealed class MacOSProcessMonitor : IProcessMonitor
         _eventThread.Start();
 
         // Poll timer for changes kqueue can't detect (CWD changes, child exit)
-        _pollTimer = new Timer(_ => RefreshForeground(), null, 500, 500);
+        _pollTimer.Change(500, 500);
 
         // Initial state
         RefreshForeground();
@@ -64,12 +73,11 @@ public sealed class MacOSProcessMonitor : IProcessMonitor
     public void StopMonitoring()
     {
         _disposed = true;
-        _pollTimer?.Dispose();
-        _pollTimer = null;
+        _pollTimer.Dispose();
 
         if (_kq >= 0)
         {
-            close(_kq);
+            _ = close(_kq);
             _kq = -1;
         }
 
@@ -113,7 +121,10 @@ public sealed class MacOSProcessMonitor : IProcessMonitor
             udata = IntPtr.Zero
         };
 
-        kevent(_kq, ref ev, 1, IntPtr.Zero, 0, IntPtr.Zero);
+        if (kevent(_kq, ref ev, 1, IntPtr.Zero, 0, IntPtr.Zero) < 0)
+        {
+            Log.Warn(() => "Unable to register kqueue process watch, relying on polling");
+        }
     }
 
     private void EventLoop()

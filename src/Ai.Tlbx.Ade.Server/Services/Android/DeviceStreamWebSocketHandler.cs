@@ -1,3 +1,4 @@
+using Ai.Tlbx.Ade.Server.Services.Connect;
 using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
@@ -46,20 +47,50 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         return hash;
     }
 
+    // Resolve a single unambiguous target before accepting a socket. Only an
+    // absent session ID (legacy client) or a local ID can select this host.
+    private static int? ResolveStreamTarget(HttpContext context, out string serial, out PeerSessionRoute? route)
+    {
+        route = null;
+        var query = context.Request.Query;
+        var serials = query["serial"];
+        var sessions = query["sessionId"];
+        serial = serials.ToString().Trim();
+        if (serials.Count != 1 || serial.Length == 0 || sessions.Count > 1)
+            return StatusCodes.Status400BadRequest;
+        if (sessions.Count == 0) return null;
+
+        var session = sessions.ToString();
+        if (ConnectV3PeerSessionService.IsPeerAliasId(session))
+        {
+            var peers = context.RequestServices.GetRequiredService<ConnectV3PeerSessionService>();
+            return peers.TryResolveAlias(session, out route) ? null : StatusCodes.Status404NotFound;
+        }
+
+        return session.Length == 8 && session.All(char.IsAsciiHexDigit) ? null : StatusCodes.Status400BadRequest;
+    }
+
     public async Task HandleAsync(HttpContext context)
     {
-        var serial = context.Request.Query["serial"].ToString().Trim();
-        var mode = context.Request.Query["mode"].ToString().Trim().ToLowerInvariant();
-        var targetFps = ClampTargetFps(context.Request.Query["fps"].ToString());
-        if (string.IsNullOrWhiteSpace(serial))
+        var auth = context.RequestServices.GetRequiredService<AuthService>();
+        var identity = auth.AuthenticateRequestWithContext(context.Request);
+        if (identity.Method == RequestAuthMethod.None)
         {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
 
-        // simctl targets an exact UUID. Avoid launching a second device discovery
-        // during startup, when CoreSimulator is busy bringing up the new device.
-        if (IosMacDeviceService.IsSimulatorSerial(serial))
+        var error = ResolveStreamTarget(context, out var serial, out var route);
+        if (error is not null)
+        {
+            context.Response.StatusCode = error.Value;
+            return;
+        }
+
+        var mode = context.Request.Query["mode"].ToString().Trim().ToLowerInvariant();
+        var targetFps = ClampTargetFps(context.Request.Query["fps"].ToString());
+        // Local serial validation belongs on the machine that owns the device.
+        if (route is null && IosMacDeviceService.IsSimulatorSerial(serial))
         {
             if (!Guid.TryParseExact(IosMacDeviceService.ExtractUdid(serial), "D", out _))
             {
@@ -67,7 +98,7 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
                 return;
             }
         }
-        else if (IosMacDeviceService.IsIosSerial(serial))
+        else if (route is null && IosMacDeviceService.IsIosSerial(serial))
         {
             try
             {
@@ -81,6 +112,13 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         }
 
         using var ws = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+        using var lease = auth.TrackWebSocketAuthentication(identity, ws);
+        if (route is not null)
+        {
+            await RelayPeerAsync(context, route, ws).ConfigureAwait(false);
+            return;
+        }
+
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         using var sendLock = new SemaphoreSlim(1, 1);
 
@@ -131,6 +169,69 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
                     await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None).ConfigureAwait(false);
                 }
                 catch { /* ignore */ }
+            }
+        }
+    }
+
+    private static async Task RelayPeerAsync(HttpContext context, PeerSessionRoute route, WebSocket browser)
+    {
+        var link = context.RequestServices.GetRequiredService<ConnectV3Service>();
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        var path = "/ws/device-stream" + ConnectV3PeerProxyMiddleware.DeviceQuery(context.Request, route);
+        try
+        {
+            await using var peer = await link.OpenPeerWebSocketAsync(route.PeerNodeId, path, null, lifetime.Token).ConfigureAwait(false);
+            var frames = RelayFramesAsync(peer, browser, lifetime.Token);
+            var controls = RelayControlsAsync(browser, peer, lifetime.Token);
+            await Task.WhenAny(frames, controls).ConfigureAwait(false);
+            await lifetime.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAll(frames, controls).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or WebSocketException or ArgumentException or
+                                   InvalidOperationException or TimeoutException or OperationCanceledException)
+        {
+            if (browser.State == WebSocketState.Open)
+            {
+                var error = Encoding.UTF8.GetBytes(BuildErrorJson($"Device stream on {route.PeerName} unavailable: {ex.Message}"));
+                await browser.SendAsync(error, WebSocketMessageType.Text, true, context.RequestAborted).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (browser.State is WebSocketState.Open or WebSocketState.CloseReceived)
+            {
+                await browser.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Link stream ended", context.RequestAborted).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static async Task RelayFramesAsync(ConnectOutgoingWebSocket peer, WebSocket browser, CancellationToken ct)
+    {
+        await foreach (var message in peer.Incoming.ReadAllAsync(ct).ConfigureAwait(false))
+        {
+            var type = message.IsBinary ? WebSocketMessageType.Binary : WebSocketMessageType.Text;
+            await browser.SendAsync(message.Payload, type, true, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task RelayControlsAsync(WebSocket browser, ConnectOutgoingWebSocket peer, CancellationToken ct)
+    {
+        var buffer = new byte[64 * 1024];
+        var length = 0;
+        while (true)
+        {
+            var part = await browser.ReceiveAsync(buffer.AsMemory(length), ct).ConfigureAwait(false);
+            if (part.MessageType != WebSocketMessageType.Text) return;
+            length += part.Count;
+            if (part.EndOfMessage)
+            {
+                await peer.SendAsync(buffer.AsMemory(0, length), false, ct).ConfigureAwait(false);
+                length = 0;
+            }
+            else if (length == buffer.Length)
+            {
+                throw new InvalidDataException("Device control message too large.");
             }
         }
     }
