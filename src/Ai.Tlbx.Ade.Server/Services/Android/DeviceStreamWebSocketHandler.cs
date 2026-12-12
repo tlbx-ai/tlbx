@@ -10,7 +10,7 @@ namespace Ai.Tlbx.Ade.Server.Services.Android;
 /// <summary>
 /// High-framerate bidirectional live screen + control WebSocket handler (/ws/device-stream?serial=...&amp;mode=auto|h264|frames).
 /// Streams real-time H.264 Annex-B frames (30-60 FPS for WebCodecs) on Android with an instant initial frame
-/// and seamless fallback to memory-only PNG/JPEG frame streaming (zero disk writes) for emulators and macOS iOS.
+/// and seamless fallback to PNG/JPEG frame streaming for emulators and macOS iOS.
 /// Incoming JSON text frames execute low-latency tap/swipe/key/text commands directly on the device without
 /// HTTP roundtrip or device re-enumeration overhead.
 /// Binary framing: [0x01=H264 Keyframe | 0x02=H264 Delta | 0x03=PNG | 0x04=JPEG] + payload.
@@ -55,6 +55,29 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             return;
+        }
+
+        // simctl targets an exact UUID. Avoid launching a second device discovery
+        // during startup, when CoreSimulator is busy bringing up the new device.
+        if (IosMacDeviceService.IsSimulatorSerial(serial))
+        {
+            if (!Guid.TryParseExact(IosMacDeviceService.ExtractUdid(serial), "D", out _))
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+        }
+        else if (IosMacDeviceService.IsIosSerial(serial))
+        {
+            try
+            {
+                await deviceService.ResolveAuthorizedSerialAsync(null, serial, false, context.RequestAborted).ConfigureAwait(false);
+            }
+            catch (AdbProtocolException)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
         }
 
         using var ws = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
@@ -240,6 +263,8 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
 
     private async Task StreamIosFramesAsync(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
     {
+        // A capture starts an Xcode process and may transfer a full PNG over USB.
+        targetFps = Math.Min(targetFps, IosMacDeviceService.IsSimulatorSerial(serial) ? 6 : 2);
         var frameIntervalMs = Math.Max(33, 1000 / Math.Max(1, targetFps));
         var sentMeta = false;
         ulong? lastHash = null;

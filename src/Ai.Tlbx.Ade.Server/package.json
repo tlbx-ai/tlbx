@@ -87,6 +87,7 @@
   },
   "allowScripts": {
     "@scarf/scarf": false,
-    "esbuild": true
+    "esbuild": true,
+    "fsevents": false
   }
 }

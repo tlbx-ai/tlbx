@@ -36,3 +36,11 @@ The keyboard control approximates the viewport reduction caused by a software ke
 ## Security Model
 
 The extension has no broad host permission and no always-on content script. The user explicitly grants `activeTab` access by clicking the extension in a tlbx tab. CDP attaches only to the device tab created by the extension. Chrome still describes the powerful `debugger` permission broadly in its extension UI; tlbx limits its use in code to that extension-created tab.
+
+## iOS in the Device tab
+
+The **Device** tab connects to devices on the Mac running the tlbx server. Install Xcode, finish its first launch, and install an iOS runtime. Open **Device**, expand the device drawer, and refresh. Running simulators appear first. Choose a stopped simulator and select **Start simulator**. The controls menu offers screenshots, short recordings, and **Shut down**. Closing the tab leaves the simulator running.
+
+Xcode 27 uses Device Hub. Without a configured `idb` installation, the tab shows **View only**. Interact with the simulator in Device Hub and watch the live preview in tlbx. Earlier Xcode versions can use the standalone Simulator app with macOS Accessibility permission.
+
+To preview an iPhone, pair it with the Mac in Xcode, unlock it, enable Developer Mode if required, and refresh the drawer. Select the connected phone to view its screen or take a screenshot. Physical devices use `devicectl device capture screenshot` when available. They do not expose simulator power controls, touch injection, or recording in the tab. A paired phone without a connected developer tunnel is listed as offline.

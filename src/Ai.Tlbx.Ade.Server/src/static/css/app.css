@@ -29645,6 +29645,8 @@ button.tree-expand {
 }
 
 .android-device-stream-badge {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 10.5px;
   font-weight: 500;
   padding: 1px 6px;
@@ -29808,6 +29810,8 @@ button.tree-expand {
   padding: 16px;
 }
 
+.android-device-ctrl-btn.hidden,
+.android-device-text-row.hidden,
 .android-device-empty.hidden,
 .android-device-screen.hidden,
 .android-device-rec-link.hidden {
@@ -29827,6 +29831,11 @@ button.tree-expand {
   cursor: crosshair;
   user-select: none;
   touch-action: none;
+}
+
+.android-device-dock.view-only .android-device-screen {
+  cursor: default;
+  touch-action: auto;
 }
 
 .android-device-controls-popover {
