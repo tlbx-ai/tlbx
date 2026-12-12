@@ -78,25 +78,25 @@ internal static class PtyExec
                 ws_col = (ushort)Math.Clamp(cols, 1, 500),
                 ws_row = (ushort)Math.Clamp(rows, 1, 500)
             };
-            ioctl(fd, TIOCSWINSZ, ref winSize);
+            _ = ioctl(fd, TIOCSWINSZ, ref winSize);
         }
 
         if (dup2(fd, 0) < 0 || dup2(fd, 1) < 0 || dup2(fd, 2) < 0)
         {
-            close(fd);
+            _ = close(fd);
             return 3;
         }
 
         if (fd > 2)
         {
-            close(fd);
+            _ = close(fd);
         }
 
         var argv = new string?[execArgs.Length + 1];
         Array.Copy(execArgs, argv, execArgs.Length);
         argv[execArgs.Length] = null;
 
-        execvp(execArgs[0], argv);
+        _ = execvp(execArgs[0], argv);
 
         return 4;
     }

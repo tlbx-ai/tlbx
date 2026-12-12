@@ -1,5 +1,6 @@
 #if !WINDOWS
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Ai.Tlbx.Ade.Common.Logging;
 
@@ -75,8 +76,6 @@ public sealed class UnixPty : IPtyConnection
         }
     }
 
-    private UnixPty() { }
-
     public static UnixPty Start(
         string app,
         string[] args,
@@ -85,20 +84,10 @@ public sealed class UnixPty : IPtyConnection
         int rows,
         IDictionary<string, string>? environment = null)
     {
-        var pty = new UnixPty();
-        try
-        {
-            pty.StartInternal(app, args, workingDirectory, cols, rows, environment);
-            return pty;
-        }
-        catch
-        {
-            pty.Dispose();
-            throw;
-        }
+        return new UnixPty(app, args, workingDirectory, cols, rows, environment);
     }
 
-    private void StartInternal(
+    private UnixPty(
         string app,
         string[] args,
         string workingDirectory,
@@ -106,96 +95,102 @@ public sealed class UnixPty : IPtyConnection
         int rows,
         IDictionary<string, string>? environment)
     {
-        _masterFd = posix_openpt(O_RDWR | O_NOCTTY);
-        if (_masterFd < 0)
+        try
         {
-            throw new InvalidOperationException($"posix_openpt failed: {Marshal.GetLastWin32Error()}");
-        }
-
-        if (grantpt(_masterFd) != 0)
-        {
-            throw new InvalidOperationException($"grantpt failed: {Marshal.GetLastWin32Error()}");
-        }
-
-        if (unlockpt(_masterFd) != 0)
-        {
-            throw new InvalidOperationException($"unlockpt failed: {Marshal.GetLastWin32Error()}");
-        }
-
-        string slaveName;
-        lock (s_ptsnameLock)
-        {
-            var slaveNamePtr = ptsname(_masterFd);
-            if (slaveNamePtr == IntPtr.Zero)
+            _masterFd = posix_openpt(O_RDWR | O_NOCTTY);
+            if (_masterFd < 0)
             {
-                throw new InvalidOperationException("ptsname failed");
+                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"posix_openpt failed: {Marshal.GetLastWin32Error()}"));
             }
-            slaveName = Marshal.PtrToStringAnsi(slaveNamePtr)!;
-        }
 
-        cols = Math.Clamp(cols, 1, 500);
-        rows = Math.Clamp(rows, 1, 500);
-        var winSize = new WinSize
-        {
-            ws_col = (ushort)cols,
-            ws_row = (ushort)rows
-        };
-        var result = ioctl(_masterFd, TIOCSWINSZ, ref winSize);
-        if (result != 0)
-        {
-            Log.Warn(() => $"Initial resize ioctl failed: errno {Marshal.GetLastWin32Error()}");
-        }
-
-        // Use a single SafeFileHandle for both streams to avoid double-close risk
-        // ownsHandle: false because we manage the FD lifecycle manually with close()
-        // isAsync: false — PTY fds don't support async I/O on macOS (.NET throws
-        // "Arg_HandleNotAsync" when isAsync:true on non-pollable descriptors)
-        _masterHandle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)_masterFd, ownsHandle: false);
-        // Keep PTY input writes effectively unbuffered so interactive keystrokes do not
-        // depend on explicit Stream.FlushAsync calls for visibility in the child shell.
-        _writerStream = new FileStream(_masterHandle, FileAccess.Write, bufferSize: 1, isAsync: false);
-        _readerStream = new FileStream(_masterHandle, FileAccess.Read, bufferSize: 16384, isAsync: false);
-
-        // Self-invoke mthost in PTY exec mode (unified for macOS and Linux)
-        // mthost --pty-exec <slave-path> <shell> [shell-args...]
-        var mtHostPath = Environment.ProcessPath!;
-
-        var psi = new ProcessStartInfo
-        {
-            FileName = mtHostPath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = false,
-            RedirectStandardOutput = false,
-            RedirectStandardError = false
-        };
-
-        psi.ArgumentList.Add("--pty-exec");
-        psi.ArgumentList.Add(slaveName);
-        psi.ArgumentList.Add(cols.ToString());
-        psi.ArgumentList.Add(rows.ToString());
-        psi.ArgumentList.Add(app);
-        foreach (var arg in args)
-        {
-            psi.ArgumentList.Add(arg);
-        }
-
-        psi.WorkingDirectory = Directory.Exists(workingDirectory)
-            ? workingDirectory
-            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-
-        if (environment is not null)
-        {
-            foreach (var kvp in environment)
+            // Own the descriptor before any subsequent initialization can fail.
+            _masterHandle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)_masterFd, ownsHandle: true);
+            if (grantpt(_masterFd) != 0)
             {
-                psi.Environment[kvp.Key] = kvp.Value;
+                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"grantpt failed: {Marshal.GetLastWin32Error()}"));
+            }
+
+            if (unlockpt(_masterFd) != 0)
+            {
+                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"unlockpt failed: {Marshal.GetLastWin32Error()}"));
+            }
+
+            string slaveName;
+            lock (s_ptsnameLock)
+            {
+                var slaveNamePtr = ptsname(_masterFd);
+                if (slaveNamePtr == IntPtr.Zero)
+                {
+                    throw new InvalidOperationException("ptsname failed");
+                }
+                slaveName = Marshal.PtrToStringAnsi(slaveNamePtr)!;
+            }
+
+            cols = Math.Clamp(cols, 1, 500);
+            rows = Math.Clamp(rows, 1, 500);
+            var winSize = new WinSize
+            {
+                ws_col = (ushort)cols,
+                ws_row = (ushort)rows
+            };
+            var result = ioctl(_masterFd, TIOCSWINSZ, ref winSize);
+            if (result != 0)
+            {
+                Log.Warn(() => string.Create(CultureInfo.InvariantCulture, $"Initial resize ioctl failed: errno {Marshal.GetLastWin32Error()}"));
+            }
+
+            // PTY descriptors do not support asynchronous FileStream handles on macOS.
+            // Keep PTY input writes effectively unbuffered so interactive keystrokes do not
+            // depend on explicit Stream.FlushAsync calls for visibility in the child shell.
+            _writerStream = new FileStream(_masterHandle, FileAccess.Write, bufferSize: 1, isAsync: false);
+            _readerStream = new FileStream(_masterHandle, FileAccess.Read, bufferSize: 16384, isAsync: false);
+
+            // Self-invoke mthost in PTY exec mode (unified for macOS and Linux)
+            // mthost --pty-exec <slave-path> <shell> [shell-args...]
+            var mtHostPath = Environment.ProcessPath!;
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = mtHostPath,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = false,
+                RedirectStandardOutput = false,
+                RedirectStandardError = false
+            };
+
+            psi.ArgumentList.Add("--pty-exec");
+            psi.ArgumentList.Add(slaveName);
+            psi.ArgumentList.Add(cols.ToString(CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add(rows.ToString(CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add(app);
+            foreach (var arg in args)
+            {
+                psi.ArgumentList.Add(arg);
+            }
+
+            psi.WorkingDirectory = Directory.Exists(workingDirectory)
+                ? workingDirectory
+                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+            if (environment is not null)
+            {
+                foreach (var kvp in environment)
+                {
+                    psi.Environment[kvp.Key] = kvp.Value;
+                }
+            }
+
+            _process = System.Diagnostics.Process.Start(psi);
+            if (_process is null)
+            {
+                throw new InvalidOperationException("Failed to start process");
             }
         }
-
-        _process = System.Diagnostics.Process.Start(psi);
-        if (_process is null)
+        catch
         {
-            throw new InvalidOperationException("Failed to start process");
+            Dispose();
+            throw;
         }
     }
 
@@ -221,7 +216,7 @@ public sealed class UnixPty : IPtyConnection
                 var result = ioctl(_masterFd, TIOCSWINSZ, ref winSize);
                 if (result != 0)
                 {
-                    Log.Warn(() => $"Resize ioctl failed: errno {Marshal.GetLastWin32Error()}");
+                    Log.Warn(() => string.Create(CultureInfo.InvariantCulture, $"Resize ioctl failed: errno {Marshal.GetLastWin32Error()}"));
                 }
             }
         }
@@ -245,7 +240,7 @@ public sealed class UnixPty : IPtyConnection
             }
             catch (Exception ex)
             {
-                Log.Warn(() => $"Failed to terminate process {Pid}: {ex.Message}");
+                Log.Warn(() => string.Create(CultureInfo.InvariantCulture, $"Failed to terminate process {Pid}: {ex.Message}"));
             }
         }
     }
@@ -301,16 +296,11 @@ public sealed class UnixPty : IPtyConnection
             _writerStream = null;
             _readerStream = null;
 
-            // Dispose handle (doesn't close FD since ownsHandle: false)
+            // The streams share this handle. Dispose also covers partial initialization.
             try { _masterHandle?.Dispose(); } catch { }
             _masterHandle = null;
 
-            // Close the FD manually
-            if (_masterFd >= 0)
-            {
-                try { close(_masterFd); } catch { }
-                _masterFd = -1;
-            }
+            _masterFd = -1;
 
             // Finally dispose process object
             try { _process?.Dispose(); } catch { }
@@ -318,11 +308,6 @@ public sealed class UnixPty : IPtyConnection
         }
 
         GC.SuppressFinalize(this);
-    }
-
-    ~UnixPty()
-    {
-        Dispose();
     }
 
     #region Native Interop
@@ -357,9 +342,6 @@ public sealed class UnixPty : IPtyConnection
 
     [DllImport("libc", SetLastError = true)]
     private static extern int ioctl(int fd, nuint request, ref WinSize winsize);
-
-    [DllImport("libc", SetLastError = true)]
-    private static extern int close(int fd);
 
     #endregion
 }
