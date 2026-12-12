@@ -72,6 +72,7 @@ import { syncSidebarSessionStructuralClasses } from './spacesTreeSidebarDisplay'
 import {
   clearSidebarRemotePeerLoading,
   expandSidebarRemotePeer,
+  getSidebarLocalServer,
   getSidebarRemotePeers,
   initSidebarRemotePeers,
   isSidebarRemotePeerExpanded,
@@ -453,20 +454,23 @@ function patchSidebarRootNode(node: HTMLElement, item: SidebarRootItem): void {
   patchSpaceTargetSection(node, item.section);
 }
 
+function createServerHeader(): HTMLButtonElement {
+  const header = document.createElement('button');
+  header.type = 'button';
+  header.className = 'sidebar-peer-header';
+  header.innerHTML =
+    '<span class="sidebar-peer-dot" aria-hidden="true"></span>' +
+    '<span class="sidebar-peer-name"></span>' +
+    '<span class="sidebar-peer-meta"></span>';
+  return header;
+}
+
 function createRemotePeerCategorySection(nodeId: string): HTMLElement {
   const wrapper = document.createElement('section');
   wrapper.className = 'sidebar-peer-category session-group session-group-flat';
   wrapper.dataset.peerNodeId = nodeId;
 
-  const header = document.createElement('button');
-  header.type = 'button';
-  header.className = 'sidebar-peer-header';
-  header.innerHTML =
-    '<span class="sidebar-peer-chevron" aria-hidden="true">&#9656;</span>' +
-    '<span class="sidebar-peer-dot" aria-hidden="true"></span>' +
-    '<span class="sidebar-peer-name"></span>' +
-    '<span class="sidebar-peer-count"></span>' +
-    '<span class="sidebar-peer-meta"></span>';
+  const header = createServerHeader();
   header.addEventListener('click', () => {
     const id = wrapper.dataset.peerNodeId;
     if (id) toggleSidebarRemotePeer(id);
@@ -495,7 +499,7 @@ function patchRemotePeerCategorySection(
   wrapper.classList.toggle('expanded', expanded);
   wrapper.classList.toggle('offline', !peer.online);
 
-  patchRemotePeerHeader(wrapper, peer, expanded, sessions.length);
+  patchRemotePeerHeader(wrapper, peer, expanded);
 
   const list = wrapper.querySelector<HTMLElement>('.sidebar-peer-sessions');
   if (list) {
@@ -512,7 +516,6 @@ function patchRemotePeerHeader(
   wrapper: HTMLElement,
   peer: SidebarRemotePeer,
   expanded: boolean,
-  sessionCount: number,
 ): void {
   const header = wrapper.querySelector<HTMLButtonElement>('.sidebar-peer-header');
   if (header) {
@@ -527,14 +530,9 @@ function patchRemotePeerHeader(
   wrapper.querySelector<HTMLElement>('.sidebar-peer-dot')?.classList.toggle('online', peer.online);
   setElementTextIfChanged(wrapper.querySelector<HTMLElement>('.sidebar-peer-name'), peer.name);
 
-  const count = expanded && sessionCount > 0 ? sessionCount : peer.sessionCount;
-  setElementTextIfChanged(
-    wrapper.querySelector<HTMLElement>('.sidebar-peer-count'),
-    count > 0 ? `(${count})` : '',
-  );
   setElementTextIfChanged(
     wrapper.querySelector<HTMLElement>('.sidebar-peer-meta'),
-    peer.online ? (peer.os ?? '') : 'offline',
+    [peer.os, peer.online ? '' : 'offline'].filter(Boolean).join(' · '),
   );
 }
 
@@ -1872,14 +1870,9 @@ function createAdHocSection(): HTMLElement {
   const section = document.createElement('section');
   section.className = 'spaces-tree-target spaces-tree-adhoc session-group session-group-flat';
 
-  const header = document.createElement('button');
-  header.type = 'button';
-  header.className = 'sidebar-peer-header sidebar-local-header';
-  header.innerHTML =
-    '<span class="sidebar-peer-chevron" aria-hidden="true">&#9656;</span>' +
-    '<span class="sidebar-peer-dot online" aria-hidden="true"></span>' +
-    `<span class="sidebar-peer-name">${t('sessionLauncher.localTargetTitle')}</span>` +
-    '<span class="sidebar-peer-count"></span>';
+  const header = createServerHeader();
+  header.classList.add('sidebar-local-header');
+  header.querySelector('.sidebar-peer-dot')?.classList.add('online');
   header.addEventListener('click', () => {
     localSessionsExpanded = !localSessionsExpanded;
     renderSessionList();
@@ -1901,10 +1894,13 @@ function patchAdHocSection(section: HTMLElement, sessions: SidebarSessionRef[]):
   if (header) {
     header.hidden = !hasRemotePeers;
     header.setAttribute('aria-expanded', localSessionsExpanded ? 'true' : 'false');
-    setElementTextIfChanged(
-      header.querySelector<HTMLElement>('.sidebar-peer-count'),
-      sessions.length > 0 ? `(${sessions.length})` : '',
-    );
+    const local = getSidebarLocalServer();
+    const label = local.name
+      ? `${local.name} (ui connected here)`
+      : t('sessionLauncher.localTargetTitle');
+    setElementTextIfChanged(header.querySelector<HTMLElement>('.sidebar-peer-name'), label);
+    setElementTextIfChanged(header.querySelector<HTMLElement>('.sidebar-peer-meta'), local.os);
+    header.title = label;
   }
 
   const list = section.querySelector<HTMLElement>('.spaces-tree-adhoc-list');

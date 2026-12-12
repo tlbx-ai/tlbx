@@ -10,12 +10,15 @@ export interface SidebarRemotePeer {
 
 interface ScopePeersApiResponse {
   enrolled: boolean;
+  localName?: string | null;
+  localOs?: string | null;
   peers: SidebarRemotePeer[];
 }
 
 const EXPANDED_STORAGE_KEY = 'tlbx.sidebar.expandedPeers';
 const POLL_MS = 15_000;
 
+let localServer = { name: '', os: '' };
 let cachedPeers: SidebarRemotePeer[] = [];
 const expandedPeers = new Set<string>(loadExpandedPeers());
 const loadingPeers = new Set<string>();
@@ -65,6 +68,7 @@ async function refreshScopePeers(): Promise<void> {
     if (!response.ok) return;
     const data = (await response.json()) as ScopePeersApiResponse;
     const nextPeers = data.enrolled && Array.isArray(data.peers) ? data.peers : [];
+    localServer = { name: data.localName ?? '', os: data.localOs ?? '' };
     cachedPeers = nextPeers;
 
     for (const peer of nextPeers) {
@@ -90,6 +94,10 @@ export function initSidebarRemotePeers(onChange: () => void): void {
       }
     }, POLL_MS);
   }
+}
+
+export function getSidebarLocalServer(): Readonly<typeof localServer> {
+  return localServer;
 }
 
 export function getSidebarRemotePeers(): ReadonlyArray<SidebarRemotePeer> {

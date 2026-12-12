@@ -225,6 +225,7 @@ let touchControllerEl: HTMLElement | null = null;
 let richComposer: RichComposer | null = null;
 let activeTextarea: HTMLTextAreaElement | null = null;
 let syncQuestionAnswerBox: (() => void) | null = null;
+let computerUseVisible = false;
 let syncComputerUseBar: (() => void) | null = null;
 let syncPendingPromptBar: (() => void) | null = null;
 let composerExpandBtn: HTMLButtonElement | null = null;
@@ -1614,6 +1615,18 @@ export function initSmartInput(): void {
   registerRemotePromptDraftListener(applyRemotePromptDraft);
   ensureFooterHosts();
 
+  if (footerPrimaryHost && !syncComputerUseBar) {
+    syncComputerUseBar = initializeComputerUseBar({
+      host: footerPrimaryHost,
+      activeSession: () => $activeSessionId.get(),
+      sessionName: (id) => getSession(id)?.name ?? undefined,
+      onVisibilityChange: (visible) => {
+        computerUseVisible = visible;
+        syncSmartInputVisibility();
+      },
+    });
+  }
+
   $activeSessionId.subscribe((sessionId) => {
     persistDraftForSession(lastSessionId);
     lastSessionId = sessionId;
@@ -1972,7 +1985,7 @@ function syncSmartInputVisibility(focusTextarea: boolean = false): void {
     document.activeElement === activeTextarea || (richComposer?.hasFocus() ?? false);
 
   const layoutState = getAdaptiveFooterLayoutState();
-  if (!layoutState.showFooter) {
+  if (!layoutState.showFooter && !computerUseVisible) {
     hideAdaptiveFooter();
     updateFooterReservedHeight();
     return;
@@ -2456,10 +2469,6 @@ function createDockedDOM(): void {
     activeSession: () => $activeSessionId.get(),
     focus: focusSmartInput,
   });
-  syncComputerUseBar = initializeComputerUseBar({
-    host: dockedBar,
-    activeSession: () => $activeSessionId.get(),
-  });
   syncPendingPromptBar = initializePendingPromptBar({
     host: dockedBar,
     activeSession: () => $activeSessionId.get(),
@@ -2684,7 +2693,7 @@ function syncInputRow(layoutState: AdaptiveFooterLayoutState): void {
     return;
   }
 
-  footerPrimaryHost.toggleAttribute('hidden', !layoutState.showInput);
+  footerPrimaryHost.toggleAttribute('hidden', !layoutState.showInput && !computerUseVisible);
   dockedBar.classList.toggle('visible', layoutState.showInput);
 
   if (!layoutState.showInput) {

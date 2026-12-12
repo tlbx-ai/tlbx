@@ -1039,9 +1039,10 @@ body::before {
 }
 
 .sidebar-header {
+  container: sidebar-header / inline-size;
   display: flex;
   align-items: center;
-  padding: 0 12px;
+  padding: 0 6px;
   height: var(--bar-height);
   box-sizing: border-box;
   border-bottom: 2px solid transparent;
@@ -1166,7 +1167,7 @@ body::before {
 .spaces-sidebar-tree {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 4px;
   padding: 10px 8px 14px;
 }
 
@@ -5240,8 +5241,33 @@ body::before {
 /* Sidebar header buttons */
 .sidebar-header-buttons {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: clamp(0px, 25cqi - 54px, 6px);
   flex-shrink: 0;
+}
+
+.sidebar-header-buttons .sidebar-header-icon-btn {
+  flex: 0 0 28px;
+  box-sizing: border-box;
+}
+
+.sidebar-header-buttons :is(#btn-command-search, #btn-collapse-sidebar) svg {
+  width: 17px;
+  height: 17px;
+}
+
+@container sidebar-header (width < 216px) {
+  .sidebar-title {
+    display: none;
+  }
+
+  .sidebar-logo {
+    height: min(32px, 100cqi - 144px);
+  }
+
+  .sidebar-header-buttons {
+    gap: 0;
+  }
 }
 
 .sidebar-btn {
@@ -5302,10 +5328,11 @@ body::before {
 }
 
 .sidebar-nav-primary-row {
+  container: session-actions / inline-size;
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  justify-content: center;
   gap: 4px;
-  width: 100%;
 }
 
 .sidebar-nav-btn {
@@ -5325,18 +5352,39 @@ body::before {
   overflow: visible;
 }
 
-.sidebar-nav-new-btn {
-  flex: 4 1 0;
-  min-width: 0;
+.sidebar-nav-primary-row .sidebar-nav-btn {
+  position: relative;
+  justify-content: center;
+  gap: 5px;
   width: auto;
+  min-width: 0;
+  padding: 4px 8px;
+  text-align: center;
 }
 
-.sidebar-nav-resume-btn {
-  flex: 1 1 0;
-  min-width: 32px;
-  width: auto;
-  justify-content: center;
-  padding: 4px;
+.sidebar-nav-primary-row .sidebar-nav-btn .icon {
+  width: 16px;
+  height: 16px;
+  font-size: 15px;
+}
+
+.sidebar-nav-new-btn + .sidebar-nav-resume-btn::before {
+  content: '';
+  position: absolute;
+  left: -2px;
+  width: 1px;
+  height: 12px;
+  background: var(--border-subtle);
+}
+
+@container session-actions (width < 216px) {
+  .sidebar-nav-primary-row .sidebar-nav-btn {
+    padding-inline: 5px;
+  }
+
+  .sidebar-nav-primary-row .sidebar-nav-btn .icon {
+    display: none;
+  }
 }
 
 .sidebar-nav-btn[hidden],
@@ -21387,6 +21435,7 @@ button.agent-history-attachment-image {
 }
 
 .adaptive-footer-dock[data-composer-expanded='true'] .adaptive-footer-primary {
+  flex-direction: column;
   flex: 1 1 auto;
   width: 100%;
   min-height: 0;
@@ -28185,6 +28234,7 @@ button.tree-expand {
 
 .smart-input-computer-use-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -28235,7 +28285,7 @@ button.tree-expand {
 }
 
 .computer-use-status-label {
-  flex: 1 1 auto;
+  flex: 1 1 220px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -28245,7 +28295,8 @@ button.tree-expand {
 
 .computer-use-bar-actions {
   display: flex;
-  flex: 0 0 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 5px;
 }
@@ -28310,8 +28361,13 @@ button.tree-expand {
   white-space: nowrap;
 }
 
+.spaces-sidebar-tree > :not(.session-group-flat) + *,
+.spaces-sidebar-tree > * + :not(.session-group-flat) {
+  margin-top: 10px;
+}
+
 .sidebar-peer-category {
-  margin-top: 2px;
+  margin-inline: -8px;
   border-top: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
 }
 
@@ -28339,19 +28395,6 @@ button.tree-expand {
 .sidebar-peer-header:hover {
   background: color-mix(in srgb, var(--bg-hover, #ffffff) 8%, transparent);
   color: var(--text-primary);
-}
-
-.sidebar-peer-chevron {
-  display: inline-block;
-  flex: 0 0 auto;
-  width: 9px;
-  font-size: 0.65rem;
-  transition: transform 0.12s ease;
-}
-
-.sidebar-peer-category.expanded .sidebar-peer-chevron,
-.spaces-tree-adhoc.expanded .sidebar-peer-chevron {
-  transform: rotate(90deg);
 }
 
 .sidebar-local-header[hidden] {
@@ -28384,17 +28427,15 @@ button.tree-expand {
   white-space: nowrap;
 }
 
-.sidebar-peer-count {
-  flex: 0 0 auto;
-  color: var(--text-muted, var(--text-secondary));
-  font-size: 0.68rem;
-}
-
 .sidebar-peer-meta {
-  flex: 1 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-muted, var(--text-secondary));
   font-size: 0.66rem;
-  text-align: right;
   opacity: 0.75;
 }
 

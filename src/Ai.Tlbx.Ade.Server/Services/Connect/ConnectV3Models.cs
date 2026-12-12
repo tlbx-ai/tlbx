@@ -161,7 +161,9 @@ public sealed record ConnectV3PeersResponse(
     bool Enrolled,
     string? ScopeName,
     string? ServerUrl,
-    ConnectV3PeerInfo[] Peers);
+    ConnectV3PeerInfo[] Peers,
+    string? LocalName = null,
+    string? LocalOs = null);
 
 public sealed class ConnectV3PeerProxyRequest
 {
