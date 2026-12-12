@@ -88,6 +88,13 @@ final class LinkController: UIViewController {
         open(session.target)
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let safe = view.safeAreaLayoutGuide.layoutFrame
+        let overlap = safe.maxY - view.keyboardLayoutGuide.layoutFrame.minY
+        browser?.setPromptOnly(view.bounds.width > view.bounds.height && overlap > 100)
+    }
+
     func open(_ url: URL) {
         guard session.origin.allows(url, workspace: false) else { return }
         browser?.web.load(URLRequest(url: url))

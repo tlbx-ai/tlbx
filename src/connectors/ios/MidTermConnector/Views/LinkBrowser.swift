@@ -1,6 +1,10 @@
 import UIKit
 import WebKit
 
+private final class LinkWebView: WKWebView {
+    override var inputAccessoryView: UIView? { nil }
+}
+
 @MainActor
 final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     let web: WKWebView
@@ -53,7 +57,7 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
                     source: layout, injectionTime: .atDocumentEnd,
                     forMainFrameOnly: true, in: .defaultClient))
         }
-        web = WKWebView(frame: .zero, configuration: config)
+        web = LinkWebView(frame: .zero, configuration: config)
         super.init()
         if config.limitsNavigationsToAppBoundDomains {
             let scripts = config.userContentController
@@ -68,6 +72,7 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         web.isOpaque = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.scrollView.bounces = false
+        web.scrollView.keyboardDismissMode = .onDrag
         web.allowsBackForwardNavigationGestures = true
         // Link changes machines with history.pushState, without a new document.
         location = web.observe(\.url) { [weak self] view, _ in
@@ -82,6 +87,22 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         background = web.observe(\.underPageBackgroundColor) { [weak self] view, _ in
             MainActor.assumeIsolated { self?.owner?.theme(view.underPageBackgroundColor) }
         }
+    }
+
+    private var workspaceFrame: WKFrameInfo?
+    private var promptOnly = false
+
+    func setPromptOnly(_ enabled: Bool) {
+        guard enabled != promptOnly else { return }
+        promptOnly = enabled
+        updatePromptLayout()
+    }
+
+    private func updatePromptLayout() {
+        guard let workspaceFrame else { return }
+        web.callAsyncJavaScript(
+            "document.documentElement.toggleAttribute('data-tlbx-prompt-only', enabled)",
+            arguments: ["enabled": promptOnly], in: workspaceFrame, in: .defaultClient, completionHandler: nil)
     }
 
     // Link embeds the server across origins. Run in WebKit's isolated world in the
@@ -101,6 +122,49 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
               font-size: max(16px, var(--terminal-font-size, 16px)) !important;
             }
           `;
+          // Keep the live editor and its selection intact across rotations.
+          const dock = '#adaptive-footer-dock:has(.smart-input-editor:focus-within)';
+          const focus = 'html[data-tlbx-prompt-only] ' + dock;
+          style.textContent += `
+            ${focus} {
+              position: fixed !important; inset: 0 !important; z-index: 1250;
+              width: 100% !important; height: 100% !important; max-height: none !important;
+              padding: 4px !important; background: var(--bg-terminal); overflow: hidden;
+            }
+            ${focus} > :not(#adaptive-footer-primary),
+            ${focus} .smart-input-docked > :not(.smart-input-row) { display:none !important; }
+            ${focus} :is(#adaptive-footer-primary,.smart-input-docked.visible,.smart-input-row,
+              .smart-input-editor,.smart-input-textarea-shell,.smart-input-rich-composer) {
+              height: 100% !important; max-height:none !important; min-height:0 !important;
+              box-sizing:border-box;
+            }
+            ${focus} :is(.ProseMirror,textarea.smart-input-textarea) {
+              min-height:0 !important; height:100% !important; max-height:none !important;
+              overflow-y:auto; box-sizing:border-box;
+            }
+            ${focus} .smart-input-row-tools-open .smart-input-tools-surface:not([hidden]) {
+              inset: auto 0 44px auto; max-height: calc(100% - 44px);
+              overflow-y: auto; box-sizing: border-box;
+            }
+            .tlbx-dismiss-keyboard { display:none; }
+            ${focus} .tlbx-dismiss-keyboard {
+              display:grid; place-items:center; position:absolute; top:4px; right:4px;
+              width:44px; height:40px; background:transparent; color:var(--text-primary);
+              border:0; z-index:3; padding:0;
+            }
+          `;
+          document.addEventListener('focusin', e => {
+            const row = e.target.closest('.smart-input-editor')?.closest('.smart-input-row');
+            if (!row || row.querySelector('.tlbx-dismiss-keyboard')) return;
+            const close = document.createElement('button');
+            close.type = 'button';
+            close.className = 'tlbx-dismiss-keyboard';
+            close.setAttribute('aria-label', navigator.language.startsWith('de') ? 'Tastatur ausblenden' : 'Dismiss keyboard');
+            close.innerHTML = '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="20" height="13" rx="2"/><path d="M6 7h.1M10 7h.1M14 7h.1M18 7h.1M6 10h.1M10 10h.1M14 10h.1M18 10h.1M9 13h6M9 19l3 2 3-2"/></svg>';
+            close.onpointerdown = event => event.preventDefault();
+            close.onclick = () => document.activeElement?.blur();
+            row.append(close);
+          });
           document.head.append(style);
           const canvas = document.createElement('canvas');
           canvas.width = canvas.height = 1;
@@ -150,6 +214,8 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
             UIColor(
                 red: CGFloat(rgb[0]) / 255, green: CGFloat(rgb[1]) / 255, blue: CGFloat(rgb[2]) / 255, alpha: 1)
         }
+        workspaceFrame = message.frameInfo
+        updatePromptLayout()
         owner?.applyChrome(top: color(colors[0]), bottom: color(colors[1]))
     }
 
