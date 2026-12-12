@@ -381,11 +381,61 @@ async function refreshDevices(userOpened = false): Promise<void> {
   }
 }
 
+function setSimulatorPending(pending: boolean): void {
+  for (const id of ['boot-btn', 'shutdown-btn', 'portrait', 'landscape', 'refresh']) {
+    const button = getButtonEl(`android-device-${id}`);
+    if (button) button.disabled = pending;
+  }
+}
+
+// A cold boot can outlast the HTTP connection and temporarily stall simctl list.
+// Recheck the exact simulator without switching targets or replaying the command.
+async function simulatorReachedState(
+  serial: string,
+  state: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
+    if (signal.aborted) return false;
+    try {
+      const result = await deviceRequest<AndroidDevicesResponse>('/api/android/devices', signal);
+      if (result.devices.some((device) => device.serial === serial && device.state === state)) {
+        return true;
+      }
+    } catch (error) {
+      log.warn(() => `Simulator status unavailable: ${String(error)}`);
+    }
+  }
+  return false;
+}
+
+async function requestSimulatorPower(
+  serial: string,
+  action: 'boot' | 'shutdown',
+  signal: AbortSignal,
+): Promise<string> {
+  const targetState = action === 'boot' ? 'device' : 'shutdown';
+  try {
+    await deviceRequest<undefined>(
+      `/api/android/devices/${encodeURIComponent(serial)}/${action}`,
+      signal,
+      {},
+    );
+  } catch (error) {
+    if (!(await simulatorReachedState(serial, targetState, signal))) throw error;
+  }
+  return targetState;
+}
+
 async function changeSimulatorPower(
   dev: AndroidDeviceInfo,
   action: 'boot' | 'shutdown',
 ): Promise<void> {
-  if (busy || !dev.isEmulator) return;
+  if (busy || dev.platform !== 'ios' || !dev.isEmulator) return;
+  setSimulatorPending(true);
+  setControlsPopoverOpen(false);
+  listRevision++;
   busy = true;
   setStatusMessage(`${t(action === 'boot' ? 'androidDevice.boot' : 'androidDevice.shutdown')}…`);
   if (action === 'shutdown') {
@@ -394,32 +444,21 @@ async function changeSimulatorPower(
   }
   const { signal } = requests;
   try {
-    await deviceRequest<undefined>(
-      `/api/android/devices/${encodeURIComponent(dev.serial)}/${action}`,
-      signal,
-      {},
-    );
+    const state = await requestSimulatorPower(dev.serial, action, signal);
     if (signal.aborted) return;
-    // The endpoint waits for simctl to finish. Reuse its result while Xcode is busy.
-    const current = devices.find((device) => device.serial === dev.serial);
-    if (current) {
-      current.state = action === 'boot' ? 'device' : 'shutdown';
-      renderDeviceSelect();
-      if (current.serial === selectedSerial) {
-        applyActiveDeviceState(true);
-        await enableSelectedDevice();
-      }
-    } else {
-      await refreshDevices();
-    }
+    dev.state = state;
+    renderDeviceSelect();
+    applyActiveDeviceState(true);
+    await enableSelectedDevice();
   } catch (error) {
     if (signal.aborted) return;
-    if (dev.serial === selectedSerial) {
-      setStatusMessage(String(error), true);
-      if (action === 'shutdown') syncLiveStream();
-    }
+    setStatusMessage(String(error), true);
+    if (action === 'shutdown') syncLiveStream();
   } finally {
-    if (!signal.aborted) busy = false;
+    if (!signal.aborted) {
+      busy = false;
+      setSimulatorPending(false);
+    }
   }
 }
 
@@ -753,6 +792,7 @@ function initResizeGrip(dock: HTMLElement): void {
 
 function resetDeviceTarget(): void {
   requests.abort();
+  setSimulatorPending(false);
   requests = new AbortController();
   busy = false;
   videoStream?.stop();
@@ -834,6 +874,10 @@ export function toggleAndroidDeviceDock(): void {
 }
 
 function bindNavigationControls(): void {
+  getButtonEl('android-device-boot-btn')?.addEventListener('click', () => {
+    const dev = getSelectedDevice();
+    if (dev && isShutdownIosSimulator(dev)) void changeSimulatorPower(dev, 'boot');
+  });
   getButtonEl('android-device-shutdown-btn')?.addEventListener('click', () => {
     const dev = getSelectedDevice();
     if (dev?.state === 'device') void changeSimulatorPower(dev, 'shutdown');
@@ -916,10 +960,6 @@ export function initAndroidDeviceDock(selectSession: (id: string) => void): void
     updateControls(active);
     applyActiveDeviceState(true);
     void enableSelectedDevice();
-  });
-  getButtonEl('android-device-boot-btn')?.addEventListener('click', () => {
-    const dev = getSelectedDevice();
-    if (dev && isShutdownIosSimulator(dev)) void changeSimulatorPower(dev, 'boot');
   });
   for (const action of ['portrait', 'landscape']) {
     getButtonEl(`android-device-${action}`)?.addEventListener('click', () => {

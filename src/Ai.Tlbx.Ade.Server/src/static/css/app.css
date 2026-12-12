@@ -29671,6 +29671,19 @@ button.tree-expand {
   }
 }
 
+#android-device-boot-btn {
+  color: var(--accent-green, #4ade80);
+}
+
+#android-device-shutdown-btn {
+  color: var(--accent-red, #fb7185);
+}
+
+.android-device-dock-actions .btn-icon:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
 .android-device-dock-actions .btn-icon.hidden {
   display: none;
 }

@@ -4058,7 +4058,12 @@ Enable terminal key log to capture Enter and modifier events.</pre>
                 <span id="android-device-stream-badge" class="android-device-stream-badge hidden"></span>
               </div>
               <div class="android-device-dock-actions">
-                <button type="button" id="android-device-boot-btn" class="btn-icon hidden" data-i18n-title="androidDevice.boot" title="Start simulator">▶</button>
+                <button type="button" id="android-device-boot-btn" class="btn-icon hidden" data-i18n-title="androidDevice.boot" title="Start simulator">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11L13 8z"/></svg>
+                </button>
+                <button type="button" id="android-device-shutdown-btn" class="btn-icon hidden" data-i18n-title="androidDevice.shutdown" title="Stop simulator">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>
+                </button>
                 <button type="button" id="android-device-portrait" class="btn-icon hidden" data-i18n-title="androidDevice.portrait" title="Portrait">
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
                     <rect x="4" y="1" width="8" height="14" rx="2"/><path d="M6.5 12.5h3"/>
@@ -4102,7 +4107,6 @@ Enable terminal key log to capture Enter and modifier events.</pre>
                 <button type="button" id="android-device-recents-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.recents">Recents</button>
                 <button type="button" id="android-device-shot-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.screenshot">Shot</button>
                 <button type="button" id="android-device-record-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.record">Rec 5s</button>
-                <button type="button" id="android-device-shutdown-btn" class="android-device-ctrl-btn hidden" data-i18n="androidDevice.shutdown">Shut down</button>
                 <a id="android-device-recording-link" class="android-device-rec-link hidden" target="_blank" rel="noopener"></a>
               </div>
               <div id="android-device-text-row" class="android-device-text-row">

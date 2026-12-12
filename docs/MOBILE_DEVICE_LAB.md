@@ -39,7 +39,7 @@ The extension has no broad host permission and no always-on content script. The 
 
 ## iOS in the Device tab
 
-The **Device** tab connects to devices on the Mac running the tlbx server. Install Xcode, finish its first launch, and install an iOS runtime. Open **Device** and choose a simulator from the toolbar. Running simulators appear first. Opening an online device or starting a simulator also enables agent access to that device for this session. Choose a stopped simulator and select **Start simulator**. Use the upright or horizontal phone button to set **Portrait** or **Landscape** with `idb`. The highlight follows the live image. The controls menu offers screenshots, short recordings, and **Shut down**. Closing the tab leaves the simulator running.
+The **Device** tab connects to devices on the Mac running the tlbx server. Install Xcode, finish its first launch, and install an iOS runtime. Open **Device** and choose a simulator from the toolbar. Running simulators appear first. Opening an online device or starting a simulator also enables agent access to that device for this session. The toolbar shows a green play button for a stopped simulator and a red stop button for a running simulator. Use the upright or horizontal phone button to set **Portrait** or **Landscape** with `idb`. The highlight follows the live image. The controls menu offers screenshots and short recordings. Closing the tab leaves the simulator running.
 
 Xcode 27 uses Device Hub. Without a configured `idb` installation, the tab shows **View only**. Interact with the simulator in Device Hub and watch the live preview in tlbx. Earlier Xcode versions can use the standalone Simulator app with macOS Accessibility permission.
 
