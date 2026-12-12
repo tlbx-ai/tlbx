@@ -63,5 +63,9 @@ public sealed class SystemHealthUpdateResponseDto
     public string Message { get; set; } = string.Empty;
     public string? Command { get; set; }
     public string? Output { get; set; }
+    public string? BeforeVersion { get; set; }
+    public string? AfterVersion { get; set; }
+    public string? ExecutablePath { get; set; }
+    public bool VersionUnchanged { get; set; }
     public SystemHealthReportDto? Report { get; set; }
 }
