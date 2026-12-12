@@ -40,6 +40,11 @@ public sealed class ConnectV3Service : BackgroundService
     private readonly SemaphoreSlim _signalWriter = new(1, 1);
     private readonly ConcurrentDictionary<string, PeerState> _peers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IncomingTunnelOwner> _incoming = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, OutgoingTunnelOwner> _outgoingByConnId = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, OutgoingTunnelOwner> _outgoingByPeer = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<OutgoingTunnelOwner>> _pendingOutgoing = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _outgoingConnectGate = new(1, 1);
+    private Func<ReadOnlyMemory<byte>, CancellationToken, Task>? _sendActiveSignal;
     private ConnectV3ScopeConfiguration? _config;
     private Action? _cancelGeneration;
     private bool _signalingConnected;
@@ -166,7 +171,7 @@ public sealed class ConnectV3Service : BackgroundService
             Epoch: cfg?.Epoch ?? 0,
             RevokedCount: cfg?.RevokedNodeIds?.Length ?? 0,
             ActiveIncomingTunnels: _incoming.Count,
-            ActiveOutgoingTunnels: 0,
+            ActiveOutgoingTunnels: _outgoingByConnId.Count,
             MachineName: Environment.MachineName,
             Peers: peers,
             Issues: issues.ToArray());
@@ -432,6 +437,7 @@ public sealed class ConnectV3Service : BackgroundService
                     _signalingConnected = false;
                 }
                 await CloseAllIncomingAsync();
+                await CloseAllOutgoingAsync();
             }
 
             if (!genCts.IsCancellationRequested)
@@ -454,8 +460,10 @@ public sealed class ConnectV3Service : BackgroundService
 
         await SendSocketJsonAsync(ws, new ConnectV3WsAuthMessage("auth", cfg.ScopeId, cfg.NodeId, cfg.NodeToken), ConnectV3JsonContext.Default.ConnectV3WsAuthMessage, ct);
 
+        Func<ReadOnlyMemory<byte>, CancellationToken, Task> sendSignal = async (bytes, sendCt) => await SendSocketBytesAsync(ws, bytes, sendCt).ConfigureAwait(false);
         lock (_gate)
         {
+            _sendActiveSignal = sendSignal;
             _signalingConnected = true;
             _signalingConnectedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             _lastError = null;
@@ -490,6 +498,10 @@ public sealed class ConnectV3Service : BackgroundService
         }
         finally
         {
+            lock (_gate)
+            {
+                if (ReferenceEquals(_sendActiveSignal, sendSignal)) _sendActiveSignal = null;
+            }
             presenceCts.Cancel();
             try { await presenceTask; } catch (OperationCanceledException) { }
         }
@@ -581,6 +593,10 @@ public sealed class ConnectV3Service : BackgroundService
 
             case "peer_connect":
                 await HandlePeerConnectAsync(ws, cfg, root, ct);
+                return;
+
+            case "connect_error":
+                HandleConnectError(root);
                 return;
 
             case "offer":
@@ -767,6 +783,11 @@ public sealed class ConnectV3Service : BackgroundService
     private async Task HandlePeerConnectAsync(ClientWebSocket ws, ConnectV3ScopeConfiguration cfg, JsonElement root, CancellationToken ct)
     {
         var role = root.TryGetProperty("role", out var rEl) ? rEl.GetString() : null;
+        if (role == "initiator")
+        {
+            await HandleInitiatorPeerConnectAsync(ws, cfg, root, ct);
+            return;
+        }
         if (role != "responder") return;
 
         var connId = root.TryGetProperty("connectionId", out var cEl) ? cEl.GetString() : null;
@@ -855,7 +876,23 @@ public sealed class ConnectV3Service : BackgroundService
     private async Task RoutePeerSignalAsync(JsonElement root, string type, CancellationToken ct)
     {
         var connId = root.TryGetProperty("connectionId", out var cEl) ? cEl.GetString() : null;
-        if (string.IsNullOrEmpty(connId) || !_incoming.TryGetValue(connId, out var owner)) return;
+        if (string.IsNullOrEmpty(connId)) return;
+
+        if (_outgoingByConnId.TryGetValue(connId, out var outOwner))
+        {
+            if (type == "close")
+            {
+                await RemoveOutgoingAsync(connId);
+                return;
+            }
+            var outSignal = ParseSignal(root, type, connId);
+            if (type == "answer" && !string.IsNullOrEmpty(outSignal.Sdp))
+                outOwner.Auth.SetAnswer(outSignal.Sdp);
+            await outOwner.Transport.ApplySignalAsync(outSignal, ct);
+            return;
+        }
+
+        if (!_incoming.TryGetValue(connId, out var owner)) return;
 
         if (type == "close")
         {
@@ -863,21 +900,280 @@ public sealed class ConnectV3Service : BackgroundService
             return;
         }
 
-        var signal = new ConnectSignal
-        {
-            Type = type,
-            ConnectionId = connId,
-            Sdp = root.TryGetProperty("sdp", out var sdpEl) ? sdpEl.GetString() : null,
-            Candidate = root.TryGetProperty("candidate", out var candEl) ? candEl.GetString() : null,
-            SdpMid = root.TryGetProperty("sdpMid", out var midEl) ? midEl.GetString() : null,
-            SdpMLineIndex = root.TryGetProperty("sdpMLineIndex", out var idxEl) && idxEl.ValueKind == JsonValueKind.Number ? idxEl.GetInt32() : null,
-            State = root.TryGetProperty("state", out var stEl) ? stEl.GetString() : null
-        };
-
+        var signal = ParseSignal(root, type, connId);
         if (type == "offer" && !string.IsNullOrEmpty(signal.Sdp))
             owner.Auth.SetOffer(signal.Sdp);
 
         await owner.Transport.ApplySignalAsync(signal, ct);
+    }
+
+    private static ConnectSignal ParseSignal(JsonElement root, string type, string connId) => new()
+    {
+        Type = type,
+        ConnectionId = connId,
+        Sdp = root.TryGetProperty("sdp", out var sdpEl) ? sdpEl.GetString() : null,
+        Candidate = root.TryGetProperty("candidate", out var candEl) ? candEl.GetString() : null,
+        SdpMid = root.TryGetProperty("sdpMid", out var midEl) ? midEl.GetString() : null,
+        SdpMLineIndex = root.TryGetProperty("sdpMLineIndex", out var idxEl) && idxEl.ValueKind == JsonValueKind.Number ? idxEl.GetInt32() : null,
+        State = root.TryGetProperty("state", out var stEl) ? stEl.GetString() : null
+    };
+
+    public ConnectV3PeersResponse GetScopeBoxPeers()
+    {
+        ConnectV3ScopeConfiguration? cfg;
+        lock (_gate) cfg = _config;
+        if (cfg is null)
+        {
+            return new ConnectV3PeersResponse(false, null, null, []);
+        }
+
+        var serverBase = cfg.ServerUrl.TrimEnd('/');
+        var peers = _peers.Values
+            .Where(static p => string.Equals(p.Kind, "box", StringComparison.Ordinal) && p.CertVerified && !p.Revoked)
+            .OrderByDescending(static p => p.Online)
+            .ThenBy(static p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(p => new ConnectV3PeerInfo(
+                p.NodeId,
+                p.Name,
+                p.Os,
+                p.Version,
+                p.Online,
+                p.SessionCount,
+                p.NeedsAttention,
+                _outgoingByPeer.TryGetValue(p.NodeId, out var t) && t.Tunnel.IsAuthenticated,
+                $"{serverBase}/{Uri.EscapeDataString(p.Name)}"))
+            .ToArray();
+
+        return new ConnectV3PeersResponse(true, cfg.ScopeName, cfg.ServerUrl, peers);
+    }
+
+    public async Task<ConnectV3PeerProxyResponse> SendPeerHttpAsync(
+        string peerNameOrId,
+        string method,
+        string path,
+        string? contentType,
+        string? body,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(peerNameOrId))
+            throw new ArgumentException("peer is required (box name such as 'jomacneo' or 32-hex nodeId).");
+        if (string.IsNullOrWhiteSpace(path) || !path.StartsWith("/", StringComparison.Ordinal))
+            throw new ArgumentException("path must start with '/' (e.g. '/api/sessions').");
+
+        var peer = ResolveBoxPeer(peerNameOrId);
+        var bodyBytes = string.IsNullOrEmpty(body) ? null : Encoding.UTF8.GetBytes(body);
+        var effectiveContentType = !string.IsNullOrWhiteSpace(contentType)
+            ? contentType
+            : (bodyBytes is not null ? "application/json" : null);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var owner = await GetOrConnectOutgoingAsync(peer, ct).ConfigureAwait(false);
+            try
+            {
+                var res = await owner.Tunnel.SendHttpAsync(method, path, effectiveContentType, bodyBytes, ct).ConfigureAwait(false);
+                res.Headers.TryGetValue("Content-Type", out var resCt);
+                return new ConnectV3PeerProxyResponse
+                {
+                    PeerNodeId = peer.NodeId,
+                    PeerName = peer.Name,
+                    Status = res.Status,
+                    ContentType = resCt,
+                    Body = Encoding.UTF8.GetString(res.Body)
+                };
+            }
+            catch (Exception) when (attempt == 0 && !ct.IsCancellationRequested)
+            {
+                await RemoveOutgoingAsync(owner.ConnectionId).ConfigureAwait(false);
+            }
+        }
+
+        throw new IOException($"Failed to send tunneled HTTP request to peer '{peer.Name}'.");
+    }
+
+    private PeerState ResolveBoxPeer(string peerNameOrId)
+    {
+        var query = peerNameOrId.Trim();
+        var match = _peers.Values.FirstOrDefault(p =>
+            string.Equals(p.Kind, "box", StringComparison.Ordinal) &&
+            (string.Equals(p.NodeId, query, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(p.Name, query, StringComparison.OrdinalIgnoreCase)));
+
+        if (match is null)
+            throw new ArgumentException($"Peer box '{peerNameOrId}' was not found in the current Link v3 scope.");
+        if (!match.CertVerified || match.Revoked || IsNodeRevoked(match.NodeId))
+            throw new InvalidOperationException($"Peer box '{match.Name}' is not certificate-verified or has been revoked.");
+        if (!match.Online)
+            throw new InvalidOperationException($"Peer box '{match.Name}' is currently offline.");
+        return match;
+    }
+
+    private async Task<OutgoingTunnelOwner> GetOrConnectOutgoingAsync(PeerState peer, CancellationToken ct)
+    {
+        if (_outgoingByPeer.TryGetValue(peer.NodeId, out var existing) && existing.Tunnel.IsAuthenticated)
+        {
+            return existing;
+        }
+
+        await _outgoingConnectGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_outgoingByPeer.TryGetValue(peer.NodeId, out existing) && existing.Tunnel.IsAuthenticated)
+            {
+                return existing;
+            }
+
+            Func<ReadOnlyMemory<byte>, CancellationToken, Task>? sendSignal;
+            lock (_gate) sendSignal = _sendActiveSignal;
+            if (sendSignal is null)
+            {
+                throw new InvalidOperationException("Link v3 signaling is not connected.");
+            }
+
+            var reqId = Guid.NewGuid().ToString("N")[..16];
+            var tcs = new TaskCompletionSource<OutgoingTunnelOwner>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingOutgoing[reqId] = tcs;
+            try
+            {
+                var msgBytes = JsonSerializer.SerializeToUtf8Bytes(
+                    new ConnectV3WsConnectPeerMessage("connect_peer", reqId, peer.NodeId),
+                    ConnectV3JsonContext.Default.ConnectV3WsConnectPeerMessage);
+                await sendSignal(msgBytes, ct).ConfigureAwait(false);
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
+                var owner = await tcs.Task.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+                await owner.Tunnel.WaitForAuthenticatedAsync(timeoutCts.Token).ConfigureAwait(false);
+                return owner;
+            }
+            finally
+            {
+                _pendingOutgoing.TryRemove(reqId, out _);
+            }
+        }
+        finally
+        {
+            _outgoingConnectGate.Release();
+        }
+    }
+
+    private void HandleConnectError(JsonElement root)
+    {
+        var reqId = root.TryGetProperty("requestId", out var rEl) ? rEl.GetString() : null;
+        var err = root.TryGetProperty("error", out var eEl) ? eEl.GetString() : "connect_error";
+        if (!string.IsNullOrEmpty(reqId) && _pendingOutgoing.TryRemove(reqId, out var tcs))
+        {
+            tcs.TrySetException(new InvalidOperationException($"Link v3 peer connection failed: {err}"));
+        }
+    }
+
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Ownership transfers to OutgoingTunnelOwner or is disposed in catch.")]
+    [SuppressMessage("IDisposableAnalyzers.Correctness", "IDISP001:Dispose created", Justification = "Ownership transfers to OutgoingTunnelOwner or is disposed in catch.")]
+    private async Task HandleInitiatorPeerConnectAsync(ClientWebSocket ws, ConnectV3ScopeConfiguration cfg, JsonElement root, CancellationToken ct)
+    {
+        var reqId = root.TryGetProperty("requestId", out var rEl) ? rEl.GetString() : null;
+        var connId = root.TryGetProperty("connectionId", out var cEl) ? cEl.GetString() : null;
+        var peerNodeId = root.TryGetProperty("peerNodeId", out var pEl) ? pEl.GetString() : null;
+        if (string.IsNullOrEmpty(connId) || string.IsNullOrEmpty(peerNodeId)) return;
+
+        if (!_peers.TryGetValue(peerNodeId, out var peer) || !peer.CertVerified || peer.Revoked || IsNodeRevoked(peerNodeId))
+        {
+            if (!string.IsNullOrEmpty(reqId) && _pendingOutgoing.TryRemove(reqId, out var rej))
+                rej.TrySetException(new InvalidOperationException("Peer is unverified or revoked."));
+            await SendSocketJsonAsync(ws, new ConnectV3WsCloseMessage("close", connId), ConnectV3JsonContext.Default.ConnectV3WsCloseMessage, ct);
+            return;
+        }
+
+        var iceServers = root.TryGetProperty("iceServers", out var iceEl)
+            ? JsonSerializer.Deserialize(iceEl.GetRawText(), ConnectJsonContext.Default.ConnectIceServerArray) ?? []
+            : [];
+        var relayOnly = root.TryGetProperty("relayOnly", out var roEl) && roEl.ValueKind == JsonValueKind.True;
+
+        var nodePrivD = ConnectLinkCrypto.Decode(cfg.NodePrivD, 64);
+        var nodePub = ConnectLinkCrypto.Decode(cfg.NodePub, 128);
+        var peerPub = ConnectLinkCrypto.Decode(peer.PublicKey, 128);
+        var metaKey = ConnectLinkCrypto.Decode(cfg.MetaKey, 64);
+        var scopePqPsk = ConnectV3Crypto.DeriveScopePqPsk(metaKey, cfg.ServerUrl, cfg.ScopeId);
+        CryptographicOperations.ZeroMemory(metaKey);
+        var identity = ConnectV3Crypto.ImportP256Private(nodePrivD, nodePub);
+        CryptographicOperations.ZeroMemory(nodePrivD);
+
+        var auth = new ConnectV3PeerAuthentication(cfg.ScopeId, connId, cfg.NodeId, peerNodeId, peerPub, scopePqPsk, identity, isInitiator: true);
+        CryptographicOperations.ZeroMemory(scopePqPsk);
+        var signalCfg = new ConnectSignal { Type = "connect", ConnectionId = connId, IceServers = iceServers, RelayOnly = relayOnly, IsInitiator = true };
+
+        ConnectWebRtcTransport? transport = null;
+        ConnectOutgoingTunnel? tunnel = null;
+        try
+        {
+            transport = await ConnectWebRtcTransport.CreateAsync(
+                _settings.SettingsDirectory,
+                signalCfg,
+                onSignal: async sig =>
+                {
+                    if (sig.Type == "offer" && !string.IsNullOrEmpty(sig.Sdp)) auth.SetOffer(sig.Sdp);
+                    await SendSocketJsonAsync(ws, new ConnectV3WsSignalMessage(
+                        sig.Type,
+                        connId,
+                        sig.Sdp,
+                        sig.Candidate,
+                        sig.SdpMid,
+                        sig.SdpMLineIndex,
+                        sig.State), ConnectV3JsonContext.Default.ConnectV3WsSignalMessage, ct);
+                },
+                onFrame: frame => tunnel is not null ? tunnel.ReceiveFrameAsync(auth.OpenIncoming(frame)) : Task.CompletedTask,
+                onOpen: () => Task.CompletedTask,
+                onFailure: () => { _ = RemoveOutgoingAsync(connId); },
+                ct);
+
+            tunnel = new ConnectOutgoingTunnel(
+                send: (frame, token) => transport.SendAsync(auth.SealOutgoing(frame), token),
+                peer: auth,
+                ct: ct);
+
+            var owner = new OutgoingTunnelOwner(connId, peerNodeId, transport, tunnel, auth, identity);
+            _outgoingByConnId[connId] = owner;
+            _outgoingByPeer[peerNodeId] = owner;
+            if (!string.IsNullOrEmpty(reqId) && _pendingOutgoing.TryRemove(reqId, out var tcs))
+            {
+                tcs.TrySetResult(owner);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(() => $"Link v3 outgoing peer {peerNodeId[..8]} failed: {ex.Message}");
+            if (tunnel is not null) await tunnel.DisposeAsync();
+            if (transport is not null) await transport.DisposeAsync();
+            auth.Dispose();
+            identity.Dispose();
+            if (!string.IsNullOrEmpty(reqId) && _pendingOutgoing.TryRemove(reqId, out var tcs))
+                tcs.TrySetException(ex);
+            await SendSocketJsonAsync(ws, new ConnectV3WsCloseMessage("close", connId), ConnectV3JsonContext.Default.ConnectV3WsCloseMessage, ct);
+        }
+    }
+
+    private async Task RemoveOutgoingAsync(string connId)
+    {
+        if (_outgoingByConnId.TryRemove(connId, out var owner))
+        {
+            if (_outgoingByPeer.TryGetValue(owner.PeerNodeId, out var current) && ReferenceEquals(current, owner))
+            {
+                _outgoingByPeer.TryRemove(owner.PeerNodeId, out _);
+            }
+            await owner.DisposeAsync();
+        }
+    }
+
+    private async Task CloseAllOutgoingAsync()
+    {
+        foreach (var kv in _pendingOutgoing)
+        {
+            kv.Value.TrySetCanceled();
+        }
+        _pendingOutgoing.Clear();
+        foreach (var key in _outgoingByConnId.Keys.ToArray())
+        {
+            await RemoveOutgoingAsync(key);
+        }
     }
 
     private async Task RemoveIncomingAsync(string connId)
@@ -900,6 +1196,11 @@ public sealed class ConnectV3Service : BackgroundService
     private async Task SendSocketJsonAsync<T>(ClientWebSocket ws, T payload, JsonTypeInfo<T> typeInfo, CancellationToken ct)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, typeInfo);
+        await SendSocketBytesAsync(ws, bytes, ct);
+    }
+
+    private async Task SendSocketBytesAsync(ClientWebSocket ws, ReadOnlyMemory<byte> bytes, CancellationToken ct)
+    {
         await _signalWriter.WaitAsync(ct);
         try
         {
@@ -946,6 +1247,31 @@ public sealed class ConnectV3Service : BackgroundService
         _loopbackHandler.Dispose();
         _changed.Dispose();
         _signalWriter.Dispose();
+        _outgoingConnectGate.Dispose();
+    }
+
+    private sealed class OutgoingTunnelOwner(
+        string connectionId,
+        string peerNodeId,
+        ConnectWebRtcTransport transport,
+        ConnectOutgoingTunnel tunnel,
+        ConnectV3PeerAuthentication auth,
+        ECDsa identity) : IAsyncDisposable
+    {
+        public string ConnectionId { get; } = connectionId;
+        public string PeerNodeId { get; } = peerNodeId;
+        public ConnectWebRtcTransport Transport { get; } = transport;
+        public ConnectOutgoingTunnel Tunnel { get; } = tunnel;
+        public ConnectV3PeerAuthentication Auth { get; } = auth;
+
+        [SuppressMessage("IDisposableAnalyzers.Correctness", "IDISP007:Don't dispose injected", Justification = "OutgoingTunnelOwner explicitly takes ownership of per-connection resources.")]
+        public async ValueTask DisposeAsync()
+        {
+            await Tunnel.DisposeAsync();
+            await Transport.DisposeAsync();
+            Auth.Dispose();
+            identity.Dispose();
+        }
     }
 
     private sealed class IncomingTunnelOwner(string peerNodeId, ConnectWebRtcTransport transport, ConnectTunnel tunnel, ConnectV3PeerAuthentication auth, ECDsa identity) : IAsyncDisposable

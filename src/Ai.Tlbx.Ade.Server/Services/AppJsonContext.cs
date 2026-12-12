@@ -430,6 +430,7 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(Services.ComputerUse.ComputerClipboardResponse))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerHelperRequest))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerHelperResponse))]
+[JsonSerializable(typeof(Services.Connect.ConnectV3PeerProxyRequest))]
 [JsonSerializable(typeof(Services.Android.AndroidScreenrecordRequest))]
 [JsonSerializable(typeof(Services.Android.AndroidScreenrecordResponse))]
 [JsonSerializable(typeof(Services.Android.AndroidLogcatResponse))]
