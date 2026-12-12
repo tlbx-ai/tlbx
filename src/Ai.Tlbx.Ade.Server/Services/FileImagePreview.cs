@@ -10,7 +10,7 @@ internal static class FileImagePreview
     internal const int MaxHeight = 360;
     private const int MaxCacheBytes = 8 * 1024 * 1024;
     private const long MaxPixels = 64_000_000;
-    private const long MaxEncodedBytes = 64 * 1024 * 1024;
+    internal const long MaxEncodedBytes = 64 * 1024 * 1024;
     private static readonly Lock CacheLock = new();
     private static readonly Dictionary<string, Entry> Cache = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private static readonly SemaphoreSlim DecodeGate = new(1, 1);
