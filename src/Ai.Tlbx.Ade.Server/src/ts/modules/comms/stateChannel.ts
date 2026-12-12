@@ -35,6 +35,7 @@ import { updateEmptyState, updateMobileTitle } from '../sidebar/sessionList';
 import { renderUpdatePanel } from '../updating/checker';
 import {
   handleComputerUseWsMessage,
+  reconcileComputerUseSessions,
   type ComputerUseWsMessage,
 } from '../smartInput/computerUseBar';
 import { getRememberedActiveSessionId } from '../updating/appShellState';
@@ -654,6 +655,7 @@ export function handleStateUpdate(
   removeClosedSessions(validSessions);
   validSessions.forEach(syncSessionTerminalState);
   const sessionsChanged = setSessions(validSessions);
+  reconcileComputerUseSessions(serverSessionIds, sessionsChanged);
   if (sessionsChanged) {
     updateEmptyState();
   }

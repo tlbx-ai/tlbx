@@ -1749,7 +1749,7 @@
   "sidebar.filterTerminals": "ターミナルを絞り込む",
   "sidebar.followingBrowser": "ブラウザに追従（スケールのみ）",
   "sidebar.footerUpdateAvailable": "アップデートあり",
-  "sidebar.globalHistory": "Resume",
+  "sidebar.globalHistory": "再開",
   "sidebar.hide": "サイドバーを隠す",
   "sidebar.humanControlled": "人間が操作",
   "sidebar.inputHistory": "履歴",

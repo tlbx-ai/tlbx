@@ -287,7 +287,7 @@ public sealed class ConnectV3Service : BackgroundService
             var joinSig = ConnectV3Crypto.SignDomain(inviteKey, "tlbx-link/v3/join|", joinProofBytes);
 
             var recordJson = JsonSerializer.SerializeToUtf8Bytes(
-                new ConnectV3NodeRecord(boxName, "box", GetOsLabel(), GetAppVersion()),
+                new ConnectV3NodeRecord(boxName, "box", OsLabel, GetAppVersion()),
                 ConnectV3JsonContext.Default.ConnectV3NodeRecord);
             var record = ConnectV3Crypto.EncryptOpaque(metaKey, $"tlbx-link/v3/record|{origin}|{invite.ScopeId}|{nodeId}", recordJson);
 
@@ -528,7 +528,7 @@ public sealed class ConnectV3Service : BackgroundService
                             false))
                         .Take(64)
                         .ToArray();
-                    var summary = new ConnectV3PresenceSummary(sessions, GetAppVersion(), GetOsLabel(), DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    var summary = new ConnectV3PresenceSummary(sessions, GetAppVersion(), OsLabel, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                     var json = JsonSerializer.SerializeToUtf8Bytes(summary, ConnectV3JsonContext.Default.ConnectV3PresenceSummary);
                     var hash = Convert.ToHexStringLower(SHA256.HashData(json[..Math.Max(0, json.Length - 20)]));
                     if (hash != lastPayloadHash)
@@ -950,7 +950,7 @@ public sealed class ConnectV3Service : BackgroundService
         lock (_gate) cfg = _config;
         if (cfg is null)
         {
-            return new ConnectV3PeersResponse(false, null, null, []);
+            return new ConnectV3PeersResponse(false, null, null, [], LocalOs: OsLabel);
         }
 
         var serverBase = cfg.ServerUrl.TrimEnd('/');
@@ -970,7 +970,7 @@ public sealed class ConnectV3Service : BackgroundService
                 $"{serverBase}/{Uri.EscapeDataString(p.Name)}"))
             .ToArray();
 
-        return new ConnectV3PeersResponse(true, cfg.ScopeName, cfg.ServerUrl, peers);
+        return new ConnectV3PeersResponse(true, cfg.ScopeName, cfg.ServerUrl, peers, cfg.BoxName, OsLabel);
     }
 
     public async Task<ConnectV3PeerProxyResponse> SendPeerHttpAsync(
@@ -1298,11 +1298,35 @@ public sealed class ConnectV3Service : BackgroundService
         }
     }
 
-    private static string GetOsLabel() =>
-        RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "Windows"
-        : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "macOS"
-        : RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ? "Linux"
-        : "Unknown";
+    private static readonly string OsLabel = GetOsLabel();
+
+    private static string GetOsLabel()
+    {
+        var version = Environment.OSVersion.Version;
+        if (OperatingSystem.IsMacOS())
+            return string.Create(CultureInfo.InvariantCulture, $"macOS {version.Major}.{version.Minor}");
+        if (OperatingSystem.IsWindows())
+        {
+            // Windows 10 and 11 both report NT 10.0. Server editions can share those builds.
+            try
+            {
+                const string key = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+                if (Microsoft.Win32.Registry.GetValue(key, "InstallationType", null) is string type)
+                {
+                    if (type.StartsWith("Server", StringComparison.OrdinalIgnoreCase))
+                        return string.Create(CultureInfo.InvariantCulture, $"Win Server {version.Build}");
+                    if (type == "Client" && version.Major == 10)
+                        return version.Build >= 22000 ? "Win11" : "Win10";
+                }
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+            {
+                // A restricted service account may not be able to read the edition.
+            }
+            return "Windows";
+        }
+        return RuntimeInformation.OSDescription;
+    }
 
     private static string GetAppVersion() =>
         typeof(ConnectV3Service).Assembly.GetName().Version?.ToString() ?? "dev";
