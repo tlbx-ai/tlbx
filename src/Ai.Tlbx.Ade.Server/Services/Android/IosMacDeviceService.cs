@@ -620,6 +620,41 @@ public sealed class IosMacDeviceService
         if (proc.ExitCode != 0) throw new AdbProtocolException("Failed to copy text to the simulator.");
     }
 
+    private static async Task TypeIdbTextAsync(string udid, string text, CancellationToken ct)
+    {
+        // idb translates text using a US HID map. Compose German characters on
+        // the simulator itself, including on Xcode versions with broken pbcopy.
+        text = text.ReplaceLineEndings("\n");
+        if (text.Any(c => c != '\n' && (c < ' ' || c > '~') && !"äöüÄÖÜß".Contains(c, StringComparison.Ordinal)))
+        {
+            await CopySimulatorTextAsync(udid, text, ct).ConfigureAwait(false);
+            await RunIdbAsync(["ui", "key", "--udid", udid, "--command", "25"], ct).ConfigureAwait(false);
+            return;
+        }
+
+        var plain = new StringBuilder();
+        async Task FlushAsync()
+        {
+            if (plain.Length == 0) return;
+            await RunIdbAsync(["ui", "text", "--udid", udid, "--", plain.ToString()], ct).ConfigureAwait(false);
+            plain.Clear();
+        }
+
+        foreach (var c in text)
+        {
+            if (c <= '~')
+            {
+                plain.Append(c);
+                continue;
+            }
+            await FlushAsync().ConfigureAwait(false);
+            // Option-S produces sharp s. Option-U followed by a vowel adds a diaeresis.
+            await RunIdbAsync(["ui", "key", "--udid", udid, "--option", c == 'ß' ? "22" : "24"], ct).ConfigureAwait(false);
+            if (c != 'ß') plain.Append("aouAOU"["äöüÄÖÜ".IndexOf(c, StringComparison.Ordinal)]);
+        }
+        await FlushAsync().ConfigureAwait(false);
+    }
+
     private static async Task ExecuteIdbStepAsync(string udid, string action, AndroidBatchStep step, CancellationToken ct)
     {
         var density = action is "tap" or "swipe" ? await GetIdbDensityAsync(udid, ct).ConfigureAwait(false) : 1;
@@ -648,16 +683,7 @@ public sealed class IosMacDeviceService
 
             case "text":
                 if (string.IsNullOrEmpty(step.Text)) throw new ArgumentException("text requires non-empty text.");
-                if (step.Text.Any(c => c < ' ' || c > '~'))
-                {
-                    // idb's HID text map only covers printable US keyboard characters.
-                    await CopySimulatorTextAsync(udid, step.Text, ct).ConfigureAwait(false);
-                    await RunIdbAsync(["ui", "key", "--udid", udid, "--command", "25"], ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    await RunIdbAsync(["ui", "text", "--udid", udid, "--", step.Text], ct).ConfigureAwait(false);
-                }
+                await TypeIdbTextAsync(udid, step.Text, ct).ConfigureAwait(false);
                 break;
 
             case "key":

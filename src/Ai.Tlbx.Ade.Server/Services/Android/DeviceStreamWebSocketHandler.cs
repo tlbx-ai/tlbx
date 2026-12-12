@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 
 namespace Ai.Tlbx.Ade.Server.Services.Android;
 
@@ -122,7 +123,15 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         using var sendLock = new SemaphoreSlim(1, 1);
 
-        var receiveTask = ReceiveClientCommandsAsync(ws, serial, sendLock, cts);
+        // Continue reading close frames while the current gesture or text command
+        // runs. Switching sessions must cancel queued input on the old socket.
+        var commands = Channel.CreateBounded<string>(new BoundedChannelOptions(64)
+        {
+            SingleReader = true,
+            SingleWriter = true
+        });
+        var receiveTask = ReceiveClientCommandsAsync(ws, commands.Writer, cts);
+        var controlTask = RunCommandsAsync(ws, serial, sendLock, commands.Reader, cts.Token);
 
         try
         {
@@ -161,7 +170,7 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         finally
         {
             await cts.CancelAsync().ConfigureAwait(false);
-            try { await receiveTask.ConfigureAwait(false); } catch { /* ignore */ }
+            try { await Task.WhenAll(receiveTask, controlTask).ConfigureAwait(false); } catch { /* ignore */ }
             if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
             {
                 try
@@ -394,7 +403,16 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         }
     }
 
-    private async Task ReceiveClientCommandsAsync(WebSocket ws, string serial, SemaphoreSlim sendLock, CancellationTokenSource cts)
+    private async Task RunCommandsAsync(WebSocket ws, string serial, SemaphoreSlim sendLock, ChannelReader<string> reader, CancellationToken ct)
+    {
+        await foreach (var json in reader.ReadAllAsync(ct).ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+            await ExecuteControlCommandAsync(ws, serial, json, sendLock, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task ReceiveClientCommandsAsync(WebSocket ws, ChannelWriter<string> writer, CancellationTokenSource cts)
     {
         var buf = new byte[4096];
         using var msgBuf = new MemoryStream();
@@ -420,8 +438,7 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
 
                 var json = Encoding.UTF8.GetString(msgBuf.ToArray());
                 msgBuf.SetLength(0);
-                // Keep tap, text and key events in wire order while frames stream independently.
-                await ExecuteControlCommandAsync(ws, serial, json, sendLock, cts.Token).ConfigureAwait(false);
+                await writer.WriteAsync(json, cts.Token).ConfigureAwait(false);
             }
         }
         catch

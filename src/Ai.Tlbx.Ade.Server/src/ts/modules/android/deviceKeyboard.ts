@@ -40,8 +40,12 @@ export class DeviceKeyboard {
       this.composing = false;
       this.collect();
     });
-    input.addEventListener('input', () => this.collect());
-    input.addEventListener('blur', () => this.flush());
+    input.addEventListener('input', () => {
+      this.collect();
+    });
+    input.addEventListener('blur', () => {
+      this.flush();
+    });
   }
 
   focus(): void {
@@ -53,7 +57,9 @@ export class DeviceKeyboard {
     if (document.activeElement === this.input) {
       this.pending += this.input.value;
       window.clearTimeout(this.timer);
-      this.timer = window.setTimeout(() => this.flush(), 90);
+      this.timer = window.setTimeout(() => {
+        this.flush();
+      }, 90);
     }
     this.input.value = '';
   }
