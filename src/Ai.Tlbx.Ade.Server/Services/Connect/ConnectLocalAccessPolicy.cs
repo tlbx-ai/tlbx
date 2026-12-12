@@ -8,6 +8,9 @@ internal static class ConnectLocalAccessPolicy
 {
     internal static bool IsSetupPath(string path, string? method = null) =>
         !(HttpMethods.IsGet(method ?? "") && path.Equals("/api/connect/v3/diagnostics", StringComparison.OrdinalIgnoreCase))
+        && !path.Equals("/api/connect/v3/peers", StringComparison.OrdinalIgnoreCase)
+        && !path.StartsWith("/api/connect/v3/peers/", StringComparison.OrdinalIgnoreCase)
+        && !path.StartsWith("/api/connect/v3/peer-proxy/", StringComparison.OrdinalIgnoreCase)
         && (path.Equals("/connect.html", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/connect-setup.", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/connect", StringComparison.OrdinalIgnoreCase)
