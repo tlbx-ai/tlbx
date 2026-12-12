@@ -11,9 +11,10 @@ const repositoryRoot = resolve(scriptDirectory, '..', '..');
 // Every corner, lid seam, body edge, flap anchor, eye, and side glyph derives
 // from these values; independent points cannot drift apart.
 const defaults = {
-  stroke: 8,
+  stroke: 11,
+  sidebarStroke: 14,
   compactStroke: 22,
-  gStroke: 8.5,
+  gStroke: 11,
   compactGStroke: 22,
   compactGScale: 1.35,
   compactScale: 0.03655,
@@ -52,6 +53,7 @@ const defaults = {
 
 const numericKeys = new Set([
   'stroke',
+  'sidebarStroke',
   'compactStroke',
   'gStroke',
   'compactGStroke',
@@ -247,14 +249,17 @@ function svgDocument(config, options = {}) {
       : tile === 'full'
         ? compact
           ? '  <rect width="16" height="16" fill="var(--tlbx-background)"/>\n'
-          : '  <rect width="400" height="400" fill="var(--tlbx-background)"/>\n'
+          : `  <rect width="400" height="400" fill="var(--tlbx-background)"/>
+  <!-- Android may mask everything outside the centered 40%-radius safe circle.
+       Keep the complete toolbox, including its stroke, inside that circle. -->
+`
         : '';
   const markTransform = foreground
     ? 'translate(96 96) scale(.8)'
     : compact
     ? `translate(${config.compactOffsetX} ${config.compactOffsetY}) scale(${config.compactScale})`
     : tile !== false && !compact
-      ? 'translate(20 20) scale(.9)'
+      ? 'translate(70 70) scale(.65)'
       : '';
   const transformAttribute = markTransform ? ` transform="${markTransform}"` : '';
   const description =
@@ -279,11 +284,20 @@ ${tileMarkup}  <g${transformAttribute}>
 }
 
 const config = parseArguments(process.argv.slice(2));
+// Keep the app artwork independent of the web UI weights and inside the maskable safe area.
+const appIcon = { ...config, stroke: 8, gStroke: 8.5 };
 const outputs = [
   ['src/Ai.Tlbx.Ade.Server/src/static/img/tlbx-toolbox.svg', svgDocument(config)],
   [
+    'src/Ai.Tlbx.Ade.Server/src/static/img/tlbx-toolbox-sidebar.svg',
+    svgDocument(
+      { ...config, stroke: config.sidebarStroke, gStroke: config.sidebarStroke },
+      { title: 'tlbx sidebar toolbox mark' },
+    ),
+  ],
+  [
     'src/Ai.Tlbx.Ade.Server/src/static/img/tlbx-toolbox-foreground.svg',
-    svgDocument(config, { foreground: true, title: 'tlbx adaptive icon foreground' }),
+    svgDocument(appIcon, { foreground: true, title: 'tlbx adaptive icon foreground' }),
   ],
   [
     'src/Ai.Tlbx.Ade.Server/src/static/img/tlbx-toolbox-compact.svg',
@@ -300,7 +314,7 @@ const outputs = [
   ],
   [
     'src/Ai.Tlbx.Ade.Server/src/static/favicon-large.svg',
-    svgDocument(config, { tile: 'full', title: 'tlbx large app icon' }),
+    svgDocument(appIcon, { tile: 'full', title: 'tlbx large app icon' }),
   ],
   [
     'src/Ai.Tlbx.Ade.Server/src/static/favicon-opaque.svg',
