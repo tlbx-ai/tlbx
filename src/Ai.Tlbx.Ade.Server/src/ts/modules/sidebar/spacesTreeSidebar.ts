@@ -69,6 +69,16 @@ import {
   createTextSpan,
 } from './spacesTreeSidebarElements';
 import { syncSidebarSessionStructuralClasses } from './spacesTreeSidebarDisplay';
+import {
+  clearSidebarRemotePeerLoading,
+  expandSidebarRemotePeer,
+  getSidebarRemotePeers,
+  initSidebarRemotePeers,
+  isSidebarRemotePeerExpanded,
+  isSidebarRemotePeerLoading,
+  toggleSidebarRemotePeer,
+  type SidebarRemotePeer,
+} from './remotePeersState';
 
 export interface SessionListCallbacks {
   onSelect: (sessionId: string, options?: SessionSelectionOptions) => void;
@@ -107,7 +117,8 @@ interface SidebarSessionNodeOptions {
 
 type SidebarRootItem =
   | { kind: 'adhoc'; sessions: SidebarSessionRef[] }
-  | { kind: 'section'; section: SidebarSpaceSection };
+  | { kind: 'section'; section: SidebarSpaceSection }
+  | { kind: 'peer'; peer: SidebarRemotePeer; sessions: SidebarSessionRef[] };
 
 interface SidebarSpaceNodeContext {
   machineId: string | null;
@@ -203,6 +214,9 @@ export function initializeSessionList(): void {
   window.addEventListener('resize', closePopovers);
   window.addEventListener('orientationchange', closePopovers);
   $terminalSizeControls.subscribe(() => {
+    renderSessionList();
+  });
+  initSidebarRemotePeers(() => {
     renderSessionList();
   });
   void refreshSidebarSpacesTree(true);
@@ -366,18 +380,41 @@ function renderSidebarTree(): void {
 function getSidebarRootItems(): SidebarRootItem[] {
   const items: SidebarRootItem[] = [];
   const adHocSessions = getAdHocSessions();
-  if (adHocSessions.length > 0) {
-    items.push({ kind: 'adhoc', sessions: adHocSessions });
+  const localAdHoc = adHocSessions.filter((entry) => !entry.session.originPeerNodeId);
+  if (localAdHoc.length > 0) {
+    items.push({ kind: 'adhoc', sessions: localAdHoc });
   }
 
   items.push(
     ...getVisibleSpaceSections().map((section) => ({ kind: 'section' as const, section })),
   );
+
+  const remoteByPeer = new Map<string, SidebarSessionRef[]>();
+  const activeId = $activeSessionId.get();
+  for (const entry of adHocSessions) {
+    const peerId = entry.session.originPeerNodeId;
+    if (!peerId) continue;
+    clearSidebarRemotePeerLoading(peerId);
+    if (entry.id === activeId && !isSidebarRemotePeerExpanded(peerId)) {
+      expandSidebarRemotePeer(peerId);
+    }
+    const list = remoteByPeer.get(peerId) ?? [];
+    list.push(entry);
+    remoteByPeer.set(peerId, list);
+  }
+
+  for (const peer of getSidebarRemotePeers()) {
+    const peerSessions = remoteByPeer.get(peer.nodeId) ?? [];
+    items.push({ kind: 'peer', peer, sessions: peerSessions });
+  }
+
   return items;
 }
 
 function getSidebarRootItemKey(item: SidebarRootItem): string {
-  return item.kind === 'adhoc' ? 'adhoc' : `target:${item.section.machineId ?? 'local'}`;
+  if (item.kind === 'adhoc') return 'adhoc';
+  if (item.kind === 'peer') return `peer:${item.peer.nodeId}`;
+  return `target:${item.section.machineId ?? 'local'}`;
 }
 
 function getSpaceKey(machineId: string | null, space: SpaceSummaryDto): string {
@@ -398,7 +435,9 @@ function getSessionKey(entry: SidebarSessionRef): string {
 }
 
 function createSidebarRootNode(item: SidebarRootItem): HTMLElement {
-  return item.kind === 'adhoc' ? createAdHocSection() : createSpaceTargetSection();
+  if (item.kind === 'adhoc') return createAdHocSection();
+  if (item.kind === 'peer') return createRemotePeerCategorySection(item.peer.nodeId);
+  return createSpaceTargetSection();
 }
 
 function patchSidebarRootNode(node: HTMLElement, item: SidebarRootItem): void {
@@ -406,8 +445,127 @@ function patchSidebarRootNode(node: HTMLElement, item: SidebarRootItem): void {
     patchAdHocSection(node, item.sessions);
     return;
   }
+  if (item.kind === 'peer') {
+    patchRemotePeerCategorySection(node, item.peer, item.sessions);
+    return;
+  }
 
   patchSpaceTargetSection(node, item.section);
+}
+
+function createRemotePeerCategorySection(nodeId: string): HTMLElement {
+  const wrapper = document.createElement('section');
+  wrapper.className = 'sidebar-peer-category';
+  wrapper.dataset.peerNodeId = nodeId;
+
+  const header = document.createElement('button');
+  header.type = 'button';
+  header.className = 'sidebar-peer-header';
+  header.innerHTML =
+    '<span class="sidebar-peer-chevron" aria-hidden="true">&#9656;</span>' +
+    '<span class="sidebar-peer-dot" aria-hidden="true"></span>' +
+    '<span class="sidebar-peer-name"></span>' +
+    '<span class="sidebar-peer-count"></span>' +
+    '<span class="sidebar-peer-meta"></span>';
+  header.addEventListener('click', () => {
+    const id = wrapper.dataset.peerNodeId;
+    if (id) toggleSidebarRemotePeer(id);
+  });
+  wrapper.appendChild(header);
+
+  const list = document.createElement('div');
+  list.className = 'sidebar-peer-sessions';
+  wrapper.appendChild(list);
+
+  const status = document.createElement('div');
+  status.className = 'sidebar-peer-status';
+  status.hidden = true;
+  wrapper.appendChild(status);
+
+  return wrapper;
+}
+
+function patchRemotePeerCategorySection(
+  wrapper: HTMLElement,
+  peer: SidebarRemotePeer,
+  sessions: SidebarSessionRef[],
+): void {
+  wrapper.dataset.peerNodeId = peer.nodeId;
+  const expanded = isSidebarRemotePeerExpanded(peer.nodeId);
+  wrapper.classList.toggle('expanded', expanded);
+  wrapper.classList.toggle('offline', !peer.online);
+
+  patchRemotePeerHeader(wrapper, peer, expanded, sessions.length);
+
+  const list = wrapper.querySelector<HTMLElement>('.sidebar-peer-sessions');
+  if (list) {
+    list.hidden = !expanded || sessions.length === 0;
+    reconcileSidebarSessions(list, expanded ? sessions : [], {
+      reorderScope: null,
+    });
+  }
+
+  patchRemotePeerStatus(wrapper, peer, expanded, sessions.length);
+}
+
+function patchRemotePeerHeader(
+  wrapper: HTMLElement,
+  peer: SidebarRemotePeer,
+  expanded: boolean,
+  sessionCount: number,
+): void {
+  const header = wrapper.querySelector<HTMLButtonElement>('.sidebar-peer-header');
+  if (header) {
+    header.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    const osSuffix = peer.os ? ` (${peer.os})` : '';
+    const actionHint = expanded ? 'Click to collapse' : 'Click to show remote sessions';
+    header.title = peer.online
+      ? `${peer.name}${osSuffix} · ${actionHint}`
+      : `${peer.name} (offline)`;
+  }
+
+  wrapper.querySelector<HTMLElement>('.sidebar-peer-dot')?.classList.toggle('online', peer.online);
+  setElementTextIfChanged(wrapper.querySelector<HTMLElement>('.sidebar-peer-name'), peer.name);
+
+  const count = expanded && sessionCount > 0 ? sessionCount : peer.sessionCount;
+  setElementTextIfChanged(
+    wrapper.querySelector<HTMLElement>('.sidebar-peer-count'),
+    count > 0 ? `(${count})` : '',
+  );
+  setElementTextIfChanged(
+    wrapper.querySelector<HTMLElement>('.sidebar-peer-meta'),
+    peer.online ? (peer.os ?? '') : 'offline',
+  );
+}
+
+function patchRemotePeerStatus(
+  wrapper: HTMLElement,
+  peer: SidebarRemotePeer,
+  expanded: boolean,
+  sessionCount: number,
+): void {
+  const statusEl = wrapper.querySelector<HTMLElement>('.sidebar-peer-status');
+  if (!statusEl) return;
+
+  if (!expanded || sessionCount > 0) {
+    statusEl.hidden = true;
+    return;
+  }
+
+  statusEl.hidden = false;
+  if (!peer.online) {
+    statusEl.textContent = 'Offline';
+  } else if (isSidebarRemotePeerLoading(peer.nodeId) || peer.sessionCount > 0) {
+    statusEl.textContent = 'Connecting…';
+  } else {
+    statusEl.textContent = 'No open sessions';
+  }
+}
+
+function setElementTextIfChanged(el: HTMLElement | null, text: string): void {
+  if (el && el.textContent !== text) {
+    el.textContent = text;
+  }
 }
 
 function getVisibleSpaceSections(): SidebarSpaceSection[] {

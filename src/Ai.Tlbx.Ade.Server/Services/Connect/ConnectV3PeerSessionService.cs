@@ -27,6 +27,8 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
     private readonly ConcurrentDictionary<string, PeerSessionRoute> _byAlias = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _aliasByPeerRemote = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IReadOnlyList<SessionInfoDto>> _sessionsByPeer = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> _enabledPeers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> _peerBackoffUntilTick = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _refreshSignal = new(0, 1);
 
     private CancellationTokenSource? _cts;
@@ -102,6 +104,8 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
         string? peerPlatform,
         SessionInfoDto remoteDto)
     {
+        _enabledPeers[peerNodeId] = true;
+        _peerBackoffUntilTick.TryRemove(peerNodeId, out _);
         var rewritten = RewriteRemoteSession(peerNodeId, peerName, peerPlatform, remoteDto);
         _sessionsByPeer.AddOrUpdate(
             peerNodeId,
@@ -127,6 +131,33 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
         }
         NotifySessionsChanged();
         TriggerRefresh();
+    }
+
+    public bool SetPeerFederationEnabled(string peerNameOrId, bool enabled)
+    {
+        var snapshot = _connectV3.GetScopeBoxPeers();
+        var match = snapshot.Peers.FirstOrDefault(p =>
+            string.Equals(p.NodeId, peerNameOrId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(p.Name, peerNameOrId, StringComparison.OrdinalIgnoreCase));
+        var nodeId = match?.NodeId ?? peerNameOrId;
+        if (string.IsNullOrWhiteSpace(nodeId)) return false;
+
+        if (enabled)
+        {
+            _enabledPeers[nodeId] = true;
+            _peerBackoffUntilTick.TryRemove(nodeId, out _);
+            TriggerRefresh();
+        }
+        else
+        {
+            _enabledPeers.TryRemove(nodeId, out _);
+            if (_sessionsByPeer.TryRemove(nodeId, out _))
+            {
+                _lastFingerprint = BuildFingerprint(GetFederatedSessions());
+                NotifySessionsChanged();
+            }
+        }
+        return true;
     }
 
     public void TriggerRefresh()
@@ -207,19 +238,24 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
     private async Task PollOnceAsync(CancellationToken ct)
     {
         var snapshot = _connectV3.GetScopeBoxPeers();
-        var onlinePeers = snapshot.Enrolled
-            ? snapshot.Peers.Where(static p => p.Online).ToArray()
+        var nowTick = Environment.TickCount64;
+        var activePeers = snapshot.Enrolled
+            ? snapshot.Peers.Where(p => p.Online && _enabledPeers.ContainsKey(p.NodeId)).ToArray()
             : [];
 
-        var onlineNodeIds = new HashSet<string>(onlinePeers.Select(static p => p.NodeId), StringComparer.Ordinal);
-        foreach (var staleNodeId in _sessionsByPeer.Keys.Where(id => !onlineNodeIds.Contains(id)).ToArray())
+        var activeNodeIds = new HashSet<string>(activePeers.Select(static p => p.NodeId), StringComparer.Ordinal);
+        foreach (var staleNodeId in _sessionsByPeer.Keys.Where(id => !activeNodeIds.Contains(id)).ToArray())
         {
             _sessionsByPeer.TryRemove(staleNodeId, out _);
         }
 
-        if (onlinePeers.Length > 0)
+        var duePeers = activePeers
+            .Where(p => !_peerBackoffUntilTick.TryGetValue(p.NodeId, out var until) || nowTick >= until)
+            .ToArray();
+
+        if (duePeers.Length > 0)
         {
-            var tasks = onlinePeers.Select(peer => PollPeerAsync(peer, ct));
+            var tasks = duePeers.Select(peer => PollPeerAsync(peer, ct));
             await Task.WhenAll(tasks).ConfigureAwait(false);
         }
 
@@ -235,7 +271,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
     private async Task PollPeerAsync(ConnectV3PeerInfo peer, CancellationToken ct)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
             var (res, peerNodeId, peerName, peerOs) = await _connectV3.SendPeerHttpRawAsync(
@@ -265,6 +301,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
                 rewritten.Add(RewriteRemoteSession(peerNodeId, peerName, peerOs ?? peer.Os, remote));
             }
 
+            _peerBackoffUntilTick.TryRemove(peerNodeId, out _);
             _sessionsByPeer[peerNodeId] = rewritten;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -273,7 +310,8 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
         }
         catch (Exception ex)
         {
-            Log.Verbose(() => $"[ConnectV3PeerSessions] Failed to poll peer '{peer.Name}': {ex.Message}");
+            _peerBackoffUntilTick[peer.NodeId] = Environment.TickCount64 + 15_000;
+            Log.Warn(() => $"[ConnectV3PeerSessions] Failed to poll peer '{peer.Name}': {ex.Message}");
         }
     }
 

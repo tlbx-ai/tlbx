@@ -98,6 +98,7 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
     private readonly CancellationTokenSource _lifetime;
     private readonly ConnectFrames _frames = new();
     private readonly ConnectFrameSender _sender;
+    private readonly ConnectFrameSender _handshakeSender;
     private readonly TaskCompletionSource _authenticated = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<ConnectOutgoingHttpResult>> _pending = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConnectOutgoingWebSocket> _sockets = new(StringComparer.Ordinal);
@@ -107,12 +108,14 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
 
     public ConnectOutgoingTunnel(
         Func<ReadOnlyMemory<byte>, CancellationToken, Task> send,
+        Func<ReadOnlyMemory<byte>, CancellationToken, Task> sendPlaintext,
         ConnectV3PeerAuthentication peer,
         CancellationToken ct)
     {
         _peer = peer;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _sender = new ConnectFrameSender(send, _lifetime.Token);
+        _handshakeSender = new ConnectFrameSender(sendPlaintext, _lifetime.Token);
     }
 
     public Task WaitForAuthenticatedAsync(CancellationToken ct) =>
@@ -141,7 +144,10 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
         if (message.Type == "authChallenge")
         {
             var proof = _peer.VerifyChallengeAndCreateProof(message);
-            await SendEnvelopeAsync(proof, _lifetime.Token).ConfigureAwait(false);
+            // authProof MUST go over the wire unencrypted because the responder derives its
+            // channel keys only after verifying this proof. Subsequent frames use _sender (encrypted).
+            var proofBytes = JsonSerializer.SerializeToUtf8Bytes(proof, ConnectJsonContext.Default.ConnectEnvelope);
+            await _handshakeSender.SendAsync(proofBytes, _lifetime.Token).ConfigureAwait(false);
             return;
         }
 
@@ -352,6 +358,7 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
         }
         _sockets.Clear();
         _sender.Dispose();
+        _handshakeSender.Dispose();
         _lifetime.Dispose();
         return ValueTask.CompletedTask;
     }
