@@ -49,6 +49,14 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
 
     public async Task HandleAsync(HttpContext context)
     {
+        var auth = context.RequestServices.GetRequiredService<AuthService>();
+        var identity = auth.AuthenticateRequestWithContext(context.Request);
+        if (identity.Method == RequestAuthMethod.None)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
         var serial = context.Request.Query["serial"].ToString().Trim();
         var mode = context.Request.Query["mode"].ToString().Trim().ToLowerInvariant();
         var targetFps = ClampTargetFps(context.Request.Query["fps"].ToString());
@@ -64,24 +72,18 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             return;
         }
+        PeerSessionRoute? route = null;
         if (ConnectV3PeerSessionService.IsPeerAliasId(session.ToString()))
         {
             var peers = context.RequestServices.GetRequiredService<ConnectV3PeerSessionService>();
-            if (!peers.TryResolveAlias(session.ToString(), out var route))
+            if (!peers.TryResolveAlias(session.ToString(), out route))
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
             }
-
-            // Resolve the session before inspecting the serial. The hub's OS and
-            // installed device providers are irrelevant to a Link stream.
-            await RelayPeerAsync(context, route).ConfigureAwait(false);
-            return;
         }
-
-        // simctl targets an exact UUID. Avoid launching a second device discovery
-        // during startup, when CoreSimulator is busy bringing up the new device.
-        if (IosMacDeviceService.IsSimulatorSerial(serial))
+        // Local serial validation belongs on the machine that owns the device.
+        else if (IosMacDeviceService.IsSimulatorSerial(serial))
         {
             if (!Guid.TryParseExact(IosMacDeviceService.ExtractUdid(serial), "D", out _))
             {
@@ -103,6 +105,13 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         }
 
         using var ws = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+        using var lease = auth.TrackWebSocketAuthentication(identity, ws);
+        if (route is not null)
+        {
+            await RelayPeerAsync(context, route, ws).ConfigureAwait(false);
+            return;
+        }
+
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         using var sendLock = new SemaphoreSlim(1, 1);
 
@@ -157,19 +166,9 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         }
     }
 
-    private static async Task RelayPeerAsync(HttpContext context, PeerSessionRoute route)
+    private static async Task RelayPeerAsync(HttpContext context, PeerSessionRoute route, WebSocket browser)
     {
         var link = context.RequestServices.GetRequiredService<ConnectV3Service>();
-        var auth = context.RequestServices.GetRequiredService<AuthService>();
-        var identity = auth.AuthenticateRequestWithContext(context.Request);
-        if (identity.Method == RequestAuthMethod.None)
-        {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            return;
-        }
-
-        using var browser = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
-        using var lease = auth.TrackWebSocketAuthentication(identity, browser);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         var path = "/ws/device-stream" + ConnectV3PeerProxyMiddleware.DeviceQuery(context.Request, route);
         try
