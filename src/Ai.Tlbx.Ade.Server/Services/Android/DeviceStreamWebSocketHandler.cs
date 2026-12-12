@@ -47,6 +47,29 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         return hash;
     }
 
+    // Resolve a single unambiguous target before accepting a socket. Only an
+    // absent session ID (legacy client) or a local ID can select this host.
+    private static int? ResolveStreamTarget(HttpContext context, out string serial, out PeerSessionRoute? route)
+    {
+        route = null;
+        var query = context.Request.Query;
+        var serials = query["serial"];
+        var sessions = query["sessionId"];
+        serial = serials.ToString().Trim();
+        if (serials.Count != 1 || serial.Length == 0 || sessions.Count > 1)
+            return StatusCodes.Status400BadRequest;
+        if (sessions.Count == 0) return null;
+
+        var session = sessions.ToString();
+        if (ConnectV3PeerSessionService.IsPeerAliasId(session))
+        {
+            var peers = context.RequestServices.GetRequiredService<ConnectV3PeerSessionService>();
+            return peers.TryResolveAlias(session, out route) ? null : StatusCodes.Status404NotFound;
+        }
+
+        return session.Length == 8 && session.All(char.IsAsciiHexDigit) ? null : StatusCodes.Status400BadRequest;
+    }
+
     public async Task HandleAsync(HttpContext context)
     {
         var auth = context.RequestServices.GetRequiredService<AuthService>();
@@ -57,33 +80,17 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
             return;
         }
 
-        var serial = context.Request.Query["serial"].ToString().Trim();
-        var mode = context.Request.Query["mode"].ToString().Trim().ToLowerInvariant();
-        var targetFps = ClampTargetFps(context.Request.Query["fps"].ToString());
-        if (string.IsNullOrWhiteSpace(serial))
+        var error = ResolveStreamTarget(context, out var serial, out var route);
+        if (error is not null)
         {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            context.Response.StatusCode = error.Value;
             return;
         }
 
-        var session = context.Request.Query["sessionId"];
-        if (session.Count > 1)
-        {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
-            return;
-        }
-        PeerSessionRoute? route = null;
-        if (ConnectV3PeerSessionService.IsPeerAliasId(session.ToString()))
-        {
-            var peers = context.RequestServices.GetRequiredService<ConnectV3PeerSessionService>();
-            if (!peers.TryResolveAlias(session.ToString(), out route))
-            {
-                context.Response.StatusCode = StatusCodes.Status404NotFound;
-                return;
-            }
-        }
+        var mode = context.Request.Query["mode"].ToString().Trim().ToLowerInvariant();
+        var targetFps = ClampTargetFps(context.Request.Query["fps"].ToString());
         // Local serial validation belongs on the machine that owns the device.
-        else if (IosMacDeviceService.IsSimulatorSerial(serial))
+        if (route is null && IosMacDeviceService.IsSimulatorSerial(serial))
         {
             if (!Guid.TryParseExact(IosMacDeviceService.ExtractUdid(serial), "D", out _))
             {
@@ -91,7 +98,7 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
                 return;
             }
         }
-        else if (IosMacDeviceService.IsIosSerial(serial))
+        else if (route is null && IosMacDeviceService.IsIosSerial(serial))
         {
             try
             {
