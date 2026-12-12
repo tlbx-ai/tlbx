@@ -6,6 +6,8 @@
  * & macOS iOS Simulators/iPhones).
  */
 
+import { createWsUrl } from '../../utils/websocket';
+
 const FRAME_H264_KEY = 0x01;
 const FRAME_H264_DELTA = 0x02;
 const FRAME_PNG = 0x03;
@@ -45,11 +47,10 @@ function supportsWebCodecs(): boolean {
 
 const DEFAULT_TARGET_FPS = 10;
 
-function buildStreamUrl(serial: string, forceFrames: boolean): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+function buildStreamUrl(serial: string, sessionId: string, forceFrames: boolean): string {
   const mode = forceFrames || !supportsWebCodecs() ? 'frames' : 'auto';
-  const params = new URLSearchParams({ serial, mode, fps: String(DEFAULT_TARGET_FPS) });
-  return `${protocol}//${window.location.host}/ws/device-stream?${params.toString()}`;
+  const params = new URLSearchParams({ sessionId, serial, mode, fps: String(DEFAULT_TARGET_FPS) });
+  return createWsUrl(`/ws/device-stream?${params.toString()}`);
 }
 
 export class DeviceVideoStream {
@@ -57,6 +58,7 @@ export class DeviceVideoStream {
   private readonly ctx: CanvasRenderingContext2D | null;
   private ws: WebSocket | null = null;
   private decoder: VideoDecoder | null = null;
+  private sessionId = '';
   private activeSerial: string | null = null;
   private mode: 'h264' | 'frames' = 'frames';
   private touchWidth = 0;
@@ -110,10 +112,11 @@ export class DeviceVideoStream {
     }
   }
 
-  public start(serial: string, forceFrames = false): void {
+  public start(serial: string, sessionId: string, forceFrames = false): void {
     this.stop();
     this.stopped = false;
     this.activeSerial = serial;
+    this.sessionId = sessionId;
     this.forceFrames = forceFrames;
     this.hasRenderedFrame = false;
     this.connect();
@@ -139,7 +142,7 @@ export class DeviceVideoStream {
     this.closeDecoder();
     this.sawKeyframe = false;
 
-    const url = buildStreamUrl(this.activeSerial, this.forceFrames);
+    const url = buildStreamUrl(this.activeSerial, this.sessionId, this.forceFrames);
     const socket = new WebSocket(url);
     socket.binaryType = 'arraybuffer';
     this.ws = socket;
@@ -200,10 +203,11 @@ export class DeviceVideoStream {
 
     const decoder = new VideoDecoder({
       output: (frame: VideoFrame) => {
-        this.drawVideoFrame(frame);
+        if (this.decoder !== decoder) frame.close();
+        else this.drawVideoFrame(frame);
       },
       error: () => {
-        this.fallbackToFramesMode();
+        if (this.decoder === decoder) this.fallbackToFramesMode();
       },
     });
 

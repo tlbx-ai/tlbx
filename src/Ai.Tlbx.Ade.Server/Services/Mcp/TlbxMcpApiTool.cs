@@ -290,7 +290,11 @@ internal sealed class TlbxMcpApiInvoker(IEnumerable<EndpointDataSource> sources)
         context.SetEndpoint(endpoint);
         await using var output = new MemoryStream();
         context.Response.Body = output;
-        await endpoint.RequestDelegate(context).ConfigureAwait(false);
+        if (!context.Request.Path.StartsWithSegments("/api/android", StringComparison.OrdinalIgnoreCase) ||
+            !await Connect.ConnectV3PeerProxyMiddleware.TryForwardDeviceAsync(context, automation: true).ConfigureAwait(false))
+        {
+            await endpoint.RequestDelegate(context).ConfigureAwait(false);
+        }
         await context.Response.CompleteAsync().ConfigureAwait(false);
         var bytes = output.GetBuffer().AsSpan(0, checked((int)output.Length));
         JsonNode? data;

@@ -7,7 +7,7 @@
  * hardware keys, text input, and short screen recordings.
  */
 
-import { $activeSessionId } from '../../stores';
+import { $activeSessionId, $sessions } from '../../stores';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
 import { t } from '../i18n';
 import { setActionButtonActive, setDeviceClickHandler } from '../sessionTabs';
@@ -18,7 +18,6 @@ import { DeviceVideoStream } from './deviceVideoStream';
 
 const log = createLogger('androidDeviceDock');
 
-const DOCK_WIDTH_KEY = 'mt-android-device-dock-width';
 const DOCK_MIN_WIDTH = 280;
 const DOCK_DEFAULT_WIDTH = 380;
 const SWIPE_THRESHOLD_PX = 12;
@@ -65,6 +64,18 @@ interface PointerStartState {
   startedAt: number;
 }
 
+interface DeviceDockState {
+  open: boolean;
+  serial: string | null;
+  drawer: boolean;
+  controls: boolean;
+  width: string;
+}
+
+const sessionDocks = new Map<string, DeviceDockState>();
+let owner: string | null = null;
+let requests = new AbortController();
+let listRevision = 0;
 let isOpen = false;
 let drawerOpen = false;
 let controlsPopoverOpen = false;
@@ -170,7 +181,7 @@ function syncLiveStream(): void {
     stream.stop();
     return;
   }
-  stream.start(dev.serial);
+  if (owner) stream.start(dev.serial, owner);
 }
 
 function formatDeviceLabel(device: AndroidDeviceInfo, allDevices: AndroidDeviceInfo[]): string {
@@ -354,16 +365,35 @@ function applyActiveDeviceState(startStreamIfOnline: boolean): void {
   syncLiveStream();
 }
 
+function deviceUrl(path: string): string {
+  if (!owner || owner !== $activeSessionId.get()) throw new Error('No active device session');
+  const url = new URL(path, location.origin);
+  url.searchParams.set('sessionId', owner);
+  return url.pathname + url.search;
+}
+
+async function deviceRequest<T>(path: string, signal: AbortSignal, body?: object): Promise<T> {
+  const response = await fetch(deviceUrl(path), {
+    signal,
+    credentials: 'same-origin',
+    ...(body && {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  });
+  const raw = await response.text();
+  signal.throwIfAborted();
+  if (!response.ok) throw new Error(raw || `HTTP ${response.status}`);
+  return (raw ? JSON.parse(raw) : undefined) as T;
+}
+
 async function refreshDevices(startStreamIfOnline = false): Promise<void> {
-  const sessionId = $activeSessionId.get();
-  const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : '';
+  const revision = ++listRevision;
+  const { signal } = requests;
   try {
-    const res = await fetch(`/api/android/devices${query}`, { credentials: 'same-origin' });
-    if (!res.ok) {
-      setStatusMessage(`HTTP ${res.status}`, true);
-      return;
-    }
-    const data = (await res.json()) as AndroidDevicesResponse;
+    const data = await deviceRequest<AndroidDevicesResponse>('/api/android/devices', signal);
+    if (signal.aborted || revision !== listRevision) return;
     devices = data.devices;
     renderDeviceSelect();
 
@@ -380,6 +410,7 @@ async function refreshDevices(startStreamIfOnline = false): Promise<void> {
     }
     applyActiveDeviceState(startStreamIfOnline);
   } catch (error) {
+    if (signal.aborted) return;
     log.warn(() => `Failed to list devices: ${String(error)}`);
     setStatusMessage(String(error), true);
   }
@@ -389,22 +420,21 @@ async function changeSimulatorPower(
   dev: AndroidDeviceInfo,
   action: 'boot' | 'shutdown',
 ): Promise<void> {
-  if (busy || dev.platform !== 'ios' || !dev.isEmulator) return;
+  if (busy || !dev.isEmulator) return;
   busy = true;
   setStatusMessage(`${t(action === 'boot' ? 'androidDevice.boot' : 'androidDevice.shutdown')}…`);
   if (action === 'shutdown') {
     videoStream?.stop();
     clearDevicePreview();
   }
+  const { signal } = requests;
   try {
-    const res = await fetch(`/api/android/devices/${encodeURIComponent(dev.serial)}/${action}`, {
-      method: 'POST',
-      credentials: 'same-origin',
-    });
-    if (!res.ok) {
-      const problem = (await res.json().catch(() => null)) as { error?: string } | null;
-      throw new Error(problem?.error || `HTTP ${res.status}`);
-    }
+    await deviceRequest<undefined>(
+      `/api/android/devices/${encodeURIComponent(dev.serial)}/${action}`,
+      signal,
+      {},
+    );
+    if (signal.aborted) return;
     // The endpoint waits for simctl to finish. Reuse its result while Xcode is busy.
     const current = devices.find((device) => device.serial === dev.serial);
     if (current) {
@@ -415,17 +445,19 @@ async function changeSimulatorPower(
       await refreshDevices(true);
     }
   } catch (error) {
+    if (signal.aborted) return;
     if (dev.serial === selectedSerial) {
-      await refreshDevices(true);
       setStatusMessage(String(error), true);
+      if (action === 'shutdown') syncLiveStream();
     }
   } finally {
-    busy = false;
+    if (!signal.aborted) busy = false;
   }
 }
 
 async function toggleSessionApproval(): Promise<void> {
-  const sessionId = $activeSessionId.get() || 'global';
+  const sessionId = owner;
+  if (!sessionId) return;
   const dev = getSelectedDevice();
   if (!dev) return;
 
@@ -435,25 +467,22 @@ async function toggleSessionApproval(): Promise<void> {
     return;
   }
 
+  const { signal } = requests;
   try {
-    const res = await fetch(`/api/android/sessions/${encodeURIComponent(sessionId)}/approve`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ serial: dev.serial, approved: nextApproved }),
-    });
-    if (!res.ok) {
-      setStatusMessage(`Approval failed (${res.status})`, true);
-      return;
-    }
-    const payload = (await res.json()) as { approved?: boolean };
-    dev.approvedForSession = payload.approved ?? nextApproved;
+    const payload = await deviceRequest<{ approved: boolean }>(
+      `/api/android/sessions/${encodeURIComponent(sessionId)}/approve`,
+      signal,
+      { serial: dev.serial, approved: nextApproved },
+    );
+    if (signal.aborted) return;
+    dev.approvedForSession = payload.approved;
     renderDeviceSelect();
     updateApprovalButton();
     if (dev.approvedForSession && !videoStream?.isActive()) {
       syncLiveStream();
     }
   } catch (error) {
+    if (signal.aborted) return;
     setStatusMessage(String(error), true);
   }
 }
@@ -464,7 +493,9 @@ function updateScreenImage(serial: string, revision: number, width: number, heig
   const empty = getEl('android-device-empty');
   if (!img || serial !== selectedSerial) return;
 
-  img.src = `/api/android/devices/${encodeURIComponent(serial)}/screenshot.png?rev=${revision}&t=${Date.now()}`;
+  img.src = deviceUrl(
+    `/api/android/devices/${encodeURIComponent(serial)}/screenshot.png?rev=${revision}&t=${Date.now()}`,
+  );
   img.classList.remove('hidden');
   canvas?.classList.add('hidden');
   empty?.classList.add('hidden');
@@ -475,28 +506,23 @@ async function captureFreshScreenshot(): Promise<void> {
   const dev = getSelectedDevice();
   if (!dev || dev.state !== 'device' || busy) return;
   busy = true;
+  const { signal } = requests;
   try {
-    const sessionId = $activeSessionId.get();
-    const params = new URLSearchParams({ serial: dev.serial });
-    if (sessionId) params.set('sessionId', sessionId);
-    const res = await fetch(`/api/android/screenshot?${params.toString()}`, {
-      method: 'POST',
-      credentials: 'same-origin',
-    });
-    if (!res.ok) {
-      const errBody = await res.text();
-      setStatusMessage(errBody || `Screenshot failed (${res.status})`, true);
-      return;
-    }
-    const info = (await res.json()) as AndroidScreenshotInfo;
+    const info = await deviceRequest<AndroidScreenshotInfo>(
+      `/api/android/screenshot?serial=${encodeURIComponent(dev.serial)}`,
+      signal,
+      {},
+    );
+    if (signal.aborted) return;
     setStatusMessage('', false);
     if (!videoStream?.isActive()) {
       updateScreenImage(dev.serial, info.revision, info.width, info.height);
     }
   } catch (error) {
+    if (signal.aborted) return;
     setStatusMessage(String(error), true);
   } finally {
-    busy = false;
+    if (!signal.aborted) busy = false;
   }
 }
 
@@ -504,29 +530,19 @@ async function sendBatchSteps(steps: Array<Record<string, unknown>>): Promise<vo
   const dev = getSelectedDevice();
   if (!dev || dev.state !== 'device') return;
   const streamActive = videoStream?.isActive() ?? false;
+  const { signal } = requests;
   try {
-    const sessionId = $activeSessionId.get();
-    const res = await fetch('/api/android/batch', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sessionId,
-        serial: dev.serial,
-        steps,
-        captureScreenshot: !streamActive,
-        captureUiTree: false,
-      }),
-    });
-    if (!res.ok) {
-      const errText = await res.text();
-      setStatusMessage(errText || `Action failed (${res.status})`, true);
-      return;
-    }
-    const result = (await res.json()) as {
+    const result = await deviceRequest<{
       screenshot?: AndroidScreenshotInfo | null;
       error?: string | null;
-    };
+    }>('/api/android/batch', signal, {
+      sessionId: owner,
+      serial: dev.serial,
+      steps,
+      captureScreenshot: !streamActive,
+      captureUiTree: false,
+    });
+    if (signal.aborted) return;
     if (result.error) {
       setStatusMessage(result.error, true);
     } else {
@@ -541,6 +557,7 @@ async function sendBatchSteps(steps: Array<Record<string, unknown>>): Promise<vo
       );
     }
   } catch (error) {
+    if (signal.aborted) return;
     setStatusMessage(String(error), true);
   }
 }
@@ -555,31 +572,31 @@ async function recordClip(): Promise<void> {
     btn.disabled = true;
     btn.textContent = t('androidDevice.recording');
   }
+  const { signal } = requests;
   try {
-    const sessionId = $activeSessionId.get();
-    const res = await fetch('/api/android/screenrecord', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId, serial: dev.serial, durationSeconds: 5 }),
-    });
-    if (!res.ok) {
-      setStatusMessage(await res.text(), true);
-      return;
-    }
-    const rec = (await res.json()) as AndroidScreenrecordResponse;
+    const rec = await deviceRequest<AndroidScreenrecordResponse>(
+      '/api/android/screenrecord',
+      signal,
+      {
+        sessionId: owner,
+        serial: dev.serial,
+        durationSeconds: 5,
+      },
+    );
+    if (signal.aborted) return;
     if (link && dev.serial === selectedSerial) {
-      link.href = rec.artifactUrl;
+      link.href = deviceUrl(rec.artifactUrl);
       link.download = rec.artifactId;
       link.textContent = `MP4 (${Math.round(rec.bytes / 1024)} KB)`;
       link.classList.remove('hidden');
     }
     setStatusMessage('', false);
   } catch (error) {
+    if (signal.aborted) return;
     setStatusMessage(String(error), true);
   } finally {
-    busy = false;
-    if (btn) {
+    if (!signal.aborted) busy = false;
+    if (!signal.aborted && btn) {
       btn.disabled = false;
       btn.textContent = t('androidDevice.record');
     }
@@ -746,10 +763,12 @@ function initResizeGrip(dock: HTMLElement): void {
 
   grip.addEventListener('pointerdown', (startEvent) => {
     startEvent.preventDefault();
+    const resizingSession = owner;
     const startX = startEvent.clientX;
     const startWidth = dock.offsetWidth;
 
     const onMove = (moveEvent: PointerEvent): void => {
+      if (owner !== resizingSession) return;
       const delta = startX - moveEvent.clientX;
       const maxWidth = Math.max(DOCK_MIN_WIDTH, Math.floor(window.innerWidth * 0.7));
       const nextWidth = Math.max(DOCK_MIN_WIDTH, Math.min(maxWidth, startWidth + delta));
@@ -762,11 +781,6 @@ function initResizeGrip(dock: HTMLElement): void {
     const onUp = (): void => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      try {
-        localStorage.setItem(DOCK_WIDTH_KEY, String(dock.offsetWidth));
-      } catch {
-        // ignore storage failures
-      }
     };
 
     window.addEventListener('pointermove', onMove);
@@ -774,13 +788,61 @@ function initResizeGrip(dock: HTMLElement): void {
   });
 }
 
+function resetDeviceTarget(): void {
+  requests.abort();
+  requests = new AbortController();
+  busy = false;
+  videoStream?.stop();
+  clearDevicePreview();
+  displayedSerial = null;
+  setStatusMessage('');
+  getImageEl('android-device-screen')?.removeAttribute('src');
+  getAnchorEl('android-device-recording-link')?.removeAttribute('href');
+  const text = getInputEl('android-device-text-input');
+  if (text) text.value = '';
+  const record = getButtonEl('android-device-record-btn');
+  if (record) {
+    record.disabled = false;
+    record.textContent = t('androidDevice.record');
+  }
+}
+
+function switchDeviceSession(sessionId: string | null): void {
+  if (sessionId === owner) return;
+  const dock = getEl('android-device-dock');
+  if (owner && $sessions.get()[owner]) {
+    sessionDocks.set(owner, {
+      open: isOpen,
+      serial: selectedSerial,
+      drawer: drawerOpen,
+      controls: controlsPopoverOpen,
+      width: dock?.style.width ?? '',
+    });
+  }
+  const wasOpen = isOpen;
+  resetDeviceTarget();
+  devices = [];
+  renderDeviceSelect();
+  owner = sessionId;
+  const saved = sessionId ? sessionDocks.get(sessionId) : undefined;
+  selectedSerial = saved?.serial ?? null;
+  if (dock) dock.style.width = saved?.width || `${DOCK_DEFAULT_WIDTH}px`;
+  isOpen = false;
+  setDrawerOpen(false);
+  if (saved?.open) {
+    openAndroidDeviceDock();
+    setDrawerOpen(saved.drawer);
+    setControlsPopoverOpen(saved.controls);
+  } else if (wasOpen) {
+    closeAndroidDeviceDock();
+  }
+}
+
 export function openAndroidDeviceDock(): void {
   const dock = getEl('android-device-dock');
-  if (!dock) return;
+  if (!dock || !owner) return;
 
   isOpen = true;
-  const savedWidth = Number.parseInt(localStorage.getItem(DOCK_WIDTH_KEY) ?? '', 10);
-  dock.style.width = `${Number.isFinite(savedWidth) && savedWidth >= DOCK_MIN_WIDTH ? savedWidth : DOCK_DEFAULT_WIDTH}px`;
   dock.classList.remove('hidden');
   setActionButtonActive('device', true);
   adjustInnerDockPositions();
@@ -794,7 +856,7 @@ export function closeAndroidDeviceDock(): void {
   const dock = getEl('android-device-dock');
   isOpen = false;
   setDrawerOpen(false);
-  videoStream?.stop();
+  resetDeviceTarget();
   dock?.classList.add('hidden');
   setActionButtonActive('device', false);
   adjustInnerDockPositions();
@@ -852,11 +914,15 @@ function bindTextInputControls(): void {
   });
 }
 
-export function initAndroidDeviceDock(): void {
+export function initAndroidDeviceDock(selectSession: (id: string) => void): void {
   if (initialized) return;
   initialized = true;
 
-  setDeviceClickHandler(() => {
+  setDeviceClickHandler((sessionId) => {
+    const switching = owner !== sessionId;
+    if (switching) selectSession(sessionId);
+    if (owner !== sessionId) return;
+    if (switching && isOpen) return;
     toggleAndroidDeviceDock();
   });
 
@@ -872,6 +938,7 @@ export function initAndroidDeviceDock(): void {
     void refreshDevices(true);
   });
   getSelectEl('android-device-select')?.addEventListener('change', (event) => {
+    resetDeviceTarget();
     selectedSerial = (event.target as HTMLSelectElement).value || null;
     const active = getSelectedDevice();
     const select = event.target as HTMLSelectElement;
@@ -910,9 +977,10 @@ export function initAndroidDeviceDock(): void {
   bindNavigationControls();
   bindTextInputControls();
 
-  $activeSessionId.subscribe(() => {
-    if (isOpen) {
-      void refreshDevices(false);
+  $activeSessionId.subscribe(switchDeviceSession);
+  $sessions.subscribe((sessions) => {
+    for (const id of sessionDocks.keys()) {
+      if (!sessions[id]) sessionDocks.delete(id);
     }
   });
 }

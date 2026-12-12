@@ -22,15 +22,18 @@ public sealed class ConnectOutgoingWebSocket : IAsyncDisposable
     private readonly Func<string, ReadOnlyMemory<byte>, bool, CancellationToken, Task> _sendData;
     private readonly Func<string, int, string?, Task> _sendClose;
     private readonly TaskCompletionSource<string?> _opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly Channel<ConnectOutgoingWsMessage> _incoming = Channel.CreateUnbounded<ConnectOutgoingWsMessage>(
-        new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+    private readonly Channel<ConnectOutgoingWsMessage> _incoming;
     private int _closed;
 
     internal ConnectOutgoingWebSocket(
         string id,
         Func<string, ReadOnlyMemory<byte>, bool, CancellationToken, Task> sendData,
-        Func<string, int, string?, Task> sendClose)
+        Func<string, int, string?, Task> sendClose,
+        bool boundedStream = false)
     {
+        _incoming = boundedStream
+            ? Channel.CreateBounded<ConnectOutgoingWsMessage>(new BoundedChannelOptions(8) { SingleReader = true })
+            : Channel.CreateUnbounded<ConnectOutgoingWsMessage>(new UnboundedChannelOptions { SingleReader = true });
         _id = id;
         _sendData = sendData;
         _sendClose = sendClose;
@@ -52,7 +55,10 @@ public sealed class ConnectOutgoingWebSocket : IAsyncDisposable
     {
         if (Volatile.Read(ref _closed) == 0)
         {
-            _incoming.Writer.TryWrite(new ConnectOutgoingWsMessage(payload, isBinary));
+            // Never block the shared Link reader or drop dependent H.264 frames.
+            // Close an overloaded stream so the browser reconnects on a keyframe.
+            if (!_incoming.Writer.TryWrite(new ConnectOutgoingWsMessage(payload, isBinary)))
+                _incoming.Writer.TryComplete(new IOException("The device stream receiver is too slow."));
         }
     }
 
@@ -280,7 +286,8 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
         var socket = new ConnectOutgoingWebSocket(
             id,
             SendWsDataAsync,
-            SendWsCloseAsync);
+            SendWsCloseAsync,
+            boundedStream: path.StartsWith("/ws/device-stream?", StringComparison.Ordinal));
 
         if (!_sockets.TryAdd(id, socket))
         {
