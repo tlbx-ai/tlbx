@@ -40,9 +40,17 @@ public sealed class IosMacDeviceService
         }
 
         var devices = new List<AndroidDeviceInfo>();
-        await AppendSimulatorsAsync(devices, ct).ConfigureAwait(false);
-        await AppendPhysicalDevicesAsync(devices, ct).ConfigureAwait(false);
+        var physical = new List<AndroidDeviceInfo>();
+        await Task.WhenAll(AppendSimulatorsAsync(devices, ct), AppendPhysicalDevicesAsync(physical, ct)).ConfigureAwait(false);
+        devices.AddRange(physical);
         return devices;
+    }
+
+    private static async Task<bool> HasSimulatorAppAsync(CancellationToken ct)
+    {
+        // Resolve the selected toolchain, including renamed or beta Xcode installations.
+        var developer = await RunProcessTextAsync("xcode-select", ["-p"], TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
+        return Directory.Exists(Path.Combine(developer.Trim(), "Applications", "Simulator.app"));
     }
 
     internal static List<AndroidDeviceInfo> ParseSimctlDevicesJson(string json)
@@ -64,7 +72,12 @@ public sealed class IosMacDeviceService
         foreach (var runtime in runtimeEnum)
         {
             if (runtime.Value.ValueKind != JsonValueKind.Array) continue;
-            if (!runtime.Name.Contains("iOS", StringComparison.OrdinalIgnoreCase)) continue;
+            const string runtimePrefix = "com.apple.CoreSimulator.SimRuntime.iOS-";
+            if (!runtime.Name.StartsWith(runtimePrefix, StringComparison.Ordinal)) continue;
+
+            // Some runtimes include a hardware suffix, e.g. iOS-27-2-iPhone19-4.
+            var version = string.Join(".", runtime.Name[runtimePrefix.Length..].Split('-')
+                .TakeWhile(part => part.All(char.IsAsciiDigit)));
 
             using var itemEnum = runtime.Value.EnumerateArray();
             foreach (var item in itemEnum)
@@ -83,8 +96,8 @@ public sealed class IosMacDeviceService
                 var info = new AndroidDeviceInfo
                 {
                     Serial = SimulatorPrefix + udid,
-                    State = isBooted ? "device" : "shutdown",
-                    Model = isBooted ? $"{name} (iOS Sim)" : $"{name} (iOS Sim · off)",
+                    State = isBooted ? "device" : stateRaw?.ToLowerInvariant() ?? "unknown",
+                    Model = $"{name} · iOS {version}",
                     Device = name,
                     Product = runtime.Name,
                     Platform = "ios",
@@ -103,8 +116,7 @@ public sealed class IosMacDeviceService
             }
         }
 
-        // Booted simulators first, followed by up to 6 available shutdown simulators so users can 1-click boot
-        booted.AddRange(shutdown.Take(6));
+        booted.AddRange(shutdown);
         return booted;
     }
 
@@ -112,10 +124,15 @@ public sealed class IosMacDeviceService
     {
         try
         {
-            var json = await RunProcessTextAsync("xcrun", ["simctl", "list", "devices", "available", "-j"], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
-            target.AddRange(ParseSimctlDevicesJson(json));
+            var json = await RunProcessTextAsync("xcrun", ["simctl", "list", "devices", "available", "-j"], TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+            var supportsInput = _hasIdb.Value || await HasSimulatorAppAsync(ct).ConfigureAwait(false);
+            foreach (var simulator in ParseSimctlDevicesJson(json))
+            {
+                simulator.SupportsTouchControl = supportsInput;
+                target.Add(simulator);
+            }
         }
-        catch
+        catch when (!ct.IsCancellationRequested)
         {
             // Xcode / simctl not installed or unavailable
         }
@@ -138,36 +155,28 @@ public sealed class IosMacDeviceService
             using var listEnum = list.EnumerateArray();
             foreach (var item in listEnum)
             {
-                var connState = item.TryGetProperty("connectionProperties", out var cp) &&
-                                cp.TryGetProperty("tunnelState", out var ts)
-                    ? ts.GetString()
-                    : null;
-                var pairingState = item.TryGetProperty("connectionProperties", out var cp2) &&
-                                   cp2.TryGetProperty("pairingState", out var ps)
-                    ? ps.GetString()
-                    : null;
-                if (!string.Equals(pairingState, "paired", StringComparison.OrdinalIgnoreCase)) continue;
+                // Recent devicectl versions also report booted simulators as paired devices.
+                if (!item.TryGetProperty("hardwareProperties", out var hp) ||
+                    !hp.TryGetProperty("deviceType", out var type) || type.GetString() != "iPhone" ||
+                    (hp.TryGetProperty("reality", out var reality) && reality.GetString() == "simulated") ||
+                    !item.TryGetProperty("connectionProperties", out var cp) ||
+                    !cp.TryGetProperty("pairingState", out var pairing) || pairing.GetString() != "paired" ||
+                    (cp.TryGetProperty("transportType", out var transport) && transport.GetString() == "sameMachine"))
+                    continue;
 
-                var udid = item.TryGetProperty("hardwareProperties", out var hp) &&
-                           hp.TryGetProperty("udid", out var u)
-                    ? u.GetString()
-                    : item.TryGetProperty("identifier", out var id) ? id.GetString() : null;
+                var connected = cp.TryGetProperty("tunnelState", out var tunnel) && tunnel.GetString() == "connected";
+                var udid = hp.TryGetProperty("udid", out var u) ? u.GetString() : null;
                 if (string.IsNullOrWhiteSpace(udid)) continue;
 
                 var name = item.TryGetProperty("deviceProperties", out var dp) &&
                            dp.TryGetProperty("name", out var n)
                     ? n.GetString()
                     : "iPhone";
-                var state = string.Equals(connState, "connected", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(connState, "unavailable", StringComparison.OrdinalIgnoreCase)
-                    ? "device"
-                    : (connState ?? "device");
-
                 target.Add(new AndroidDeviceInfo
                 {
                     Serial = PhysicalPrefix + udid,
-                    State = state,
-                    Model = $"{name} (iOS)",
+                    State = connected ? "device" : "offline",
+                    Model = name ?? "iPhone",
                     Device = name,
                     Platform = "ios",
                     IsEmulator = false,
@@ -175,7 +184,7 @@ public sealed class IosMacDeviceService
                 });
             }
         }
-        catch
+        catch when (!ct.IsCancellationRequested)
         {
             // devicectl not available
         }
@@ -199,23 +208,26 @@ public sealed class IosMacDeviceService
         var udid = ExtractUdid(serial);
         try
         {
-            await RunProcessTextAsync("xcrun", ["simctl", "boot", udid], TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+            await RunProcessTextAsync("xcrun", ["simctl", "boot", udid], TimeSpan.FromSeconds(45), ct).ConfigureAwait(false);
         }
         catch (AdbProtocolException ex) when (ex.Message.Contains("current state: Booted", StringComparison.OrdinalIgnoreCase))
         {
             // Already booted
         }
 
-        try
+        if (!_hasIdb.Value && await HasSimulatorAppAsync(ct).ConfigureAwait(false))
         {
-            await RunProcessTextAsync("open", ["-a", "Simulator", "--args", "-CurrentDeviceUDID", udid], TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Headless boot is still usable for simctl io screenshot/launch
+            try
+            {
+                await RunProcessTextAsync("open", ["-a", "Simulator", "--args", "-CurrentDeviceUDID", udid], TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
+            }
+            catch when (!ct.IsCancellationRequested)
+            {
+                // Screen capture also works headlessly.
+            }
         }
 
-        await RunProcessTextAsync("xcrun", ["simctl", "bootstatus", udid, "-b"], TimeSpan.FromSeconds(45), ct).ConfigureAwait(false);
+        await RunProcessTextAsync("xcrun", ["simctl", "bootstatus", udid, "-b"], TimeSpan.FromMinutes(2), ct).ConfigureAwait(false);
     }
 
     public async Task ShutdownSimulatorAsync(string serial, CancellationToken ct)
@@ -230,7 +242,7 @@ public sealed class IosMacDeviceService
         }
 
         var udid = ExtractUdid(serial);
-        await RunProcessTextAsync("xcrun", ["simctl", "shutdown", udid], TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+        await RunProcessTextAsync("xcrun", ["simctl", "shutdown", udid], TimeSpan.FromSeconds(45), ct).ConfigureAwait(false);
     }
 
     public async Task<(byte[] Bytes, string ContentType)> CaptureScreenshotBytesAsync(string serial, bool preferJpeg, CancellationToken ct)
@@ -241,38 +253,56 @@ public sealed class IosMacDeviceService
         }
 
         var udid = ExtractUdid(serial);
-        if (IsSimulatorSerial(serial))
-        {
-            var fmt = preferJpeg ? "jpeg" : "png";
-            var bytes = await RunProcessBytesAsync("xcrun", ["simctl", "io", udid, "screenshot", $"--type={fmt}", "-"], TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
-            if (bytes.Length < 64)
-            {
-                throw new AdbProtocolException("iOS Simulator screenshot returned empty output.");
-            }
-            return (bytes, preferJpeg ? "image/jpeg" : "image/png");
-        }
-
-        var tempPng = Path.Combine(Path.GetTempPath(), $"tlbx-ios-shot-{Guid.NewGuid():N}.png");
+        var simulator = IsSimulatorSerial(serial);
+        var jpeg = simulator && preferJpeg;
+        var format = jpeg ? "jpeg" : "png";
+        // Xcode 27 may treat "-" as a literal filename, even with redirected stdout.
+        var path = Path.Combine(Path.GetTempPath(), $"tlbx-ios-{Guid.NewGuid():N}.{format}");
         try
         {
-            try
+            if (simulator)
             {
-                await RunProcessTextAsync("pymobiledevice3", ["developer", "dvt", "screenshot", tempPng, "--udid", udid], TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
+                await RunProcessTextAsync("xcrun", ["simctl", "io", udid, "screenshot", $"--type={format}", path],
+                    TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
             }
-            catch
+            else
             {
-                await RunProcessTextAsync("idevicescreenshot", ["-u", udid, tempPng], TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
+                await CapturePhoneAsync(udid, path, ct).ConfigureAwait(false);
             }
-            if (!File.Exists(tempPng))
+
+            var bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
+            if (bytes.Length < 64 || (jpeg ? bytes[0] != 0xff || bytes[1] != 0xd8 : bytes[0] != 0x89 || !bytes.AsSpan(1).StartsWith("PNG"u8)))
             {
-                throw new AdbProtocolException("Physical iOS screenshot requires 'pymobiledevice3' or 'libimobiledevice' (idevicescreenshot) on macOS.");
+                throw new AdbProtocolException("Invalid iOS screenshot. Check device connection and Developer Mode.");
             }
-            var png = await File.ReadAllBytesAsync(tempPng, ct).ConfigureAwait(false);
-            return (png, "image/png");
+            return (bytes, jpeg ? "image/jpeg" : "image/png");
         }
         finally
         {
-            try { if (File.Exists(tempPng)) File.Delete(tempPng); } catch { /* ignore */ }
+            try { File.Delete(path); } catch (IOException) { /* Best effort during cancellation. */ }
+        }
+    }
+
+    private static async Task CapturePhoneAsync(string udid, string path, CancellationToken ct)
+    {
+        try
+        {
+            await RunProcessTextAsync("xcrun", ["devicectl", "device", "capture", "screenshot", "--device", udid,
+                "--destination", path], TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+        }
+        catch (AdbProtocolException ex) when (ex.Message.Contains("Unknown subcommand", StringComparison.OrdinalIgnoreCase) ||
+                                             ex.Message.Contains("Unexpected argument", StringComparison.OrdinalIgnoreCase))
+        {
+            // Older Xcode versions require a third-party capture tool.
+            try
+            {
+                await RunProcessTextAsync("pymobiledevice3", ["developer", "dvt", "screenshot", path, "--udid", udid],
+                    TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is AdbProtocolException or System.ComponentModel.Win32Exception)
+            {
+                await RunProcessTextAsync("idevicescreenshot", ["-u", udid, path], TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
+            }
         }
     }
 
@@ -549,6 +579,11 @@ public sealed class IosMacDeviceService
             return;
         }
 
+        if (!await HasSimulatorAppAsync(ct).ConfigureAwait(false))
+        {
+            throw new AdbProtocolException("Simulator input requires idb on this version of Xcode.");
+        }
+
         await ExecuteNativeSimulatorStepAsync(udid, serial, action, step, ct).ConfigureAwait(false);
     }
 
@@ -796,6 +831,10 @@ public sealed class IosMacDeviceService
         catch (OperationCanceledException)
         {
             try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
+            if (!ct.IsCancellationRequested)
+            {
+                throw new AdbProtocolException($"Timed out waiting for {fileName}.");
+            }
             throw;
         }
 
