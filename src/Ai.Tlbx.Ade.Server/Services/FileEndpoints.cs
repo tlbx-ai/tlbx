@@ -395,6 +395,15 @@ public static class FileEndpoints
             {
                 var info = new FileInfo(resolved!);
                 if (!info.Exists) return Results.NotFound();
+                if (FileService.GetMimeType(info.Name) == "image/svg+xml")
+                {
+                    // Let the browser render vectors as images. Restrict direct navigation too.
+                    if (info.Length > FileImagePreview.MaxEncodedBytes) return Results.StatusCode(415);
+                    context.Response.Headers.CacheControl = "private, no-cache";
+                    context.Response.Headers.ContentSecurityPolicy = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+                    context.Response.Headers.XContentTypeOptions = "nosniff";
+                    return Results.File(info.FullName, "image/svg+xml", lastModified: info.LastWriteTimeUtc);
+                }
                 var preview = await FileImagePreview.GetAsync(info, context.RequestAborted);
                 if (preview is null) return Results.StatusCode(415);
                 context.Response.Headers.CacheControl = "private, no-cache";
