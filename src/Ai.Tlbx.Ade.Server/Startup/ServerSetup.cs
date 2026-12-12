@@ -148,6 +148,7 @@ public static class ServerSetup
                 : WindowsFirewallService.ManagedRuleName));
         builder.Services.AddSingleton<MainBrowserService>();
         builder.Services.AddSingleton<BackgroundImageService>();
+        builder.Services.AddSingleton<Services.Mods.ModStorageService>();
         builder.Services.AddSingleton<ClipboardService>();
         builder.Services.AddSingleton<SystemSleepInhibitorService>();
         builder.Services.AddSingleton<SessionControlStateService>();
@@ -402,6 +403,10 @@ public static class ServerSetup
                 var stampedHtml = StaticAssetCacheHeaders.StampHtmlAssetUrls(
                     PwaManifest.WithServerNameHtml(html, Environment.MachineName),
                     sourceDevAssetVersion ?? "dev");
+                if (string.Equals(path, "/index.html", StringComparison.OrdinalIgnoreCase))
+                {
+                    stampedHtml = InjectModStylesheets(stampedHtml, app.Services.GetRequiredService<Services.Mods.ModStorageService>(), context.Request);
+                }
 
                 context.Response.StatusCode = StatusCodes.Status200OK;
                 context.Response.ContentType = "text/html; charset=utf-8";
@@ -432,7 +437,12 @@ public static class ServerSetup
             context.Response.Headers.CacheControl = "no-cache, must-revalidate";
             if (HttpMethods.IsGet(context.Request.Method))
             {
-                await context.Response.WriteAsync(PwaManifest.WithServerNameHtml(html, Environment.MachineName), context.RequestAborted);
+                var renderedHtml = PwaManifest.WithServerNameHtml(html, Environment.MachineName);
+                if (string.Equals(path, "/index.html", StringComparison.OrdinalIgnoreCase))
+                {
+                    renderedHtml = InjectModStylesheets(renderedHtml, app.Services.GetRequiredService<Services.Mods.ModStorageService>(), context.Request);
+                }
+                await context.Response.WriteAsync(renderedHtml, context.RequestAborted);
             }
         });
 
@@ -592,6 +602,19 @@ public static class ServerSetup
         // The dev overlay must rewrite that HTML before ordinary compressed serving.
         using var reader = new StreamReader(compressed ? new BrotliStream(stream, CompressionMode.Decompress) : stream);
         return await reader.ReadToEndAsync(ct);
+    }
+
+    private static string InjectModStylesheets(string html, Services.Mods.ModStorageService modStorage, HttpRequest request)
+    {
+        var tags = modStorage.BuildHeadStylesheetTags(request);
+        if (string.IsNullOrEmpty(tags))
+        {
+            return html;
+        }
+
+        const string closingHead = "</head>";
+        var idx = html.IndexOf(closingHead, StringComparison.OrdinalIgnoreCase);
+        return idx < 0 ? html : html.Insert(idx, tags);
     }
 
     private static bool IsLocalDevAssetRequest(HttpRequest request) =>

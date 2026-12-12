@@ -64,6 +64,17 @@ public static class CliCommands
             return true;
         }
 
+        if (args.Contains("--disable-mods", StringComparer.Ordinal))
+        {
+            var settingsService = new SettingsService();
+            var modStorage = new Services.Mods.ModStorageService(settingsService);
+            var disabled = modStorage.DisableAllMods();
+            Console.WriteLine(disabled > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"Disabled {disabled} UI mod(s) in '{modStorage.ModsRootDirectory}'.")
+                : "No enabled UI mods found.");
+            return true;
+        }
+
         if (args.Contains("--check-update", StringComparer.Ordinal))
         {
             using var updateService = new UpdateService();

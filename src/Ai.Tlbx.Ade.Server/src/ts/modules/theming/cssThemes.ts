@@ -7,6 +7,7 @@
  */
 
 import type { ThemeName } from '../../types';
+import { emitModThemeChange } from '../mods/modEvents';
 
 export type CssThemePalette = Record<string, string>;
 
@@ -486,6 +487,8 @@ const CSS_THEME_PROPERTIES = new Set(
   Object.values(CSS_THEMES).flatMap((palette) => Object.keys(palette)),
 );
 
+const THEME_VARS_STYLE_ID = 'tlbx-theme-vars';
+
 export function applyCssTheme(themeName: ThemeName): void {
   const root = document.documentElement;
   const palette = CSS_THEMES[themeName];
@@ -493,20 +496,36 @@ export function applyCssTheme(themeName: ThemeName): void {
     root.style.removeProperty(prop);
   }
 
+  let styleEl = document.getElementById(THEME_VARS_STYLE_ID) as HTMLStyleElement | null;
   if (palette) {
     const nativeColorScheme = getNativeColorScheme(themeName);
-    for (const [prop, value] of Object.entries(palette)) {
-      root.style.setProperty(prop, value);
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = THEME_VARS_STYLE_ID;
+      // Insert before any mod stylesheets so mod :root overrides win without !important
+      const firstModLink = document.head.querySelector('link[data-tlbx-mod-style]');
+      if (firstModLink) {
+        document.head.insertBefore(styleEl, firstModLink);
+      } else {
+        document.head.appendChild(styleEl);
+      }
     }
+    const decls = Object.entries(palette)
+      .map(([prop, value]) => `  ${prop}: ${value};`)
+      .join('\n');
+    styleEl.textContent = `:root {\n${decls}\n}`;
     root.style.colorScheme = nativeColorScheme;
     root.dataset.nativeColorScheme = nativeColorScheme;
     updateThemeColor(palette['--bg-primary'] ?? '#0D0E14');
   } else {
-    // Dark is the base theme in app.css; all inline theme overrides are already cleared.
+    // Dark is the base theme in app.css; remove any theme override sheet.
+    styleEl?.remove();
     root.style.colorScheme = 'dark';
     root.dataset.nativeColorScheme = 'dark';
     updateThemeColor('#0D0E14');
   }
+
+  emitModThemeChange(themeName);
 }
 
 export function getCssThemePalette(themeName: ThemeName): CssThemePalette {

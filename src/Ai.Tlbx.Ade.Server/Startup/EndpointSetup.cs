@@ -858,7 +858,7 @@ Start-Service -Name $serviceName -ErrorAction Stop
             connectV3Service,
             peerSessionService);
         var appServerControlHandler = new AppServerControlWebSocketHandler(sessionManager, sessionSupervisor, app.Services.GetRequiredService<SessionAppServerControlRuntimeService>(), app.Services.GetRequiredService<SessionCodexHandoffService>(), app.Services.GetRequiredService<AiCliProfileService>(), authService, shutdownService, connectV3Service, peerSessionService);
-        var settingsHandler = new SettingsWebSocketHandler(settingsService, updateService, authService, shutdownService);
+        var settingsHandler = new SettingsWebSocketHandler(settingsService, updateService, app.Services.GetRequiredService<Services.Mods.ModStorageService>(), authService, shutdownService);
         var gitHandler = new GitWebSocketHandler(
             gitWatcher,
             settingsService,

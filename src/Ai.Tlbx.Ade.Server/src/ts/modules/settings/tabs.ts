@@ -5,9 +5,11 @@
  */
 
 import { startLatencyMeasurement, stopLatencyMeasurement } from '../diagnostics';
+import { initModsSettingsPanel, refreshModsSettingsPanel } from '../mods';
 
 export type SettingsTab =
   | 'appearance'
+  | 'mods'
   | 'ai-voice'
   | 'link'
   | 'terminal'
@@ -20,6 +22,7 @@ const STORAGE_KEY = 'settings-tab';
 const DEFAULT_TAB: SettingsTab = 'appearance';
 const VALID_TABS: SettingsTab[] = [
   'appearance',
+  'mods',
   'ai-voice',
   'link',
   'terminal',
@@ -67,6 +70,11 @@ export function switchSettingsTab(tab: SettingsTab): void {
     startLatencyMeasurement();
   } else {
     stopLatencyMeasurement();
+  }
+
+  if (tab === 'mods') {
+    initModsSettingsPanel();
+    void refreshModsSettingsPanel();
   }
 }
 

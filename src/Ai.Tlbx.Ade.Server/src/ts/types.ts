@@ -444,6 +444,7 @@ export type VoiceSettingsTab =
   | 'updates'
   | 'sessions'
   | 'appearance'
+  | 'mods'
   | 'workflow'
   | 'terminal'
   | 'ai-agents'

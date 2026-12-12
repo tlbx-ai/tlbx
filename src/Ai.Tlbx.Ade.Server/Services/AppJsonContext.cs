@@ -21,6 +21,7 @@ using Ai.Tlbx.Ade.Server.Models.Git;
 using Ai.Tlbx.Ade.Server.Models.InputHistory;
 using Ai.Tlbx.Ade.Server.Models.ActionGraphs;
 using Ai.Tlbx.Ade.Server.Models.ControlPlane;
+using Ai.Tlbx.Ade.Server.Models.Mods;
 using Ai.Tlbx.Ade.Server.Services.Git;
 using Ai.Tlbx.Ade.Server.Services.Security;
 namespace Ai.Tlbx.Ade.Server.Services;
@@ -74,6 +75,30 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(TtyHostInfo))]
 [JsonSerializable(typeof(PathsResponse))]
 [JsonSerializable(typeof(BackgroundImageInfoResponse))]
+// --- UI Mods ---
+[JsonSerializable(typeof(ModManifest))]
+[JsonSerializable(typeof(ModSlotDefinition))]
+[JsonSerializable(typeof(ModSettingDefinition))]
+[JsonSerializable(typeof(ModRegistryEntry))]
+[JsonSerializable(typeof(ModRegistryState))]
+[JsonSerializable(typeof(ModFileInput))]
+[JsonSerializable(typeof(ModUpsertRequest))]
+[JsonSerializable(typeof(ModWriteFileRequest))]
+[JsonSerializable(typeof(ModStatePatchRequest))]
+[JsonSerializable(typeof(ModGlobalConfigPatchRequest))]
+[JsonSerializable(typeof(ModImportPathRequest))]
+[JsonSerializable(typeof(ModFetchAssetRequest))]
+[JsonSerializable(typeof(ModClientReportInput))]
+[JsonSerializable(typeof(ModStatusReportRequest))]
+[JsonSerializable(typeof(ModClientReport))]
+[JsonSerializable(typeof(ModInfoDto))]
+[JsonSerializable(typeof(ModListResponse))]
+[JsonSerializable(typeof(ModRuntimeItem))]
+[JsonSerializable(typeof(ModRuntimeSnapshot))]
+[JsonSerializable(typeof(ModStatusResponse))]
+[JsonSerializable(typeof(ModFetchAssetResponse))]
+[JsonSerializable(typeof(ModSlotSpec))]
+[JsonSerializable(typeof(ModSpecResponse))]
 [JsonSerializable(typeof(List<NetworkInterfaceDto>))]
 [JsonSerializable(typeof(ShellInfoDto))]
 [JsonSerializable(typeof(List<ShellInfoDto>))]
