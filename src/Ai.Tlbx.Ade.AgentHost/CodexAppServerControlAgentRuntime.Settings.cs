@@ -204,7 +204,11 @@ internal sealed partial class CodexAppServerControlAgentRuntime
 
     private void ApplyConfirmedThreadSettings(JsonElement actual)
     {
-        if (actual.TryGetProperty("model", out var model)) _quickSettings.Model = model.GetString();
+        if (actual.TryGetProperty("model", out var model))
+        {
+            _quickSettings.Model = model.GetString();
+            SyncCodexEffortOptions();
+        }
         if (actual.TryGetProperty("effort", out var effort)) _quickSettings.Effort = effort.GetString();
         if (actual.TryGetProperty("collaborationMode", out var collaboration))
             _quickSettings.PlanMode = GetString(collaboration, "mode") == "plan" ? "on" : "off";

@@ -14575,6 +14575,43 @@ body.dev-soft-keyboard-preview-fallback .web-preview-dock-body .dev-soft-keyboar
   -webkit-tap-highlight-color: transparent;
 }
 
+.smart-input-appServerControl-dropdown-menu.smart-input-effort-menu {
+  min-width: 120px;
+  max-height: min(70dvh, 360px);
+  gap: 1px;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--bg-dropdown-opaque);
+  box-shadow: 0 6px 20px var(--shadow-color-lg);
+}
+
+.smart-input-effort-menu .smart-input-appServerControl-dropdown-option {
+  flex: none;
+  min-height: 27px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.smart-input-effort-menu .smart-input-appServerControl-dropdown-option:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.smart-input-effort-menu .smart-input-appServerControl-dropdown-option.is-selected {
+  background: color-mix(in srgb, var(--accent-blue) 20%, var(--bg-hover));
+  color: var(--text-primary);
+}
+
+@media (pointer: coarse) {
+  .smart-input-effort-menu .smart-input-appServerControl-dropdown-option {
+    min-height: 40px;
+  }
+}
+
 .manager-bar-action-popover-edit:hover {
   background: var(
     --command-bay-surface-hover,

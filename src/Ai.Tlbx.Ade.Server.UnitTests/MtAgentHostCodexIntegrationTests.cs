@@ -713,6 +713,10 @@ public sealed class MtAgentHostCodexIntegrationTests
             Assert.Contains(
                 readyWindow.QuickSettings.ModelOptions,
                 static option => option.Value == "gpt-5.6-sol");
+            var alternate = Assert.Single(readyWindow.QuickSettings.ModelOptions, option => option.Value == "gpt-5.3-codex");
+            Assert.Contains(alternate.EffortOptions!, option => option.Value == "low");
+            Assert.DoesNotContain(readyWindow.QuickSettings.EffortOptions, option => option.Value == "low");
+            Assert.Contains(readyWindow.QuickSettings.EffortOptions, option => option.Value == "medium");
             Assert.Equal("gpt-5.6-sol", readyWindow.QuickSettings.Model);
             Assert.Equal("medium", readyWindow.QuickSettings.Effort);
 

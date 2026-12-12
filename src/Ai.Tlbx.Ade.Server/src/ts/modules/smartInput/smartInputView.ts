@@ -488,6 +488,9 @@ export function localizeEffortLabel(value: string | null | undefined): string {
     xhigh: 'smartInput.effortXHigh',
   };
   const key = map[normalized];
+  if (['max', 'ultra', 'persistent'].includes(normalized)) {
+    return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+  }
   return key ? t(key) : (value ?? '').trim();
 }
 
@@ -643,6 +646,8 @@ function createAppServerControlQuickSettingsDropdown(
   const menu = document.createElement('div');
   menu.className = 'manager-bar-action-popover smart-input-appServerControl-dropdown-menu hidden';
 
+  if (iconKind === 'effort') menu.classList.add('smart-input-effort-menu');
+
   const closeMenu = (): void => {
     menu.classList.add('hidden');
     wrapper.classList.remove('smart-input-appServerControl-dropdown-open-up');
@@ -686,7 +691,7 @@ function createAppServerControlQuickSettingsDropdown(
     menu.style.right = 'auto';
     menu.style.bottom = 'auto';
     menu.style.width = 'max-content';
-    menu.style.minWidth = `${Math.min(Math.max(148, triggerRect.width), usableWidth)}px`;
+    menu.style.minWidth = `${Math.min(Math.max(iconKind === 'effort' ? 120 : 148, triggerRect.width), usableWidth)}px`;
     menu.style.maxWidth = `${usableWidth}px`;
     menu.style.maxHeight = `${Math.min(usableHeight, Math.max(88, availableBelow, availableAbove))}px`;
     const menuRect = menu.getBoundingClientRect();

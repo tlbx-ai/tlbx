@@ -301,6 +301,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
         // model/list describes catalog defaults, not this opened thread's config.
         // Adopt the native start/resume readback before publishing ready controls.
         _quickSettings.Model = GetString(threadResult, "model") ?? _quickSettings.Model;
+        SyncCodexEffortOptions();
         if (threadResult.TryGetProperty("reasoningEffort", out var openedEffort))
             _quickSettings.Effort = openedEffort.GetString();
         // thread/start and thread/resume both return the effective serviceTier; only resume returns collaborationMode.
@@ -413,6 +414,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
         }
 
         _quickSettings = quickSettings;
+        SyncCodexEffortOptions();
         var acknowledgedTurnId = GetString(turnResult, "turn", "id");
         _activeTurnId = acknowledgedTurnId;
         _mcpTurnStartPending = false;
@@ -2290,7 +2292,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
     {
         try
         {
-            var pages = new List<JsonElement>();
+            var pageCount = 0;
             var modelOptions = new List<AppServerControlQuickSettingsOption>();
             var seenModels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var seenCursors = new HashSet<string>(StringComparer.Ordinal);
@@ -2302,7 +2304,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                     id => BuildCodexModelListRequest(id, cursor),
                     ct,
                     TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-                pages.Add(result.Clone());
+                pageCount++;
                 foreach (var option in ReadCodexModelOptions(result))
                 {
                     if (seenModels.Add(option.Value))
@@ -2313,7 +2315,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
 
                 cursor = AppServerControlQuickSettings.NormalizeOptionalValue(GetString(result, "nextCursor"));
             }
-            while (cursor is not null && seenCursors.Add(cursor) && pages.Count < 100);
+            while (cursor is not null && seenCursors.Add(cursor) && pageCount < 100);
 
             if (modelOptions.Count == 0)
             {
@@ -2323,15 +2325,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             _quickSettings.ModelOptions = modelOptions;
             var defaultModel = modelOptions.FirstOrDefault(static option => option.IsDefault)?.Value;
             _quickSettings.Model ??= defaultModel;
-            var effortCatalogPage = pages.FirstOrDefault(page =>
-                ContainsCodexModel(page, _quickSettings.Model ?? defaultModel));
-            if (effortCatalogPage.ValueKind != JsonValueKind.Undefined)
-            {
-                _quickSettings.EffortOptions = ReadCodexEffortOptions(
-                    effortCatalogPage,
-                    _quickSettings.Model,
-                    defaultModel);
-            }
+            SyncCodexEffortOptions();
         }
         catch
         {
@@ -2340,29 +2334,11 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
         }
     }
 
-    private static bool ContainsCodexModel(JsonElement result, string? selectedModel)
+    private void SyncCodexEffortOptions()
     {
-        if (string.IsNullOrWhiteSpace(selectedModel) ||
-            !result.TryGetProperty("data", out var data) ||
-            data.ValueKind != JsonValueKind.Array)
-        {
-            return false;
-        }
-
-        using var models = data.EnumerateArray();
-        while (models.MoveNext())
-        {
-            var model = models.Current;
-            if (string.Equals(
-                    GetString(model, "id") ?? GetString(model, "model"),
-                    selectedModel,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        var selected = _quickSettings.ModelOptions.FirstOrDefault(option =>
+            string.Equals(option.Value, _quickSettings.Model, StringComparison.OrdinalIgnoreCase));
+        _quickSettings.EffortOptions = AppServerControlQuickSettings.CloneOptions(selected?.EffortOptions);
     }
 
     private static List<AppServerControlQuickSettingsOption> ReadCodexModelOptions(JsonElement result)
@@ -2403,7 +2379,8 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                     Label = string.IsNullOrWhiteSpace(label) ? canonicalValue : label.Trim(),
                     Description = AppServerControlQuickSettings.NormalizeOptionalValue(description),
                     Hidden = false,
-                    IsDefault = GetBoolean(model, "isDefault") == true
+                    IsDefault = GetBoolean(model, "isDefault") == true,
+                    EffortOptions = ReadCodexEffortOptions(model)
                 });
             }
         }
@@ -2411,47 +2388,9 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
         return options;
     }
 
-    private static List<AppServerControlQuickSettingsOption> ReadCodexEffortOptions(
-        JsonElement result,
-        string? selectedModel,
-        string? defaultModel)
+    private static List<AppServerControlQuickSettingsOption> ReadCodexEffortOptions(JsonElement model)
     {
-        if (!result.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
-        {
-            return [];
-        }
-
-        JsonElement? selected = null;
-        using (var models = data.EnumerateArray())
-        {
-            while (models.MoveNext())
-            {
-                var model = models.Current;
-                var value = GetString(model, "id") ?? GetString(model, "model");
-                if (!string.IsNullOrWhiteSpace(selectedModel) &&
-                    string.Equals(value, selectedModel, StringComparison.OrdinalIgnoreCase))
-                {
-                    selected = model;
-                    break;
-                }
-
-                if (selected is null && !string.IsNullOrWhiteSpace(defaultModel) &&
-                    string.Equals(value, defaultModel, StringComparison.OrdinalIgnoreCase))
-                {
-                    selected = model;
-                }
-
-                if (selected is null && GetBoolean(model, "isDefault") == true)
-                {
-                    selected = model;
-                }
-
-                selected ??= model;
-            }
-        }
-
-        if (selected is not { } selectedModelElement ||
-            !selectedModelElement.TryGetProperty("supportedReasoningEfforts", out var efforts) ||
+        if (!model.TryGetProperty("supportedReasoningEfforts", out var efforts) ||
             efforts.ValueKind != JsonValueKind.Array)
         {
             return [];
