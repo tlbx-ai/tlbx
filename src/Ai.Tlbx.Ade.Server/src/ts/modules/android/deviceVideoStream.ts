@@ -2,7 +2,7 @@
  * High-framerate live Device screen stream client (/ws/device-stream).
  *
  * Supports hardware-accelerated WebCodecs H.264 decoding (30-60 FPS on Android)
- * with automatic fallback to memory-only PNG/JPEG bitmap frames (Android emulators
+ * with automatic fallback to PNG/JPEG bitmap frames (Android emulators
  * & macOS iOS Simulators/iPhones).
  */
 
@@ -122,6 +122,8 @@ export class DeviceVideoStream {
 
   public stop(): void {
     this.stopped = true;
+    this.touchWidth = 0;
+    this.touchHeight = 0;
     this.clearTimers();
     this.closeSocket();
     this.closeDecoder();
@@ -317,6 +319,7 @@ export class DeviceVideoStream {
 
   private async decodeBitmapFrame(payload: Uint8Array, mime: string): Promise<void> {
     if (this.decodingBitmap || this.stopped) return;
+    const socket = this.ws;
     this.decodingBitmap = true;
     try {
       const copy = new Uint8Array(payload.byteLength);
@@ -324,6 +327,7 @@ export class DeviceVideoStream {
       const blob = new Blob([copy], { type: mime });
       const bitmap = await createImageBitmap(blob);
       try {
+        if (socket !== this.ws) return;
         this.drawToCanvas(bitmap, bitmap.width, bitmap.height);
       } finally {
         bitmap.close();
@@ -342,6 +346,8 @@ export class DeviceVideoStream {
       canvas.width = width;
       canvas.height = height;
       this.callbacks.onDimensions(width, height);
+    } else if (!this.hasRenderedFrame) {
+      this.callbacks.onDimensions(width, height);
     }
     this.ctx.drawImage(source, 0, 0, width, height);
     this.framesThisSecond++;
@@ -356,9 +362,9 @@ export class DeviceVideoStream {
       if (this.stopped) return;
       const fps = this.framesThisSecond;
       this.framesThisSecond = 0;
-      if (this.hasRenderedFrame) {
+      if (this.hasRenderedFrame && this.isActive()) {
         const prefix = this.mode === 'h264' ? 'H.264' : 'Live';
-        this.callbacks.onBadge(fps > 0 ? `${prefix} · ${fps} fps` : `${prefix} · Live`);
+        this.callbacks.onBadge(fps > 0 ? `${prefix} · ${fps} fps` : prefix);
       }
     }, 1000);
   }
