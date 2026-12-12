@@ -122,9 +122,10 @@
     </div>
 
     <div id="app" class="terminal-page">
-      <aside class="sidebar" id="sidebar">
+      <aside class="sidebar" id="sidebar" data-tlbx-region="sidebar">
         <div class="sidebar-resize-grip" id="sidebar-resize-grip"></div>
-        <div class="sidebar-header">
+        <div class="sidebar-header" data-tlbx-region="header">
+          <div class="tlbx-mod-slot" data-tlbx-slot="header-left"></div>
           <div class="sidebar-brand">
             <img
               src="/img/tlbx-toolbox-compact.svg?v=__MIDTERM_ASSET_VERSION__"
@@ -338,7 +339,9 @@
             &times;
           </button>
         </div>
-        <div class="session-list" id="session-list"></div>
+        <div class="tlbx-mod-slot" data-tlbx-slot="sidebar-top"></div>
+        <div class="session-list" id="session-list" data-tlbx-region="session-list"></div>
+        <div class="tlbx-mod-slot" data-tlbx-slot="sidebar-bottom"></div>
         <div class="sidebar-footer">
           <div id="update-panel" class="update-panel hidden">
             <button
@@ -749,9 +752,11 @@
               </button>
             </div>
           </div>
+          <div class="tlbx-mod-slot" data-tlbx-slot="header-right"></div>
         </header>
 
-        <div class="terminals-area">
+        <div class="terminals-area" data-tlbx-region="terminals-area">
+          <div class="tlbx-mod-slot" data-tlbx-slot="terminal-chrome-top"></div>
           <div id="terminal-search" class="terminal-search hidden">
             <input
               type="text"
@@ -1016,7 +1021,7 @@
               <aside id="action-graphs-detail" class="action-graphs-detail hidden"></aside>
             </div>
           </section>
-          <div id="empty-state" class="empty-state">
+          <div id="empty-state" class="empty-state" data-tlbx-region="empty-state">
             <img
               src="/img/tlbx-toolbox.svg?v=__MIDTERM_ASSET_VERSION__"
               alt=""
@@ -1026,8 +1031,9 @@
             <button id="btn-create-terminal" data-i18n="terminal.createTerminal">
               Create Terminal
             </button>
+            <div class="tlbx-mod-slot" data-tlbx-slot="empty-state"></div>
           </div>
-          <div id="settings-view" class="settings-view hidden">
+          <div id="settings-view" class="settings-view hidden" data-tlbx-region="settings">
             <div class="settings-layout">
               <!-- Left: Vertical Tab Bar -->
               <nav class="settings-tabs" role="tablist">
@@ -1043,6 +1049,16 @@
                   <span class="tab-label" data-i18n="settings.generalAppearance">
                     General &amp; Appearance
                   </span>
+                </button>
+                <button
+                  class="settings-tab"
+                  data-tab="mods"
+                  role="tab"
+                  aria-selected="false"
+                  title="Custom styles, JS effects, HTML widgets, and mod packs."
+                >
+                  <span class="icon">&#xe995;</span>
+                  <span class="tab-label">UI Mods</span>
                 </button>
                 <button
                   class="settings-tab"
@@ -2292,6 +2308,11 @@
                       Applies to this browser. Links always open in a new tab.
                     </p>
                   </div>
+                </section>
+
+                <section class="settings-panel hidden" data-panel="mods">
+                  <h2>UI Mods &amp; Styles</h2>
+                  <div id="settings-mods-root" class="mods-settings-root"></div>
                 </section>
 
                 <section class="settings-panel" data-panel="appearance">
