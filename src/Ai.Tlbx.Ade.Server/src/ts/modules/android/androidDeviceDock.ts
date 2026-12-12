@@ -2,7 +2,7 @@
  * Mobile Device Side-by-Side Dock (Android ADB + macOS iOS Simulator/iPhone)
  *
  * Opens side-by-side next to the active Agent/Terminal view (like Browser),
- * manages per-session one-time device approval, high-framerate live video streaming
+ * manages session-scoped device selection, high-framerate live video streaming
  * (H.264 WebCodecs / JPEG and PNG frames), mouse click-to-tap and drag-to-swipe,
  * hardware keys, text input, and short screen recordings.
  */
@@ -68,7 +68,6 @@ interface PointerStartState {
 interface DeviceDockState {
   open: boolean;
   serial: string | null;
-  drawer: boolean;
   controls: boolean;
   width: string;
 }
@@ -78,7 +77,6 @@ let owner: string | null = null;
 let requests = new AbortController();
 let listRevision = 0;
 let isOpen = false;
-let drawerOpen = false;
 let controlsPopoverOpen = false;
 let selectedSerial: string | null = null;
 let devices: AndroidDeviceInfo[] = [];
@@ -146,6 +144,8 @@ function setDimensionsLabel(width: number, height: number): void {
   const dims = getEl('android-device-dims');
   if (dims && width > 0 && height > 0) {
     dims.textContent = `${width}×${height}`;
+    getButtonEl('android-device-portrait')?.setAttribute('aria-pressed', String(height > width));
+    getButtonEl('android-device-landscape')?.setAttribute('aria-pressed', String(width > height));
   }
 }
 
@@ -225,7 +225,7 @@ function renderDeviceSelect(): void {
     select.replaceChildren(opt);
     select.title = '';
     selectedSerial = null;
-    updateApprovalButton();
+    updateControls(getSelectedDevice());
     return;
   }
 
@@ -248,19 +248,7 @@ function renderDeviceSelect(): void {
   select.title = active
     ? `${active.model || active.serial} · ${active.serial} (${active.state})`
     : '';
-  updateApprovalButton();
-}
-
-function setDrawerOpen(open: boolean): void {
-  drawerOpen = open;
-  const drawer = getEl('android-device-drawer');
-  const handle = getButtonEl('android-device-pulldown-handle');
-  drawer?.classList.toggle('hidden', !open);
-  handle?.classList.toggle('is-open', open);
-  handle?.setAttribute('aria-expanded', open ? 'true' : 'false');
-  if (!open) {
-    setControlsPopoverOpen(false);
-  }
+  updateControls(getSelectedDevice());
 }
 
 function setControlsPopoverOpen(open: boolean): void {
@@ -296,43 +284,10 @@ function updateControls(dev: AndroidDeviceInfo | null): void {
   show('shot-btn', online);
   show('record-btn', online && (!ios || simulator));
   show('shutdown-btn', online && simulator);
+  show('boot-btn', !!dev && isShutdownIosSimulator(dev));
+  show('portrait', online && simulator);
+  show('landscape', online && simulator);
   getEl('android-device-dock')?.classList.toggle('view-only', !input);
-}
-
-function updateApprovalButton(): void {
-  const btn = getButtonEl('android-device-approve-btn');
-  const handle = getButtonEl('android-device-pulldown-handle');
-  const dev = getSelectedDevice();
-  updateControls(dev);
-  if (!dev) {
-    if (btn) {
-      btn.disabled = true;
-      btn.classList.remove('is-approved');
-      btn.textContent = t('androidDevice.approve');
-    }
-    handle?.classList.remove('is-approved', 'needs-approval');
-    return;
-  }
-
-  const isShutdownIos = isShutdownIosSimulator(dev);
-  const approved = !isShutdownIos && dev.approvedForSession;
-  if (btn) {
-    btn.disabled = !isShutdownIos && dev.state !== 'device';
-    btn.classList.toggle('is-approved', approved);
-    const label = isShutdownIos
-      ? t('androidDevice.boot')
-      : approved
-        ? t('androidDevice.approved')
-        : t('androidDevice.approve');
-    btn.textContent = label;
-    btn.title = isShutdownIos
-      ? t('androidDevice.boot')
-      : approved
-        ? t('androidDevice.revoke')
-        : label;
-  }
-  handle?.classList.toggle('is-approved', approved);
-  handle?.classList.toggle('needs-approval', !approved && dev.state === 'device');
 }
 
 let displayedSerial: string | null = null;
@@ -346,6 +301,9 @@ function clearDevicePreview(): void {
   getEl('android-device-recording-link')?.classList.add('hidden');
   const dims = getEl('android-device-dims');
   if (dims) dims.textContent = '';
+  for (const mode of ['portrait', 'landscape']) {
+    getButtonEl(`android-device-${mode}`)?.removeAttribute('aria-pressed');
+  }
 }
 
 function applyActiveDeviceState(startStreamIfOnline: boolean): void {
@@ -394,7 +352,7 @@ async function deviceRequest<T>(path: string, signal: AbortSignal, body?: object
   return (raw ? JSON.parse(raw) : undefined) as T;
 }
 
-async function refreshDevices(startStreamIfOnline = false): Promise<void> {
+async function refreshDevices(userOpened = false): Promise<void> {
   const revision = ++listRevision;
   const { signal } = requests;
   try {
@@ -414,7 +372,8 @@ async function refreshDevices(startStreamIfOnline = false): Promise<void> {
       setStatusMessage(t('androidDevice.noDevices'), false);
       return;
     }
-    applyActiveDeviceState(startStreamIfOnline);
+    applyActiveDeviceState(true);
+    if (userOpened) await enableSelectedDevice();
   } catch (error) {
     if (signal.aborted) return;
     log.warn(() => `Failed to list devices: ${String(error)}`);
@@ -422,11 +381,61 @@ async function refreshDevices(startStreamIfOnline = false): Promise<void> {
   }
 }
 
+function setSimulatorPending(pending: boolean): void {
+  for (const id of ['boot-btn', 'shutdown-btn', 'portrait', 'landscape', 'refresh']) {
+    const button = getButtonEl(`android-device-${id}`);
+    if (button) button.disabled = pending;
+  }
+}
+
+// A cold boot can outlast the HTTP connection and temporarily stall simctl list.
+// Recheck the exact simulator without switching targets or replaying the command.
+async function simulatorReachedState(
+  serial: string,
+  state: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
+    if (signal.aborted) return false;
+    try {
+      const result = await deviceRequest<AndroidDevicesResponse>('/api/android/devices', signal);
+      if (result.devices.some((device) => device.serial === serial && device.state === state)) {
+        return true;
+      }
+    } catch (error) {
+      log.warn(() => `Simulator status unavailable: ${String(error)}`);
+    }
+  }
+  return false;
+}
+
+async function requestSimulatorPower(
+  serial: string,
+  action: 'boot' | 'shutdown',
+  signal: AbortSignal,
+): Promise<string> {
+  const targetState = action === 'boot' ? 'device' : 'shutdown';
+  try {
+    await deviceRequest<undefined>(
+      `/api/android/devices/${encodeURIComponent(serial)}/${action}`,
+      signal,
+      {},
+    );
+  } catch (error) {
+    if (!(await simulatorReachedState(serial, targetState, signal))) throw error;
+  }
+  return targetState;
+}
+
 async function changeSimulatorPower(
   dev: AndroidDeviceInfo,
   action: 'boot' | 'shutdown',
 ): Promise<void> {
-  if (busy || !dev.isEmulator) return;
+  if (busy || dev.platform !== 'ios' || !dev.isEmulator) return;
+  setSimulatorPending(true);
+  setControlsPopoverOpen(false);
+  listRevision++;
   busy = true;
   setStatusMessage(`${t(action === 'boot' ? 'androidDevice.boot' : 'androidDevice.shutdown')}…`);
   if (action === 'shutdown') {
@@ -435,61 +444,39 @@ async function changeSimulatorPower(
   }
   const { signal } = requests;
   try {
-    await deviceRequest<undefined>(
-      `/api/android/devices/${encodeURIComponent(dev.serial)}/${action}`,
-      signal,
-      {},
-    );
+    const state = await requestSimulatorPower(dev.serial, action, signal);
     if (signal.aborted) return;
-    // The endpoint waits for simctl to finish. Reuse its result while Xcode is busy.
-    const current = devices.find((device) => device.serial === dev.serial);
-    if (current) {
-      current.state = action === 'boot' ? 'device' : 'shutdown';
-      renderDeviceSelect();
-      if (current.serial === selectedSerial) applyActiveDeviceState(true);
-    } else {
-      await refreshDevices(true);
-    }
-  } catch (error) {
-    if (signal.aborted) return;
-    if (dev.serial === selectedSerial) {
-      setStatusMessage(String(error), true);
-      if (action === 'shutdown') syncLiveStream();
-    }
-  } finally {
-    if (!signal.aborted) busy = false;
-  }
-}
-
-async function toggleSessionApproval(): Promise<void> {
-  const sessionId = owner;
-  if (!sessionId) return;
-  const dev = getSelectedDevice();
-  if (!dev) return;
-
-  const nextApproved = !dev.approvedForSession;
-  if (isShutdownIosSimulator(dev)) {
-    await changeSimulatorPower(dev, 'boot');
-    return;
-  }
-
-  const { signal } = requests;
-  try {
-    const payload = await deviceRequest<{ approved: boolean }>(
-      `/api/android/sessions/${encodeURIComponent(sessionId)}/approve`,
-      signal,
-      { serial: dev.serial, approved: nextApproved },
-    );
-    if (signal.aborted) return;
-    dev.approvedForSession = payload.approved;
+    dev.state = state;
     renderDeviceSelect();
-    updateApprovalButton();
-    if (dev.approvedForSession && !videoStream?.isActive()) {
-      syncLiveStream();
-    }
+    applyActiveDeviceState(true);
+    await enableSelectedDevice();
   } catch (error) {
     if (signal.aborted) return;
     setStatusMessage(String(error), true);
+    if (action === 'shutdown') syncLiveStream();
+  } finally {
+    if (!signal.aborted) {
+      busy = false;
+      setSimulatorPending(false);
+    }
+  }
+}
+
+// A deliberate open, boot or selection is the user's grant for this session.
+// Passive session restoration and list refreshes must not grant a replacement device.
+async function enableSelectedDevice(): Promise<void> {
+  const dev = getSelectedDevice();
+  if (!owner || !dev || dev.state !== 'device' || dev.approvedForSession) return;
+  const { signal } = requests;
+  try {
+    const result = await deviceRequest<{ approved: boolean }>(
+      `/api/android/sessions/${encodeURIComponent(owner)}/approve`,
+      signal,
+      { serial: dev.serial, approved: true },
+    );
+    if (!signal.aborted) dev.approvedForSession = result.approved;
+  } catch (error) {
+    if (!signal.aborted) setStatusMessage(String(error), true);
   }
 }
 
@@ -805,6 +792,7 @@ function initResizeGrip(dock: HTMLElement): void {
 
 function resetDeviceTarget(): void {
   requests.abort();
+  setSimulatorPending(false);
   requests = new AbortController();
   busy = false;
   videoStream?.stop();
@@ -829,7 +817,6 @@ function switchDeviceSession(sessionId: string | null): void {
     sessionDocks.set(owner, {
       open: isOpen,
       serial: selectedSerial,
-      drawer: drawerOpen,
       controls: controlsPopoverOpen,
       width: dock?.style.width ?? '',
     });
@@ -843,17 +830,16 @@ function switchDeviceSession(sessionId: string | null): void {
   selectedSerial = saved?.serial ?? null;
   if (dock) dock.style.width = saved?.width || `${DOCK_DEFAULT_WIDTH}px`;
   isOpen = false;
-  setDrawerOpen(false);
+  setControlsPopoverOpen(false);
   if (saved?.open) {
-    openAndroidDeviceDock();
-    setDrawerOpen(saved.drawer);
+    openAndroidDeviceDock(false);
     setControlsPopoverOpen(saved.controls);
   } else if (wasOpen) {
     closeAndroidDeviceDock();
   }
 }
 
-export function openAndroidDeviceDock(): void {
+export function openAndroidDeviceDock(userOpened = true): void {
   const dock = getEl('android-device-dock');
   if (!dock || !owner) return;
 
@@ -864,13 +850,13 @@ export function openAndroidDeviceDock(): void {
   updateAllDockMargins();
   autoResizeAllTerminalsImmediate();
 
-  void refreshDevices(true);
+  void refreshDevices(userOpened);
 }
 
 export function closeAndroidDeviceDock(): void {
   const dock = getEl('android-device-dock');
   isOpen = false;
-  setDrawerOpen(false);
+  setControlsPopoverOpen(false);
   resetDeviceTarget();
   dock?.classList.add('hidden');
   setActionButtonActive('device', false);
@@ -888,6 +874,10 @@ export function toggleAndroidDeviceDock(): void {
 }
 
 function bindNavigationControls(): void {
+  getButtonEl('android-device-boot-btn')?.addEventListener('click', () => {
+    const dev = getSelectedDevice();
+    if (dev && isShutdownIosSimulator(dev)) void changeSimulatorPower(dev, 'boot');
+  });
   getButtonEl('android-device-shutdown-btn')?.addEventListener('click', () => {
     const dev = getSelectedDevice();
     if (dev?.state === 'device') void changeSimulatorPower(dev, 'shutdown');
@@ -957,7 +947,7 @@ export function initAndroidDeviceDock(selectSession: (id: string) => void): void
     closeAndroidDeviceDock();
   });
   getButtonEl('android-device-refresh')?.addEventListener('click', () => {
-    void refreshDevices(true);
+    void refreshDevices();
   });
   getSelectEl('android-device-select')?.addEventListener('change', (event) => {
     resetDeviceTarget();
@@ -967,32 +957,32 @@ export function initAndroidDeviceDock(selectSession: (id: string) => void): void
     select.title = active
       ? `${active.model || active.serial} · ${active.serial} (${active.state})`
       : '';
-    updateApprovalButton();
+    updateControls(active);
     applyActiveDeviceState(true);
+    void enableSelectedDevice();
   });
-  getButtonEl('android-device-approve-btn')?.addEventListener('click', () => {
-    void toggleSessionApproval();
-  });
-  getButtonEl('android-device-pulldown-handle')?.addEventListener('click', (event) => {
-    event.stopPropagation();
-    setDrawerOpen(!drawerOpen);
-  });
+  for (const action of ['portrait', 'landscape']) {
+    getButtonEl(`android-device-${action}`)?.addEventListener('click', () => {
+      const dev = getSelectedDevice();
+      if (dev?.platform !== 'ios' || !dev.isEmulator || busy) return;
+      const { signal } = requests;
+      busy = true;
+      void sendBatchSteps([{ action }]).finally(() => {
+        if (!signal.aborted) busy = false;
+      });
+    });
+  }
   getButtonEl('android-device-controls-toggle')?.addEventListener('click', (event) => {
     event.stopPropagation();
     setControlsPopoverOpen(!controlsPopoverOpen);
   });
   document.addEventListener('pointerdown', (event) => {
-    if (!drawerOpen) return;
-    const target = event.target as Node | null;
-    const drawer = getEl('android-device-drawer');
-    const handle = getButtonEl('android-device-pulldown-handle');
-    if (target && (drawer?.contains(target) || handle?.contains(target))) return;
-    setDrawerOpen(false);
+    if (controlsPopoverOpen && !getEl('android-device-drawer')?.contains(event.target as Node)) {
+      setControlsPopoverOpen(false);
+    }
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && drawerOpen) {
-      setDrawerOpen(false);
-    }
+    if (event.key === 'Escape' && controlsPopoverOpen) setControlsPopoverOpen(false);
   });
   bindSurfaceInteraction(getCanvasEl('android-device-canvas'));
   bindSurfaceInteraction(getImageEl('android-device-screen'));

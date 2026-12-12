@@ -8,22 +8,22 @@
 
 /* Begin PBXBuildFile section */
 		A1000001 /* MidTermConnectorApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000001; };
-		A1000002 /* Server.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000002; };
-		A1000003 /* ServerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000003; };
-		A1000005 /* ServerListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000005; };
-		A1000006 /* AddEditServerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000006; };
-		A1000007 /* TerminalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000007; };
+		A1000002 /* LinkOrigin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000002; };
+		A1000003 /* LinkSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000003; };
+		A1000005 /* LinkController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000005; };
+		A1000006 /* LinkSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000006; };
+		A1000007 /* LinkBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000007; };
 		A1000008 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A2000008; };
 		A1000009 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A2000010; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		A2000001 /* MidTermConnectorApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MidTermConnectorApp.swift; sourceTree = "<group>"; };
-		A2000002 /* Server.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Server.swift; sourceTree = "<group>"; };
-		A2000003 /* ServerStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerStore.swift; sourceTree = "<group>"; };
-		A2000005 /* ServerListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerListView.swift; sourceTree = "<group>"; };
-		A2000006 /* AddEditServerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddEditServerView.swift; sourceTree = "<group>"; };
-		A2000007 /* TerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalView.swift; sourceTree = "<group>"; };
+		A2000002 /* LinkOrigin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkOrigin.swift; sourceTree = "<group>"; };
+		A2000003 /* LinkSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkSession.swift; sourceTree = "<group>"; };
+		A2000005 /* LinkController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkController.swift; sourceTree = "<group>"; };
+		A2000006 /* LinkSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkSettings.swift; sourceTree = "<group>"; };
+		A2000007 /* LinkBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkBrowser.swift; sourceTree = "<group>"; };
 		A2000008 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A2000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A2000010 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -66,7 +66,7 @@
 		A5000003 /* Models */ = {
 			isa = PBXGroup;
 			children = (
-				A2000002 /* Server.swift */,
+				A2000002 /* LinkOrigin.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -74,7 +74,7 @@
 		A5000004 /* Services */ = {
 			isa = PBXGroup;
 			children = (
-				A2000003 /* ServerStore.swift */,
+				A2000003 /* LinkSession.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -82,9 +82,9 @@
 		A5000005 /* Views */ = {
 			isa = PBXGroup;
 			children = (
-				A2000005 /* ServerListView.swift */,
-				A2000006 /* AddEditServerView.swift */,
-				A2000007 /* TerminalView.swift */,
+				A2000005 /* LinkController.swift */,
+				A2000006 /* LinkSettings.swift */,
+				A2000007 /* LinkBrowser.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -168,11 +168,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1000001 /* MidTermConnectorApp.swift in Sources */,
-				A1000002 /* Server.swift in Sources */,
-				A1000003 /* ServerStore.swift in Sources */,
-				A1000005 /* ServerListView.swift in Sources */,
-				A1000006 /* AddEditServerView.swift in Sources */,
-				A1000007 /* TerminalView.swift in Sources */,
+				A1000002 /* LinkOrigin.swift in Sources */,
+				A1000003 /* LinkSession.swift in Sources */,
+				A1000005 /* LinkController.swift in Sources */,
+				A1000006 /* LinkSettings.swift in Sources */,
+				A1000007 /* LinkBrowser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
