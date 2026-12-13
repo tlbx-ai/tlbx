@@ -536,7 +536,6 @@ public sealed class AuthService
             _webSocket = webSocket;
             _sessionTokenId = sessionTokenId;
             _owner.SessionTokenRevoked += OnSessionTokenRevoked;
-            _owner.SessionTokenRenewed += OnSessionTokenRenewed;
             _owner.AllSessionTokensInvalidated += OnAllSessionTokensInvalidated;
 
             var delay = expiresAtUtc - timeProvider.GetUtcNow();
@@ -545,6 +544,8 @@ public sealed class AuthService
                 this,
                 delay > TimeSpan.Zero ? delay : TimeSpan.Zero,
                 Timeout.InfiniteTimeSpan);
+            // A concurrent workspace request can renew the token as soon as we subscribe.
+            _owner.SessionTokenRenewed += OnSessionTokenRenewed;
         }
 
         private void OnSessionTokenRevoked(string sessionTokenId)

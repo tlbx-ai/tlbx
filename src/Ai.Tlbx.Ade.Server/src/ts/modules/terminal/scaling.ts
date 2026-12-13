@@ -124,6 +124,8 @@ export function revealTerminalPresentation(sessionId: string, state: TerminalSta
 }
 
 function getDockPanelWidth(): number {
+  // The fold layout already sizes terminals-area to the available pane.
+  if (document.getElementById('app')?.dataset.foldLayout?.endsWith('-dock')) return 0;
   let total = 0;
   for (const id of ['git-dock', 'commands-dock', 'file-viewer-dock', 'web-preview-dock']) {
     const el = document.getElementById(id);

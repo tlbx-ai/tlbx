@@ -58,7 +58,13 @@ import {
   getSessionDisplayName as getLegacySessionDisplayName,
 } from './sessionList';
 import { getSessionControlMode } from './sessionListLogic';
-import { isSessionInLayout, undockSession } from '../layout/layoutStore';
+import {
+  dockSession,
+  isLayoutActive,
+  isSessionInLayout,
+  undockSession,
+} from '../layout/layoutStore';
+import { closeSidebar } from './collapse';
 import {
   syncSpacesTreeSidebarSessionProcessInfo,
   syncSpacesTreeSidebarSessionProcessInfoElement,
@@ -1112,6 +1118,7 @@ function createSidebarSessionNode(
   item.appendChild(info);
   item.appendChild(createSidebarSessionActions(entry));
   item.appendChild(createSidebarSessionMenuButton(item, entry));
+  syncFoldAction(item, entry);
   return item;
 }
 
@@ -1153,6 +1160,51 @@ function patchSidebarSessionNode(
   if (actions) {
     patchSidebarSessionActions(actions, entry);
   }
+  syncFoldAction(item, entry);
+}
+
+// Desktop docking uses drag and drop. On a divided touch screen offer the
+// same two-terminal layout without turning a reorder gesture into a split.
+function foldAction(entry: SidebarSessionRef): 'dock' | 'undock' | null {
+  const layout = dom.app?.dataset.foldLayout;
+  if (!layout || !canDockSidebarSession(entry) || entry.session.appServerControlOnly) return null;
+  if (isSessionInLayout(entry.id)) return layout.endsWith('-split') ? 'undock' : null;
+  if (isLayoutActive() || !['book', 'flat', 'laptop'].includes(layout)) return null;
+  const active = $activeSessionId.get();
+  const current = active && getSession(active);
+  return current && active !== entry.id && !current.appServerControlOnly ? 'dock' : null;
+}
+
+function syncFoldAction(item: HTMLElement, entry: SidebarSessionRef): void {
+  if (!document.documentElement.dataset.tlbxFoldKeys) return;
+  const action = foldAction(entry);
+  const old = item.querySelector<HTMLButtonElement>('.session-fold-action');
+  if (!action) {
+    old?.remove();
+    return;
+  }
+  const title = t(action === 'dock' ? 'session.openInSplit' : 'session.removeFromLayout');
+  if (old?.title === title) return;
+  old?.remove();
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'session-fold-action';
+  button.title = title;
+  button.setAttribute('aria-label', title);
+  button.innerHTML =
+    action === 'undock'
+      ? icon('undock')
+      : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></svg>';
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (foldAction(entry) !== action) return;
+    const active = $activeSessionId.get();
+    if (!active) return;
+    closeSidebar();
+    if (action === 'undock') undockSession(entry.id);
+    else dockSession(active, entry.id, 'right');
+  });
+  item.appendChild(button);
 }
 
 export function syncSidebarSessionProcessInfo(sessionId: string): boolean {

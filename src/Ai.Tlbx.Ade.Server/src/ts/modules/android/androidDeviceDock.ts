@@ -15,7 +15,7 @@ import { autoResizeAllTerminalsImmediate } from '../terminal/scaling';
 import { adjustInnerDockPositions, updateAllDockMargins } from '../web/webDock';
 import { createLogger } from '../logging';
 import { DeviceKeyboard } from './deviceKeyboard';
-import { DeviceVideoStream } from './deviceVideoStream';
+import { DeviceVideoStream, type SimulatorPose } from './deviceVideoStream';
 
 const log = createLogger('androidDeviceDock');
 
@@ -30,6 +30,7 @@ interface AndroidDeviceInfo {
   device?: string | null;
   platform?: string;
   supportsTouchControl?: boolean;
+  supportsHinge?: boolean;
   isEmulator: boolean;
   approvedForSession: boolean;
 }
@@ -47,6 +48,12 @@ interface AndroidScreenshotInfo {
   height: number;
   revision: number;
   artifactUrl: string;
+}
+
+interface DeviceBatchResult {
+  screenshot?: AndroidScreenshotInfo | null;
+  results?: { pose?: SimulatorPose }[];
+  error?: string | null;
 }
 
 interface AndroidScreenrecordResponse {
@@ -78,6 +85,8 @@ let requests = new AbortController();
 let listRevision = 0;
 let isOpen = false;
 let controlsPopoverOpen = false;
+let posePopoverOpen = false;
+let displayedPose: SimulatorPose | undefined;
 let selectedSerial: string | null = null;
 let devices: AndroidDeviceInfo[] = [];
 let busy = false;
@@ -164,6 +173,13 @@ function ensureVideoStream(): DeviceVideoStream | null {
     },
     onDimensions: (w, h) => {
       setDimensionsLabel(w, h);
+      // Device Hub can also change the display outside tlbx.
+      if (posePopoverOpen && (displayedPose?.width !== w || displayedPose.height !== h)) {
+        void requestPose();
+      }
+    },
+    onPose: (pose) => {
+      if (posePopoverOpen && getSelectedDevice()?.supportsHinge) renderPose(pose);
     },
     onBadge: (label) => {
       setStreamBadge(label);
@@ -252,12 +268,91 @@ function renderDeviceSelect(): void {
 }
 
 function setControlsPopoverOpen(open: boolean): void {
+  if (open) setPosePopoverOpen(false);
   controlsPopoverOpen = open;
   const popover = getEl('android-device-controls-popover');
   const toggleBtn = getButtonEl('android-device-controls-toggle');
   popover?.classList.toggle('hidden', !open);
   toggleBtn?.classList.toggle('active', open);
   toggleBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function setPosePopoverOpen(open: boolean): void {
+  if (open) setControlsPopoverOpen(false);
+  posePopoverOpen = open;
+  getEl('android-device-pose')?.classList.toggle('hidden', !open);
+  const button = getButtonEl('android-device-pose-toggle');
+  button?.classList.toggle('active', open);
+  button?.setAttribute('aria-expanded', String(open));
+  if (open) void requestPose();
+}
+
+function showAngle(angle?: number): void {
+  const output = getEl('android-device-angle-value');
+  if (output) output.textContent = angle === undefined ? '—' : `${Math.round(angle * 10) / 10}°`;
+}
+
+function renderPose(pose?: SimulatorPose): void {
+  displayedPose = pose;
+  const slider = getInputEl('android-device-angle');
+  const rotation = getSelectEl('android-device-rotation');
+  const display = getEl('android-device-display');
+  const hint = getEl('android-device-split-hint');
+  if (hint) hint.hidden = !pose || pose.display !== 'inner' || pose.width <= pose.height;
+  if (display) {
+    display.textContent = pose
+      ? t(pose.display === 'inner' ? 'androidDevice.inner' : 'androidDevice.outer')
+      : '';
+  }
+  showAngle(pose?.angle);
+  if (slider && pose) slider.value = String(Math.round(pose.angle));
+  if (rotation) rotation.value = pose?.orientation ?? '';
+}
+
+async function requestPose(change?: Partial<SimulatorPose> | { preset: string }): Promise<void> {
+  const dev = getSelectedDevice();
+  const panel = getEl('android-device-pose') as HTMLFieldSetElement | null;
+  if (!dev?.supportsHinge || dev.state !== 'device' || !panel || panel.disabled) return;
+  const { signal } = requests;
+  panel.disabled = true;
+  if (change) {
+    pointerStart = null;
+    panel.setAttribute('aria-busy', 'true');
+  }
+  if (!change) renderPose();
+  const previous = displayedPose;
+  try {
+    const result = await sendBatchSteps([{ action: 'pose', ...change }], !!change);
+    if (signal.aborted || selectedSerial !== dev.serial) return;
+    // Keep a newer measured result delivered on the live stream during the request.
+    if (displayedPose === previous) renderPose(result?.results?.[0]?.pose);
+  } finally {
+    if (!signal.aborted) {
+      panel.disabled = false;
+      panel.removeAttribute('aria-busy');
+    }
+  }
+}
+
+function bindPoseControls(): void {
+  getButtonEl('android-device-pose-toggle')?.addEventListener('click', () => {
+    setPosePopoverOpen(!posePopoverOpen);
+  });
+  getButtonEl('android-device-pose-read')?.addEventListener('click', () => void requestPose());
+  getEl('android-device-pose')
+    ?.querySelectorAll<HTMLButtonElement>('[data-preset]')
+    .forEach((button) => {
+      button.addEventListener('click', () => {
+        if (button.dataset.preset) void requestPose({ preset: button.dataset.preset });
+      });
+    });
+  const slider = getInputEl('android-device-angle');
+  slider?.addEventListener('input', () => {
+    showAngle(slider.valueAsNumber);
+  });
+  slider?.addEventListener('change', () => void requestPose({ angle: slider.valueAsNumber }));
+  const rotation = getSelectEl('android-device-rotation');
+  rotation?.addEventListener('change', () => void requestPose({ orientation: rotation.value }));
 }
 
 function isShutdownIosSimulator(dev: AndroidDeviceInfo): boolean {
@@ -268,31 +363,46 @@ function canControl(dev: AndroidDeviceInfo | null): boolean {
   return dev?.state === 'device' && dev.supportsTouchControl !== false;
 }
 
+function showDeviceControl(suffix: string, visible: boolean): void {
+  getEl(`android-device-${suffix}`)?.classList.toggle('hidden', !visible);
+}
+
+function updateRotationControls(dev: AndroidDeviceInfo | null): void {
+  const simulator = dev?.platform === 'ios' && dev.isEmulator && canControl(dev);
+  const foldable = simulator && !!dev.supportsHinge;
+  showDeviceControl('pose-toggle', foldable);
+  if (!foldable) setPosePopoverOpen(false);
+  showDeviceControl('portrait', simulator && !foldable);
+  showDeviceControl('landscape', simulator && !foldable);
+}
+
 function updateControls(dev: AndroidDeviceInfo | null): void {
   const ios = dev?.platform === 'ios';
   const online = dev?.state === 'device';
   const input = canControl(dev);
   if (!input) keyboard?.reset();
   const simulator = ios && dev.isEmulator;
-  const show = (suffix: string, visible: boolean): void => {
-    getEl(`android-device-${suffix}`)?.classList.toggle('hidden', !visible);
-  };
-  show('back-btn', !ios && input);
-  show('recents-btn', !ios && input);
-  show('home-btn', input);
-  show('text-row', input);
-  show('shot-btn', online);
-  show('record-btn', online && (!ios || simulator));
-  show('shutdown-btn', online && simulator);
-  show('boot-btn', !!dev && isShutdownIosSimulator(dev));
-  show('portrait', online && simulator);
-  show('landscape', online && simulator);
+  showDeviceControl('back-btn', !ios && input);
+  showDeviceControl('recents-btn', !ios && input);
+  showDeviceControl('home-btn', input);
+  showDeviceControl('text-row', input);
+  showDeviceControl('shot-btn', online);
+  showDeviceControl('record-btn', online && (!ios || simulator));
+  showDeviceControl('shutdown-btn', online && simulator);
+  showDeviceControl('boot-btn', !!dev && isShutdownIosSimulator(dev));
+  updateRotationControls(dev);
   getEl('android-device-dock')?.classList.toggle('view-only', !input);
 }
 
 let displayedSerial: string | null = null;
 
 function clearDevicePreview(): void {
+  setPosePopoverOpen(false);
+  const pose = getEl('android-device-pose') as HTMLFieldSetElement | null;
+  if (pose) {
+    pose.disabled = false;
+    pose.removeAttribute('aria-busy');
+  }
   keyboard?.reset();
   fallbackQueue = Promise.resolve();
   pointerStart = null;
@@ -382,7 +492,14 @@ async function refreshDevices(userOpened = false): Promise<void> {
 }
 
 function setSimulatorPending(pending: boolean): void {
-  for (const id of ['boot-btn', 'shutdown-btn', 'portrait', 'landscape', 'refresh']) {
+  for (const id of [
+    'boot-btn',
+    'shutdown-btn',
+    'portrait',
+    'landscape',
+    'pose-toggle',
+    'refresh',
+  ]) {
     const button = getButtonEl(`android-device-${id}`);
     if (button) button.disabled = pending;
   }
@@ -519,23 +636,23 @@ async function captureFreshScreenshot(): Promise<void> {
   }
 }
 
-async function sendBatchSteps(steps: Array<Record<string, unknown>>): Promise<void> {
+async function sendBatchSteps(
+  steps: Array<Record<string, unknown>>,
+  captureIfNeeded = true,
+): Promise<DeviceBatchResult | undefined> {
   const dev = getSelectedDevice();
   if (!dev || dev.state !== 'device') return;
   const streamActive = videoStream?.isActive() ?? false;
   const { signal } = requests;
   try {
-    const result = await deviceRequest<{
-      screenshot?: AndroidScreenshotInfo | null;
-      error?: string | null;
-    }>('/api/android/batch', signal, {
+    const result = await deviceRequest<DeviceBatchResult>('/api/android/batch', signal, {
       sessionId: owner,
       serial: dev.serial,
       steps,
-      captureScreenshot: !streamActive,
+      captureScreenshot: captureIfNeeded && !streamActive,
       captureUiTree: false,
     });
-    if (signal.aborted) return;
+    if (signal.aborted || dev.serial !== selectedSerial) return;
     if (result.error) {
       setStatusMessage(result.error, true);
     } else {
@@ -549,9 +666,11 @@ async function sendBatchSteps(steps: Array<Record<string, unknown>>): Promise<vo
         result.screenshot.height,
       );
     }
+    return result;
   } catch (error) {
     if (signal.aborted) return;
     setStatusMessage(String(error), true);
+    return undefined;
   }
 }
 
@@ -615,6 +734,7 @@ function mapPointerToDevice(
   clientX: number,
   clientY: number,
 ): { x: number; y: number } | null {
+  if (getEl('android-device-pose')?.hasAttribute('aria-busy')) return null;
   let touchW = target instanceof HTMLCanvasElement ? target.width : target.naturalWidth;
   let touchH = target instanceof HTMLCanvasElement ? target.height : target.naturalHeight;
   if (target instanceof HTMLCanvasElement && videoStream) {
@@ -711,9 +831,15 @@ function handleSurfacePointerUp(
     return;
   }
 
-  sendControlOrBatch({ type: 'tap', x: mapped.x, y: mapped.y }, [
-    { action: 'tap', x: mapped.x, y: mapped.y },
-  ]);
+  // A press on a Duo Home Screen icon opens the iOS Split View menu.
+  const held = Date.now() - start.startedAt;
+  const tap = {
+    x: mapped.x,
+    y: mapped.y,
+    durationMs:
+      getSelectedDevice()?.supportsHinge && held >= 500 ? Math.min(held, 1000) : undefined,
+  };
+  sendControlOrBatch({ type: 'tap', ...tap }, [{ action: 'tap', ...tap }]);
 }
 
 function handleSurfaceWheel(target: HTMLCanvasElement | HTMLImageElement, event: WheelEvent): void {
@@ -977,13 +1103,18 @@ export function initAndroidDeviceDock(selectSession: (id: string) => void): void
     setControlsPopoverOpen(!controlsPopoverOpen);
   });
   document.addEventListener('pointerdown', (event) => {
-    if (controlsPopoverOpen && !getEl('android-device-drawer')?.contains(event.target as Node)) {
-      setControlsPopoverOpen(false);
-    }
+    if (getEl('android-device-drawer')?.contains(event.target as Node)) return;
+    if (controlsPopoverOpen) setControlsPopoverOpen(false);
+    if (posePopoverOpen) setPosePopoverOpen(false);
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && controlsPopoverOpen) setControlsPopoverOpen(false);
+    if (event.key === 'Escape' && posePopoverOpen) {
+      setPosePopoverOpen(false);
+      getButtonEl('android-device-pose-toggle')?.focus();
+    }
   });
+  bindPoseControls();
   bindSurfaceInteraction(getCanvasEl('android-device-canvas'));
   bindSurfaceInteraction(getImageEl('android-device-screen'));
   bindNavigationControls();

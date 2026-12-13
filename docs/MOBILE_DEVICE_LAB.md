@@ -43,4 +43,14 @@ The **Device** tab connects to devices on the Mac running the tlbx server. Insta
 
 Xcode 27 uses Device Hub. Without a configured `idb` installation, the tab shows **View only**. Interact with the simulator in Device Hub and watch the live preview in tlbx. Earlier Xcode versions can use the standalone Simulator app with macOS Accessibility permission.
 
+On an iPhone Duo simulator with `idb hinge` and `idb rotation`, the posture menu combines rotation with **Closed**, **Book**, **Laptop** and **Flat** presets. You can also set a hinge angle from 0° to 180°. The simulator can snap to a nearby angle or keep a different display active depending on the direction of travel. Check the measured angle and active display after each move. Start a new recording when changing displays.
+
+In MCP, check `supportsHinge` in `android_devices` and use a step in `android_batch` on the approved simulator. The open posture menu follows MCP changes through the live stream, even when the image size stays the same. Use the refresh button in the menu to read changes made directly in Device Hub. During a cold boot, let iOS finish starting before retrying a timed-out read.
+
+- `{"action":"pose"}` reads the angle, physical orientation, active display and pixel dimensions.
+- `{"action":"pose","preset":"book"}` applies a preset. Other values are `closed`, `laptop` and `flat`.
+- `{"action":"pose","angle":95,"orientation":"LANDSCAPE_RIGHT"}` sets either or both axes. The other orientations are `PORTRAIT`, `PORTRAIT_UPSIDE_DOWN` and `LANDSCAPE_LEFT`. Upright hardware presents a wide inner screen.
+
+For iOS Split View, start in Book or Flat, press and hold an app icon on the Home Screen, choose **Open in Split View**, then select the second app. In a batch, use a `tap` with `durationMs` of 800 for the hold. Use a fresh screenshot for taps after a transition.
+
 To preview an iPhone, pair it with the Mac in Xcode, unlock it, enable Developer Mode if required, and refresh the device list. Select the connected phone to view its screen or take a screenshot. Physical devices use `devicectl device capture screenshot` when available. They do not expose simulator power controls, touch injection, or recording in the tab. A paired phone without a connected developer tunnel is listed as offline.

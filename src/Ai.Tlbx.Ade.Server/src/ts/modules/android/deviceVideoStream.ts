@@ -13,6 +13,14 @@ const FRAME_H264_DELTA = 0x02;
 const FRAME_PNG = 0x03;
 const FRAME_JPEG = 0x04;
 
+export interface SimulatorPose {
+  angle: number;
+  orientation: string;
+  display: 'inner' | 'outer';
+  width: number;
+  height: number;
+}
+
 export interface DeviceStreamMeta {
   type: 'meta';
   mode: 'h264' | 'frames';
@@ -21,6 +29,7 @@ export interface DeviceStreamMeta {
   height: number;
   codec: string | null;
   targetFps?: number;
+  pose?: SimulatorPose;
 }
 
 interface DeviceStreamErrorMsg {
@@ -34,6 +43,7 @@ export interface DeviceVideoStreamCallbacks {
   canvas: HTMLCanvasElement;
   onFirstFrame: () => void;
   onDimensions: (width: number, height: number) => void;
+  onPose: (pose: SimulatorPose) => void;
   onBadge: (label: string) => void;
   onError: (message: string) => void;
 }
@@ -184,6 +194,7 @@ export class DeviceVideoStream {
     }
 
     this.mode = msg.mode;
+    if (msg.pose) this.callbacks.onPose(msg.pose);
     if (typeof msg.targetFps === 'number' && msg.targetFps > 0) {
       this.targetPaintIntervalMs = Math.max(33, Math.round(1000 / msg.targetFps));
     }

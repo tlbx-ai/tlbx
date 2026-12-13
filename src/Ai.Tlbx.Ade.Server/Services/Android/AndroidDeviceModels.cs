@@ -13,6 +13,8 @@ public sealed class AndroidDeviceInfo
     public bool IsEmulator { get; set; }
     public string Platform { get; set; } = "android";
     public bool SupportsTouchControl { get; set; } = true;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SupportsHinge { get; set; }
     public bool ApprovedForSession { get; set; }
 }
 
@@ -39,8 +41,11 @@ public sealed class AndroidApprovalResponse
 
 public sealed class AndroidBatchStep
 {
-    /// <summary>Action kind: tap, swipe, text, key, wait, launch, force_stop, open_url.</summary>
+    /// <summary>Device action. A pose with no arguments reads the current simulator state.</summary>
     public string Action { get; set; } = string.Empty;
+    public string? Preset { get; set; }
+    public double? Angle { get; set; }
+    public string? Orientation { get; set; }
     public int? X { get; set; }
     public int? Y { get; set; }
     public int? X1 { get; set; }
@@ -71,8 +76,12 @@ public sealed class AndroidBatchStepResult
     public string Action { get; set; } = string.Empty;
     public bool Ok { get; set; }
     public long ElapsedMs { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IosSimulatorPose? Pose { get; set; }
     public string? Error { get; set; }
 }
+
+public sealed record IosSimulatorPose(double Angle, string Orientation, string Display, int Width, int Height);
 
 public sealed class AndroidScreenshotInfo
 {

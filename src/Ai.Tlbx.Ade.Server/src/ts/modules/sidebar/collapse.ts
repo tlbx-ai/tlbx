@@ -61,6 +61,16 @@ export function collapseSidebar(): void {
  * Expand sidebar to full width (desktop)
  */
 export function expandSidebar(): void {
+  // The two visible panes temporarily share the full width. Do not change
+  // the user's saved desktop sidebar preference while using this drawer.
+  if (
+    dom.app?.matches(
+      '[data-fold-layout="book-split"],[data-fold-layout="book-dock"],[data-fold-layout="flat-dock"]',
+    )
+  ) {
+    toggleSidebar();
+    return;
+  }
   $sidebarCollapsed.set(false);
   if (dom.app) dom.app.classList.remove('sidebar-collapsed');
   setCookie(SIDEBAR_COLLAPSED_COOKIE, 'false');

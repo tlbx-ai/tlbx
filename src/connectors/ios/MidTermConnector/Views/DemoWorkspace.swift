@@ -8,6 +8,7 @@ struct DemoWorkspace: View {
     @State private var completed: Set<Int> = [0]
     @State private var command = ""
     @State private var transcript: [String] = []
+    @FocusState private var commandFocused: Bool
 
     private let tasks: [LocalizedStringKey] = ["Plan", "Build", "Ship"]
     private let canvas = Color(red: 13 / 255, green: 14 / 255, blue: 20 / 255)
@@ -18,27 +19,46 @@ struct DemoWorkspace: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Picker("Offline demo", selection: $showTerminal) {
-                    Text("Review").tag(false)
-                    Text("Terminal").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .padding()
-                if showTerminal {
-                    terminal
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            review
-                            preview
+            GeometryReader { proxy in
+                let panes = WorkspacePanes(proxy)
+                // In short landscape windows the keyboard can leave only about
+                // 100 points for the picker and a full 44-point command row.
+                let inset: CGFloat = commandFocused && proxy.size.height < 150 ? 4 : 16
+                VStack(spacing: 0) {
+                    if !panes.split {
+                        Picker("Offline demo", selection: $showTerminal) {
+                            Text("Review").tag(false)
+                            Text("Terminal").tag(true)
                         }
-                        .padding([.horizontal, .bottom])
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal)
+                        .padding(.vertical, inset)
+                    }
+                    // Keep the command field in the same hierarchy as the display changes.
+                    ZStack {
+                        if panes.split || !showTerminal {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 16) {
+                                    review
+                                    preview
+                                }
+                                .padding([.horizontal, .bottom])
+                            }
+                            .padding(.top, panes.split ? 12 : 0)
+                            .padding(panes.first)
+                        }
+                        if panes.split || showTerminal {
+                            terminal
+                                .padding(.bottom, inset)
+                                .padding(.top, panes.split ? 12 : 0)
+                                .padding(panes.second)
+                        }
                     }
                 }
+                .frame(maxWidth: panes.split ? .infinity : 680)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(panes.single)
             }
-            .frame(maxWidth: 680)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(canvas.ignoresSafeArea())
             .navigationTitle("Offline demo")
             .navigationBarTitleDisplayMode(.inline)
@@ -49,7 +69,7 @@ struct DemoWorkspace: View {
                         completed = [0]
                         transcript.removeAll()
                         command = ""
-                        showTerminal = false
+                        selectReview()
                     } label: {
                         Label("Reset demo", systemImage: "arrow.counterclockwise")
                     }
@@ -61,6 +81,11 @@ struct DemoWorkspace: View {
         }
         .preferredColorScheme(.dark)
         .tint(accent)
+    }
+
+    private func selectReview() {
+        commandFocused = false
+        showTerminal = false
     }
 
     private var review: some View {
@@ -93,6 +118,7 @@ struct DemoWorkspace: View {
             .font(.system(.footnote, design: .monospaced))
             .background(canvas, in: RoundedRectangle(cornerRadius: 8))
             Button {
+                selectReview()
                 applied.toggle()
             } label: {
                 Group {
@@ -131,6 +157,7 @@ struct DemoWorkspace: View {
             ForEach(tasks.indices, id: \.self) { index in
                 let checked = completed.contains(index)
                 Button {
+                    selectReview()
                     if checked { completed.remove(index) } else { completed.insert(index) }
                 } label: {
                     HStack(spacing: 12) {
@@ -168,6 +195,10 @@ struct DemoWorkspace: View {
                     HStack {
                         Text(verbatim: "$").foregroundStyle(accent)
                         TextField("Command", text: $command)
+                            .focused($commandFocused)
+                            .onChange(of: commandFocused) { focused in
+                                if focused { showTerminal = true }
+                            }
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .submitLabel(.go)
@@ -189,9 +220,13 @@ struct DemoWorkspace: View {
                 .padding()
             }
             .onChange(of: transcript) { _ in reader.scrollTo("input", anchor: .bottom) }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                // SwiftUI keeps the caret visible, but can otherwise clip the taller Run button.
+                if commandFocused { reader.scrollTo("input", anchor: .bottom) }
+            }
             .scrollDismissesKeyboard(.interactively)
             .background(panel, in: RoundedRectangle(cornerRadius: 16))
-            .padding([.horizontal, .bottom])
+            .padding(.horizontal)
         }
     }
 
@@ -205,6 +240,7 @@ struct DemoWorkspace: View {
     }
 
     private func run(_ input: String) {
+        showTerminal = true
         let line = input.trimmingCharacters(in: .whitespacesAndNewlines)
         command = ""
         let output: String
