@@ -85,7 +85,7 @@ export function getPrimarySurfaceLabel(session: SessionSurfaceLike | null | unde
 
 export function getSessionHarnessChipLabel(session: SessionSurfaceLike | null | undefined): string {
   if (!isAgentSurfaceSession(session)) {
-    return 'TUI';
+    return 'TRM';
   }
   const profile = resolveSessionAgentProfile(session);
   switch (profile) {

@@ -1924,13 +1924,13 @@ body::before {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1px 4px;
+  padding: 0 4px;
   border-radius: 3px;
   background: color-mix(in srgb, var(--text-primary) 10%, transparent);
   color: var(--text-secondary);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.35;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   user-select: none;
@@ -1994,7 +1994,7 @@ body::before {
 }
 
 .session-title {
-  font-size: var(--fs-lg);
+  font-size: var(--fs-sm);
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -2103,7 +2103,7 @@ body::before {
 }
 
 .session-cwd-git-row {
-  gap: 5px;
+  gap: 4px;
 }
 
 .session-cwd-git-row .fg-cwd {
