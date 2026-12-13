@@ -107,6 +107,11 @@ __pycache__/
 src/connectors/android/build/
 src/connectors/android/app/build/
 
+# Mobile store signing keys
+*.jks
+*.keystore
+*.p8
+
 # Marketing generated output
 docs/marketing/output/
 tmpclaude-*
