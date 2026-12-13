@@ -279,6 +279,7 @@ async function startRuntime(command) {
         permissions: { ask: ["AskUserQuestion"] },
       },
       includePartialMessages: true,
+      promptSuggestions: true,
       env: process.env,
       ...(configuration.mcpServers ? { mcpServers: configuration.mcpServers } : {}),
       canUseTool,

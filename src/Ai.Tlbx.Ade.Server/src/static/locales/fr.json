@@ -1878,6 +1878,7 @@
   "smartInput.permissionManual": "Manuel",
   "smartInput.photo": "Prendre une photo",
   "smartInput.placeholder": "Tapez ici... (ou appuyez sur Flèche haut pour restaurer vos derniers prompts)",
+  "smartInput.acceptSuggestion": "Accepter la suggestion",
   "smartInput.placeholderMobile": "Tapez ici...",
   "smartInput.planOff": "Non",
   "smartInput.planOn": "Oui",

@@ -33,6 +33,8 @@ public sealed class CodexNotificationScopeTests
         var scope = new AppServerControlMcpRuntimeScope();
         var nextTarget = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var turnParameters = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var predictionRequest = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var predictionReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resumeCount = 0;
         WebSocket? connected = null;
         var builder = WebApplication.CreateSlimBuilder();
@@ -79,6 +81,10 @@ public sealed class CodexNotificationScopeTests
                         case "thread/turns/list":
                             result = new { data = Array.Empty<object>() };
                             break;
+                        case "thread/prediction/request":
+                            predictionRequest.TrySetResult(root.GetProperty("params").Clone());
+                            result = new { };
+                            break;
                         case "turn/start":
                             turnParameters.TrySetResult(root.GetProperty("params").Clone());
                             nextTarget.TrySetResult(root.GetProperty("params").GetProperty("threadId").GetString()!);
@@ -101,6 +107,7 @@ public sealed class CodexNotificationScopeTests
             events.Enqueue(e);
             scope.Observe(e);
             if (e.Type == "turn.completed" && e.TurnId == "own-turn") ownCompleted.TrySetResult();
+            if (e.AgentMetadataUpdated?.PromptSuggestion == "next") predictionReceived.TrySetResult();
         }
         var runtime = new CodexAppServerControlAgentRuntime(Observe, batch =>
         {
@@ -145,6 +152,14 @@ public sealed class CodexNotificationScopeTests
                 """{"method":"turn/completed","params":{"threadId":"canonical-A","turn":{"id":"own-turn","status":"completed"}}}"""
             }) await SendAsync(connected!, notification, ct);
             await ownCompleted.Task.WaitAsync(ct);
+            var prediction = await predictionRequest.Task.WaitAsync(ct);
+            Assert.Equal("canonical-A", prediction.GetProperty("threadId").GetString());
+            Assert.Equal("own-turn", prediction.GetProperty("sourceTurnId").GetString());
+            await SendAsync(connected!, """{"method":"thread/prediction/updated","params":{"threadId":"sibling-B","sourceTurnId":"own-turn","result":{"type":"completed","text":"foreign"}}}""", ct);
+            await SendAsync(connected!, """{"method":"thread/prediction/updated","params":{"threadId":"canonical-A","sourceTurnId":"history-turn","result":{"type":"completed","text":"stale"}}}""", ct);
+            await SendAsync(connected!, """{"method":"thread/prediction/updated","params":{"threadId":"canonical-A","sourceTurnId":"own-turn","result":{"type":"completed","text":"next"}}}""", ct);
+            await predictionReceived.Task.WaitAsync(ct);
+            Assert.Single(events, e => e.AgentMetadataUpdated?.PromptSuggestion is not null);
             Assert.Single(initialBatches); // Post-attach events use the ordinary live callback.
             Assert.Equal(originalScope, scope.Identity);
             Assert.All(events.Where(e => e.ThreadState is not null), e => Assert.Equal("canonical-A", e.ThreadState!.ProviderThreadId));

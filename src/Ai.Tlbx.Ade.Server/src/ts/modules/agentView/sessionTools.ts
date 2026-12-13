@@ -39,6 +39,9 @@ export interface AgentCommand {
 interface SessionView {
   snapshot: AppServerControlHistorySnapshot;
   connected: boolean;
+  suggestion?: string | undefined;
+  dismissed?: boolean;
+  suggestionTurnId?: string | null | undefined;
   activity?: AppServerControlUsageSummary['activity'];
   refreshing: boolean;
   error: string;
@@ -233,22 +236,51 @@ export function getAgentSessionCommands(sessionId: string): AgentCommand[] {
   return commands;
 }
 
+let suggestionChanged: ((sessionId: string) => void) | undefined;
+
+export function onPromptSuggestionChanged(handler: (sessionId: string) => void): void {
+  suggestionChanged = handler;
+}
+
+export function getPromptSuggestion(sessionId: string): string | undefined {
+  const view = views.get(sessionId);
+  return view?.connected && !view.dismissed ? view.suggestion : undefined;
+}
+
+export function dismissPromptSuggestion(sessionId: string): void {
+  const view = views.get(sessionId);
+  if (view) view.dismissed = true;
+}
+
 export function syncAgentSessionTools(
   snapshot: AppServerControlHistorySnapshot,
   connected: boolean,
 ): void {
-  const view = views.get(snapshot.sessionId);
-  if (view) {
-    if (view.snapshot.thread.threadId !== snapshot.thread.threadId) view.activity = null;
-    view.snapshot = snapshot;
-    view.connected = connected;
-  } else views.set(snapshot.sessionId, { snapshot, connected, refreshing: false, error: '' });
+  const id = snapshot.sessionId;
+  const previous = getPromptSuggestion(id);
+  const view: SessionView = views.get(id) ?? { snapshot, connected, refreshing: false, error: '' };
+  if (view.snapshot.thread.threadId !== snapshot.thread.threadId) view.activity = null;
+  view.snapshot = snapshot;
+  view.connected = connected;
+  const suggestion =
+    snapshot.session.state === 'ready' &&
+    snapshot.currentTurn.state !== 'running' &&
+    !snapshot.requests.some((request) => request.state === 'open')
+      ? snapshot.session.promptSuggestion?.trim() || undefined
+      : undefined;
+  if (suggestion !== view.suggestion || view.suggestionTurnId !== snapshot.currentTurn.turnId)
+    view.dismissed = false;
+  view.suggestion = suggestion;
+  view.suggestionTurnId = snapshot.currentTurn.turnId;
+  views.set(id, view);
+  if (previous !== getPromptSuggestion(id)) suggestionChanged?.(id);
   updateTrigger(snapshot.sessionId);
   if (opened?.sessionId === snapshot.sessionId) renderDetails();
 }
 
 export function removeAgentSessionTools(sessionId: string): void {
   views.delete(sessionId);
+  suggestionChanged?.(sessionId);
   triggers.get(sessionId)?.remove();
   triggers.delete(sessionId);
   if (opened?.sessionId === sessionId) closeAgentSessionDetails();

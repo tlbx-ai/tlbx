@@ -123,6 +123,8 @@ public sealed class AppServerControlSessionSummary
     public string? AgentName { get; set; }
     public AppServerControlUsageSummary? Usage { get; set; }
     public List<AppServerControlCommand> AvailableCommands { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PromptSuggestion { get; set; }
     public bool AvailableCommandsOmitted { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? SupportsSessionList { get; set; }

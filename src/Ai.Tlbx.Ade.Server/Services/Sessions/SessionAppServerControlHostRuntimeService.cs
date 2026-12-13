@@ -3041,6 +3041,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             Usage = source.Usage?.Clone(),
             AvailableCommands = AppServerControlCommand.CloneMany(source.AvailableCommands),
             AvailableCommandsOmitted = source.AvailableCommandsOmitted,
+            PromptSuggestion = source.PromptSuggestion,
             SupportsSessionList = source.SupportsSessionList,
             SupportsSessionResume = source.SupportsSessionResume,
             State = source.State,

@@ -832,7 +832,7 @@ rl.on('line', (line) => {
     });
   } else if (msg.method === 'session/new') {
     send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'ses-c5-root', configOptions: configOptions() } });
-    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-c5-root', update: { sessionUpdate: 'prompt_suggestions_update', suggestions: ['Run tests', 'Review diff'] } } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-c5-root', update: { sessionUpdate: 'prompt_suggestions_update', suggestions: [{ prompt: [{ type: 'text', text: 'Run tests' }] }, { prompt: [{ type: 'text', text: 'Review diff' }] }] } } });
     send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-c5-root', update: { sessionUpdate: 'cursor_update', cursorId: 'cur-42', capabilities: { fork: {} } } } });
     send({ jsonrpc: '2.0', method: 'auth/status_update', params: { state: 'authenticated', accounts: [{ id: 'acc-1', label: 'user@example.com' }] } });
     send({ jsonrpc: '2.0', id: 'mcp-in-1', method: 'mcp/message', params: { serverId: 'client-srv', requestId: 'req-1', method: 'tools/list', sessionId: 'ses-c5-root', toolCallId: 'tc-9' } });
@@ -887,6 +887,8 @@ rl.on('line', (line) => {
                 }, ct);
 
                 await WaitUntilAsync(() => events.Any(e => e.Raw?.Method == "cursor_update") && events.Any(e => e.Raw?.Method == "mcp/message"), ct);
+
+                Assert.Contains(events, e => e.AgentMetadataUpdated?.PromptSuggestion == "Run tests" && !e.IsReplay);
 
                 // Configure fastMode -> ACP speed config option
                 var cfgOutcome = await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
@@ -954,6 +956,9 @@ rl.on('line', (line) => {
             var rpcLines = (await File.ReadAllLinesAsync(logPath, ct)).Select(l => JsonDocument.Parse(l)).ToList();
             try
             {
+                var initialize = rpcLines.First(d => d.RootElement.TryGetProperty("method", out var m) && m.GetString() == "initialize").RootElement.GetProperty("params");
+                foreach (var key in new[] { "capabilities", "clientCapabilities" })
+                    Assert.Equal(JsonValueKind.Object, initialize.GetProperty(key).GetProperty("session").GetProperty("promptSuggestions").ValueKind);
                 var forkRpc = rpcLines.First(d => d.RootElement.TryGetProperty("method", out var m) && m.GetString() == "session/fork").RootElement;
                 Assert.Equal("cur-42", forkRpc.GetProperty("params").GetProperty("cursorId").GetString());
                 Assert.Contains(rpcLines, d => d.RootElement.TryGetProperty("id", out var id) && id.GetString() == "mcp-in-1");

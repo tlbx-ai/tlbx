@@ -397,6 +397,7 @@ export interface AppServerControlSessionSummary {
   agentName?: string | null;
   availableCommands?: AppServerControlCommand[];
   availableCommandsOmitted?: boolean;
+  promptSuggestion?: string | null;
   supportsSessionList?: boolean | null;
   supportsSessionResume?: boolean | null;
   usage?: AppServerControlUsageSummary | null;

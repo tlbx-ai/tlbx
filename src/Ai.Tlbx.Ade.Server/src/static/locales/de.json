@@ -1878,6 +1878,7 @@
   "smartInput.permissionManual": "Manuell",
   "smartInput.photo": "Foto aufnehmen",
   "smartInput.placeholder": "Hier tippen... (oder Pfeil nach oben drücken, um letzte Prompts wiederherzustellen)",
+  "smartInput.acceptSuggestion": "Vorschlag übernehmen",
   "smartInput.placeholderMobile": "Hier tippen...",
   "smartInput.planOff": "Aus",
   "smartInput.planOn": "Ein",

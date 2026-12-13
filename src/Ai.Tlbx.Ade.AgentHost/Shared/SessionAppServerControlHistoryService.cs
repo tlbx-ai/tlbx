@@ -739,6 +739,7 @@ public sealed partial class SessionAppServerControlHistoryService
             state.Provider = appServerControlEvent.Provider;
         }
 
+        var previousThreadId = state.Thread.ThreadId;
         // Pre-attach notices carry the session ID as a fallback. Replay publishes them after
         // authoritative thread metadata; they must not replace that established provider ID.
         // Explicit ThreadState metadata is still applied below, including legitimate replacements.
@@ -765,6 +766,13 @@ public sealed partial class SessionAppServerControlHistoryService
             state.Thread.Goal = goal.Clone();
         ApplySessionState(state, appServerControlEvent);
         ApplyThreadState(state, appServerControlEvent);
+
+        if (previousThreadId != state.Thread.ThreadId || appServerControlEvent.TurnStarted is not null ||
+            appServerControlEvent.TurnCompleted is { State: not "completed" })
+            state.Session.PromptSuggestion = null;
+        if (!appServerControlEvent.IsReplay && appServerControlEvent.AgentMetadataUpdated?.PromptSuggestion is { } suggestion &&
+            (appServerControlEvent.TurnId is null || appServerControlEvent.TurnId == state.CurrentTurn.TurnId))
+            state.Session.PromptSuggestion = suggestion.Length is > 0 and <= 4096 ? suggestion : null;
 
         if (appServerControlEvent.TurnStarted is not null)
         {
@@ -921,7 +929,7 @@ public sealed partial class SessionAppServerControlHistoryService
         return new AppServerControlPersistedConversationState
         {
             Provider = source.Provider,
-            Session = CloneSessionSummary(source.Session),
+            Session = CloneSessionSummary(source.Session, includeSuggestion: false),
             Thread = CloneThreadSummary(source.Thread),
             CurrentTurn = CloneTurnSummary(source.CurrentTurn),
             QuickSettings = CloneQuickSettingsSummary(source.QuickSettings),
@@ -1950,6 +1958,7 @@ public sealed partial class SessionAppServerControlHistoryService
             {
                 AgentName = source.AgentMetadataUpdated.AgentName,
                 Usage = source.AgentMetadataUpdated.Usage?.Clone(),
+                PromptSuggestion = source.AgentMetadataUpdated.PromptSuggestion,
                 AvailableCommands = source.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(source.AgentMetadataUpdated.AvailableCommands),
                 SupportsSessionList = source.AgentMetadataUpdated.SupportsSessionList,
                 SupportsSessionResume = source.AgentMetadataUpdated.SupportsSessionResume
@@ -2142,6 +2151,7 @@ public sealed partial class SessionAppServerControlHistoryService
         Usage = source.Usage?.Clone(),
         AvailableCommands = includeCommands ? AppServerControlCommand.CloneMany(source.AvailableCommands) : [],
         AvailableCommandsOmitted = !includeCommands,
+        PromptSuggestion = source.PromptSuggestion,
         SupportsSessionList = source.SupportsSessionList,
         SupportsSessionResume = source.SupportsSessionResume,
         State = source.State,
@@ -2152,7 +2162,7 @@ public sealed partial class SessionAppServerControlHistoryService
         LastEventAt = source.LastEventAt
     };
 
-    private static AppServerControlSessionSummary CloneSessionSummary(AppServerControlSessionSummary source)
+    private static AppServerControlSessionSummary CloneSessionSummary(AppServerControlSessionSummary source, bool includeSuggestion = true)
     {
         return new AppServerControlSessionSummary
         {
@@ -2160,6 +2170,7 @@ public sealed partial class SessionAppServerControlHistoryService
             Usage = source.Usage?.Clone(),
             AvailableCommands = AppServerControlCommand.CloneMany(source.AvailableCommands),
             AvailableCommandsOmitted = source.AvailableCommandsOmitted,
+            PromptSuggestion = includeSuggestion ? source.PromptSuggestion : null,
             SupportsSessionList = source.SupportsSessionList,
             SupportsSessionResume = source.SupportsSessionResume,
             State = source.State,
@@ -2174,6 +2185,7 @@ public sealed partial class SessionAppServerControlHistoryService
     private static void CopySessionSummary(AppServerControlSessionSummary target, AppServerControlSessionSummary source)
     {
         target.AgentName = source.AgentName;
+        target.PromptSuggestion = source.PromptSuggestion;
         target.Usage = source.Usage?.Clone();
         if (!source.AvailableCommandsOmitted)
         {

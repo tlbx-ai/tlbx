@@ -45,6 +45,8 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
     private bool _mcpBindingMustReload;
     private string? _providerThreadId;
     private string? _activeTurnId;
+    private string? _predictionTurnId;
+    private volatile bool _predictionUnavailable;
     private string? _remoteEndpoint;
     private AppServerControlQuickSettingsSummary _quickSettings = new();
     private long _sequence;
@@ -252,6 +254,8 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
         }
 
         _providerThreadId = null;
+        _predictionTurnId = null;
+        _predictionUnavailable = false;
         _latestCodexGoal = null;
         _goalNotificationRevision = 0;
         _activeTurnId = null;
@@ -831,6 +835,9 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                     pending.TrySetResult(new JsonRpcReply
                     {
                         IsError = true,
+                        MethodNotFound = errorElement.ValueKind == JsonValueKind.Object &&
+                            errorElement.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number &&
+                            code.TryGetInt32(out var errorCode) && errorCode == -32601,
                         ErrorMessage = GetString(errorElement, "message") ?? errorElement.ToString()
                     });
                 }
@@ -1068,8 +1075,20 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                 PublishCodexGoal(null, method, payload, notification: true);
                 break;
 
+            case "thread/prediction/updated":
+            {
+                var sourceTurn = GetString(payload, "sourceTurnId");
+                if (threadId is null || _activeTurnId is not null || sourceTurn is null || sourceTurn != _predictionTurnId) break;
+                _predictionTurnId = null;
+                var text = GetString(payload, "result", "type") == "completed" ? GetString(payload, "result", "text")?.Trim() : null;
+                _emit(CreateEvent("agent.metadata.updated", sourceTurn, null, null, "codex.app-server.notification", method, payload,
+                    e => e.AgentMetadataUpdated = new AppServerControlProviderAgentMetadataPayload { PromptSuggestion = text ?? string.Empty }));
+                break;
+            }
+
             case "turn/started":
             {
+                _predictionTurnId = null;
                 var turnId = ResolveTurnId(payload);
                 _activeTurnId = turnId;
                 _emit(CreateEvent("session.state.changed", turnId, null, null, "codex.app-server.notification", method, payload, appServerControlEvent =>
@@ -1125,6 +1144,11 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                         Reason = errorMessage ?? $"Codex turn {turnState}."
                     };
                 }));
+                if (turnState == "completed" && turnId is not null && _activeTurnId is null && threadId is not null)
+                {
+                    _predictionTurnId = turnId;
+                    if (!_predictionUnavailable) _ = RequestPredictionAsync(threadId, turnId);
+                }
                 if (_providerThreadId is { } goalThreadId) _ = RefreshCodexGoalAfterTurnAsync(goalThreadId);
                 break;
             }
@@ -2045,6 +2069,30 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
         }
     }
 
+    private async Task RequestPredictionAsync(string threadId, string turnId)
+    {
+        try
+        {
+            // Optional experimental RPC. The result arrives separately on the notification reader.
+            await SendCodexRequestAsync("thread/prediction/request", id => BuildJsonString(writer =>
+            {
+                writer.WriteStartObject();
+                writer.WriteString("jsonrpc", "2.0");
+                writer.WriteString("id", id);
+                writer.WriteString("method", "thread/prediction/request");
+                writer.WriteStartObject("params");
+                writer.WriteString("threadId", threadId);
+                writer.WriteString("sourceTurnId", turnId);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }), _shutdown.Token, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException or WebSocketException)
+        {
+            // A missing method or disconnected runtime must never fail a completed turn.
+        }
+    }
+
     private async Task<JsonElement> SendCodexRequestAsync(
         string method,
         Func<string, string> messageFactory,
@@ -2065,6 +2113,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             var reply = await pending.Task.ConfigureAwait(false);
             if (reply.IsError)
             {
+                if (reply.MethodNotFound && method == "thread/prediction/request") _predictionUnavailable = true;
                 throw new InvalidOperationException(reply.ErrorMessage ?? $"{method} failed.");
             }
 
@@ -4277,6 +4326,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
     private sealed class JsonRpcReply
     {
         public bool IsError { get; set; }
+        public bool MethodNotFound { get; set; }
         public string? ErrorMessage { get; set; }
         public JsonElement Payload { get; set; }
     }
