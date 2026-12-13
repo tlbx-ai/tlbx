@@ -42,6 +42,16 @@ const labels: Record<string, string> = german
       handTool: 'Handwerkzeug',
       copyText: 'Markierten Text kopieren',
       print: 'Drucken',
+      searchToggle: 'Im Dokument suchen',
+      searchClose: 'Suche schließen',
+      moreMenuTrigger: 'Weitere Aktionen',
+      moreZoomOut: 'Verkleinern',
+      moreZoomIn: 'Vergrößern',
+      moreZoom: 'Zoom',
+      moreSelectText: 'Text auswählen',
+      moreHandTool: 'Handwerkzeug',
+      moreCopyText: 'Markierten Text kopieren',
+      moreRotateLeft: 'Nach links drehen',
     }
   : {};
 for (const [id, label] of Object.entries(labels)) {
@@ -51,9 +61,13 @@ for (const [id, label] of Object.entries(labels)) {
   if (control instanceof HTMLInputElement && control.type === 'search') control.placeholder = label;
 }
 const zoom = element('zoom') as HTMLSelectElement;
+const moreZoom = element('moreZoom') as HTMLSelectElement;
 if (german) {
   zoom.options.item(0)?.replaceChildren('Seitenbreite');
   zoom.options.item(1)?.replaceChildren('Ganze Seite');
+  moreZoom.options.item(0)?.replaceChildren('Seitenbreite');
+  moreZoom.options.item(1)?.replaceChildren('Ganze Seite');
+  element('moreRotateLeftLabel').textContent = 'Nach links drehen';
   document.querySelector('label[for="password"]')?.replaceChildren('PDF-Passwort');
   element('passwordSubmit').textContent = 'Öffnen';
 }
@@ -80,6 +94,8 @@ GlobalWorkerOptions.workerSrc = new URL('worker.js', assetBaseUrl).href;
 const page = element('page') as HTMLInputElement;
 const search = element('search') as HTMLInputElement;
 const copyText = element('copyText') as HTMLButtonElement;
+const moreCopyText = element('moreCopyText') as HTMLButtonElement;
+const moreMenu = element('moreMenu') as HTMLDetailsElement;
 let handMode = false;
 let drag: { pointerId: number; x: number; y: number; left: number; top: number } | null = null;
 function selectedText(): string {
@@ -92,7 +108,9 @@ function selectedText(): string {
     : '';
 }
 document.addEventListener('selectionchange', () => {
-  copyText.disabled = !selectedText();
+  const empty = !selectedText();
+  copyText.disabled = empty;
+  moreCopyText.disabled = empty;
 });
 function endPan(): void {
   if (drag && container.hasPointerCapture(drag.pointerId))
@@ -106,6 +124,8 @@ function setHandMode(hand: boolean): void {
   container.classList.toggle('pdf-hand', hand);
   element('selectText').setAttribute('aria-pressed', String(!hand));
   element('handTool').setAttribute('aria-pressed', String(hand));
+  element('moreSelectText').setAttribute('aria-pressed', String(!hand));
+  element('moreHandTool').setAttribute('aria-pressed', String(hand));
   if (hand) window.getSelection()?.removeAllRanges();
 }
 element('selectText').onclick = () => {
@@ -166,6 +186,9 @@ for (const control of controls) control.disabled = true;
 const customZoom = new Option('', 'custom');
 customZoom.hidden = true;
 zoom.add(customZoom);
+const moreCustomZoom = new Option('', 'custom');
+moreCustomZoom.hidden = true;
+moreZoom.add(moreCustomZoom);
 let pageCount = 0;
 let activePdf: PDFDocumentProxy | null = null;
 let printing = false;
@@ -240,11 +263,14 @@ resize.observe(toolbar);
 resize.observe(container);
 bus.on('pagesinit', () => {
   for (const control of controls) control.disabled = false;
-  copyText.disabled = !selectedText();
+  const empty = !selectedText();
+  copyText.disabled = empty;
+  moreCopyText.disabled = empty;
   element('previous').setAttribute('disabled', '');
   (element('next') as HTMLButtonElement).disabled = pageCount <= 1;
   if (container.clientWidth > 0 && container.clientHeight > 0)
     viewer.currentScaleValue = 'page-width';
+  moreZoom.value = zoom.value;
   status.hidden = true;
 });
 bus.on('pagechanging', ({ pageNumber }: { pageNumber: number }) => {
@@ -283,13 +309,21 @@ page.onchange = () => {
 };
 zoom.onchange = () => {
   viewer.currentScaleValue = zoom.value;
+  moreZoom.value = zoom.value;
+};
+moreZoom.onchange = () => {
+  zoom.value = moreZoom.value;
+  viewer.currentScaleValue = moreZoom.value;
 };
 function changeZoom(factor: number, origin?: [number, number]): void {
   if (!pageCount) return;
   const scale = Math.max(0.25, Math.min(5, viewer.currentScale * factor));
   viewer.updateScale({ scaleFactor: scale / viewer.currentScale, ...(origin ? { origin } : {}) });
-  customZoom.text = `${Math.round(viewer.currentScale * 100)}%`;
+  const label = `${Math.round(viewer.currentScale * 100)}%`;
+  customZoom.text = label;
   zoom.value = 'custom';
+  moreCustomZoom.text = label;
+  moreZoom.value = 'custom';
 }
 // A non-passive listener in the PDF document cancels browser zoom even when
 // the pointer is over its toolbar, or the PDF is loading/at its zoom limit.
@@ -339,6 +373,45 @@ element('findPrevious').onclick = () => {
 element('findNext').onclick = () => {
   find(false, true);
 };
+element('searchToggle').onclick = () => {
+  moreMenu.open = false;
+  toolbar.classList.add('pdf-search-open');
+  search.focus();
+  search.select();
+};
+element('searchClose').onclick = () => {
+  toolbar.classList.remove('pdf-search-open');
+};
+element('moreZoomOut').onclick = () => {
+  changeZoom(0.8);
+};
+element('moreZoomIn').onclick = () => {
+  changeZoom(1.25);
+};
+element('moreSelectText').onclick = () => {
+  setHandMode(false);
+  moreMenu.open = false;
+};
+element('moreHandTool').onclick = () => {
+  setHandMode(true);
+  moreMenu.open = false;
+};
+moreCopyText.addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+});
+moreCopyText.onclick = () => {
+  copyText.click();
+  moreMenu.open = false;
+};
+element('moreRotateLeft').onclick = () => {
+  rotatePages(-90);
+  moreMenu.open = false;
+};
+document.addEventListener('pointerdown', (event) => {
+  if (moreMenu.open && event.target instanceof Node && !moreMenu.contains(event.target)) {
+    moreMenu.open = false;
+  }
+});
 function isEditableTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLInputElement ||
@@ -348,15 +421,27 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !event.isComposing && window.parent !== window) {
-    // Preview frames may have an opaque origin; the parent checks the exact sending window.
-    window.parent.postMessage('tlbx:pdf:escape', '*');
-    return;
+  if (event.key === 'Escape' && !event.isComposing) {
+    if (moreMenu.open) {
+      moreMenu.open = false;
+      return;
+    }
+    if (toolbar.classList.contains('pdf-search-open')) {
+      toolbar.classList.remove('pdf-search-open');
+      return;
+    }
+    if (window.parent !== window) {
+      // Preview frames may have an opaque origin; the parent checks the exact sending window.
+      window.parent.postMessage('tlbx:pdf:escape', '*');
+      return;
+    }
   }
   const key = event.key.toLowerCase();
   if (event.ctrlKey || event.metaKey) {
     if (key === 'f') {
       event.preventDefault();
+      moreMenu.open = false;
+      toolbar.classList.add('pdf-search-open');
       search.focus();
       search.select();
     } else if (key === 'p') {

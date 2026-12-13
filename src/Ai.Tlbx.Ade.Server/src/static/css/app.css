@@ -26792,19 +26792,180 @@ button.tree-expand {
     display: inline;
   }
   .file-browser-detail .preview-toolbar {
-    padding-left: 92px;
-    padding-right: 10px;
-    flex-wrap: wrap;
+    padding: 4px 8px 4px 84px;
+    gap: 6px;
+    flex-wrap: nowrap;
   }
   .file-browser-detail .preview-toolbar-meta {
     flex: 1;
+    min-width: 0;
+  }
+  .file-browser-detail .preview-toolbar-subtitle {
+    display: none;
   }
   .file-browser-detail .preview-toolbar-actions {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     justify-content: flex-end;
+    gap: 4px;
   }
   .file-browser-tree .file-listing-filter {
     max-width: none;
+  }
+}
+
+.file-viewer-mobile-menu {
+  display: none;
+  position: relative;
+}
+.file-viewer-mobile-menu > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.file-viewer-mobile-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.file-viewer-mobile-menu > summary:hover,
+.file-viewer-mobile-menu[open] > summary {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+.file-viewer-mobile-menu-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 176px;
+  padding: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-dropdown-opaque, var(--bg-elevated-opaque));
+  box-shadow: var(--shadow-md);
+}
+.file-viewer-mobile-menu-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding-bottom: 4px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--border-color);
+}
+.file-viewer-mobile-menu-nav > button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 6px;
+  color: var(--text-primary);
+}
+.file-viewer-mobile-menu-nav > button:disabled {
+  opacity: 0.35;
+}
+.file-viewer-mobile-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.file-viewer-mobile-menu-item:hover {
+  background: var(--bg-hover-opaque);
+}
+.file-viewer-mobile-menu-item[hidden] {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  #file-viewer-modal {
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+  #file-viewer-modal .file-viewer-modal-content,
+  #file-viewer-modal .file-viewer-modal-content:has(.file-viewer-image-stage):not(.is-maximized),
+  #file-viewer-modal .file-viewer-modal-content:has(.file-viewer-pdf):not(.is-maximized) {
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  #file-viewer-modal .modal-header {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+    min-height: 42px;
+    padding: calc(3px + env(safe-area-inset-top, 0px)) 4px 3px 10px;
+  }
+  #file-viewer-modal .file-viewer-navigation {
+    display: none;
+  }
+  #file-viewer-modal .file-viewer-header-info {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  #file-viewer-modal .file-viewer-title {
+    font-size: 13px;
+    line-height: 1.2;
+  }
+  #file-viewer-modal .file-viewer-path {
+    display: none;
+  }
+  #file-viewer-modal .file-viewer-header-actions {
+    flex: 0 0 auto;
+    flex-basis: auto;
+    flex-wrap: nowrap;
+    gap: 2px;
+  }
+  #file-viewer-modal .file-viewer-header-actions > [data-path-details='true'],
+  #file-viewer-modal #file-viewer-dock-btn,
+  #file-viewer-modal #file-viewer-maximize,
+  #file-viewer-modal #file-viewer-copy,
+  #file-viewer-modal #file-viewer-download {
+    display: none;
+  }
+  #file-viewer-modal .file-viewer-mobile-menu {
+    display: block;
+  }
+  #file-viewer-modal .file-viewer-header-actions > button,
+  #file-viewer-modal .modal-close {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+  #file-viewer-modal .file-viewer-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
   }
 }
 

@@ -205,6 +205,78 @@ select#zoom {
   display: none;
 }
 
+.toolbar-mobile-only {
+  display: none;
+}
+
+.toolbar-more {
+  position: relative;
+}
+
+.toolbar-more > summary {
+  list-style: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 4px;
+  background: var(--pdf-surface);
+  border: 1px solid var(--pdf-border);
+  border-radius: 6px;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.toolbar-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.toolbar-more > summary:hover,
+.toolbar-more[open] > summary {
+  background: var(--pdf-hover);
+}
+
+.toolbar-more-panel {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 210px;
+  padding: 8px;
+  background: var(--pdf-bar);
+  border: 1px solid var(--pdf-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+}
+
+.toolbar-more-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.toolbar-more-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.toolbar-more-row.toolbar-segmented button {
+  flex: 1;
+}
+
+.toolbar-more-action {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+}
+
 @media (pointer: coarse) {
   button,
   input,
@@ -219,6 +291,105 @@ select#zoom {
   .toolbar-segmented button {
     min-height: 40px;
     min-width: 40px;
+  }
+}
+
+@media (max-width: 640px) {
+  nav#toolbar {
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 4px 6px;
+    min-height: 42px;
+    overflow: visible;
+  }
+
+  nav#toolbar .toolbar-divider,
+  nav#toolbar .toolbar-tools,
+  nav#toolbar .toolbar-zoom,
+  nav#toolbar #rotateLeft {
+    display: none;
+  }
+
+  nav#toolbar .toolbar-mobile-only {
+    display: inline-flex;
+  }
+
+  nav#toolbar .toolbar-more.toolbar-mobile-only {
+    display: block;
+  }
+
+  nav#toolbar .toolbar-nav {
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  nav#toolbar .toolbar-rotate {
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  nav#toolbar .toolbar-end {
+    margin-left: 0;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  nav#toolbar button,
+  nav#toolbar input,
+  nav#toolbar select {
+    min-height: 34px;
+  }
+
+  nav#toolbar button {
+    min-width: 34px;
+    padding: 4px;
+  }
+
+  nav#toolbar .toolbar-nav button {
+    min-width: 28px;
+  }
+
+  nav#toolbar input[type="number"] {
+    width: 36px;
+    padding: 2px 3px;
+  }
+
+  nav#toolbar .page-counter {
+    gap: 3px;
+    padding: 0 1px;
+  }
+
+  nav#toolbar .toolbar-search {
+    display: none;
+  }
+
+  nav#toolbar.pdf-search-open .toolbar-nav,
+  nav#toolbar.pdf-search-open .toolbar-rotate,
+  nav#toolbar.pdf-search-open .toolbar-end {
+    display: none;
+  }
+
+  nav#toolbar.pdf-search-open .toolbar-search {
+    display: inline-flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    gap: 4px;
+  }
+
+  nav#toolbar.pdf-search-open input[type="search"] {
+    font-size: 16px;
+  }
+
+  .toolbar-more-panel button,
+  .toolbar-more-panel select {
+    min-height: 38px;
+  }
+
+  .toolbar-more-panel .toolbar-segmented button {
+    min-height: 34px;
+    min-width: 34px;
   }
 }
 
