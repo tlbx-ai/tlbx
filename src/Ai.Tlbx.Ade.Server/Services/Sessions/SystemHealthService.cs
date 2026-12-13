@@ -95,12 +95,11 @@ public sealed partial class SystemHealthService : IDisposable
         var tlbxUpdateAvailable = updateInfo is { Available: true };
 
         var overall = "healthy";
-        if (harnesses.Any(h => h.Installed && (h.Mcp.Status == "broken" || !string.IsNullOrEmpty(h.DependencyIssue))))
+        if (harnesses.Any(h => h.Installed && (h.Mcp.Status is "broken" or "outdated" or "warning" or "not_configured" || !string.IsNullOrEmpty(h.DependencyIssue))))
         {
             overall = "error";
         }
-        else if (tlbxUpdateAvailable ||
-                 harnesses.Any(h => h.Installed && (h.UpdateAvailable || h.Mcp.Status is "outdated" or "warning")))
+        else if (tlbxUpdateAvailable || harnesses.Any(h => h.Installed && h.UpdateAvailable))
         {
             overall = "warning";
         }
