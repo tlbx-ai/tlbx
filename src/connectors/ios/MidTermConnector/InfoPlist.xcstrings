@@ -1,0 +1,331 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NSCameraUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan the pairing QR code on your computer or share live video with your workspace when you choose."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scanne den QR-Code auf deinem Computer, um ihn zu koppeln, oder teile auf Wunsch ein Livevideo mit deinem Arbeitsbereich."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escanea el código QR de tu ordenador para vincularlo o comparte vídeo en directo con tu espacio de trabajo cuando quieras."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scannez le code QR de votre ordinateur pour l’associer ou partagez une vidéo en direct avec votre espace de travail si vous le souhaitez."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leia o código QR do computador para vinculá-lo ou compartilhe vídeo ao vivo com seu espaço de trabalho quando quiser."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отсканируйте QR-код на компьютере для подключения или включите передачу видео в рабочую среду."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピュータの QR コードを読み取ってペアリングしたり、必要に応じてワークスペースにライブ映像を共有したりできます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扫描电脑上的二维码进行配对，或在需要时向工作区共享实时视频。"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कंप्यूटर से जोड़ने के लिए उसका QR कोड स्कैन करें या अपनी इच्छानुसार वर्कस्पेस में लाइव वीडियो साझा करें।"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "কম্পিউটারের সঙ্গে যুক্ত হতে সেটির QR কোড স্ক্যান করুন অথবা চাইলে আপনার ওয়ার্কস্পেসে লাইভ ভিডিও শেয়ার করুন।"
+          }
+        }
+      }
+    },
+    "NSFaceIDUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Face ID to unlock tlbx and access your connected computers."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entsperre tlbx mit Face ID, um auf deine verbundenen Computer zuzugreifen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa Face ID para desbloquear tlbx y acceder a tus ordenadores conectados."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utilisez Face ID pour déverrouiller tlbx et accéder à vos ordinateurs connectés."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use o Face ID para desbloquear o tlbx e acessar seus computadores conectados."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используйте Face ID, чтобы разблокировать tlbx и получить доступ к подключённым компьютерам."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID で tlbx のロックを解除し、接続したコンピュータにアクセスします。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用面容 ID 解锁 tlbx 并访问已连接的电脑。"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tlbx को अनलॉक करने और जुड़े हुए कंप्यूटरों तक पहुँचने के लिए Face ID का उपयोग करें।"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tlbx আনলক করে সংযুক্ত কম্পিউটারগুলোতে অ্যাক্সেস পেতে Face ID ব্যবহার করুন।"
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to your tlbx Link server or computer on the same local network to open your workspace."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde dich mit deinem tlbx Link-Server oder Computer im selben lokalen Netzwerk, um deinen Arbeitsbereich zu öffnen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conéctate a tu servidor de tlbx Link o a tu ordenador en la misma red local para abrir tu espacio de trabajo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connectez-vous à votre serveur tlbx Link ou à votre ordinateur sur le même réseau local pour ouvrir votre espace de travail."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conecte-se ao servidor do tlbx Link ou ao computador na mesma rede local para abrir seu espaço de trabalho."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключитесь к серверу tlbx Link или компьютеру в той же локальной сети, чтобы открыть рабочую среду."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じローカルネットワーク上の tlbx Link サーバまたはコンピュータに接続して、ワークスペースを開きます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接同一局域网中的 tlbx Link 服务器或电脑以打开工作区。"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "वर्कस्पेस खोलने के लिए उसी लोकल नेटवर्क पर अपने tlbx Link सर्वर या कंप्यूटर से जुड़ें।"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ওয়ার্কস্পেস খুলতে একই স্থানীয় নেটওয়ার্কে থাকা আপনার tlbx Link সার্ভার বা কম্পিউটারের সঙ্গে সংযোগ করুন।"
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When you start voice input, tlbx records your speech so you can dictate prompts or talk to your workspace assistant."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wenn du die Spracheingabe startest, nimmt tlbx deine Stimme auf. So kannst du Prompts diktieren oder mit dem Assistenten in deinem Arbeitsbereich sprechen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Al activar la entrada de voz, tlbx graba tu voz para que puedas dictar instrucciones o hablar con el asistente de tu espacio de trabajo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lorsque vous activez la saisie vocale, tlbx enregistre votre voix pour vous permettre de dicter des instructions ou de parler à l’assistant de votre espace de travail."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ao iniciar a entrada de voz, o tlbx grava sua fala para que você possa ditar instruções ou conversar com o assistente do seu espaço de trabalho."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "При включении голосового ввода tlbx записывает речь, чтобы вы могли диктовать запросы или говорить с помощником в рабочей среде."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声入力を開始すると、プロンプトの音声入力やワークスペースのアシスタントとの会話のために、tlbx が声を録音します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启语音输入后，tlbx 会录制你的语音，以便你口述提示词或与工作区助手交谈。"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "वॉइस इनपुट शुरू करने पर tlbx आपकी आवाज़ रिकॉर्ड करता है ताकि आप बोलकर प्रॉम्प्ट लिख सकें या अपने वर्कस्पेस के असिस्टेंट से बात कर सकें।"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ভয়েস ইনপুট চালু করলে tlbx আপনার কণ্ঠ রেকর্ড করে যাতে আপনি মুখে বলে প্রম্পট লিখতে বা ওয়ার্কস্পেসের সহকারীর সঙ্গে কথা বলতে পারেন।"
+          }
+        }
+      }
+    },
+    "Link Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link Settings"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link-Einstellungen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajustes de Link"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Réglages de Link"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajustes do Link"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Настройки Link"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link 設定"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link 设置"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link सेटिंग्स"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link সেটিংস"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

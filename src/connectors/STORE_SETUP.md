@@ -84,7 +84,7 @@ Apple has required uploads to use Xcode 26 and the iOS 26 SDK since 28 April 202
 4. Select team `FK7G5C74WH` if it is still the correct developer team. Keep Automatically manage signing enabled for the shortest path.
 5. For manual signing instead, create an Apple Distribution certificate and an App Store distribution profile for `ai.tlbx.app`, install both on the Mac, disable automatic signing for Release, and select that profile.
 
-The project already contains camera, microphone and local-network usage descriptions, and `PrivacyInfo.xcprivacy` for its local preferences access.
+The project includes localized camera, microphone, Face ID and local network usage descriptions, and `PrivacyInfo.xcprivacy` for local preferences. Verify all ten compiled InfoPlist.strings files in the distribution build.
 
 ### 2. Archive and upload
 
@@ -97,23 +97,27 @@ The project already contains camera, microphone and local-network usage descript
 ### 3. Complete App Store Connect
 
 - Name: `tlbx`
-- Subtitle: `Your tlbx connections`
+- Subtitle: `Terminals, AI Agents & Git`
 - Category: Developer Tools or Productivity
-- Privacy: the native layer does not track and declares no collected data. Recheck this against the reachable tlbx instance and published privacy policy.
+- Privacy policy URL: https://github.com/tlbx-ai/tlbx/blob/dev/docs/IOS_PRIVACY.md
+- Support URL: https://github.com/tlbx-ai/tlbx/issues
+- Verify Link metadata retention and subprocessors with the operator and reconcile the policy and App Privacy answers with WebKit traffic, hosting, provider access and any remote logs. The native privacy manifest alone does not determine the answers.
 - Export compliance: review Link v3 end-to-end encryption and HTTPS; complete App Store Connect's current questionnaire rather than copying an old answer.
 - EU distribution: complete the current DSA trader-status fields before submission.
 - Age rating: complete the current questionnaire.
 - App Review information: provide a reachable review instance, test credentials, and the notes below.
 
+Use an isolated, resettable review computer with a sample repository and no personal files, production credentials or network access to private machines. Provide a renewable pairing method in App Store Connect and verify it on a second clean device. A normal Add Browser invitation expires in 15 minutes and is single-use. Do not put an invitation in the review notes. If relying on a built-in demo in lieu of required demo credentials, obtain Apple’s approval in advance.
+
 Suggested review note:
 
-> tlbx connects to user-owned terminal workspaces through tlbx Link. Open Join Scope and use the review invitation provided in App Review Information. Select the online machine to open its terminal. Long-press the app icon for Link Settings.
+> Open Explore demo workspace without an account. Apply or undo the suggested change, check the live preview, then switch to Terminal and try git status and git diff. The offline demo simulates these commands. For live access, use the dedicated environment supplied in App Review Information and select Connect a computer. Scan the QR code or paste a fresh invitation, then choose the online computer. Terminal commands and agents run on that computer. The app displays workspace content, including device previews when enabled. The phone icon in the workspace sidebar opens Link Settings. Privacy, app lock and local data removal are available there.
 
 ## Store assets still requiring real devices
 
 Capture final screenshots only after the signed builds run on a representative Android phone, iPhone, and iPad. Show:
 
-1. the Link scopes overview;
+1. the native Computers overview on iOS or the Link scopes overview on Android;
 2. a connected tlbx terminal;
 3. switching between two machines;
 4. return from background with the session restored.

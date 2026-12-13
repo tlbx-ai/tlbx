@@ -5,6 +5,7 @@
  * Files are uploaded to the server and the resulting path is inserted into the terminal.
  */
 
+import { requireIosAgentConsent } from '../appServerControl/iosAiConsent';
 import { $activeSessionId } from '../../stores';
 import type { AppServerControlAttachmentReference } from '../../api/types';
 import {
@@ -322,6 +323,13 @@ export async function uploadFile(
   file: File,
   source: 'clipboard' | 'fileDrop' | 'upload' = 'upload',
 ): Promise<string | null> {
+  if (isAppServerControlActiveSession(sessionId)) {
+    try {
+      await requireIosAgentConsent(sessionId);
+    } catch {
+      return null;
+    }
+  }
   const formData = new FormData();
   formData.append('file', file);
 

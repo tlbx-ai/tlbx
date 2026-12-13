@@ -1,3 +1,4 @@
+import { requireIosAgentConsent } from '../modules/appServerControl/iosAiConsent';
 import {
   type AppServerControlCommandAcceptedResponse,
   type AppServerControlConfigureRequest,
@@ -744,6 +745,7 @@ export async function submitAppServerControlTurnWs(
   sessionId: string,
   request: AppServerControlTurnRequest,
 ): Promise<AppServerControlTurnStartResponse> {
+  await requireIosAgentConsent(sessionId);
   return requestTurnStarted('turn.submit', sessionId, request);
 }
 
@@ -772,6 +774,7 @@ export async function setAppServerControlGoalWs(
   sessionId: string,
   request: AppServerControlGoalSetRequest,
 ): Promise<AppServerControlGoalResponse> {
+  if (request.objective) await requireIosAgentConsent(sessionId);
   const response = await requestCommandAccepted(
     request.operation === 'recover'
       ? 'runtime.recover'
@@ -794,6 +797,7 @@ export async function approveAppServerControlRequestWs(
   sessionId: string,
   requestId: string,
 ): Promise<AppServerControlCommandAcceptedResponse> {
+  await requireIosAgentConsent(sessionId);
   return requestCommandAccepted('request.approve', sessionId, { requestId });
 }
 
@@ -824,6 +828,7 @@ export async function resolveAppServerControlUserInputWs(
   requestId: string,
   request: AppServerControlUserInputAnswerRequest,
 ): Promise<AppServerControlCommandAcceptedResponse> {
+  await requireIosAgentConsent(sessionId);
   return requestCommandAccepted('userInput.resolve', sessionId, {
     requestId,
     userInputAnswer: request,

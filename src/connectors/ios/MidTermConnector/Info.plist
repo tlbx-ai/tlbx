@@ -39,15 +39,15 @@
 		<string>LaunchBackground</string>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect to your configured Link server on the local network.</string>
+	<string>Connect to your tlbx Link server or computer on the same local network to open your workspace.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Use your camera when you choose to share video with tlbx Link.</string>
+	<string>Scan the pairing QR code on your computer or share live video with your workspace when you choose.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Use your microphone for voice input in tlbx Link.</string>
+	<string>When you start voice input, tlbx records your speech so you can dictate prompts or talk to your workspace assistant.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -70,5 +70,11 @@
 		<string>workspace.lnk.tlbx.ai</string>
 		<string>preview.lnk.tlbx.ai</string>
 	</array>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Use Face ID to unlock tlbx and access your connected computers.</string>
 </dict>
 </plist>
