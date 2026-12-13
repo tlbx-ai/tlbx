@@ -34,6 +34,7 @@ public sealed partial class AndroidDeviceService
     private readonly ConcurrentDictionary<(string? Session, string Serial), CachedScreenshot> _latestScreenshots = new();
     private readonly ConcurrentDictionary<string, ArtifactEntry> _artifacts = new(StringComparer.Ordinal);
     private long _revisionCounter;
+    internal event Action<string, IosSimulatorPose>? SimulatorPoseChanged;
 
     private sealed record CachedScreenshot(byte[] PngBytes, AndroidScreenshotInfo Info);
     public sealed record ArtifactEntry(string Id, string FilePath, string ContentType, DateTimeOffset CreatedAt, string? SessionId)
@@ -493,7 +494,7 @@ public sealed partial class AndroidDeviceService
             var sw = Stopwatch.StartNew();
             try
             {
-                await ExecuteSingleStepAsync(serial, step, ct).ConfigureAwait(false);
+                var pose = await ExecuteSingleStepAsync(serial, step, ct).ConfigureAwait(false);
                 if (step.DelayMs is > 0)
                 {
                     var clamped = Math.Min(step.DelayMs.Value, MaxStepDelayMs);
@@ -505,6 +506,7 @@ public sealed partial class AndroidDeviceService
                     Index = i,
                     Action = step.Action,
                     Ok = true,
+                    Pose = pose,
                     ElapsedMs = sw.ElapsedMilliseconds
                 });
             }
@@ -550,19 +552,26 @@ public sealed partial class AndroidDeviceService
         };
     }
 
-    private async Task ExecuteSingleStepAsync(string serial, AndroidBatchStep step, CancellationToken ct)
+    private async Task<IosSimulatorPose?> ExecuteSingleStepAsync(string serial, AndroidBatchStep step, CancellationToken ct)
     {
+        var action = (step.Action ?? string.Empty).Trim().ToLowerInvariant();
         if (IosMacDeviceService.IsIosSerial(serial))
         {
             if (_iosService is null)
             {
                 throw new AdbProtocolException("iOS device provider is not available.");
             }
+            if (action == "pose")
+            {
+                var pose = await _iosService.ExecutePoseAsync(serial, step, ct).ConfigureAwait(false);
+                if (step.Angle is not null || step.Orientation is not null || step.Preset is not null)
+                    SimulatorPoseChanged?.Invoke(serial, pose);
+                return pose;
+            }
             await _iosService.ExecuteStepAsync(serial, step, ct).ConfigureAwait(false);
-            return;
+            return null;
         }
 
-        var action = (step.Action ?? string.Empty).Trim().ToLowerInvariant();
         switch (action)
         {
             case "tap":
@@ -637,6 +646,7 @@ public sealed partial class AndroidDeviceService
             default:
                 throw new ArgumentException($"Unsupported android_batch action '{step.Action}'. Supported: tap, swipe, text, key, wait, launch, force_stop, open_url.");
         }
+        return null;
     }
 
     public async Task<AndroidScreenrecordResponse> RecordScreenAsync(

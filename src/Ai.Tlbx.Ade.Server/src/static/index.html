@@ -4067,6 +4067,11 @@ Enable terminal key log to capture Enter and modifier events.</pre>
                 <button type="button" id="android-device-shutdown-btn" class="btn-icon hidden" data-i18n-title="androidDevice.shutdown" title="Stop simulator">
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>
                 </button>
+                <button type="button" id="android-device-pose-toggle" class="btn-icon hidden" aria-controls="android-device-pose" aria-expanded="false" data-i18n-title="androidDevice.pose" title="Fold and rotate">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 6 3 3v15l9 3 9-3V3l-9 3v15"/><path d="M6 7v2" stroke-linecap="round"/>
+                  </svg>
+                </button>
                 <button type="button" id="android-device-portrait" class="btn-icon hidden" data-i18n-title="androidDevice.portrait" title="Portrait">
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
                     <rect x="4" y="1" width="8" height="14" rx="2"/><path d="M6.5 12.5h3"/>
@@ -4103,6 +4108,34 @@ Enable terminal key log to capture Enter and modifier events.</pre>
                 <button type="button" id="android-device-close" class="btn-icon" aria-label="Close" title="Close">×</button>
               </div>
             </div>
+            <fieldset id="android-device-pose" class="android-device-controls-popover android-device-pose hidden" aria-labelledby="android-device-pose-label">
+              <div class="android-device-pose-row">
+                <strong id="android-device-pose-label" data-i18n="androidDevice.pose">Fold and rotate</strong>
+                <output id="android-device-display" aria-live="polite"></output>
+                <button type="button" id="android-device-pose-read" class="android-device-ctrl-btn" data-i18n-title="androidDevice.readPose" title="Read current pose">↻</button>
+              </div>
+              <div class="android-device-presets">
+                <button type="button" class="android-device-ctrl-btn" data-preset="closed" data-i18n="androidDevice.closed">Closed</button>
+                <button type="button" class="android-device-ctrl-btn" data-preset="book" data-i18n="androidDevice.book">Book</button>
+                <button type="button" class="android-device-ctrl-btn" data-preset="laptop" data-i18n="androidDevice.laptop">Laptop</button>
+                <button type="button" class="android-device-ctrl-btn" data-preset="flat" data-i18n="androidDevice.flat">Flat</button>
+              </div>
+              <label class="android-device-pose-row">
+                <span data-i18n="androidDevice.angle">Hinge</span>
+                <input id="android-device-angle" type="range" min="0" max="180" step="1" />
+                <output id="android-device-angle-value" for="android-device-angle">—</output>
+              </label>
+              <label class="android-device-pose-row">
+                <span data-i18n="androidDevice.rotation">Rotation</span>
+                <select id="android-device-rotation" class="android-device-select">
+                  <option value="PORTRAIT" data-i18n="androidDevice.upright">Upright</option>
+                  <option value="LANDSCAPE_LEFT" data-i18n="androidDevice.left">Left</option>
+                  <option value="PORTRAIT_UPSIDE_DOWN" data-i18n="androidDevice.upsideDown">Upside down</option>
+                  <option value="LANDSCAPE_RIGHT" data-i18n="androidDevice.right">Right</option>
+                </select>
+              </label>
+              <span id="android-device-split-hint" class="android-device-split-hint" data-i18n="androidDevice.splitHint" hidden>To start Split View, press and hold an app icon on the Home Screen.</span>
+            </fieldset>
             <div id="android-device-controls-popover" class="android-device-controls-popover hidden" role="region" aria-label="Device controls">
               <div class="android-device-nav-row">
                 <button type="button" id="android-device-back-btn" class="android-device-ctrl-btn" data-i18n="androidDevice.back">Back</button>

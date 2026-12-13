@@ -147,7 +147,7 @@ function Test-TailnetAuthentication {
 }
 
 function Get-InstalledMidTermDirectory {
-    $service = Get-CimInstance Win32_Service -Filter "Name='MidTerm'" -ErrorAction SilentlyContinue
+    $service = if ($IsWindows) { Get-CimInstance Win32_Service -Filter "Name='MidTerm'" -ErrorAction SilentlyContinue }
     if ($service -and -not [string]::IsNullOrWhiteSpace($service.PathName)) {
         $pathName = $service.PathName.Trim()
         $match = [regex]::Match($pathName, '^"(?<path>[^"]+)"')
@@ -175,13 +175,13 @@ function Resolve-TtyHostPath {
         return $resolved
     }
 
-    if ($IsWindows) {
-        $root = Join-Path $env:ProgramFiles 'tlbx'
+    if ($IsWindows -or $IsMacOS) {
+        $root = if ($IsWindows) { Join-Path $env:ProgramFiles 'tlbx' } else { '/usr/local/lib/tlbx' }
         $current = Join-Path $root 'current.txt'
         if (Test-Path -LiteralPath $current) {
             $version = (Get-Content -LiteralPath $current -Raw).Trim()
             if ($version -match '^\d+\.\d+\.\d+(?:-dev)?$') {
-                $pty = Join-Path $root "versions/$version/tlbx-pty.exe"
+                $pty = Join-Path $root "versions/$version/tlbx-pty$(if ($IsWindows) { '.exe' })"
                 if (Test-Path -LiteralPath $pty -PathType Leaf) { return $pty }
             }
         }
@@ -257,7 +257,13 @@ function Build-WebServer {
     # immutable runtime output so surviving adapters never lock the next build.
     $outputDir = Join-Path $DevWebRoot ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
-    & dotnet build $WebProjectFile -c Debug --nologo --output $outputDir `
+    # An empty RID selects the server's Windows-only secret storage, including on macOS.
+    $runtimeArgs = @()
+    if (-not $IsWindows) {
+        $runtimeArgs = @('--runtime', [System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier,
+            '-p:NuGetLockFilePath=obj/dev.packages.lock.json')
+    }
+    & dotnet build $WebProjectFile -c Debug --nologo --output $outputDir @runtimeArgs `
         "-p:UseSharedCompilation=false" `
         "-m:1" `
         "--property:SkipFrontendBuild=true" `
@@ -281,7 +287,7 @@ function Start-EsbuildWatch {
     Write-Host "[2/4] Starting esbuild watch..." -ForegroundColor Cyan
     $mainTs = Join-Path $WebProjectDir "src/ts/main.ts"
     $outFile = Join-Path $WebProjectDir "wwwroot/js/terminal.min.js"
-    $esbuildBin = Join-Path $WebProjectDir "node_modules/.bin/esbuild.cmd"
+    $esbuildBin = Join-Path $WebProjectDir $(if ($IsWindows) { "node_modules/.bin/esbuild.cmd" } else { "node_modules/.bin/esbuild" })
     $esbuildArgs = @(
         $mainTs,
         "--bundle",

@@ -547,6 +547,7 @@ The canonical history contract must satisfy the following:
 - The shared Command Bay / adaptive footer must reserve its own visible rails and panels beneath the active pane instead of floating over Terminal or Agent Controller Session content.
 - Only the prompt textbox's extra multiline growth may expand upward over the pane as overlay chrome; the rest of the Command Bay must remain pane-reserving once the collapsed dock reserve is established.
 - On Android and iOS, the Command Bay must remain visible above the on-screen keyboard; if vertical space tightens, the dock should compress or scroll internally while keeping the prompt row and status awareness reachable.
+- Specified and implemented: in the iOS workspace with a horizontal display division, keep output above the fold and use the lower pane for the visible composer. When the keyboard occupies the lower pane, keep the prompt reachable above it. Preserve the active session and draft across changes in window size and posture.
 - The Agent Controller Session "Back to bottom" control is a labelled 44px floating arrow inside the history shell while browsing. It reserves no normal-flow row and stays clear of active requests and the Command Bay. It is hidden in follow-live mode.
 - The common quick-settings surface should cover:
   - model

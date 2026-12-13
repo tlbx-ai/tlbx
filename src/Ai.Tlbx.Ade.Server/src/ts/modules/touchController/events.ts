@@ -45,7 +45,9 @@ const KEY_ALTERNATES: Record<string, string[]> = {
 function handleIosTerminalKey(event: Event): void {
   if (
     document.documentElement.dataset.tlbxIos !== '1' ||
-    !document.activeElement?.matches('textarea.xterm-helper-textarea') ||
+    !document.activeElement?.matches(
+      'textarea.xterm-helper-textarea, html[data-tlbx-fold-keys] textarea.tlbx-terminal-input-proxy',
+    ) ||
     !(event instanceof CustomEvent) ||
     typeof event.detail !== 'string' ||
     !['esc', 'tab', 'ctrlc', 'left', 'up', 'down', 'right'].includes(event.detail)

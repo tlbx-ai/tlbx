@@ -28951,6 +28951,251 @@ button.tree-expand {
   min-height: 0;
 }
 
+/* A fold changes the existing workspace in place. Keep session, terminal,
+   editor and preview nodes mounted, including during keyboard transitions. */
+#app[data-fold-layout] {
+  --fold-extent: 100vw;
+  --pane-end: calc(var(--tlbx-fold-start, 0.5) * var(--fold-extent) - 4px);
+  --pane-start: calc(var(--tlbx-fold-end, 0.5) * var(--fold-extent) + 4px);
+  --pane-gap: calc(var(--pane-start) - var(--pane-end));
+}
+
+html[data-tlbx-fold='horizontal'] #app[data-fold-layout] {
+  --fold-extent: 100dvh;
+}
+
+html[data-tlbx-fold-keys] #touch-controller .touch-bar-main {
+  min-width: 0;
+  overflow-x: auto;
+
+  & .touch-group {
+    flex: none;
+  }
+}
+
+html[data-tlbx-fold-keys][data-tlbx-native-keys] #touch-controller .touch-arrows {
+  display: none;
+}
+
+#app[data-fold-layout='top'] {
+  height: var(--pane-end) !important;
+}
+
+#app[data-fold-layout] .session-fold-action {
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+#app[data-fold-layout='laptop'] .session-fold-action svg {
+  transform: rotate(90deg);
+}
+
+/* Preserve the layout tree and the focused terminal across a fold. */
+#app:is([data-fold-layout='compact'], [data-fold-layout='top'], [data-fold-layout$='-dock'])
+  .layout-root > .layout-split:has(> .layout-leaf.focused) > .layout-leaf:not(.focused) {
+  display: none;
+}
+
+@media (min-width: 769px) {
+  /* The active pane is much narrower than the window. Keep all actions
+     reachable, using the same icon-only treatment as split terminals. */
+  html[data-tlbx-fold] #app .session-tab-bar {
+    padding: 0 4px;
+
+    & :is(.session-cwd, .ide-bar-btn-label, .git-indicator-meta, .git-indicator:nth-child(n + 2)) {
+      display: none;
+    }
+
+    & .session-tab {
+      padding: 4px 8px;
+    }
+
+    & .ide-bar-actions {
+      gap: 0;
+    }
+
+    & .ide-bar-btn {
+      padding: 4px 8px;
+    }
+  }
+
+  #app[data-fold-layout='book'] > .sidebar {
+    display: flex;
+    flex: none;
+    width: var(--pane-end) !important;
+    max-width: none;
+    margin-right: var(--pane-gap);
+  }
+
+  #app[data-fold-layout='book'] > .collapsed-title-bar,
+  #app[data-fold-layout^='book'] :is(.sidebar-collapse-btn, .sidebar-resize-grip),
+  #app[data-fold-layout='flat-dock'] :is(.sidebar-collapse-btn, .sidebar-resize-grip) {
+    display: none;
+  }
+
+  #app[data-fold-layout='book'] .main-content {
+    padding-top: 0;
+  }
+
+  /* With a second session or a dock, use the existing session drawer. */
+  #app:is([data-fold-layout='book-split'], [data-fold-layout='book-dock'], [data-fold-layout='flat-dock']) {
+    & > .sidebar {
+      display: none;
+    }
+
+    &.sidebar-open > .sidebar {
+      display: flex;
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: var(--pane-end) !important;
+      max-width: none;
+      background: var(--bg-sidebar-opaque, var(--bg-sidebar));
+      z-index: 1000;
+    }
+
+    &.sidebar-open > .sidebar-overlay {
+      display: block;
+      position: absolute;
+      inset: 0;
+      z-index: 999;
+      background: var(--overlay-bg);
+    }
+
+    & > .collapsed-title-bar {
+      display: flex;
+      right: auto;
+      width: var(--pane-end);
+    }
+
+    & > .main-content {
+      padding-top: 28px;
+    }
+  }
+}
+
+#app:is([data-fold-layout='book-dock'], [data-fold-layout='flat-dock']) {
+  & .terminals-area,
+  & .adaptive-footer-reserve,
+  & .manager-bar-queue {
+    width: var(--pane-end);
+    margin-right: 0 !important;
+  }
+
+  & .adaptive-footer-dock {
+    right: calc(100% - var(--pane-end)) !important;
+  }
+
+  & .main-content > aside:not(.hidden) {
+    inset: 0 0 0 var(--pane-start) !important;
+    width: auto !important;
+    max-width: none;
+    max-height: none;
+  }
+}
+
+#app[data-fold-layout$='-dock'] {
+  & .session-tab-panels {
+    margin-right: 0 !important;
+  }
+
+  & .main-content > aside > [class*='resize-grip'] {
+    display: none;
+  }
+}
+
+#app[data-fold-layout='book-split'] .layout-root > .layout-split {
+  display: grid;
+  grid-template-columns: var(--pane-end) minmax(0, 1fr);
+  gap: var(--pane-gap);
+}
+
+#app[data-fold-layout='laptop-split'] .layout-root > .layout-split {
+  display: grid;
+  grid-template-rows: calc(var(--pane-end) - var(--fold-layout-top)) minmax(0, 1fr);
+  gap: var(--pane-gap);
+}
+
+#app[data-fold-layout='laptop-dock'] {
+  & .main-content > aside:not(.hidden) {
+    inset: var(--pane-start) 0 var(--adaptive-footer-reserved-height) 0 !important;
+    width: 100% !important;
+    max-width: 100%;
+    max-height: none;
+  }
+
+  & .adaptive-footer-reserve {
+    height: calc(100% - var(--pane-end));
+    margin-right: 0;
+  }
+
+  & .adaptive-footer-dock {
+    right: 0 !important;
+  }
+}
+
+#app[data-fold-layout='laptop'] {
+  & .adaptive-footer-reserve {
+    height: calc(100% - var(--pane-end));
+  }
+}
+
+/* Use the free lower screen for the existing session list until the keyboard
+   or the composer takes its place. The normal drawer returns on folding. */
+#app[data-fold-layout='laptop']:not(:has(.smart-input-docked.visible)) {
+  & > .sidebar {
+    display: flex;
+    position: absolute;
+    inset: var(--pane-start) 0 var(--adaptive-footer-reserved-height);
+    width: auto !important;
+    max-width: none;
+    transform: none;
+    visibility: visible;
+    transition: none;
+    box-shadow: none;
+  }
+
+  & :is(.sidebar-overlay, .topbar-hamburger, .sidebar-resize-grip, .sidebar-collapse-btn) {
+    display: none;
+  }
+}
+
+#app[data-fold-layout='laptop']:has(.smart-input-docked.visible) {
+  & .adaptive-footer-dock:not([hidden]) {
+    top: var(--pane-start);
+    max-height: none;
+    justify-content: flex-end;
+  }
+
+  & .adaptive-footer-primary:has(.smart-input-docked.visible),
+  & .smart-input-docked.visible,
+  & .smart-input-row,
+  & .smart-input-editor,
+  & .smart-input-textarea-shell {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    align-items: stretch;
+  }
+
+  & :is(.smart-input-rich-composer, .smart-input-rich-composer .ProseMirror, textarea.smart-input-textarea) {
+    height: 100% !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    overflow-y: auto;
+  }
+
+  & .smart-input-escape-btn {
+    align-self: flex-start;
+  }
+}
+
 /* =============================================================================
    Global History & Resume Workspace
    ============================================================================= */
@@ -30166,6 +30411,64 @@ button.tree-expand {
 
 .android-device-controls-popover.hidden {
   display: none;
+}
+
+.android-device-pose {
+  margin: 0;
+  min-inline-size: 0;
+  border: 0;
+  padding: 10px;
+  gap: 10px;
+  color: var(--text-primary);
+  font-size: 12px;
+  max-height: calc(100dvh - 2 * var(--bar-height));
+  overflow: auto;
+}
+
+.android-device-split-hint,
+#android-device-display {
+  color: var(--text-secondary);
+  white-space: normal;
+}
+
+.android-device-pose-row strong {
+  flex: 1;
+}
+
+.android-device-pose-row,
+.android-device-presets {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.android-device-presets {
+  flex-wrap: wrap;
+}
+
+.android-device-presets button {
+  flex: 1 0 auto;
+}
+
+.android-device-pose-row input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent-blue);
+}
+
+.android-device-pose-row output {
+  min-width: 5ch;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.android-device-pose:disabled {
+  cursor: wait;
+}
+
+.android-device-pose:disabled > :not(:first-child) {
+  opacity: 0.6;
 }
 
 .android-device-nav-row,

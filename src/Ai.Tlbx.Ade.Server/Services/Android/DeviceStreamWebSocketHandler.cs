@@ -374,32 +374,51 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
     private async Task StreamIosFramesAsync(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
     {
         // A capture starts an Xcode process and may transfer a full PNG over USB.
-        targetFps = Math.Min(targetFps, IosMacDeviceService.IsSimulatorSerial(serial) ? 6 : 2);
+        var simulator = IosMacDeviceService.IsSimulatorSerial(serial);
+        targetFps = Math.Min(targetFps, simulator ? 6 : 2);
         var frameIntervalMs = Math.Max(33, 1000 / Math.Max(1, targetFps));
         var sentMeta = false;
         ulong? lastHash = null;
-        while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+        // A hinge change can leave every pixel unchanged. Forward the latest
+        // measured result to viewers of this simulator without polling idb.
+        IosSimulatorPose? pendingPose = null;
+        void QueuePose(string source, IosSimulatorPose pose)
         {
-            var startedAt = Stopwatch.GetTimestamp();
-            var (bytes, contentType) = await deviceService.CaptureIosRawFrameAsync(serial, preferJpeg: true, ct).ConfigureAwait(false);
-            if (!sentMeta)
+            if (source == serial) Interlocked.Exchange(ref pendingPose, pose);
+        }
+
+        if (simulator) deviceService.SimulatorPoseChanged += QueuePose;
+        try
+        {
+            while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
             {
-                await SendMetaAsync(ws, sendLock, "frames", "ios", 0, 0, null, targetFps, ct).ConfigureAwait(false);
-                sentMeta = true;
+                var startedAt = Stopwatch.GetTimestamp();
+                var (bytes, contentType) = await deviceService.CaptureIosRawFrameAsync(serial, preferJpeg: true, ct).ConfigureAwait(false);
+                var pose = Interlocked.Exchange(ref pendingPose, null);
+                if (!sentMeta || pose is not null)
+                {
+                    var meta = BuildMetaJson("frames", "ios", 0, 0, null, targetFps, pose);
+                    await SendTextJsonAsync(ws, sendLock, meta, ct).ConfigureAwait(false);
+                    sentMeta = true;
+                }
+                var hash = ComputeFrameHash(bytes);
+                if (hash != lastHash)
+                {
+                    lastHash = hash;
+                    var kind = contentType.Contains("jpeg", StringComparison.OrdinalIgnoreCase) ? FrameJpeg : FramePng;
+                    await SendBinaryFrameAsync(ws, sendLock, kind, bytes, ct).ConfigureAwait(false);
+                }
+                var elapsedMs = (int)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+                var remainingMs = frameIntervalMs - elapsedMs;
+                if (remainingMs > 0)
+                {
+                    await Task.Delay(remainingMs, ct).ConfigureAwait(false);
+                }
             }
-            var hash = ComputeFrameHash(bytes);
-            if (hash != lastHash)
-            {
-                lastHash = hash;
-                var kind = contentType.Contains("jpeg", StringComparison.OrdinalIgnoreCase) ? FrameJpeg : FramePng;
-                await SendBinaryFrameAsync(ws, sendLock, kind, bytes, ct).ConfigureAwait(false);
-            }
-            var elapsedMs = (int)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
-            var remainingMs = frameIntervalMs - elapsedMs;
-            if (remainingMs > 0)
-            {
-                await Task.Delay(remainingMs, ct).ConfigureAwait(false);
-            }
+        }
+        finally
+        {
+            if (simulator) deviceService.SimulatorPoseChanged -= QueuePose;
         }
     }
 
@@ -478,12 +497,14 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         }
     }
 
-    internal static string BuildMetaJson(string mode, string platform, int width, int height, string? codec, int targetFps)
+    internal static string BuildMetaJson(string mode, string platform, int width, int height, string? codec, int targetFps,
+        IosSimulatorPose? pose = null)
     {
         var codecPart = codec is null ? "null" : $"\"{JsonEncodedText.Encode(codec)}\"";
+        var posePart = pose is null ? "" : $",\"pose\":{JsonSerializer.Serialize(pose, AppJsonContext.Default.IosSimulatorPose)}";
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"{{\"type\":\"meta\",\"mode\":\"{JsonEncodedText.Encode(mode)}\",\"platform\":\"{JsonEncodedText.Encode(platform)}\",\"width\":{width},\"height\":{height},\"codec\":{codecPart},\"targetFps\":{targetFps}}}");
+            $"{{\"type\":\"meta\",\"mode\":\"{JsonEncodedText.Encode(mode)}\",\"platform\":\"{JsonEncodedText.Encode(platform)}\",\"width\":{width},\"height\":{height},\"codec\":{codecPart},\"targetFps\":{targetFps}{posePart}}}");
     }
 
     internal static string BuildErrorJson(string? message)

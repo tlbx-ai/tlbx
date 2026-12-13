@@ -1541,6 +1541,15 @@ function removeAttachmentsByIds(sessionId: string, attachmentIds: readonly strin
  */
 export function isSmartInputMode(): boolean {
   const state = getSmartInputVisibilityState();
+  // The shared prompt is hidden during tiling. Let a tap focus its terminal
+  // instead of forwarding it into an invisible editor on the Duo.
+  if (
+    state.tilingActive &&
+    !state.appServerControlActive &&
+    document.documentElement.dataset.tlbxFoldKeys
+  ) {
+    return false;
+  }
   return (
     state.appServerControlActive ||
     (Boolean(state.activeSessionId) && state.inputMode === 'smartinput')

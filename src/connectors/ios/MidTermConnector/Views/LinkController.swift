@@ -1,6 +1,30 @@
 import SwiftUI
 import WebKit
 
+struct DisplayDivision: Equatable {
+    let frame: CGRect
+    let active: Bool
+    var vertical: Bool { frame.height > frame.width }
+}
+
+private final class LinkViewport: UIView {
+    private(set) var division: DisplayDivision?
+
+    override func updateConstraints() {
+        // UIKit tracks this read even when the fold changes without a bounds change.
+        if #available(iOS 27.1, *) {
+            let next = reservedRegions(kind: .division, options: .includeInactive).first.map {
+                DisplayDivision(frame: $0.frame, active: $0.isActive)
+            }
+            if next != division {
+                division = next
+                setNeedsLayout()
+            }
+        }
+        super.updateConstraints()
+    }
+}
+
 final class LinkController: UIViewController {
     private let session = LinkSession()
     private var browser: LinkBrowser?
@@ -10,7 +34,9 @@ final class LinkController: UIViewController {
     private var portalTop: NSLayoutConstraint?
     private var managing = false
     private var timeout: Task<Void, Never>?
-    private let keys = UIStackView()
+    private let viewport = LinkViewport()
+    private let commandKeys = UIStackView()
+    private let arrowKeys = UIStackView()
     private var webBottom: NSLayoutConstraint?
     private var terminalFocused = false
     var origin: LinkOrigin { session.origin }
@@ -19,6 +45,10 @@ final class LinkController: UIViewController {
     private let bottomFill = UIView()
     private var statusStyle: UIStatusBarStyle = .lightContent
     override var preferredStatusBarStyle: UIStatusBarStyle { statusStyle }
+
+    override func loadView() {
+        view = viewport
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -50,14 +80,16 @@ final class LinkController: UIViewController {
         portalBack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(portalBack)
         portalBack.isHidden = true
-        keys.isHidden = true
-        keys.backgroundColor = Self.launchColor
-        keys.distribution = .fillEqually
-        keys.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(keys)
-        for (label, key) in [
-            ("Esc", "esc"), ("Tab", "tab"), ("⌃C", "ctrlc"),
-            ("←", "left"), ("↑", "up"), ("↓", "down"), ("→", "right"),
+        for keys in [commandKeys, arrowKeys] {
+            keys.isHidden = true
+            keys.backgroundColor = Self.launchColor
+            keys.distribution = .fillEqually
+            view.addSubview(keys)
+        }
+        for (keys, label, key) in [
+            (commandKeys, "Esc", "esc"), (commandKeys, "Tab", "tab"), (commandKeys, "⌃C", "ctrlc"),
+            (arrowKeys, "←", "left"), (arrowKeys, "↑", "up"),
+            (arrowKeys, "↓", "down"), (arrowKeys, "→", "right"),
         ] {
             let button = UIButton(type: .system)
             button.setTitle(label, for: .normal)
@@ -71,10 +103,6 @@ final class LinkController: UIViewController {
             portalBack.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 12),
             portalBack.topAnchor.constraint(equalTo: guide.topAnchor),
             portalBack.heightAnchor.constraint(equalToConstant: 44),
-            keys.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
-            keys.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-            keys.heightAnchor.constraint(equalToConstant: 44),
-            keys.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
         start()
     }
@@ -122,11 +150,60 @@ final class LinkController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let safe = view.safeAreaLayoutGuide.layoutFrame
-        let overlap = safe.maxY - view.keyboardLayoutGuide.layoutFrame.minY
+        let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
+        let overlap = safe.maxY - keyboardTop
         let visible = terminalFocused && home.view.isHidden && overlap > 60
-        keys.isHidden = !visible
-        webBottom?.constant = visible ? -44 : 0
-        browser?.setPromptOnly(view.bounds.width > view.bounds.height && overlap > 100)
+        commandKeys.isHidden = !visible
+        arrowKeys.isHidden = !visible
+        let keyHeight: CGFloat = visible ? 44 : 0
+        var bottom = keyboardTop
+        if let division = viewport.division, division.active, !division.vertical,
+            keyboardTop > division.frame.minY, keyboardTop - keyHeight < division.frame.maxY
+        {
+            // The keyboard may cover the lower pane and leave only part of the row visible.
+            bottom = division.frame.minY
+        }
+        let webEnd = bottom - keyHeight
+        if visible {
+            layoutKeys(in: CGRect(x: safe.minX, y: webEnd, width: safe.width, height: keyHeight))
+        }
+        let offset = webEnd - keyboardTop
+        if let webBottom, webBottom.constant != offset {
+            // Publish geometry after Auto Layout applies the new keyboard and key-row inset.
+            webBottom.constant = offset
+            return
+        }
+        guard let browser else { return }
+        browser.setWorkspaceLayout(
+            promptOnly: overlap > 100 && view.bounds.width > view.bounds.height
+                && (viewport.division == nil || browser.web.bounds.height < 280),
+            nativeKeys: visible,
+            division: viewport.division)
+    }
+
+    private func layoutKeys(in row: CGRect) {
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let left = rtl ? arrowKeys : commandKeys
+        let right = rtl ? commandKeys : arrowKeys
+        let leftCount = CGFloat(left.arrangedSubviews.count)
+        let rightCount = CGFloat(right.arrangedSubviews.count)
+        var usable = row
+        if let division = viewport.division, division.active, division.vertical,
+            division.frame.intersects(row)
+        {
+            let band = division.frame.intersection(row)
+            let before = row.divided(atDistance: band.minX - row.minX, from: .minXEdge).slice
+            let after = row.divided(atDistance: row.maxX - band.maxX, from: .maxXEdge).slice
+            if before.width >= 44 * leftCount, after.width >= 44 * rightCount {
+                left.frame = before
+                right.frame = after
+                return
+            }
+            // In Split View only the edge of the division may enter this window.
+            usable = before.width >= after.width ? before : after
+        }
+        let cut = usable.width * leftCount / (leftCount + rightCount)
+        (left.frame, right.frame) = usable.divided(atDistance: cut, from: .minXEdge)
     }
 
     func open(_ url: URL) {

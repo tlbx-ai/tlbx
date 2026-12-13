@@ -202,20 +202,66 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
     }
 
     private var workspaceFrame: WKFrameInfo?
-    private var promptOnly = false
+    private struct WorkspaceLayout: Equatable {
+        var promptOnly = false
+        var nativeKeys = false
+        var fold = ""
+        var start: CGFloat = 0
+        var end: CGFloat = 0
+        var extent: CGFloat = 0
+    }
+    private var layout = WorkspaceLayout()
 
-    func setPromptOnly(_ enabled: Bool) {
-        guard enabled != promptOnly else { return }
-        promptOnly = enabled
-        updatePromptLayout()
+    func setWorkspaceLayout(promptOnly: Bool, nativeKeys: Bool, division: DisplayDivision?) {
+        var next = WorkspaceLayout(promptOnly: promptOnly, nativeKeys: nativeKeys)
+        if let division {
+            // Both frames are in LinkViewport coordinates. Only share the visible intersection.
+            let frame = web.frame
+            let band = division.frame.intersection(frame)
+            if !division.active {
+                next.fold = "flat"
+            } else if !band.isEmpty {
+                if division.vertical {
+                    next.fold = "vertical"
+                    next.start = band.minX - frame.minX
+                    next.end = band.maxX - frame.minX
+                    next.extent = frame.width
+                } else {
+                    next.fold = "horizontal"
+                    next.start = band.minY - frame.minY
+                    next.end = band.maxY - frame.minY
+                    next.extent = frame.height
+                }
+            }
+        }
+        guard next != layout else { return }
+        layout = next
+        updateWorkspaceLayout()
     }
 
-    private func updatePromptLayout() {
+    private func updateWorkspaceLayout() {
         guard let workspaceFrame else { return }
         web.callAsyncJavaScript(
-            "document.documentElement.toggleAttribute('data-tlbx-prompt-only', enabled)",
-            arguments: ["enabled": promptOnly], in: workspaceFrame, in: .defaultClient,
-            completionHandler: nil)
+            """
+            const root = document.documentElement;
+            root.toggleAttribute('data-tlbx-prompt-only', enabled);
+            root.toggleAttribute('data-tlbx-native-keys', nativeKeys);
+            if (extent > 0) {
+              // WebKit can deliver the resize after the native layout pass.
+              // Keep fractions so a rotation cannot leave stale pixel offsets.
+              root.style.setProperty('--tlbx-fold-start', String(start / extent));
+              root.style.setProperty('--tlbx-fold-end', String(end / extent));
+            } else {
+              root.style.removeProperty('--tlbx-fold-start');
+              root.style.removeProperty('--tlbx-fold-end');
+            }
+            if (fold) root.setAttribute('data-tlbx-fold', fold);
+            else root.removeAttribute('data-tlbx-fold');
+            """,
+            arguments: [
+                "enabled": layout.promptOnly, "nativeKeys": layout.nativeKeys, "fold": layout.fold,
+                "start": layout.start, "end": layout.end, "extent": layout.extent,
+            ], in: workspaceFrame, in: .defaultClient, completionHandler: nil)
     }
 
     // Link embeds the server across origins. Run in WebKit's isolated world in the
@@ -241,9 +287,15 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
             settings.before(mobile);
           }
           const syncFocus = () => window.webkit.messageHandlers.tlbxFocus.postMessage(
-            document.documentElement.dataset.tlbxKeys === '1' && !!document.activeElement?.matches('textarea.xterm-helper-textarea'));
+            document.documentElement.dataset.tlbxKeys === '1' && !!document.activeElement?.matches(
+              'textarea.xterm-helper-textarea, html[data-tlbx-fold-keys] textarea.tlbx-terminal-input-proxy'));
           document.addEventListener('focusin', syncFocus);
           document.addEventListener('focusout', () => setTimeout(syncFocus, 0));
+          // A focused editor can stay mounted when the inner display first opens.
+          new MutationObserver(syncFocus).observe(document.documentElement, {
+            attributeFilter: ['data-tlbx-fold-keys', 'data-tlbx-keys']
+          });
+          syncFocus();
           const style = document.createElement('style');
           style.textContent = `
             #app.terminal-page { padding-bottom: 0 !important; }
@@ -391,7 +443,7 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
                 alpha: 1)
         }
         workspaceFrame = message.frameInfo
-        updatePromptLayout()
+        updateWorkspaceLayout()
         owner?.applyChrome(top: color(colors[0]), bottom: color(colors[1]))
     }
 

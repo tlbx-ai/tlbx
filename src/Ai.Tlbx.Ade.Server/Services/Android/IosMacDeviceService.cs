@@ -10,7 +10,7 @@ namespace Ai.Tlbx.Ade.Server.Services.Android;
 /// and physical iPhone (xcrun devicectl) provider that plugs into the unified TLBX Device viewer &amp; MCP surface.
 /// Returns empty/unavailable on Windows and Linux without spawning any processes.
 /// </summary>
-public sealed class IosMacDeviceService
+public sealed partial class IosMacDeviceService
 {
     public const string SimulatorPrefix = "ios-sim:";
     public const string PhysicalPrefix = "ios-dev:";
@@ -103,6 +103,8 @@ public sealed class IosMacDeviceService
                     Product = runtime.Name,
                     Platform = "ios",
                     IsEmulator = true,
+                    SupportsHinge = item.TryGetProperty("deviceTypeIdentifier", out var type) && type.ValueKind == JsonValueKind.String &&
+                        type.ValueEquals("com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"),
                     SupportsTouchControl = true
                 };
 
@@ -126,12 +128,18 @@ public sealed class IosMacDeviceService
         try
         {
             var json = await RunProcessTextAsync("xcrun", ["simctl", "list", "devices", "available", "-j"], TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
-            var supportsInput = FindIdb() is not null || await HasSimulatorAppAsync(ct).ConfigureAwait(false);
-            foreach (var simulator in ParseSimctlDevicesJson(json))
+            var simulators = ParseSimctlDevicesJson(json);
+            var idb = FindIdb();
+            var supportsInput = idb is not null || await HasSimulatorAppAsync(ct).ConfigureAwait(false);
+            var canFold = idb is not null && simulators.Exists(s => s.SupportsHinge) &&
+                await SupportsPoseCommandsAsync(idb, ct).ConfigureAwait(false);
+            foreach (var simulator in simulators)
             {
                 simulator.SupportsTouchControl = supportsInput;
+                simulator.SupportsHinge &= canFold;
                 target.Add(simulator);
             }
+            _hingeSimulators = simulators.Where(s => s.SupportsHinge).Select(s => s.Serial).ToHashSet(StringComparer.Ordinal);
         }
         catch when (!ct.IsCancellationRequested)
         {
@@ -207,9 +215,11 @@ public sealed class IosMacDeviceService
         }
 
         var udid = ExtractUdid(serial);
+        var started = false;
         try
         {
             await RunProcessTextAsync("xcrun", ["simctl", "boot", udid], TimeSpan.FromSeconds(45), ct).ConfigureAwait(false);
+            started = true;
         }
         catch (AdbProtocolException ex) when (ex.Message.Contains("current state: Booted", StringComparison.OrdinalIgnoreCase))
         {
@@ -229,6 +239,8 @@ public sealed class IosMacDeviceService
         }
 
         await RunProcessTextAsync("xcrun", ["simctl", "bootstatus", udid, "-b"], TimeSpan.FromMinutes(2), ct).ConfigureAwait(false);
+        if (started && SupportsHinge(serial))
+            await CheckBootDisplayAsync(serial, udid, ct).ConfigureAwait(false);
     }
 
     public async Task ShutdownSimulatorAsync(string serial, CancellationToken ct)
@@ -255,13 +267,23 @@ public sealed class IosMacDeviceService
 
         var udid = ExtractUdid(serial);
         var simulator = IsSimulatorSerial(serial);
+        // A live stream may reconnect before the Device tab requests its first list.
+        // Discover the display type once before choosing a screenshot provider.
+        if (simulator && _hingeSimulators is null)
+            await AppendSimulatorsAsync([], ct).ConfigureAwait(false);
         var jpeg = simulator && preferJpeg;
         var format = jpeg ? "jpeg" : "png";
         // Xcode 27 may treat "-" as a literal filename, even with redirected stdout.
         var path = Path.Combine(Path.GetTempPath(), $"tlbx-ios-{Guid.NewGuid():N}.{format}");
         try
         {
-            if (simulator)
+            if (simulator && SupportsHinge(serial))
+            {
+                // simctl cannot disambiguate the two powered displays, even with --display=internal.
+                // idb captures the current UI in the same orientation as its gesture coordinates.
+                await RunIdbAsync(["screenshot", "--udid", udid, "--format", format, path], ct).ConfigureAwait(false);
+            }
+            else if (simulator)
             {
                 await RunProcessTextAsync("xcrun", ["simctl", "io", udid, "screenshot", $"--type={format}", path],
                     TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
@@ -323,8 +345,10 @@ public sealed class IosMacDeviceService
         {
             try
             {
-                var json = await RunIdbAsync(["ui", "describe-all", "--udid", udid, "--json"], ct).ConfigureAwait(false);
-                return ParseIdbUiTreeJson(json, await GetIdbDensityAsync(udid, ct).ConfigureAwait(false));
+                string[] format = SupportsHinge(serial) ? ["--format", "complete"] : [];
+                var json = await RunIdbAsync(["ui", "describe-all", "--udid", udid, "--json", .. format], ct).ConfigureAwait(false);
+                var density = format.Length == 0 ? await GetIdbDensityAsync(udid, ct).ConfigureAwait(false) : 1;
+                return ParseIdbUiTreeJson(json, density);
             }
             catch
             {
@@ -371,17 +395,51 @@ public sealed class IosMacDeviceService
         return JsonSerializer.Deserialize(rawJson.Trim(), AppJsonContext.Default.ListAndroidUiNode) ?? [];
     }
 
+    private static IEnumerable<JsonElement> EnumerateIdbElements(JsonElement elements)
+    {
+        using var entries = elements.EnumerateArray();
+        foreach (var element in entries)
+        {
+            yield return element;
+            if (element.TryGetProperty("children", out var children) && children.ValueKind == JsonValueKind.Array)
+                foreach (var child in EnumerateIdbElements(children)) yield return child;
+        }
+    }
+
     internal static List<AndroidUiNode> ParseIdbUiTreeJson(string json, double density = 1)
     {
         var nodes = new List<AndroidUiNode>();
         if (string.IsNullOrWhiteSpace(json)) return nodes;
 
         using var doc = JsonDocument.Parse(json);
-        if (doc.RootElement.ValueKind != JsonValueKind.Array) return nodes;
+        var elements = doc.RootElement;
+        var rotation = 0;
+        var width = 0;
+        var height = 0;
+        var complete = doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("elements", out elements);
+        if (elements.ValueKind != JsonValueKind.Array) return nodes;
+        if (complete)
+        {
+            var screen = doc.RootElement.GetProperty("screen");
+            var display = screen.GetProperty("display");
+            density = display.GetProperty("scale").GetDouble();
+            // Only SpringBoard reports its icons and context menus in the display's
+            // unrotated coordinate space. Apps already return oriented frames.
+            if (EnumerateIdbElements(elements).Any(element =>
+            {
+                if (!element.TryGetProperty("traits", out var traits) || traits.ValueKind != JsonValueKind.Array) return false;
+                using var values = traits.EnumerateArray();
+                return values.Any(trait => trait.ValueEquals("LaunchIcon"));
+            }))
+            {
+                rotation = display.GetProperty("rotation").GetInt32();
+                width = (int)Math.Round(screen.GetProperty("width").GetDouble() * density);
+                height = (int)Math.Round(screen.GetProperty("height").GetDouble() * density);
+            }
+        }
 
         var idx = 0;
-        using var arrEnum = doc.RootElement.EnumerateArray();
-        foreach (var el in arrEnum)
+        foreach (var el in EnumerateIdbElements(elements))
         {
             if (!el.TryGetProperty("frame", out var frame) || frame.ValueKind != JsonValueKind.Object) continue;
             var x = frame.TryGetProperty("x", out var fx) ? (int)Math.Round(fx.GetDouble() * density) : 0;
@@ -390,9 +448,16 @@ public sealed class IosMacDeviceService
             var h = frame.TryGetProperty("height", out var fh) ? (int)Math.Round(fh.GetDouble() * density) : 0;
             if (w <= 0 || h <= 0) continue;
 
-            var label = el.TryGetProperty("AXLabel", out var lbl) ? lbl.GetString() : null;
+            (x, y, w, h) = rotation switch
+            {
+                90 => (width - y - h, x, h, w),
+                180 => (width - x - w, height - y - h, w, h),
+                270 or -90 => (y, height - x - w, h, w),
+                _ => (x, y, w, h)
+            };
+            var label = el.TryGetProperty(complete ? "label" : "AXLabel", out var lbl) ? lbl.GetString() : null;
             var title = el.TryGetProperty("title", out var ttl) ? ttl.GetString() : null;
-            var val = el.TryGetProperty("AXValue", out var av) && av.ValueKind == JsonValueKind.String ? av.GetString() : null;
+            var val = el.TryGetProperty(complete ? "value" : "AXValue", out var av) && av.ValueKind == JsonValueKind.String ? av.GetString() : null;
             var type = el.TryGetProperty("type", out var tp) ? tp.GetString() : null;
             var text = !string.IsNullOrWhiteSpace(label) ? label : (!string.IsNullOrWhiteSpace(title) ? title : val);
             if (string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(type)) continue;
@@ -432,32 +497,32 @@ public sealed class IosMacDeviceService
         var tempMp4 = Path.Combine(Path.GetTempPath(), $"tlbx-ios-rec-{Guid.NewGuid():N}.mp4");
         try
         {
-            var psi = new ProcessStartInfo("xcrun")
+            // Both displays remain powered. Select the live surface before starting
+            // simctl so the recording includes its native resolution and rotation.
+            string[] displayArgs = [];
+            if (SupportsHinge(serial))
             {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            psi.ArgumentList.Add("simctl");
-            psi.ArgumentList.Add("io");
-            psi.ArgumentList.Add(udid);
-            psi.ArgumentList.Add("recordVideo");
-            psi.ArgumentList.Add("--codec=h264");
-            psi.ArgumentList.Add("--force");
-            psi.ArgumentList.Add(tempMp4);
+                var coverPixels = await GetCoverPixelsAsync(udid, ct).ConfigureAwait(false);
+                var screen = await ReadDisplayAsync(udid, coverPixels, ct).ConfigureAwait(false);
+                displayArgs = [screen.Display == "inner" ? "--display=primary-1" : "--display=primary"];
+            }
+            var psi = CreateProcessInfo("xcrun", ["simctl", "io", udid, "recordVideo", .. displayArgs, "--codec=h264", "--force", tempMp4]);
 
-            using var proc = Process.Start(psi) ?? throw new AdbProtocolException("Failed to start xcrun simctl recordVideo.");
+            using var proc = Process.Start(psi) ?? throw new AdbProtocolException("Failed to start iOS Simulator recording.");
             try
             {
+                // simctl accepts SIGINT only after the first frame. Even if the caller
+                // disconnects during startup, wait for that handshake before stopping it.
+                await WaitForRecordingAsync(proc).ConfigureAwait(false);
                 await Task.Delay(TimeSpan.FromSeconds(duration), ct).ConfigureAwait(false);
             }
             finally
             {
-                // Send SIGINT so simctl cleanly flushes the MP4 moov atom
+                // simctl flushes the MP4 on SIGINT.
                 try
                 {
-                    await RunProcessTextAsync("kill", ["-INT", proc.Id.ToString(CultureInfo.InvariantCulture)], TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false);
+                    if (!proc.HasExited)
+                        await RunProcessTextAsync("kill", ["-INT", proc.Id.ToString(CultureInfo.InvariantCulture)], TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false);
                 }
                 catch { }
                 using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
@@ -480,6 +545,25 @@ public sealed class IosMacDeviceService
         {
             try { if (File.Exists(tempMp4)) File.Delete(tempMp4); } catch { }
         }
+    }
+
+    private static async Task WaitForRecordingAsync(Process recorder)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        string? failure = null;
+        try
+        {
+            while (await recorder.StandardError.ReadLineAsync(timeout.Token).ConfigureAwait(false) is { } line)
+            {
+                if (line.Contains("Recording started", StringComparison.OrdinalIgnoreCase)) return;
+                if (!string.IsNullOrWhiteSpace(line)) failure ??= line;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw new AdbProtocolException("Timed out waiting for the first iOS Simulator video frame.");
+        }
+        throw new AdbProtocolException(failure ?? "iOS Simulator recording stopped before the first frame.");
     }
 
     public async Task<string> ReadSimulatorLogsAsync(string serial, string? packageName, string? tag, int maxLines, CancellationToken ct)
@@ -595,7 +679,7 @@ public sealed class IosMacDeviceService
     }
 
     // The Device API uses screenshot pixels. idb consumes and reports logical points.
-    private static async Task<double> GetIdbDensityAsync(string udid, CancellationToken ct)
+    private async Task<double> GetIdbDensityAsync(string udid, CancellationToken ct)
     {
         var json = await RunIdbAsync(["describe", "--udid", udid, "--json"], ct).ConfigureAwait(false);
         using var doc = JsonDocument.Parse(json);
@@ -626,7 +710,7 @@ public sealed class IosMacDeviceService
         if (proc.ExitCode != 0) throw new AdbProtocolException("Failed to copy text to the simulator.");
     }
 
-    private static async Task TypeIdbTextAsync(string udid, string text, CancellationToken ct)
+    private async Task TypeIdbTextAsync(string udid, string text, CancellationToken ct)
     {
         // idb translates text using a US HID map. Compose German characters on
         // the simulator itself, including on Xcode versions with broken pbcopy.
@@ -661,7 +745,7 @@ public sealed class IosMacDeviceService
         await FlushAsync().ConfigureAwait(false);
     }
 
-    private static async Task ExecuteIdbStepAsync(string udid, string action, AndroidBatchStep step, CancellationToken ct)
+    private async Task ExecuteIdbStepAsync(string udid, string action, AndroidBatchStep step, CancellationToken ct)
     {
         var density = action is "tap" or "swipe" ? await GetIdbDensityAsync(udid, ct).ConfigureAwait(false) : 1;
         string Point(int pixel) => Math.Floor(pixel / density).ToString(CultureInfo.InvariantCulture);
@@ -670,7 +754,10 @@ public sealed class IosMacDeviceService
         {
             case "tap":
                 if (step.X is null || step.Y is null) throw new ArgumentException("tap requires x and y.");
-                await RunIdbAsync(["ui", "tap", "--udid", udid, Point(step.X.Value), Point(step.Y.Value)], ct).ConfigureAwait(false);
+                string[] duration = step.DurationMs is > 0
+                    ? ["--duration", (Math.Min(step.DurationMs.Value, 5000) / 1000.0).ToString("0.###", CultureInfo.InvariantCulture)]
+                    : [];
+                await RunIdbAsync(["ui", "tap", "--udid", udid, .. duration, Point(step.X.Value), Point(step.Y.Value)], ct).ConfigureAwait(false);
                 break;
 
             case "swipe":
@@ -873,11 +960,7 @@ public sealed class IosMacDeviceService
         return null;
     }
 
-    private static Task<string> RunIdbAsync(string[] args, CancellationToken ct)
-    {
-        var idb = FindIdb() ?? throw new AdbProtocolException("Simulator control requires idb on the Mac.");
-        return RunProcessTextAsync(idb, args, IdbTimeout, ct);
-    }
+    private static string RequireIdb() => FindIdb() ?? throw new AdbProtocolException("Simulator control requires idb on the Mac.");
 
     private static async Task<string> RunProcessTextAsync(string fileName, string[] args, TimeSpan timeout, CancellationToken ct)
     {
@@ -885,7 +968,7 @@ public sealed class IosMacDeviceService
         return Encoding.UTF8.GetString(bytes);
     }
 
-    private static async Task<byte[]> RunProcessBytesAsync(string fileName, string[] args, TimeSpan timeout, CancellationToken ct)
+    private static ProcessStartInfo CreateProcessInfo(string fileName, string[] args)
     {
         var psi = new ProcessStartInfo(fileName)
         {
@@ -900,7 +983,12 @@ public sealed class IosMacDeviceService
             psi.Environment["PATH"] = Path.GetDirectoryName(fileName) + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
         }
         foreach (var arg in args) psi.ArgumentList.Add(arg);
+        return psi;
+    }
 
+    private static async Task<byte[]> RunProcessBytesAsync(string fileName, string[] args, TimeSpan timeout, CancellationToken ct)
+    {
+        var psi = CreateProcessInfo(fileName, args);
         using var proc = Process.Start(psi) ?? throw new AdbProtocolException($"Failed to start '{fileName}'.");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         linked.CancelAfter(timeout);

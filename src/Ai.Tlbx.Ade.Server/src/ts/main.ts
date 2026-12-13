@@ -183,6 +183,7 @@ import {
   showSharedSessionError,
 } from './modules/share';
 import { initDockState } from './modules/dockState';
+import { initFoldLayout } from './modules/layout/foldLayout';
 import {
   initSmartInput,
   setAppServerControlHandoffHandler,
@@ -390,6 +391,7 @@ async function init(): Promise<void> {
   initSessionDrag();
   initLayoutRenderer();
   initLayoutPersistence();
+  initFoldLayout(renderSessionList);
   initDockOverlay();
   syncSidebarNavButtons($currentSettings.get());
   initHistoryDropdown(
