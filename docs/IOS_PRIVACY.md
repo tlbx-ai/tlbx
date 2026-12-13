@@ -12,7 +12,11 @@ Camera scanning reads a pairing code locally. Pairing uses the invitation to enr
 
 ## Connections and workspace content
 
-Link uses network addresses, public keys, connection identifiers, token hashes and encrypted records to authenticate devices and route traffic. Workspace content travels through an encrypted connection to your selected computer. Link may relay encrypted traffic. Public enrollment records may remain after you remove a local connection. For questions about the retention or deletion of records on a particular Link service, contact its operator. For the default service, use the address above.
+Link groups your computers and trusted devices in a scope. When you pair the app, Link stores a scope identifier and a device registration identifier together with public keys, a token hash and signed enrollment records. These identifiers let Link recognize your device and check which computers it can access. They are linked to each other for that purpose. The app does not use them for advertising or tracking.
+
+Link keeps the device registration so it can authenticate future connections. Removing a connection on your phone or tablet only clears local access. Revoking the device in Link removes its active registration on the server. The scope and signed revocation records can remain so Link can enforce that decision for other devices. For questions about retention or deletion, contact the Link operator. For the default service, use the address above.
+
+Link uses network addresses and connection identifiers to route traffic. Workspace content travels through an encrypted connection to your selected computer. Link may relay encrypted traffic.
 
 Your connected computer receives the inputs and files you send. It can store session history, commands, results, recordings and files under its own settings. People who administer or have access to that workspace may see them. Access to the local network is used to reach computers or services on your network.
 
