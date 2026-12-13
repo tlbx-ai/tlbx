@@ -161,20 +161,27 @@ function getExtraGitRepoStatusSignatureParts(
   ];
 }
 
-function createInlineGitBranchEl(status: GitStatusResponse | null): HTMLSpanElement {
-  const gitInline = document.createElement('span');
-  gitInline.className = 'session-inline-git';
-
+function createGitIconEl(): HTMLSpanElement {
   const icon = document.createElement('span');
   icon.className = 'session-extra-git-icon';
   icon.setAttribute('aria-hidden', 'true');
   icon.innerHTML = GIT_MONITOR_ICON;
+  return icon;
+}
+
+function createInlineGitBranchEl(status: GitStatusResponse | null): HTMLSpanElement {
+  const gitInline = document.createElement('span');
+  gitInline.className = 'session-inline-git';
+
+  const separator = document.createElement('span');
+  separator.className = 'session-extra-git-separator';
+  separator.textContent = '-';
 
   const branch = document.createElement('span');
   branch.className = 'session-extra-git-branch';
   branch.textContent = status?.branch || 'HEAD';
 
-  gitInline.append(icon, branch);
+  gitInline.append(separator, branch);
   return gitInline;
 }
 
@@ -196,6 +203,10 @@ function createCombinedRow(
     cwdRepo ? buildExtraGitRepoTitle(cwdRepo, status) : null,
   ].filter((part): part is string => Boolean(part));
   row.title = titleParts.join('\n');
+
+  if (cwdRepo) {
+    row.appendChild(createGitIconEl());
+  }
 
   if (display.cwd) {
     const cwdSpan = document.createElement('span');
