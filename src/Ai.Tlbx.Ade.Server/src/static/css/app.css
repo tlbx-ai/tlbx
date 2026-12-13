@@ -12775,7 +12775,16 @@ body.shared-session-mode .session-tab-bar {
 /* File viewer: Audio */
 .file-viewer-audio {
   width: 100%;
-  padding: 40px 20px;
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  padding: 16px;
+}
+
+.file-viewer-audio audio {
+  width: min(100%, 620px);
+  min-width: 0;
+  height: 54px;
 }
 
 /* File viewer: PDF */
@@ -19494,12 +19503,6 @@ button.agent-history-attachment-image {
   max-height: 100%;
 }
 
-.preview-audio {
-  display: block;
-  width: calc(100% - 40px);
-  height: 54px;
-  margin: 20px;
-}
 
 .preview-pdf {
   width: 100%;
