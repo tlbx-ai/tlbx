@@ -1,3 +1,4 @@
+import { requireIosAgentConsent } from '../appServerControl/iosAiConsent';
 import { retainHistoryWheelOverflow, resumeHistoryWheelMotion } from './historyWheel';
 import { syncAppServerControlGoal } from '../appServerControl/goals';
 /* eslint-disable max-lines -- AppServerControl activation/runtime orchestration remains consolidated here until the active path is split into smaller modules. */
@@ -658,6 +659,7 @@ export async function resumeAgentConversation(
   attachAgentViewResumingBanner(getTabPanel(sessionId, 'agent'));
   closeAppServerControlStream(sessionId);
   try {
+    await requireIosAgentConsent(sessionId);
     const response = await fetch(
       `/api/sessions/${encodeURIComponent(sessionId)}/agent-control/resume`,
       {

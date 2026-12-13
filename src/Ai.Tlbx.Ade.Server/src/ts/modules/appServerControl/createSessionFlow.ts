@@ -1,3 +1,4 @@
+import { requireIosProviderConsent } from '../appServerControl/iosAiConsent';
 import { createSession as apiCreateSession, bootstrapWorker } from '../../api/client';
 import type {
   CreateSessionRequest,
@@ -52,6 +53,7 @@ async function bootstrapPeerWorker(
   peerNodeId: string,
   request: WorkerBootstrapRequest,
 ): Promise<{ data: WorkerBootstrapResponse | undefined; response: Response }> {
+  await requireIosProviderConsent(request.profile);
   const response = await fetch(
     `/api/connect/v3/peer-proxy/${encodeURIComponent(peerNodeId)}/api/workers/bootstrap`,
     {

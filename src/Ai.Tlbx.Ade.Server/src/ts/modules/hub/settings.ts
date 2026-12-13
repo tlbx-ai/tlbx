@@ -1,6 +1,8 @@
 // Localhost Link (v3) status, machines overview, and password-gated configuration tab.
+import { openMobilePairing } from './mobilePairing';
 import { showConfirm } from '../../utils/dialog';
 import { openSettings, switchSettingsTab } from '../settings';
+import { isLocalConnectSetup } from '../settings/connectSetup';
 
 export interface SwarmIssue {
   code: string;
@@ -302,12 +304,27 @@ function setHeroBadge(label: string, state: 'idle' | 'online' | 'offline'): void
   badge.dataset.state = state;
 }
 
+function mobilePairingTarget(
+  snap: SwarmDiagnosticsSnapshot | null,
+): { serverUrl: string; scopeId: string } | null {
+  if (
+    !snap?.enrolled ||
+    !snap.serverUrl ||
+    !snap.scopeId ||
+    !isLocalConnectSetup() ||
+    isRemoteLinkSession()
+  )
+    return null;
+  return { serverUrl: snap.serverUrl, scopeId: snap.scopeId };
+}
+
 function renderHero(snap: SwarmDiagnosticsSnapshot, summary: LinkScopeSummary): void {
   const boxInput = document.getElementById('swarm-box-name') as HTMLInputElement | null;
   if (boxInput && !boxInput.value) {
     boxInput.value = snap.boxName ?? snap.machineName;
   }
 
+  setHidden('link-add-mobile', !mobilePairingTarget(snap));
   const portalLink = byId('link-open-portal') as HTMLAnchorElement | null;
   if (portalLink && snap.serverUrl) {
     portalLink.href = snap.serverUrl;
@@ -495,6 +512,11 @@ export function bindHubSettings(): void {
     openSettings();
     switchSettingsTab('link');
     void refreshSwarmDiagnostics();
+  });
+
+  byId('link-add-mobile')?.addEventListener('click', () => {
+    const target = mobilePairingTarget(lastSnapshot);
+    if (target) openMobilePairing(target.serverUrl, target.scopeId);
   });
 
   byId('btn-swarm-refresh')?.addEventListener('click', () => {

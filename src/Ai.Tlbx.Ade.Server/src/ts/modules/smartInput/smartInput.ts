@@ -7,6 +7,7 @@
  * into unrelated sibling bars.
  */
 
+import { requireIosAgentConsent } from '../appServerControl/iosAiConsent';
 import {
   getQuestionAnswer,
   endQuestionAnswer,
@@ -3738,6 +3739,16 @@ async function sendQuestionComposerAnswer(args: {
   return false;
 }
 
+function captureRichComposerDraft(sessionId: string): Omit<PendingComposerPrompt, 'id'> | null {
+  const draft = cloneSmartInputComposerDraft(getSessionDraft(sessionId));
+  const ids = new Set(getSmartInputComposerReferenceIds(draft));
+  const attachments = cloneAppServerControlComposerDraftAttachments(
+    getAppServerControlDraftAttachments(sessionId).filter((entry) => ids.has(entry.id)),
+  );
+  const text = getSessionDraftText(sessionId);
+  return text || attachments.length ? { draft, text, attachments } : null;
+}
+
 async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement): Promise<void> {
   const editor = richComposer;
   const startupState = getAppServerControlStartupState(sessionId);
@@ -3755,13 +3766,12 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
     if (!isCurrentDocument()) return;
     if (editor.hasUnresolvedInput(sessionId))
       throw new Error(t('smartInput.attachmentUploadFailed'));
-    const draft = cloneSmartInputComposerDraft(getSessionDraft(sessionId));
-    const ids = new Set(getSmartInputComposerReferenceIds(draft));
-    const attachments = cloneAppServerControlComposerDraftAttachments(
-      getAppServerControlDraftAttachments(sessionId).filter((entry) => ids.has(entry.id)),
-    );
-    const text = getSessionDraftText(sessionId);
-    if (!text && attachments.length === 0) return;
+    const snapshot = captureRichComposerDraft(sessionId);
+    if (!snapshot) return;
+    const { draft, attachments, text } = snapshot;
+    // Keep the draft and its attachments intact if consent is declined.
+    await requireIosAgentConsent(sessionId);
+    if (!isCurrentDocument()) return;
     if (
       await sendQuestionComposerAnswer({
         sessionId,

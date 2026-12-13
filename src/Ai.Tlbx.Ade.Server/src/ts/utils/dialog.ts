@@ -14,6 +14,7 @@ interface ConfirmOptions {
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  explicitConsent?: boolean;
 }
 
 interface AlertOptions {
@@ -41,18 +42,21 @@ interface TextPromptElements {
 /**
  * Show a themed confirmation dialog. Returns a promise that resolves to true (confirm) or false (cancel).
  */
-export function showConfirm(message: string, options?: ConfirmOptions): Promise<boolean> {
+export function showConfirm(message: string, options: ConfirmOptions = {}): Promise<boolean> {
   return new Promise((resolve) => {
     const previousFocus = document.activeElement as HTMLElement | null;
     const id = `confirm-${crypto.randomUUID()}`;
-    const overlay = document.createElement('div');
+    // A consent prompt may originate inside another modal (for example a handoff).
+    // Only the browser top layer can receive input above an open modal dialog.
+    const dialog = options.explicitConsent ? document.createElement('dialog') : null;
+    const overlay = dialog ?? document.createElement('div');
     overlay.className = 'modal-overlay';
     let releaseBackButtonLayer: (() => void) | null = null;
 
-    const confirmClass = options?.danger ? 'btn-danger' : 'btn-primary';
-    const titleText = options?.title ?? t('dialog.confirm');
-    const confirmText = options?.confirmLabel ?? t('dialog.ok');
-    const cancelText = options?.cancelLabel ?? t('dialog.cancel');
+    const confirmClass = options.danger ? 'btn-danger' : 'btn-primary';
+    const titleText = options.title ?? t('dialog.confirm');
+    const confirmText = options.confirmLabel ?? t('dialog.ok');
+    const cancelText = options.cancelLabel ?? t('dialog.cancel');
 
     overlay.innerHTML = `
       <div class="modal dialog-modal">
@@ -76,6 +80,7 @@ export function showConfirm(message: string, options?: ConfirmOptions): Promise<
       document.removeEventListener('keydown', onKey);
       releaseBackButtonLayer?.();
       releaseBackButtonLayer = null;
+      dialog?.close();
       overlay.remove();
       previousFocus?.focus({ preventScroll: true });
       resolve(result);
@@ -103,11 +108,20 @@ export function showConfirm(message: string, options?: ConfirmOptions): Promise<
 
     document.addEventListener('keydown', onKey);
     document.body.appendChild(overlay);
+    if (dialog) {
+      dialog.style.cssText =
+        'border:0;padding:0;margin:0;width:100%;height:100%;max-width:none;max-height:none';
+      dialog.addEventListener('cancel', (event) => {
+        event.preventDefault();
+        close(false);
+      });
+      dialog.showModal();
+    }
     releaseBackButtonLayer = registerBackButtonLayer(() => {
       close(false);
     });
 
-    const initialRole = options?.danger ? 'cancel' : 'confirm';
+    const initialRole = options.danger || dialog ? 'cancel' : 'confirm';
     overlay.querySelector<HTMLButtonElement>(`.modal-footer [data-role="${initialRole}"]`)?.focus();
   });
 }

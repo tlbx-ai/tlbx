@@ -1,3 +1,4 @@
+import { requireIosAgentConsent } from '../appServerControl/iosAiConsent';
 import { beginQuestionAnswer, getQuestionAnswer } from '../smartInput/questionAnswer';
 import { showDevErrorDialog } from '../../utils/devErrorDialog';
 import {
@@ -310,8 +311,21 @@ function createApprovalButtonRow(
       button.disabled = busy;
       button.textContent = option.name;
       button.addEventListener('click', () => {
-        void runRequestAction(deps, appServerControlText, sessionId, request.requestId, () =>
-          selectAppServerControlPermissionOption(sessionId, request.requestId, option.optionId),
+        void runRequestAction(
+          deps,
+          appServerControlText,
+          sessionId,
+          request.requestId,
+          async () => {
+            if (option.kind === 'allow_once' || option.kind === 'allow_always') {
+              await requireIosAgentConsent(sessionId);
+            }
+            return selectAppServerControlPermissionOption(
+              sessionId,
+              request.requestId,
+              option.optionId,
+            );
+          },
         );
       });
       buttonRow.appendChild(button);

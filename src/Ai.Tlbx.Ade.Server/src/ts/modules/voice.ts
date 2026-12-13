@@ -1,4 +1,5 @@
 /** Browser audio and UI bridge for the tlbx-owned voice orchestrator. */
+import { requireIosAudioConsent, REVOKE_IOS_AI_CONSENT } from './appServerControl/iosAiConsent';
 import { setVoiceStatus, setToggleRecording } from './sidebar/voiceSection';
 import {
   addChatMessage,
@@ -16,6 +17,7 @@ const log = createLogger('voice');
 
 let ws: WebSocket | null = null;
 let starting = false;
+let voiceWorkerProvider = 'openai';
 let generation = 0;
 let transcriptRole = '';
 let transcriptText = '';
@@ -43,6 +45,7 @@ export async function refreshVoiceAvailability(): Promise<boolean> {
     };
     const hasOpenAi = data.providers.some((p) => p.id === 'openai' && p.configured);
     const workerProvider = data.workerModels?.find((m) => m.id === data.workerModel)?.provider;
+    voiceWorkerProvider = workerProvider ?? 'openai';
     const hasWorkerKey =
       !workerProvider || data.providers.some((p) => p.id === workerProvider && p.configured);
     const available = hasOpenAi && hasWorkerKey;
@@ -226,6 +229,8 @@ export async function startVoiceSession(): Promise<void> {
     if (!(await refreshVoiceAvailability()))
       throw new Error('Add an OpenAI key in AI & Voice settings');
     if (current !== generation) return;
+    await requireIosAudioConsent(voiceWorkerProvider);
+    if (current !== generation) return;
     const socket = new WebSocket(
       `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/voice`,
     );
@@ -291,6 +296,9 @@ export function bindVoiceEvents(): void {
     else void startVoiceSession();
   });
   document.getElementById('btn-voice-chat')?.addEventListener('click', toggleChatPanel);
+  window.addEventListener(REVOKE_IOS_AI_CONSENT, () => {
+    if (ws || starting) void stopVoiceSession();
+  });
   window.addEventListener('pagehide', () => {
     void stopVoiceSession();
   });

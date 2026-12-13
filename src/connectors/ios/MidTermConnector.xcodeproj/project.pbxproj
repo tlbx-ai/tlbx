@@ -15,6 +15,12 @@
 		A1000007 /* LinkBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000007; };
 		A1000008 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A2000008; };
 		A1000009 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A2000010; };
+		A1000020 /* DemoWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000020; };
+		A1000021 /* ComputerHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000021; };
+		A1000022 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000022; };
+		A1000023 /* AppLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000023; };
+		A1000024 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = A2000024; };
+		A1000025 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = A2000025; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +34,12 @@
 		A2000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A2000010 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A3000001 /* tlbx.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = tlbx.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A2000020 /* DemoWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoWorkspace.swift; sourceTree = "<group>"; };
+		A2000021 /* ComputerHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerHome.swift; sourceTree = "<group>"; };
+		A2000022 /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
+		A2000023 /* AppLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLock.swift; sourceTree = "<group>"; };
+		A2000024 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		A2000025 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -57,6 +69,8 @@
 				A5000004 /* Services */,
 				A5000005 /* Views */,
 				A2000008 /* Assets.xcassets */,
+				A2000024 /* InfoPlist.xcstrings */,
+				A2000025 /* Localizable.xcstrings */,
 				A2000009 /* Info.plist */,
 				A2000010 /* PrivacyInfo.xcprivacy */,
 			);
@@ -84,6 +98,10 @@
 			children = (
 				A2000005 /* LinkController.swift */,
 				A2000006 /* LinkSettings.swift */,
+				A2000020 /* DemoWorkspace.swift */,
+				A2000021 /* ComputerHome.swift */,
+				A2000022 /* Pairing.swift */,
+				A2000023 /* AppLock.swift */,
 				A2000007 /* LinkBrowser.swift */,
 			);
 			path = Views;
@@ -137,6 +155,7 @@
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
+				bn, de, es, fr, hi, ja, pt, ru, "zh-Hans",
 				en,
 				Base,
 			);
@@ -155,6 +174,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1000024 /* InfoPlist.xcstrings in Resources */,
+				A1000025 /* Localizable.xcstrings in Resources */,
 				A1000008 /* Assets.xcassets in Resources */,
 				A1000009 /* PrivacyInfo.xcprivacy in Resources */,
 			);
@@ -172,6 +193,10 @@
 				A1000003 /* LinkSession.swift in Sources */,
 				A1000005 /* LinkController.swift in Sources */,
 				A1000006 /* LinkSettings.swift in Sources */,
+				A1000020 /* DemoWorkspace.swift in Sources */,
+				A1000021 /* ComputerHome.swift in Sources */,
+				A1000022 /* Pairing.swift in Sources */,
+				A1000023 /* AppLock.swift in Sources */,
 				A1000007 /* LinkBrowser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

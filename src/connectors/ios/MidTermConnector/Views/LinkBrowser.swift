@@ -6,7 +6,9 @@ private final class LinkWebView: WKWebView {
 }
 
 @MainActor
-final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
+final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
+    WKScriptMessageHandler
+{
     let web: WKWebView
     private let session: LinkSession
     private weak var owner: LinkController?
@@ -61,7 +63,19 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         super.init()
         if config.limitsNavigationsToAppBoundDomains {
             let scripts = config.userContentController
-            scripts.add(self, contentWorld: .defaultClient, name: "tlbxChrome")
+            for name in ["tlbxChrome", "tlbxPortal", "tlbxFocus"] {
+                scripts.add(self, contentWorld: .defaultClient, name: name)
+            }
+            scripts.addUserScript(
+                WKUserScript(
+                    source: Self.portal, injectionTime: .atDocumentEnd,
+                    forMainFrameOnly: true, in: .defaultClient))
+            scripts.addUserScript(
+                WKUserScript(
+                    source: """
+                        if (document.documentElement) document.documentElement.dataset.tlbxIos = '1';
+                        """, injectionTime: .atDocumentStart, forMainFrameOnly: false,
+                    in: .defaultClient))
             scripts.addUserScript(
                 WKUserScript(
                     source: Self.workspaceLayout, injectionTime: .atDocumentEnd,
@@ -74,12 +88,15 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         web.scrollView.bounces = false
         web.scrollView.keyboardDismissMode = .onDrag
         web.allowsBackForwardNavigationGestures = true
+        web.accessibilityElementsHidden = true
         // Link changes machines with history.pushState, without a new document.
         location = web.observe(\.url) { [weak self] view, _ in
             MainActor.assumeIsolated {
                 guard let self, let url = view.url, !view.isLoading else { return }
                 self.session.record(url)
-                if self.session.origin.allows(url, workspace: false) && (url.path == "/" || url.path.isEmpty) {
+                if self.session.origin.allows(url, workspace: false)
+                    && (url.path == "/" || url.path.isEmpty)
+                {
                     self.owner?.theme(view.underPageBackgroundColor)
                 }
             }
@@ -87,6 +104,101 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         background = web.observe(\.underPageBackgroundColor) { [weak self] view, _ in
             MainActor.assumeIsolated { self?.owner?.theme(view.underPageBackgroundColor) }
         }
+    }
+
+    // Keep Link's non-exportable identity in WebKit. Only presentation data crosses this bridge.
+    private static let portal = """
+        (() => {
+          const root = document.getElementById('scopes-root');
+          const workspace = document.getElementById('workspace-view');
+          if (!root || !workspace) return;
+          const sync = () => {
+            if (!root.children.length) return;
+            const groups = Array.from(root.querySelectorAll('.scope-section'), section => ({
+              id: section.querySelector('[data-action="remove-scope"]')?.dataset.scope || '',
+              name: section.querySelector('.scope-name')?.textContent || '',
+              computers: Array.from(section.querySelectorAll('.box-card'), card => ({
+                node: card.dataset.node || '',
+                name: card.querySelector('.box-name')?.textContent || '',
+                platform: card.querySelector('.box-sub')?.textContent.split(' · ')[1] || '',
+                online: card.dataset.action === 'connect-box'
+              }))
+            }));
+            window.webkit.messageHandlers.tlbxPortal.postMessage({
+              groups, workspace: !workspace.classList.contains('hidden')
+            });
+          };
+          const observer = new MutationObserver(sync);
+          observer.observe(root, {childList:true,subtree:true,attributes:true});
+          observer.observe(workspace, {attributes:true,attributeFilter:['class']});
+          sync();
+        })();
+        """
+
+    func portalAction(_ action: String, scope: String, node: String = "") {
+        guard let url = web.url, session.origin.allows(url, workspace: false) else { return }
+        web.callAsyncJavaScript(
+            """
+            const el = Array.from(document.querySelectorAll('#scopes-root [data-action]')).find(e =>
+              e.dataset.action === action && e.dataset.scope === scope && (!node || e.dataset.node === node));
+            if (!el) return false;
+            el.click();
+            if (action === 'remove-scope') document.querySelector('#m-confirm')?.click();
+            return true;
+            """, arguments: ["action": action, "scope": scope, "node": node],
+            in: nil, in: .defaultClient
+        ) { [weak self] result in
+            guard (try? result.get() as? Bool) == true else {
+                self?.owner?.refresh()
+                return
+            }
+        }
+    }
+
+    func join(_ token: String, scope: String) async -> Bool {
+        guard let url = web.url, session.origin.allows(url, workspace: false) else { return false }
+        let result = try? await web.callAsyncJavaScript(
+            """
+            if (location.origin !== expected || !document.querySelector('#overview-view:not(.hidden)')) return false;
+            document.querySelector('#btn-join-scope-open')?.click();
+            const field = document.querySelector('#m-invite');
+            const button = document.querySelector('#m-submit');
+            if (!field || !button) return false;
+            field.value = key;
+            field.blur();
+            button.click();
+            field.value = '';
+            for (let i=0; i<200; i++) {
+              if (document.querySelector('#modal-error')) break;
+              if (document.querySelector('#modal.hidden'))
+                return Array.from(document.querySelectorAll('#scopes-root [data-scope]')).some(el => el.dataset.scope === scope);
+              await new Promise(resolve => setTimeout(resolve,100));
+            }
+            document.querySelector('#m-cancel')?.click();
+            return false;
+            """,
+            arguments: [
+                "key": token, "expected": session.origin.url.absoluteString, "scope": scope,
+            ],
+            in: nil, contentWorld: .defaultClient)
+        return result as? Bool == true
+    }
+
+    func sendKey(_ key: String) {
+        guard let workspaceFrame else { return }
+        web.callAsyncJavaScript(
+            "window.dispatchEvent(new CustomEvent('tlbx:terminal-key', {detail:key}))",
+            arguments: ["key": key], in: workspaceFrame, in: .page, completionHandler: nil)
+    }
+
+    private(set) var canRevoke = false
+
+    func revokeAI() async -> Bool {
+        guard let workspaceFrame else { return false }
+        let acknowledged = try? await web.callAsyncJavaScript(
+            "return !window.dispatchEvent(new Event('tlbx:revoke-ai-consent', { cancelable: true }))",
+            arguments: [:], in: workspaceFrame, contentWorld: .page)
+        return acknowledged as? Bool == true
     }
 
     private var workspaceFrame: WKFrameInfo?
@@ -102,7 +214,8 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         guard let workspaceFrame else { return }
         web.callAsyncJavaScript(
             "document.documentElement.toggleAttribute('data-tlbx-prompt-only', enabled)",
-            arguments: ["enabled": promptOnly], in: workspaceFrame, in: .defaultClient, completionHandler: nil)
+            arguments: ["enabled": promptOnly], in: workspaceFrame, in: .defaultClient,
+            completionHandler: nil)
     }
 
     // Link embeds the server across origins. Run in WebKit's isolated world in the
@@ -112,6 +225,25 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
           const app = document.querySelector('#app.terminal-page');
           const header = document.querySelector('#mobile-topbar');
           if (!app || !header) return;
+          document.documentElement.dataset.tlbxIos = '1';
+          const settings = document.querySelector('#btn-settings');
+          if (settings) {
+            const mobile = document.createElement('button');
+            mobile.className = 'sidebar-header-icon-btn';
+            mobile.type = 'button';
+            mobile.title = '\(String(localized: "Link Settings"))';
+            mobile.setAttribute('aria-label', mobile.title);
+            mobile.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/></svg>';
+            mobile.onclick = e => {
+                if (e.isTrusted) window.webkit.messageHandlers.tlbxFocus.postMessage(
+                  document.documentElement.dataset.tlbxConsent === '1' ? 'consentSettings' : 'settings');
+              };
+            settings.before(mobile);
+          }
+          const syncFocus = () => window.webkit.messageHandlers.tlbxFocus.postMessage(
+            document.documentElement.dataset.tlbxKeys === '1' && !!document.activeElement?.matches('textarea.xterm-helper-textarea'));
+          document.addEventListener('focusin', syncFocus);
+          document.addEventListener('focusout', () => setTimeout(syncFocus, 0));
           const style = document.createElement('style');
           style.textContent = `
             #app.terminal-page { padding-bottom: 0 !important; }
@@ -159,7 +291,7 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
             const close = document.createElement('button');
             close.type = 'button';
             close.className = 'tlbx-dismiss-keyboard';
-            close.setAttribute('aria-label', navigator.language.startsWith('de') ? 'Tastatur ausblenden' : 'Dismiss keyboard');
+            close.setAttribute('aria-label', '\(String(localized: "Dismiss keyboard"))');
             close.innerHTML = '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="20" height="13" rx="2"/><path d="M6 7h.1M10 7h.1M14 7h.1M18 7h.1M6 10h.1M10 10h.1M14 10h.1M18 10h.1M9 13h6M9 19l3 2 3-2"/></svg>';
             close.onpointerdown = event => event.preventDefault();
             close.onclick = () => document.activeElement?.blur();
@@ -206,13 +338,57 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
     func userContentController(
         _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
     ) {
-        guard let url = message.frameInfo.request.url, session.origin.allows(url),
-            let colors = message.body as? [[Int]], colors.count == 2,
+        guard let url = message.frameInfo.request.url, session.origin.allows(url) else { return }
+        if message.name == "tlbxPortal" {
+            guard message.frameInfo.isMainFrame, session.origin.allows(url, workspace: false),
+                let data = message.body as? [String: Any],
+                let groups = data["groups"] as? [[String: Any]],
+                let workspace = data["workspace"] as? Bool
+            else { return }
+            let connections = groups.compactMap { group -> Connection? in
+                guard let id = group["id"] as? String, !id.isEmpty,
+                    let name = group["name"] as? String,
+                    let computers = group["computers"] as? [[String: Any]]
+                else { return nil }
+                return Connection(
+                    id: id, name: name,
+                    computers: computers.compactMap { item in
+                        guard let node = item["node"] as? String, !node.isEmpty,
+                            let label = item["name"] as? String,
+                            let platform = item["platform"] as? String,
+                            let online = item["online"] as? Bool
+                        else { return nil }
+                        return Computer(
+                            scope: id, node: node, name: label, platform: platform, online: online)
+                    })
+            }
+            if !workspace {
+                workspaceFrame = nil
+                canRevoke = false
+            }
+            owner?.overview(connections, workspace: workspace)
+            return
+        }
+        if message.name == "tlbxFocus" {
+            if let request = message.body as? String,
+                ["settings", "consentSettings"].contains(request)
+            {
+                canRevoke = request == "consentSettings"
+
+                owner?.settings()
+            } else {
+                owner?.terminalFocus(message.body as? Bool == true)
+            }
+            return
+        }
+        guard let colors = message.body as? [[Int]], colors.count == 2,
             colors.allSatisfy({ $0.count == 3 && $0.allSatisfy { (0...255).contains($0) } })
         else { return }
         func color(_ rgb: [Int]) -> UIColor {
             UIColor(
-                red: CGFloat(rgb[0]) / 255, green: CGFloat(rgb[1]) / 255, blue: CGFloat(rgb[2]) / 255, alpha: 1)
+                red: CGFloat(rgb[0]) / 255, green: CGFloat(rgb[1]) / 255,
+                blue: CGFloat(rgb[2]) / 255,
+                alpha: 1)
         }
         workspaceFrame = message.frameInfo
         updatePromptLayout()
@@ -220,8 +396,7 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
     }
 
     func stop() {
-        web.configuration.userContentController.removeScriptMessageHandler(
-            forName: "tlbxChrome", contentWorld: .defaultClient)
+        web.configuration.userContentController.removeAllScriptMessageHandlers(from: .defaultClient)
         location = nil
         background = nil
         web.navigationDelegate = nil
@@ -229,7 +404,9 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         web.stopLoading()
         web.removeFromSuperview()
         for (download, file) in downloads {
-            download.cancel { _ in try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+            download.cancel { _ in
+                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            }
         }
         downloads.removeAll()
     }
@@ -257,7 +434,7 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
             if action.navigationType == .linkActivated || action.targetFrame == nil {
                 UIApplication.shared.open(url)
             } else if web.url == nil || web.isLoading {
-                owner?.failed("The server redirected outside tlbx Link.")
+                owner?.failed(String(localized: "The server redirected outside tlbx Link."))
             }
         }
     }
@@ -266,15 +443,17 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
         decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
     ) {
-        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        let disposition = (response.response as? HTTPURLResponse)?.value(
+            forHTTPHeaderField: "Content-Disposition")
         if response.isForMainFrame {
             guard let url = response.response.url, session.origin.allows(url) else {
-                owner?.failed("The server redirected outside tlbx Link.")
+                owner?.failed(String(localized: "The server redirected outside tlbx Link."))
                 return decisionHandler(.cancel)
             }
             if let http = response.response as? HTTPURLResponse, http.statusCode >= 400 {
                 owner?.failed(
-                    "HTTP \(http.statusCode) · \(HTTPURLResponse.localizedString(forStatusCode: http.statusCode))")
+                    "HTTP \(http.statusCode) · \(HTTPURLResponse.localizedString(forStatusCode: http.statusCode))"
+                )
                 return decisionHandler(.cancel)
             }
         }
@@ -297,14 +476,15 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
     }
 
     func webView(
-        _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error
+        _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: Error
     ) {
         self.webView(webView, didFail: navigation, withError: error)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if recovering {
-            owner?.failed("The web content process stopped.")
+            owner?.failed(String(localized: "The web content process stopped."))
             return
         }
         recovering = true
@@ -323,23 +503,31 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         decisionHandler(.prompt)
     }
 
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+    func webView(
+        _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
+    ) {
         download.delegate = self
     }
 
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+    func webView(
+        _ webView: WKWebView, navigationResponse: WKNavigationResponse,
+        didBecome download: WKDownload
+    ) {
         download.delegate = self
     }
 
     func download(
-        _ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+        _ download: WKDownload, decideDestinationUsing response: URLResponse,
+        suggestedFilename: String,
         completionHandler: @escaping (URL?) -> Void
     ) {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString)
         let name = (suggestedFilename as NSString).lastPathComponent
         guard !["", "/", ".", ".."].contains(name) else { return completionHandler(nil) }
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: false)
             let file = directory.appendingPathComponent(name)
             downloads[download] = file
             completionHandler(file)
@@ -363,8 +551,9 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
             try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
         }
         let alert = UIAlertController(
-            title: "Download failed", message: error.localizedDescription, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
+            title: String(localized: "Download failed"), message: error.localizedDescription,
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         owner?.present(alert, animated: true)
     }
 }

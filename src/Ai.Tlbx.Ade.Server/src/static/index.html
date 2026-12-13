@@ -3100,6 +3100,9 @@
                             <line x1="10" y1="14" x2="21" y2="3"></line>
                           </svg>
                         </a>
+                        <button id="link-add-mobile" class="btn-primary" type="button" data-i18n="link.mobile.add" hidden>
+                          Add Mobile Device
+                        </button>
                         <button id="btn-swarm-refresh" class="btn-secondary" type="button">
                           Refresh
                         </button>
@@ -4232,6 +4235,29 @@ Enable terminal key log to capture Enter and modifier events.</pre>
         </div>
       </div>
     </div>
+
+    <dialog id="link-mobile" aria-labelledby="link-mobile-title">
+      <div class="modal-header">
+        <h3 id="link-mobile-title" data-i18n="link.mobile.add">Add Mobile Device</h3>
+        <button id="link-mobile-close" type="button" class="btn-secondary" data-i18n="dialog.close">Close</button>
+      </div>
+      <div class="modal-body">
+        <div id="link-mobile-setup">
+          <p data-i18n="link.mobile.guide">
+            Open Link in your admin browser. Choose “+ Add Browser” for this scope, copy the invitation and paste it here.
+          </p>
+          <div class="link-action-row">
+            <a id="link-mobile-portal" class="btn-secondary" target="_blank" rel="noopener noreferrer" data-i18n="link.mobile.open">Open Link</a>
+            <button type="button" id="link-mobile-paste" class="btn-primary" data-i18n="link.mobile.paste">Paste invitation</button>
+          </div>
+        </div>
+        <p id="link-mobile-status" class="link-action-status" role="status" hidden></p>
+        <canvas id="link-mobile-qr" role="img" aria-labelledby="link-mobile-status" hidden></canvas>
+        <p class="setting-hint" data-i18n="link.mobile.private">
+          Single use, valid for 15 minutes. The QR code is generated locally. Keep it private.
+        </p>
+      </div>
+    </dialog>
 
     <!-- Password Change Modal -->
     <div id="password-modal" class="modal hidden">
