@@ -2,6 +2,9 @@ import UIKit
 
 @main
 final class TlbxApp: UIResponder, UIApplicationDelegate {
+    static let supportURL = URL(
+        string: "https://github.com/tlbx-ai/tlbx/blob/dev/docs/IOS_SUPPORT.md")!
+
     func application(
         _ application: UIApplication, configurationForConnecting session: UISceneSession,
         options: UIScene.ConnectionOptions

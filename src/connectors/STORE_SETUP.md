@@ -100,7 +100,8 @@ The local package and logs live in `.artifacts/ios-appstore/`. Upload starts App
 - Subtitle: `Remote terminals, agents & Git`
 - Category: Developer Tools
 - Privacy policy URL: https://github.com/tlbx-ai/tlbx/blob/dev/docs/IOS_PRIVACY.md
-- Support URL: https://github.com/tlbx-ai/tlbx/issues
+- Support URL: https://github.com/tlbx-ai/tlbx/blob/dev/docs/IOS_SUPPORT.md
+- Check that the linked desktop release supports Link v3. Machine and browser invitations serve different purposes. The iOS app uses a fresh browser invitation.
 - Verify Link metadata retention and subprocessors with the operator and reconcile the policy and App Privacy answers with WebKit traffic, hosting, provider access and any remote logs. The native privacy manifest alone does not determine the answers.
 - Export compliance: this client uses Apple-provided HTTPS, WebRTC and WebKit Web Crypto. It ships no additional cryptographic implementation. Revisit `ITSAppUsesNonExemptEncryption` if that changes.
 - EU distribution: complete the current DSA trader-status fields before submission.
