@@ -24610,6 +24610,10 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   background: #34d399;
 }
 
+#btn-system-health .system-health-dot[data-status='healthy'] {
+  background: transparent;
+}
+
 .system-health-dot[data-status='warning'] {
   background: #fbbf24;
 }
@@ -24632,12 +24636,12 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
 
 .system-health-dialog {
   position: fixed;
-  inset: 10vh auto auto 50%;
+  inset: 8vh auto auto 50%;
   transform: translateX(-50%);
   margin: 0;
   padding: 0;
-  width: min(680px, calc(100vw - 24px));
-  max-height: 80vh;
+  width: min(760px, calc(100vw - 24px));
+  max-height: 84vh;
   background: var(--bg-dialog, var(--bg-elevated-opaque));
   color: var(--text-primary);
   border: 1px solid var(--border-color);
@@ -24757,9 +24761,133 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
 }
 
 .system-health-body {
-  padding: 6px 16px 12px;
-  max-height: calc(78vh - 64px);
+  padding: 8px 16px 14px;
+  max-height: calc(82vh - 64px);
   overflow-y: auto;
+}
+
+.system-health-device-section {
+  margin-bottom: 10px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 75%, transparent);
+  border-radius: 8px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bg-secondary) 40%, transparent);
+}
+
+.system-health-device-section:last-child {
+  margin-bottom: 0;
+}
+
+.system-health-device-section.is-offline {
+  opacity: 0.62;
+}
+
+.system-health-device-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--bg-tertiary) 72%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent);
+}
+
+.system-health-device-section.is-offline .system-health-device-header {
+  border-bottom: none;
+}
+
+.system-health-device-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.system-health-device-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.system-health-device-os {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  background: var(--bg-primary);
+}
+
+.system-health-device-version {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.system-health-device-version.has-update {
+  color: #fbbf24;
+}
+
+.system-health-device-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+}
+
+.system-health-device-badge.is-healthy {
+  color: #34d399;
+  background: rgb(52 211 153 / 12%);
+}
+
+.system-health-device-badge.is-warning {
+  color: #fbbf24;
+  background: rgb(251 191 36 / 14%);
+}
+
+.system-health-device-badge.is-error {
+  color: #f87171;
+  background: rgb(248 113 113 / 15%);
+}
+
+.system-health-device-badge.is-loading {
+  color: var(--accent-blue);
+  background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
+}
+
+.system-health-device-badge.is-offline {
+  color: var(--text-secondary);
+  background: var(--bg-primary);
+}
+
+.system-health-device-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.system-health-device-section .system-health-list {
+  padding: 0 12px;
+}
+
+.system-health-device-empty,
+.system-health-device-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+.system-health-device-empty {
+  color: var(--text-secondary);
+}
+
+.system-health-device-error {
+  color: #f87171;
 }
 
 .system-health-banner {
