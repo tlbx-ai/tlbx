@@ -57,6 +57,7 @@ import {
   getSessionDisplayInfo,
   getSessionDisplayName as getLegacySessionDisplayName,
 } from './sessionList';
+import { getSessionHarnessChipLabel } from '../sessionSurface';
 import { getSessionControlMode } from './sessionListLogic';
 import {
   dockSession,
@@ -1084,26 +1085,22 @@ function createSidebarSessionNode(
 
   const info = document.createElement('div');
   info.className = 'session-info';
-  const displayInfo = getSessionDisplayInfo(entry.session);
 
   const titleRow = document.createElement('div');
   titleRow.className = 'session-title-row';
 
+  const harnessChip = document.createElement('span');
+  harnessChip.className = 'session-harness-chip';
+  harnessChip.textContent = getSessionHarnessChipLabel(entry.session);
+  titleRow.appendChild(harnessChip);
+
+  const primaryTitle = getSidebarPrimaryTitle(entry.session);
   const title = document.createElement('div');
   title.className = 'session-title';
-  title.textContent = displayInfo.primary;
+  title.textContent = primaryTitle;
+  title.title = primaryTitle;
   titleRow.appendChild(title);
 
-  if (displayInfo.secondary) {
-    const subtitle = document.createElement('div');
-    subtitle.className = 'session-subtitle';
-    subtitle.textContent = displayInfo.secondary;
-    titleRow.appendChild(subtitle);
-  }
-  const topic = createSessionTopicElement(entry.session);
-  if (topic) {
-    titleRow.appendChild(topic);
-  }
   syncTerminalSizeControlIndicator(titleRow, entry);
 
   info.appendChild(titleRow);
@@ -1250,33 +1247,40 @@ function destroySidebarTreeNode(element: HTMLElement): void {
   });
 }
 
+function getSidebarPrimaryTitle(session: Session): string {
+  const topic = normalizeSessionTopic(session.topic);
+  if (topic) return topic;
+  return getSessionDisplayInfo(session).primary;
+}
+
 function syncSidebarSessionItemDisplayText(item: HTMLElement, session: Session): boolean {
-  const displayInfo = getSessionDisplayInfo(session);
   const title = item.querySelector<HTMLElement>('.session-title');
   const titleRow = item.querySelector<HTMLElement>('.session-title-row');
   if (!title || !titleRow) {
     return false;
   }
 
-  if (title.textContent !== displayInfo.primary) {
-    title.textContent = displayInfo.primary;
+  let chip = titleRow.querySelector<HTMLElement>('.session-harness-chip');
+  const chipLabel = getSessionHarnessChipLabel(session);
+  if (!chip) {
+    chip = document.createElement('span');
+    chip.className = 'session-harness-chip';
+    titleRow.insertBefore(chip, title);
+  }
+  if (chip.textContent !== chipLabel) {
+    chip.textContent = chipLabel;
   }
 
-  let subtitle = item.querySelector<HTMLElement>('.session-subtitle');
-  if (displayInfo.secondary) {
-    if (!subtitle) {
-      subtitle = document.createElement('div');
-      subtitle.className = 'session-subtitle';
-      titleRow.appendChild(subtitle);
-    }
-    if (subtitle.textContent !== displayInfo.secondary) {
-      subtitle.textContent = displayInfo.secondary;
-    }
-  } else {
-    subtitle?.remove();
+  const primaryTitle = getSidebarPrimaryTitle(session);
+  if (title.textContent !== primaryTitle) {
+    title.textContent = primaryTitle;
+  }
+  if (title.title !== primaryTitle) {
+    title.title = primaryTitle;
   }
 
-  syncSidebarSessionTopic(item, session.topic);
+  item.querySelector<HTMLElement>('.session-subtitle')?.remove();
+  item.querySelector<HTMLElement>('.session-topic')?.remove();
 
   return true;
 }
@@ -1305,55 +1309,6 @@ function syncTerminalSizeControlIndicator(titleRow: HTMLElement, entry: SidebarS
   indicator.className = `session-size-control-indicator ${status.isOwner ? 'owned' : 'remote'}`;
   indicator.title = label;
   indicator.setAttribute('aria-label', label);
-}
-
-function createSessionTopicElement(session: Session): HTMLSpanElement | null {
-  const topic = normalizeSessionTopic(session.topic);
-  if (!topic) {
-    return null;
-  }
-
-  const element = document.createElement('span');
-  element.className = 'session-topic';
-  element.textContent = `· ${topic}`;
-  element.title = topic;
-  return element;
-}
-
-function syncSidebarSessionTopic(item: HTMLElement, value: string | null | undefined): void {
-  const topic = normalizeSessionTopic(value);
-  const titleRow = item.querySelector<HTMLElement>('.session-title-row');
-  let element = item.querySelector<HTMLElement>('.session-topic');
-
-  if (!topic) {
-    element?.remove();
-    return;
-  }
-
-  if (!element && titleRow) {
-    element = document.createElement('span');
-    element.className = 'session-topic';
-    const originChip = titleRow.querySelector<HTMLElement>('.session-origin-chip');
-    const sizeIndicator = titleRow.querySelector<HTMLElement>('.session-size-control-indicator');
-    const anchor = originChip ?? sizeIndicator;
-    if (anchor) {
-      titleRow.insertBefore(element, anchor);
-    } else {
-      titleRow.appendChild(element);
-    }
-  }
-
-  if (!element) {
-    return;
-  }
-
-  const formatted = `· ${topic}`;
-  if (element.textContent !== formatted) {
-    element.textContent = formatted;
-  }
-  if (element.title !== topic) {
-    element.title = topic;
-  }
 }
 
 function normalizeSessionTopic(value: string | null | undefined): string | null {
