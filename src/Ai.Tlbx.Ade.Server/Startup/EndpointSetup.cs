@@ -864,7 +864,9 @@ Start-Service -Name $serviceName -ErrorAction Stop
             settingsService,
             authService,
             shutdownService,
-            app.Services.GetRequiredService<SessionGitMetadataService>());
+            app.Services.GetRequiredService<SessionGitMetadataService>(),
+            connectV3Service,
+            peerSessionService);
         var browserHandler = new BrowserWebSocketHandler(
             browserCommandService,
             browserPreviewRegistry,
