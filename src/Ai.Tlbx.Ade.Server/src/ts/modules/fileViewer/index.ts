@@ -56,6 +56,7 @@ import { resizeFilePane } from './paneResize';
 import { getWebPreviewDockWidth } from '../web/webDock';
 import { createTextView, getDocumentViewMode } from './textView';
 import { createFileViewerFocus } from './modalFocus';
+import { initMobileOverflowMenu } from './mobileHeaderMenu';
 import { pathDetailsButton } from './pathDetails';
 import { fetchCommitDetails } from '../git/gitApi';
 import { getCachedGitReposForSession } from '../git';
@@ -139,6 +140,12 @@ export function initFileViewer(): void {
   modal.querySelector('#file-viewer-save')?.addEventListener('click', () => void saveFile());
   bindModalFileActions(modal);
   initViewerNavigation(modal);
+  initMobileOverflowMenu({
+    viewer: modal,
+    navIcons: NAV_ICONS,
+    getNavigationBar: () => navigationBar,
+    onNavigate: navigateHistory,
+  });
   $activeSessionId.listen((sessionId) => {
     if (
       currentSessionId &&
