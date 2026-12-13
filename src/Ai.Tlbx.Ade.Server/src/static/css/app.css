@@ -1914,9 +1914,26 @@ body::before {
 
 .session-title-row {
   display: flex;
-  align-items: baseline;
-  gap: 5px;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
+}
+
+.session-harness-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  color: var(--text-secondary);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  user-select: none;
 }
 
 .session-size-control-indicator {
@@ -1982,7 +1999,7 @@ body::before {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex-shrink: 1;
+  flex: 1 1 auto;
   min-width: 0;
   padding-block: 10px;
   margin-block: -10px;
@@ -2075,7 +2092,7 @@ body::before {
 }
 
 .fg-process {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2083,6 +2100,23 @@ body::before {
   padding: var(--sidebar-readable-ellipsis-pad-y, 4px) var(--sidebar-readable-ellipsis-pad-x, 3px);
   margin: calc(var(--sidebar-readable-ellipsis-pad-y, 4px) * -1)
     calc(var(--sidebar-readable-ellipsis-pad-x, 3px) * -1);
+}
+
+.session-cwd-git-row {
+  gap: 5px;
+}
+
+.session-cwd-git-row .fg-cwd {
+  flex: 0 2 auto;
+}
+
+.session-inline-git {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .session-extra-git {

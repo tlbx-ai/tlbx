@@ -89,6 +89,7 @@ import {
   renameSession as apiRenameSession,
   setSessionBookmark,
   setSessionControl as apiSetSessionControl,
+  setSessionTopic as apiSetSessionTopic,
 } from './api/client';
 import { sendActiveSessionHint, requestSizeControlForCurrentInput } from './modules/comms';
 import { t } from './modules/i18n';
@@ -732,17 +733,26 @@ export function createSessionActionHandlers({
     const session = getSession(sessionId);
     if (!session) throw new Error('Session no longer exists');
     const nameToSend = trimmedName === '' || trimmedName === session.shellType ? '' : trimmedName;
+    const topicToSend = nameToSend || null;
     setPendingRename(sessionId, nameToSend);
-    setSession({ ...session, name: nameToSend, manuallyNamed: true });
+    setSession({ ...session, name: nameToSend, topic: topicToSend, manuallyNamed: true });
     try {
       const result = await apiRenameSession(sessionId, nameToSend);
       if (!result.response.ok) throw new Error(`Rename failed (${result.response.status})`);
+      await apiSetSessionTopic(sessionId, topicToSend).catch((topicErr: unknown) => {
+        log.warn(() => `Failed to sync session topic for ${sessionId}: ${String(topicErr)}`);
+      });
       void patchPinnedHistoryLabelIfMatchingTuple(sessionId, nameToSend);
     } catch (error) {
       clearPendingRename(sessionId);
       const current = getSession(sessionId);
       if (current)
-        setSession({ ...current, name: session.name, manuallyNamed: session.manuallyNamed });
+        setSession({
+          ...current,
+          name: session.name,
+          topic: session.topic ?? null,
+          manuallyNamed: session.manuallyNamed,
+        });
       throw error;
     }
   }
@@ -794,8 +804,10 @@ export function createSessionActionHandlers({
     const item = dom.sessionList?.querySelector(`[data-session-id="${CSS.escape(sessionId)}"]`);
     const session = getSession(sessionId);
     if (item && session)
-      openInlineSessionRename(item, session.name || session.shellType, (name) =>
-        persistSessionName(sessionId, name),
+      openInlineSessionRename(
+        item,
+        session.topic?.trim() || session.name || session.shellType,
+        (name) => persistSessionName(sessionId, name),
       );
   }
 
@@ -803,7 +815,7 @@ export function createSessionActionHandlers({
     const session = getSession(sessionId);
     if (!session) return;
 
-    const currentName = session.name || session.shellType;
+    const currentName = session.topic?.trim() || session.name || session.shellType;
     const newName = await showTextPrompt({
       title: 'Rename terminal',
       initialValue: currentName,
