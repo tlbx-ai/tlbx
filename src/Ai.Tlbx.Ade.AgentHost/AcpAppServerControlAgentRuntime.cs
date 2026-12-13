@@ -231,6 +231,10 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                         writer.WriteNumber("protocolVersion", 2);
                         writer.WritePropertyName("capabilities");
                         writer.WriteStartObject();
+                        writer.WriteStartObject("session");
+                        writer.WriteStartObject("promptSuggestions");
+                        writer.WriteEndObject();
+                        writer.WriteEndObject();
                         writer.WritePropertyName("elicitation");
                         writer.WriteStartObject();
                         writer.WritePropertyName("form");
@@ -260,6 +264,8 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                         writer.WriteEndObject();
                         writer.WritePropertyName("session");
                         writer.WriteStartObject();
+                        writer.WriteStartObject("promptSuggestions");
+                        writer.WriteEndObject();
                         writer.WritePropertyName("configOptions");
                         writer.WriteStartObject();
                         writer.WriteBoolean("boolean", true);
@@ -342,7 +348,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                     };
                 })
         };
-            AppendLoadedHistory(events);
+            AppendLoadedHistory(events, resumeThreadId is null);
             await AppendLoadedRequestsAsync(events, ct).ConfigureAwait(false);
             lock (_replayGate)
             {

@@ -56,6 +56,8 @@ import {
 
 export interface RichComposerCallbacks {
   changed: (sessionId: string, draft: SmartInputComposerDraft, edited: boolean) => void;
+  suggestion?: (sessionId: string) => string | undefined;
+  dismissSuggestion?: (sessionId: string) => void;
   keydown: (event: KeyboardEvent) => boolean;
   focus: () => void;
   submissionChanged: () => void;
@@ -106,6 +108,7 @@ export class RichComposer {
   private fileTarget: PendingBookmark | null = null;
   private selectingWithPointer = false;
   private readonly mount = document.createElement('div');
+  private readonly suggestionButton = document.createElement('button');
   private readonly error = document.createElement('span');
   private readonly retry = document.createElement('button');
   private readonly cancelPaste = document.createElement('button');
@@ -120,6 +123,16 @@ export class RichComposer {
 
   constructor(private readonly callbacks: RichComposerCallbacks) {
     this.mount.className = 'rich-composer-content';
+    this.suggestionButton.className = 'rich-composer-suggestion';
+    this.suggestionButton.type = 'button';
+    this.suggestionButton.hidden = true;
+    this.suggestionButton.textContent = 'Tab';
+    this.suggestionButton.setAttribute('aria-keyshortcuts', 'Tab');
+    this.suggestionButton.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+    });
+    this.suggestionButton.addEventListener('click', () => this.consumeSuggestion(true));
+    this.mount.append(this.suggestionButton);
     this.host.className = 'smart-input-rich-composer';
     this.host.hidden = true;
     this.toolbar.className = 'rich-composer-tools';
@@ -310,6 +323,45 @@ export class RichComposer {
     this.renderError();
   }
 
+  refreshSuggestion(): void {
+    if (this.view) this.syncPlaceholder(this.view.state.doc);
+  }
+
+  private currentSuggestion(doc: ProseMirrorNode): string | undefined {
+    const id = this.sessionId;
+    if (
+      !id ||
+      !this.isActive(id) ||
+      this.isSubmitting(id) ||
+      doc.childCount !== 1 ||
+      doc.firstChild?.type.name !== 'paragraph' ||
+      doc.firstChild.content.size !== 0 ||
+      this.callbacks.attachments(id).length > 0
+    )
+      return;
+    return this.callbacks.suggestion?.(id);
+  }
+
+  private consumeSuggestion(accept: boolean): boolean {
+    const view = this.view;
+    if (!view?.editable || view.composing || !this.sessionId || this.suggestionButton.hidden)
+      return false;
+    const text = this.currentSuggestion(view.state.doc);
+    if (!text || text !== this.suggestionButton.title) return false;
+    this.callbacks.dismissSuggestion?.(this.sessionId);
+    if (accept) {
+      // Insert literal text via one undoable transaction, bypassing paste/attachment detection.
+      const tr = closeHistory(view.state.tr);
+      for (const [index, line] of text.split(/\r?\n/).entries()) {
+        if (index) tr.replaceSelectionWith(richNode('hard_break').create());
+        if (line) tr.insertText(line);
+      }
+      view.dispatch(tr.scrollIntoView());
+      view.focus();
+    } else this.refreshSuggestion();
+    return true;
+  }
+
   private syncPlaceholder(doc: ProseMirrorNode): void {
     const dom = this.view?.dom;
     if (!dom) return;
@@ -331,7 +383,13 @@ export class RichComposer {
       isCompactViewport ? 'smartInput.placeholderMobile' : 'smartInput.placeholder',
     );
     dom.dataset.empty = hasContent ? 'false' : 'true';
-    dom.dataset.placeholder = placeholder;
+    const suggestion = this.currentSuggestion(doc);
+    this.suggestionButton.hidden = !suggestion;
+    this.suggestionButton.title = suggestion ?? '';
+    this.suggestionButton.setAttribute('aria-label', t('smartInput.acceptSuggestion'));
+    dom.dataset.placeholder = suggestion ?? placeholder;
+    if (suggestion) dom.setAttribute('aria-description', suggestion);
+    else dom.removeAttribute('aria-description');
     dom.setAttribute('aria-label', placeholder);
   }
 
@@ -396,6 +454,19 @@ export class RichComposer {
           return true;
         }
         if (!richComposerOwnsShortcut(view.state, event, view.composing)) return false;
+        if (
+          (event.key === 'Tab' || event.key === 'Escape') &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.repeat &&
+          !event.defaultPrevented &&
+          this.consumeSuggestion(event.key === 'Tab')
+        ) {
+          event.preventDefault();
+          return true;
+        }
         return this.callbacks.keydown(event);
       },
       handleDOMEvents: {
@@ -684,6 +755,7 @@ export class RichComposer {
     if (this.sessionId === sessionId) {
       if (value) this.closePopups();
       this.host.inert = value;
+      this.refreshSuggestion();
       this.host.setAttribute('aria-busy', value ? 'true' : 'false');
       if (this.view?.editable === value) {
         this.view.setProps({ editable: () => !this.submitting.has(sessionId) });

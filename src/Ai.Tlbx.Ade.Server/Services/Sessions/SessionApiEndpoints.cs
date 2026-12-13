@@ -3169,6 +3169,7 @@ public static partial class SessionApiEndpoints
                 {
                     AgentName = history.Session.AgentName,
                     Usage = history.Session.Usage,
+                    PromptSuggestion = history.Session.PromptSuggestion,
                     AvailableCommands = [],
                     AvailableCommandsOmitted = true,
                     SupportsSessionList = history.Session.SupportsSessionList,
@@ -3206,6 +3207,7 @@ public static partial class SessionApiEndpoints
             {
                 AgentName = history.Session.AgentName,
                 Usage = history.Session.Usage,
+                PromptSuggestion = history.Session.PromptSuggestion,
                 AvailableCommands = includeCommands ? history.Session.AvailableCommands : [],
                 AvailableCommandsOmitted = !includeCommands,
                 SupportsSessionList = history.Session.SupportsSessionList,

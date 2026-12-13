@@ -1878,6 +1878,7 @@
   "smartInput.permissionManual": "Manual",
   "smartInput.photo": "Take photo",
   "smartInput.placeholder": "Type here... (or press up to restore your last prompts)",
+  "smartInput.acceptSuggestion": "Accept suggestion",
   "smartInput.placeholderMobile": "Type here...",
   "smartInput.planOff": "Off",
   "smartInput.planOn": "On",

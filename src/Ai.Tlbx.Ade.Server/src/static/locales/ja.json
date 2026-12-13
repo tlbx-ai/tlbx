@@ -1878,6 +1878,7 @@
   "smartInput.permissionManual": "手動",
   "smartInput.photo": "写真を撮る",
   "smartInput.placeholder": "ここに入力...（上矢印キーで直前のプロンプトを復元）",
+  "smartInput.acceptSuggestion": "候補を採用",
   "smartInput.placeholderMobile": "ここに入力...",
   "smartInput.planOff": "オフ",
   "smartInput.planOn": "オン",

@@ -38,6 +38,7 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime : IAppServerCon
     private string? _newProviderSessionId;
     private bool _forkSession;
     private string? _activeTurnId;
+    private string? _suggestionTurnId;
     private string? _activeTurnModel;
     private string? _activeTurnEffort;
     private string? _currentAssistantItemId;
@@ -220,6 +221,7 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime : IAppServerCon
             (commandText.Length == 8 || char.IsWhiteSpace(commandText[8]));
         _compactionFailure = null;
         _compactionContextBefore = _usage?.ContextUsedTokens;
+        _suggestionTurnId = null;
         _activeTurnId = turnId;
         _activeTurnModel = quickSettings.Model;
         _activeTurnEffort = quickSettings.Effort;
@@ -554,6 +556,21 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime : IAppServerCon
         if (type.StartsWith("bridge.", StringComparison.Ordinal))
         {
             HandleBridgeMessage(type, root, line);
+            return;
+        }
+
+        // The SDK emits at most one suggestion after result, without its own turn ID.
+        // Never allow a late message to change the current thread or enter a running turn.
+        if (type == "prompt_suggestion")
+        {
+            if (_activeTurnId is null && _suggestionTurnId is { } turnId &&
+                _providerThreadId is not null && GetString(root, "session_id") == _providerThreadId &&
+                GetString(root, "suggestion")?.Trim() is { Length: > 0 } suggestion)
+            {
+                _suggestionTurnId = null;
+                _emit(CreateEvent("agent.metadata.updated", turnId, null, null, "claude.agent-sdk", type, root,
+                    e => e.AgentMetadataUpdated = new AppServerControlProviderAgentMetadataPayload { PromptSuggestion = suggestion }, line));
+            }
             return;
         }
 
@@ -1114,6 +1131,7 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime : IAppServerCon
             terminalReason is "aborted_streaming" or "aborted_tools";
         _goalStopTurnId = null;
         ResetTurnState();
+        if (!isError && !goalStopped && !manualCompactionTurn) _suggestionTurnId = completedTurnId;
         _emit(CreateEvent("turn.completed", completedTurnId, null, null, "claude.agent-sdk", "result", root, appServerControlEvent =>
         {
             appServerControlEvent.TurnCompleted = new AppServerControlProviderTurnCompletedPayload
@@ -1852,6 +1870,7 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime : IAppServerCon
 
     private void ResetTurnState()
     {
+        _suggestionTurnId = null;
         _activeTurnId = null;
         _activeTurnModel = null;
         _activeTurnEffort = null;

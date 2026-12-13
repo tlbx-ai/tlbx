@@ -1878,6 +1878,7 @@
   "smartInput.permissionManual": "手动",
   "smartInput.photo": "拍照",
   "smartInput.placeholder": "在这里输入...（或按向上键恢复你最近的提示词）",
+  "smartInput.acceptSuggestion": "接受建议",
   "smartInput.placeholderMobile": "在这里输入...",
   "smartInput.planOff": "关",
   "smartInput.planOn": "开",

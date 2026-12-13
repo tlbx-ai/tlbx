@@ -13,7 +13,6 @@ internal sealed partial class AcpAppServerControlAgentRuntime
     private bool _supportsAuthStatus;
     private bool _supportsProviders;
     private bool _supportsMcpAcp;
-    private readonly List<string> _promptSuggestions = [];
     private string? _latestCursorId;
     private JsonElement? _latestAuthStatus;
 
@@ -27,7 +26,6 @@ internal sealed partial class AcpAppServerControlAgentRuntime
         _supportsAuthStatus = false;
         _supportsProviders = false;
         _supportsMcpAcp = false;
-        _promptSuggestions.Clear();
         _latestCursorId = null;
         _latestAuthStatus = null;
     }
@@ -62,34 +60,33 @@ internal sealed partial class AcpAppServerControlAgentRuntime
 
     private void HandlePromptSuggestionsUpdate(JsonElement update, JsonElement root, string rawLine)
     {
-        _promptSuggestions.Clear();
-        if (Traverse(update, "suggestions") is { ValueKind: JsonValueKind.Array } array)
+        if (_applyingHistoryReplay || Traverse(update, "suggestions") is not { ValueKind: JsonValueKind.Array } array) return;
+
+        // The inline composer offers the first usable prompt. Links stay editable text,
+        // never an instruction to fetch a resource or stage a local attachment.
+        var suggestion = string.Empty;
+        using var items = array.EnumerateArray();
+        while (items.MoveNext())
         {
-            using var enumerator = array.EnumerateArray();
-            while (enumerator.MoveNext())
+            var item = items.Current;
+            var prompt = Traverse(item, "prompt");
+            if (prompt is { ValueKind: JsonValueKind.Array } blocks)
             {
-                var item = enumerator.Current;
-                var text = item.ValueKind == JsonValueKind.String
-                    ? item.GetString()
-                    : GetString(item, "label") ?? GetString(item, "text") ?? GetString(item, "prompt");
-                if (!string.IsNullOrWhiteSpace(text))
-                {
-                    _promptSuggestions.Add(text.Trim());
-                }
+                using var parts = blocks.EnumerateArray();
+                var supported = true;
+                while (parts.MoveNext())
+                    if (GetString(parts.Current, "type") is not ("text" or "resource_link")) supported = false;
+                if (!supported) continue;
             }
+            var text = item.ValueKind == JsonValueKind.String ? item.GetString()
+                : prompt is not null ? ExtractText(prompt) : GetString(item, "text") ?? GetString(item, "label");
+            if (string.IsNullOrWhiteSpace(text) || text.Length > 4096) continue;
+            suggestion = text.Trim();
+            break;
         }
 
-        EmitRuntimeMessage(
-            "agent.state",
-            _promptSuggestions.Count == 0
-                ? $"{_agentName} cleared prompt suggestions."
-                : $"{_agentName} prompt suggestions: {FormatNamePreview(_promptSuggestions)}.",
-            rawLine,
-            "acp",
-            "prompt_suggestions_update",
-            root,
-            rawLine,
-            timelineVisible: false);
+        _emit(CreateEvent("agent.metadata.updated", null, null, null, "acp", "prompt_suggestions_update", root,
+            e => e.AgentMetadataUpdated = new AppServerControlProviderAgentMetadataPayload { PromptSuggestion = suggestion }, rawLine));
     }
 
     private void HandleCursorUpdate(JsonElement update, JsonElement root, string rawLine)

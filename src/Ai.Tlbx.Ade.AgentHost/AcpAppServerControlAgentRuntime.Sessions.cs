@@ -162,13 +162,16 @@ internal sealed partial class AcpAppServerControlAgentRuntime
         }
     }
 
-    private void AppendLoadedHistory(List<AppServerControlProviderEvent> events)
+    private void AppendLoadedHistory(List<AppServerControlProviderEvent> events, bool newSession)
     {
         lock (_replayGate)
         {
             var updates = _loadedUpdates ?? [];
             _loadedUpdates = null;
             _replayEvents = events;
+            // A new session can publish live suggestions immediately after session/new,
+            // while its response and the initial state are still being assembled.
+            (JsonElement Root, string Raw)? initialSuggestion = null;
             _applyingHistoryReplay = true;
             string? replayTurnId = null;
             var userText = new StringBuilder();
@@ -180,6 +183,12 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                 {
                     var update = Traverse(root, "params", "update");
                     var type = update is { } value ? GetString(value, "sessionUpdate") : null;
+                    if (type == "prompt_suggestions_update")
+                    {
+                        if (newSession && GetString(root, "params", "sessionId") == _providerThreadId)
+                            initialSuggestion = (root, raw);
+                        continue;
+                    }
                     if (type is "user_message" or "agent_message" or "agent_thought" or
                         "user_message_chunk" or "agent_message_chunk" or "agent_thought_chunk" or
                         "tool_call" or "tool_call_update" or "plan")
@@ -239,6 +248,8 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                 _applyingHistoryReplay = false;
                 if (_protocolGeneration == 1) _tools.Clear();
             }
+            if (initialSuggestion is { } initial)
+                ApplySessionUpdate(initial.Root, initial.Raw, null);
         }
     }
 

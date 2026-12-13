@@ -31,6 +31,9 @@ import { AgentCommandPalette } from './agentCommandPalette';
 import {
   createAgentSessionInfoButton,
   getAgentSessionCommands,
+  getPromptSuggestion,
+  dismissPromptSuggestion,
+  onPromptSuggestionChanged,
   openAgentSessionDetails,
   sessionToolText,
   setAgentSessionActionHandler,
@@ -1062,7 +1065,13 @@ function initializeRichComposer(textarea: HTMLTextAreaElement): void {
     const detail = (event as CustomEvent<{ sessionId: string; text: string }>).detail;
     insertAgentCommand(detail.sessionId, detail.text);
   });
+  onPromptSuggestionChanged((id) => {
+    if (richComposer?.isActive(id)) richComposer.refreshSuggestion();
+  });
   richComposer = new RichComposer({
+    suggestion: (id) =>
+      $activeSessionId.get() === id && !getQuestionAnswer(id) ? getPromptSuggestion(id) : undefined,
+    dismissSuggestion: dismissPromptSuggestion,
     notice: showDropToast,
     changed: (sessionId, draft, edited) => {
       if (edited) resetPromptHistoryNavigation(sessionId);
