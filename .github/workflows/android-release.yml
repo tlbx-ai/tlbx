@@ -3,47 +3,56 @@ name: Android Release
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Version (e.g. 1.0.0)'
-        required: true
-      track:
-        description: 'Play Store track'
-        required: true
-        default: 'internal'
+      operation:
+        description: 'Export a signed package or upload it to an internal Play draft'
         type: choice
-        options:
-          - internal
-          - alpha
-          - beta
-          - production
+        options: [export, upload]
+        default: export
+        required: true
+      version:
+        description: 'Store version, e.g. 1.0.0'
+        type: string
+        required: true
+      build:
+        description: 'Unused build number above src/connectors/build-number'
+        type: string
+        required: true
 
 concurrency:
-  group: mobile-app-release-${{ github.ref }}
+  group: mobile-app-release
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      OPERATION: ${{ inputs.operation }}
+      VERSION: ${{ inputs.version }}
+      BUILD: ${{ inputs.build }}
+      GOOGLE_PLAY_UPLOAD_ENABLED: ${{ vars.GOOGLE_PLAY_UPLOAD_ENABLED }}
     steps:
+      - name: Check release inputs
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/dev && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Select the protected dev or main branch."
+            exit 1
+          fi
+          if [[ "$OPERATION" == upload && "$GOOGLE_PLAY_UPLOAD_ENABLED" != true ]]; then
+            echo "::error::Google Play uploads are disabled."
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
-      - name: Increment build number
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase
-          CURRENT=$(cat src/connectors/build-number | tr -d '[:space:]')
-          NEXT=$((CURRENT + 1))
-          echo "$NEXT" > src/connectors/build-number
-          git add src/connectors/build-number
-          git commit -m "[ci] build $NEXT"
-          git push
-          echo "BUILD_NUMBER=$NEXT" >> "$GITHUB_ENV"
+      - name: Check version and build number
+        run: python3 scripts/android-playstore.py plan --version "$VERSION" --build "$BUILD"
 
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
@@ -62,82 +71,50 @@ jobs:
           android --sdk "$ANDROID_HOME" sdk install 'platforms/android-36'
           android --sdk "$ANDROID_HOME" sdk install 'build-tools/37.0.0'
 
-      - name: Decode keystore
-        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > $RUNNER_TEMP/upload.jks
+      - name: Get a short-lived Play access token
+        if: inputs.operation == 'upload' && vars.GOOGLE_PLAY_UPLOAD_ENABLED == 'true'
+        id: play
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          credentials_json: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          create_credentials_file: false
+          export_environment_variables: false
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
 
-      - name: Set version
-        working-directory: src/connectors/android
-        run: |
-          sed -i "s/versionCode = .*/versionCode = ${{ env.BUILD_NUMBER }}/" app/build.gradle.kts
-          sed -i "s/versionName = .*/versionName = \"${{ github.event.inputs.version }}\"/" app/build.gradle.kts
-
-      - name: Ensure Gradle wrapper is executable
-        working-directory: src/connectors/android
-        run: chmod +x ./gradlew
-
-      - name: Build signed APK + AAB
-        working-directory: src/connectors/android
+      - name: Sign and run the Google Play operation
+        shell: bash
         env:
-          KEYSTORE_PATH: ${{ runner.temp }}/upload.jks
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GOOGLE_PLAY_ACCESS_TOKEN: ${{ steps.play.outputs.access_token }}
         run: |
-          ./gradlew assembleRelease bundleRelease --no-daemon
-          echo "=== APK size ==="
-          ls -lh app/build/outputs/apk/release/app-release.apk
+          set -euo pipefail
+          umask 077
+          : "${KEYSTORE_BASE64:?Set ANDROID_KEYSTORE_BASE64 to the encoded upload keystore}"
+          KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/tlbx-upload.XXXXXX")
+          export KEYSTORE_PATH
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          unset KEYSTORE_BASE64
+          python3 scripts/android-playstore.py "$OPERATION" --version "$VERSION" --build "$BUILD"
 
-      - name: Rename artifacts
-        run: |
-          VERSION="${{ github.event.inputs.version }}"
-          cp src/connectors/android/app/build/outputs/apk/release/app-release.apk \
-             "$RUNNER_TEMP/tlbx-android-${VERSION}.apk"
-          cp src/connectors/android/app/build/outputs/bundle/release/app-release.aab \
-             "$RUNNER_TEMP/tlbx-android-${VERSION}.aab"
-
-      - name: Upload AAB to Google Play
-        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+      - name: Keep the signed export for seven days
+        if: inputs.operation == 'export'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
-          packageName: ai.tlbx.app
-          releaseFiles: src/connectors/android/app/build/outputs/bundle/release/app-release.aab
-          track: ${{ github.event.inputs.track }}
+          name: tlbx-android-${{ inputs.version }}-${{ inputs.build }}
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
+          path: |
+            .artifacts/android-playstore/tlbx.apk
+            .artifacts/android-playstore/tlbx.aab
 
-      - name: Create or update GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Record the next step
+        if: inputs.operation == 'upload'
         run: |
-          TAG="app-v${{ github.event.inputs.version }}"
-          VERSION="${{ github.event.inputs.version }}"
-
-          git tag "$TAG" 2>/dev/null && git push origin "$TAG" || true
-
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" \
-              --title "tlbx app v${VERSION}" \
-              --notes "## tlbx app v${VERSION} (build ${{ env.BUILD_NUMBER }})
-
-          ### Downloads
-          - **Android APK** — sideload or install directly
-          - **Android AAB** — uploaded to Google Play (${{ github.event.inputs.track }} track)
-          - **iOS IPA** — available after iOS workflow runs"
-
-          gh release upload "$TAG" \
-            "$RUNNER_TEMP/tlbx-android-${VERSION}.apk" \
-            "$RUNNER_TEMP/tlbx-android-${VERSION}.aab" \
-            --clobber
-
-      - name: Summary
-        run: |
-          VERSION="${{ github.event.inputs.version }}"
-          APK_SIZE=$(stat -c%s "src/connectors/android/app/build/outputs/apk/release/app-release.apk")
-          APK_KB=$((APK_SIZE / 1024))
-          echo "### Android Release v${VERSION} (build ${{ env.BUILD_NUMBER }})" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **APK size:** ${APK_KB} KB" >> $GITHUB_STEP_SUMMARY
-          echo "- **Play Store track:** ${{ github.event.inputs.track }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **GitHub Release:** app-v${VERSION}" >> $GITHUB_STEP_SUMMARY
-
-      - name: Clean up
-        if: always()
-        run: rm -f $RUNNER_TEMP/upload.jks
+          echo "Created a Google Play internal draft for $VERSION ($BUILD). No rollout requested." >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit src/connectors/build-number = $BUILD via PR before the next mobile upload." >> "$GITHUB_STEP_SUMMARY"

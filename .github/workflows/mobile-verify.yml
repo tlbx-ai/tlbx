@@ -7,6 +7,11 @@ on:
   pull_request:
     paths:
       - '.github/workflows/mobile-verify.yml'
+      - '.github/workflows/android-release.yml'
+      - '.github/workflows/ios-release.yml'
+      - 'scripts/android-playstore.py'
+      - 'scripts/ios-appstore.py'
+      - 'scripts/mobile_store.py'
       - 'src/connectors/**'
       - 'scripts/audit-supply-chain.ps1'
       - 'scripts/advisory-regression.ps1'
@@ -16,6 +21,11 @@ on:
       - dev
     paths:
       - '.github/workflows/mobile-verify.yml'
+      - '.github/workflows/android-release.yml'
+      - '.github/workflows/ios-release.yml'
+      - 'scripts/android-playstore.py'
+      - 'scripts/ios-appstore.py'
+      - 'scripts/mobile_store.py'
       - 'src/connectors/android/**'
       - 'src/connectors/ios/**'
       - 'src/connectors/shared-assets/**'
@@ -71,6 +81,24 @@ jobs:
           chmod +x ./gradlew
           ./gradlew assembleDebug lintDebug --no-daemon --console=plain
 
+      - name: Check release packaging with a disposable signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key_dir=$(mktemp -d "$RUNNER_TEMP/tlbx-sign.XXXXXX")
+          export KEYSTORE_PATH="$key_dir/verify.jks"
+          trap 'rm -f "$KEYSTORE_PATH"; rmdir "$key_dir"' EXIT
+          KEYSTORE_PASSWORD=$(openssl rand -hex 16)
+          export KEYSTORE_PASSWORD KEY_PASSWORD="$KEYSTORE_PASSWORD" KEY_ALIAS=verify
+          keytool -genkeypair -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD \
+            -keypass:env KEY_PASSWORD -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 \
+            -validity 365 -dname 'CN=tlbx build verification'
+          python3 scripts/android-playstore.py export --version 1.0.0 || {
+            tail -100 .artifacts/android-playstore/last-failure.log
+            exit 1
+          }
+
   ios:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
@@ -80,6 +108,9 @@ jobs:
 
       - name: Show Xcode version
         run: xcodebuild -version
+
+      - name: Check iOS release inputs offline
+        run: python3 scripts/ios-appstore.py plan
 
       - name: Compile iOS app without signing
         working-directory: src/connectors/ios

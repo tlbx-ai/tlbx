@@ -7,7 +7,7 @@ Android and iOS open tlbx Link v3. Use the Link Settings shortcut on the app ico
 - Store name: `tlbx`
 - Android application ID: `ai.tlbx.app`
 - Apple bundle ID: `ai.tlbx.app`
-- Version: `1.0.0`
+- The iOS version defaults to the Xcode project setting. Pass the Android store version explicitly.
 - Minimum Android: API 26 (Android 8)
 - Android target/compile SDK: API 36 (Android 16)
 - Minimum Apple OS: iOS/iPadOS 16
@@ -23,47 +23,43 @@ The application identity is final for the first store publication. Do not create
 
 The iOS workspace requires a service worker. For a self-hosted build, include the portal, workspace and preview hosts in `WKAppBoundDomains` before signing. Changing the server URL alone cannot grant service worker access to a new domain.
 
-## Google Play: manual path
+## Store commands
 
-### 1. Create the app record
+Run these commands from the repository root with Python 3.9 or newer. `plan` works offline without signing keys. `export` creates signed files. Only `upload` builds and delivers to a store.
 
-1. In Play Console, create an app named `tlbx` with default language English.
-2. Use package name `ai.tlbx.app`.
-3. Enable Play App Signing. Keep the upload key described below separate from Google's app-signing key.
-
-New submissions after 31 August 2026 must target API 36. The project already does.
-
-### 2. Generate and back up the upload key
-
-Run once in a private directory outside the repository:
-
-```powershell
-keytool -genkeypair -v -keystore tlbx-upload.jks -keyalg RSA -keysize 4096 -validity 10000 -alias upload -dname "CN=tlbx, O=tlbx.ai, C=DE"
+```sh
+python3 scripts/ios-appstore.py plan
+python3 scripts/android-playstore.py plan --version 1.0.0
 ```
 
-Back up the keystore and both passwords in the password manager. Never commit the keystore.
+Both scripts use the next number after `src/connectors/build-number`. Pass `--build N` to skip numbers consumed elsewhere. Upload requires a higher number (maximum 9999). Use `--version X.Y.Z` to override the iOS project version. Neither command edits the project settings.
 
-### 3. Build the signed Android artifacts
+A successful upload records the number locally. Commit the updated counter via PR before the next mobile upload. Avoid concurrent uploads from other checkouts or CI. After any interruption, check the store before retrying. Logs and the latest packages are under `.artifacts/ios-appstore/` and `.artifacts/android-playstore/`.
 
-From `src/connectors/android`:
+## Google Play
+
+### Prepare the signed Android bundle
+
+Use the existing tlbx upload key. Keep it and both passwords outside the repository. Set the Android SDK, JDK and signing variables in the build environment. The example uses PowerShell and assumes `KEYSTORE_PASSWORD` and `KEY_PASSWORD` are already provided by your secret manager.
 
 ```powershell
 $env:ANDROID_HOME = 'C:\Program Files (x86)\Android\android-sdk'
 $env:KEYSTORE_PATH = 'C:\private\tlbx-upload.jks'
-$env:KEYSTORE_PASSWORD = '<keystore password>'
 $env:KEY_ALIAS = 'upload'
-$env:KEY_PASSWORD = '<key password>'
-.\gradlew.bat clean assembleRelease bundleRelease --no-daemon
+python scripts/android-playstore.py export --version 1.0.0
 ```
 
-Outputs:
+The script uses the Gradle wrapper, platform 36 and build tools 37.0.0. It checks the release metadata and the AAB signature against the upload key. Use `tlbx.aab` for Play and `tlbx.apk` for direct installation. The debug key is unsuitable for Play.
 
-- Play upload: `app/build/outputs/bundle/release/app-release.aab`
-- Direct test install: `app/build/outputs/apk/release/app-release.apk`
+### Enable draft uploads later
 
-Upload the AAB to Internal testing first. Add at least one tester, install from the Play-generated link, and verify scope invitations, machine switching, login persistence, external links, background/foreground return, rotation, and the software keyboard.
+1. Set up `tlbx` (`ai.tlbx.app`) in Play Console with Play App Signing. Keep the upload key separate from Google's app-signing key. Complete the [initial console upload](https://developers.google.com/android-publisher/edits) and configure internal testing.
+2. [Enable the Google Play Developer API](https://developers.google.com/android-publisher/getting_started). Grant the publisher access to this app's testing track. For local uploads, supply a short-lived `GOOGLE_PLAY_ACCESS_TOKEN` scoped to `https://www.googleapis.com/auth/androidpublisher`.
+3. Uploads are disabled by default. Only when ready, set `GOOGLE_PLAY_UPLOAD_ENABLED=true` in the process environment and run `python3 scripts/android-playstore.py upload --version 1.0.0` with the intended version.
 
-### 4. Complete Play Console declarations
+The script checks the bundle hash and version code returned by Google and creates an [internal draft](https://developers.google.com/android-publisher/tracks#draft_releases). It refuses to overwrite a pending release or cancel a review. Roll out to testers separately in Play Console. Verify scope invitations, machine switching, login persistence, external links, background/foreground return, rotation and the keyboard before a wider rollout.
+
+### Complete Play Console declarations
 
 - App category: Tools
 - Ads: No
@@ -78,21 +74,14 @@ Use the existing [tlbx record](https://appstoreconnect.apple.com/apps/6846586314
 
 ### Build and upload on macOS
 
-Sign in to the team in Xcode and run the script from the repository root as the logged-in user with access to the login keychain. Check TestFlight before reusing a number after an interrupted upload.
+Sign in to the team in Xcode and run as the user with access to the login keychain. No GitHub secrets are required on that Mac.
 
 ```sh
-# Optional local distribution package
 ./scripts/ios-appstore.py export
-
-# Archive, sign and deliver to App Store Connect
 ./scripts/ios-appstore.py upload
 ```
 
-Each command creates a Release archive for generic iOS, checks the identity, privacy manifest and localized system prompts, then asks Xcode to sign for App Store distribution. Signing at export uses the managed distribution certificate and store profile without needing a registered development device.
-
-The default build is one above `src/connectors/build-number`. Use `--build N` to skip numbers already consumed in TestFlight. Only a successful upload advances the shared mobile counter. Commit it with the release before another mobile upload. Avoid concurrent releases from other checkouts or CI.
-
-The local package and logs live in `.artifacts/ios-appstore/`. Upload starts Apple's processing. Check the build in TestFlight, resolve any processing or export compliance messages, and select it for the intended version. Submission for review and release are separate actions.
+Xcode archives for generic iOS, checks the identity, privacy manifest and localized permission prompts, then signs for distribution. Export also verifies the signed `tlbx.ipa` and entitlements. Upload starts [App Store Connect processing](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/). Check TestFlight, resolve processing or export compliance messages, and select the intended build. Submission for review and release are separate actions.
 
 ### App Store Connect
 
@@ -125,6 +114,9 @@ Use clean devices or simulators with sample data for screenshots. Before submiss
 
 Do not submit placeholder servers, dead URLs, or fabricated review credentials.
 
-## Optional CI automation later
+## Manual GitHub Actions
 
-The GitHub release workflows use separate store credentials. The local iOS script uses Xcode’s account and requires no GitHub secrets.
+Use **iOS Release** or **Android Release** on a protected branch that contains these scripts. Choose an explicit version, build and operation. The default `export` retains only the signed packages as Actions artifacts for seven days. `upload` sends them to the selected store. Neither operation creates a GitHub release or pushes commits. After a successful upload, transfer the build number from the run summary to `src/connectors/build-number` via PR.
+
+- iOS requires `APPSTORE_CONNECT_API_KEY_ID`, `APPSTORE_CONNECT_API_ISSUER_ID` and `APPSTORE_CONNECT_API_PRIVATE_KEY` (raw .p8 contents) with distribution signing access for this team. For local API key use, provide the first two variables and `APPSTORE_CONNECT_API_KEY_PATH` instead of the raw key.
+- Android signing uses `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Play upload additionally requires repository variable `GOOGLE_PLAY_UPLOAD_ENABLED` set to `true` and secret `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`. Grant the service account [permission to mint its own access tokens](https://github.com/google-github-actions/auth#inputs-service-account-key-json) and enable the IAM Service Account Credentials API. Leave the variable unset until activation.

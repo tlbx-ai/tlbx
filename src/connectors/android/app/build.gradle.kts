@@ -11,8 +11,8 @@ android {
         applicationId = "ai.tlbx.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "3.0.0"
+        versionCode = providers.gradleProperty("tlbxStoreBuild").orNull?.toInt() ?: 3
+        versionName = providers.gradleProperty("tlbxStoreVersion").orNull ?: "3.0.0"
 
         androidResources.localeFilters += "en"
     }
