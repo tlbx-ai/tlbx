@@ -211,7 +211,7 @@ struct PrivacyDetails: View {
                 destination: URL(
                     string: "https://github.com/tlbx-ai/tlbx/blob/dev/docs/IOS_PRIVACY.md")!)
             Link("Website privacy policy", destination: URL(string: "https://tlbx.ai/privacy")!)
-            Link("Support", destination: URL(string: "https://github.com/tlbx-ai/tlbx/issues")!)
+            Link("Support", destination: TlbxApp.supportURL)
         }.navigationTitle("Privacy")
     }
 }

@@ -2,7 +2,7 @@
 
 Updated 13 December 2026
 
-For questions or requests about the app and the default Link service, contact Johannes Schmidt at [kontakt@tlbx.ai](mailto:kontakt@tlbx.ai). Full contact details and information about the website and email support are in the [tlbx privacy notice](https://tlbx.ai/privacy).
+For questions or requests about the app and the default Link service, contact Johannes Schmidt at [kontakt@tlbx.ai](mailto:kontakt@tlbx.ai). See [iPhone and iPad support](IOS_SUPPORT.md) for pairing instructions and troubleshooting. Full contact details and information about the website and email support are in the [tlbx privacy notice](https://tlbx.ai/privacy).
 
 ## On your device
 

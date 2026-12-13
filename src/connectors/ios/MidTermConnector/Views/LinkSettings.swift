@@ -17,9 +17,7 @@ struct LinkSettings: View {
                     Button("Show computers") { connect(.init(server) ?? .standard, true, false) }
                         .disabled(LinkOrigin(server)?.isAppBound != true)
                     NavigationLink("Privacy") { PrivacyDetails() }
-                    Link(
-                        "Support",
-                        destination: URL(string: "https://github.com/tlbx-ai/tlbx/issues")!)
+                    Link("Support", destination: TlbxApp.supportURL)
                 }
                 Section {
                     Toggle(

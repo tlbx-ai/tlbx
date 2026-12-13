@@ -18,7 +18,7 @@ struct Pairing: View {
                     Text(
                         "On your computer, open Link → Add Mobile Device and follow the steps. Scan the QR code or paste the invitation."
                     )
-                    Link("Set up tlbx", destination: URL(string: "https://tlbx.ai/")!)
+                    Link("Set up tlbx", destination: TlbxApp.supportURL)
                 }
                 Section {
                     Button {
