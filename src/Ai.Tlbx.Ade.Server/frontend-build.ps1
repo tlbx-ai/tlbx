@@ -79,6 +79,7 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+$officePackages = @('docx-preview', 'exceljs', '@meshesha/pptxjs', 'fflate')
 $requiredNodeDeps = @(
     @{ Name = "typescript"; Path = Join-Path $NodeModulesRoot "typescript/lib/tsc.js" },
     @{ Name = "typescript-compiler"; Path = Join-Path $NodeModulesRoot "typescript-compiler/bin/tsc" },
@@ -89,6 +90,10 @@ $requiredNodeDeps = @(
     @{ Name = "pdfjs-dist"; Path = Join-Path $NodeModulesRoot "pdfjs-dist/package.json" },
     @{ Name = "swagger-ui-dist"; Path = Join-Path $NodeModulesRoot "swagger-ui-dist/package.json" }
 )
+
+foreach ($package in $officePackages) {
+    $requiredNodeDeps += @{ Name = $package; Path = Join-Path $NodeModulesRoot "$package/package.json" }
+}
 
 function Get-MissingFrontendDeps {
     param([array]$Deps)
@@ -630,6 +635,23 @@ foreach ($asset in $swaggerTextAssets) {
     else {
         Write-Host "  $($asset.Label)" -ForegroundColor DarkGray
     }
+}
+
+# Each sandbox loads only the renderer for the requested file type.
+$officeOutput = Join-Path $WwwRoot 'js/office'
+New-Item -ItemType Directory -Path $officeOutput -Force | Out-Null
+foreach ($format in @('docx', 'xlsx', 'pptx')) {
+    $bundle = Join-Path $officeOutput "$format.js"
+    & $esbuildCommand (Join-Path $TsSource "modules/fileViewer/$format.ts") --bundle --minify --target=es2020 "--outfile=$bundle"
+    if ($LASTEXITCODE -ne 0) { throw "Office viewer bundle failed: $format" }
+    if ($Publish) {
+        $null = Process-TextFile -Source $bundle -Destination $bundle -Compress $true
+    }
+}
+foreach ($package in $officePackages) {
+    $license = Join-Path $NodeModulesRoot "$package/LICENSE"
+    $target = Join-Path $officeOutput ((Split-Path $package -Leaf) + '-LICENSE.txt')
+    $null = Process-TextFile -Source $license -Destination $target -Compress $Publish
 }
 
 # PDF.js is bundled only into its isolated viewer, never the terminal bundle.

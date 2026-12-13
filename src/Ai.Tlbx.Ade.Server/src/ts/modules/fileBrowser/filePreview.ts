@@ -1,3 +1,4 @@
+import { createAudioView, createOfficeView } from '../fileViewer/mediaView';
 import { createPdfView } from '../fileViewer/pdfView';
 /**
  * File Browser Preview Panel
@@ -279,10 +280,19 @@ export function renderPreview(
     return;
   }
 
-  if (previewKind === 'audio') {
+  if (
+    previewKind === 'audio' ||
+    previewKind === 'docx' ||
+    previewKind === 'xlsx' ||
+    previewKind === 'pptx'
+  ) {
     const { shell, body, actions } = createPreviewShell(entry);
     appendPreviewFileActions(actions, entry, sessionId);
-    body.innerHTML = `<audio class="preview-audio" controls src="${escapeHtml(viewUrl)}"></audio>`;
+    body.replaceChildren(
+      previewKind === 'audio'
+        ? createAudioView(viewUrl, load.signal)
+        : createOfficeView(previewKind, viewUrl, 'preview-pdf', load.signal, entry.size),
+    );
     container.appendChild(shell);
     return;
   }

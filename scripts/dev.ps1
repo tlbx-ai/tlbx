@@ -175,6 +175,18 @@ function Resolve-TtyHostPath {
         return $resolved
     }
 
+    if ($IsWindows) {
+        $root = Join-Path $env:ProgramFiles 'tlbx'
+        $current = Join-Path $root 'current.txt'
+        if (Test-Path -LiteralPath $current) {
+            $version = (Get-Content -LiteralPath $current -Raw).Trim()
+            if ($version -match '^\d+\.\d+\.\d+(?:-dev)?$') {
+                $pty = Join-Path $root "versions/$version/tlbx-pty.exe"
+                if (Test-Path -LiteralPath $pty -PathType Leaf) { return $pty }
+            }
+        }
+    }
+
     $installDir = Get-InstalledMidTermDirectory
     $hostName = if ($IsWindows) { "mthost.exe" } else { "mthost" }
     $resolved = Join-Path $installDir $hostName
@@ -212,7 +224,7 @@ function Invoke-StaticAssetSync {
 }
 
 function Build-AgentHost {
-    Clear-TlbxDevGenerations $RepoRoot -KeepPaths @($script:currentAgentHostPath, (Join-Path ($script:currentWebOutputDir ?? $DevWebRoot) 'mt.dll'))
+    Clear-TlbxDevGenerations $RepoRoot -KeepPaths @($script:currentAgentHostPath, (Join-Path ($script:currentWebOutputDir ?? $DevWebRoot) 'tlbx-server.dll'))
     Write-Host "  Building local mtagenthost..." -ForegroundColor DarkGray
     $generation = [DateTimeOffset]::UtcNow.ToString("yyyyMMddHHmmssfff")
     $outputDir = Join-Path $DevAgentHostRoot $generation
@@ -222,7 +234,7 @@ function Build-AgentHost {
         throw "mtagenthost build failed"
     }
 
-    $hostDll = Join-Path $outputDir "mtagenthost.dll"
+    $hostDll = Join-Path $outputDir "tlbx-agent.dll"
     if (-not (Test-Path $hostDll)) {
         throw "Shadow-built mtagenthost was not found at $hostDll"
     }
@@ -231,15 +243,15 @@ function Build-AgentHost {
 }
 
 function Build-TmuxShim {
-    Write-Host "  Building local mttmux..." -ForegroundColor DarkGray
-    & dotnet build $TmuxShimProjectFile -c Debug --nologo | Out-Host
+    Write-Host "  Building local tlbx-tmux..." -ForegroundColor DarkGray
+    & dotnet build $TmuxShimProjectFile -c Debug --nologo --output (Join-Path (Split-Path -Parent $TmuxShimProjectFile) 'bin/Debug/net11.0') | Out-Host
     if ($LASTEXITCODE -ne 0) {
-        throw "mttmux build failed"
+        throw "tlbx-tmux build failed"
     }
 }
 
 function Build-WebServer {
-    Clear-TlbxDevGenerations $RepoRoot -KeepPaths @($script:currentAgentHostPath, (Join-Path ($script:currentWebOutputDir ?? $DevWebRoot) 'mt.dll'))
+    Clear-TlbxDevGenerations $RepoRoot -KeepPaths @($script:currentAgentHostPath, (Join-Path ($script:currentWebOutputDir ?? $DevWebRoot) 'tlbx-server.dll'))
     Write-Host "  Building local mt..." -ForegroundColor DarkGray
     # Native MCP adapters outlive mt and load its assemblies. Each build gets an
     # immutable runtime output so surviving adapters never lock the next build.
@@ -253,14 +265,14 @@ function Build-WebServer {
     if ($LASTEXITCODE -ne 0) {
         throw "mt build failed"
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $outputDir 'mt.dll'))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $outputDir 'tlbx-server.dll'))) {
         throw "Shadow-built mt was not found at $outputDir"
     }
     $shimOutputDir = Join-Path (Split-Path -Parent $TmuxShimProjectFile) 'bin/Debug/net11.0'
     $shimFiles = @(Get-ChildItem -LiteralPath $shimOutputDir -File | Where-Object {
-        $_.Name -eq 'mttmux' -or $_.Name.StartsWith('mttmux.', [StringComparison]::OrdinalIgnoreCase)
+        $_.Name -eq 'tlbx-tmux' -or $_.Name.StartsWith('tlbx-tmux.', [StringComparison]::OrdinalIgnoreCase)
     })
-    if ($shimFiles.Count -eq 0) { throw "Built mttmux payload was not found at $shimOutputDir" }
+    if ($shimFiles.Count -eq 0) { throw "Built tlbx-tmux payload was not found at $shimOutputDir" }
     foreach ($shimFile in $shimFiles) { Copy-Item -LiteralPath $shimFile.FullName -Destination $outputDir }
     $script:currentWebOutputDir = $outputDir
 }
@@ -429,8 +441,8 @@ function Stop-StaleSourceServerProcesses {
         return
     }
 
-    $webDll = '(?:' + [Regex]::Escape((Join-Path $DebugWebOutputDir 'mt.dll')) + '|' +
-        [Regex]::Escape($DevWebRoot) + '[\\/][^"\\/\s]+[\\/]mt\.dll)'
+    $webDll = '(?:' + [Regex]::Escape((Join-Path $DebugWebOutputDir 'tlbx-server.dll')) + '|' +
+        [Regex]::Escape($DevWebRoot) + '[\\/][^"\\/\s]+[\\/]tlbx-server\.dll)'
     $webCommand = '^(?:"[^"]+"|\S+)\s+(?:"{0}"|{0})(?=\s|$)' -f $webDll
     $portArgument = '(?:^|\s)--port\s+(?:"{0}"|{0})(?=\s|$)' -f [Regex]::Escape($Port.ToString())
     $bindArgument = '(?:^|\s)--bind\s+(?:"{0}"|{0})(?=\s|$)' -f [Regex]::Escape($BindAddress)
@@ -506,7 +518,7 @@ function Start-DevServer([string]$resolvedTtyHostPath) {
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = "dotnet"
     foreach ($arg in @(
-        (Join-Path $script:currentWebOutputDir "mt.dll"),
+        (Join-Path $script:currentWebOutputDir "tlbx-server.dll"),
         "--port", $Port.ToString(),
         "--bind", $BindAddress
     )) {

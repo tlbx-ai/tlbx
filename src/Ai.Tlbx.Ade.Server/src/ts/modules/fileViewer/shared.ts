@@ -26,7 +26,8 @@ export const FILE_HEX_PREVIEW_PAGE_BYTES = Math.max(
   ) * BINARY_PREVIEW_BYTES_PER_LINE,
 );
 
-export type FilePreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'binary';
+export type FilePreviewKind =
+  'image' | 'video' | 'audio' | 'docx' | 'xlsx' | 'pptx' | 'pdf' | 'text' | 'binary';
 
 export interface BinaryPreviewPage {
   bytes: Uint8Array;
@@ -58,6 +59,8 @@ export function resolveFilePreviewKind(
     return 'image';
   }
 
+  if (mime.toLowerCase().startsWith('audio/')) return 'audio';
+
   if (isVideoFile(path, mime)) {
     return 'video';
   }
@@ -65,6 +68,10 @@ export function resolveFilePreviewKind(
   if (isAudioFile(path, mime)) {
     return 'audio';
   }
+
+  if (ext === '.docx') return 'docx';
+  if (ext === '.xlsx') return 'xlsx';
+  if (ext === '.pptx') return 'pptx';
 
   if (mime === PDF_MIME || ext === '.pdf') {
     return 'pdf';

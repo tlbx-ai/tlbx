@@ -125,7 +125,20 @@ export const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp
 
 export const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.avi']);
 
-export const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.ogg', '.aac']);
+export const AUDIO_EXTENSIONS = new Set([
+  '.mp3',
+  '.wav',
+  '.ogg',
+  '.aac',
+  '.m4a',
+  '.flac',
+  '.opus',
+  '.oga',
+  '.weba',
+  '.aiff',
+  '.aif',
+  '.mpga',
+]);
 
 export const IMAGE_MIMES = [
   'image/png',
@@ -137,7 +150,6 @@ export const IMAGE_MIMES = [
 ];
 
 export const VIDEO_MIMES = ['video/mp4', 'video/webm', 'video/ogg', 'video/quicktime'];
-export const AUDIO_MIMES = ['audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/webm', 'audio/aac'];
 export const PDF_MIME = 'application/pdf';
 
 const DEFAULT_TERMINAL_FONT_SIZE = 14;
@@ -219,7 +231,7 @@ export function isVideoFile(name: string, mime?: string): boolean {
 }
 
 export function isAudioFile(name: string, mime?: string): boolean {
-  if (mime && AUDIO_MIMES.includes(mime)) return true;
+  if (mime?.toLowerCase().startsWith('audio/')) return true;
   return AUDIO_EXTENSIONS.has(getExtension(name).toLowerCase());
 }
 

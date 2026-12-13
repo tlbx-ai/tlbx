@@ -1,3 +1,4 @@
+import { createAudioView, createOfficeView } from '../fileViewer/mediaView';
 import { createPdfView } from '../fileViewer/pdfView';
 /**
  * File Viewer Module
@@ -1033,7 +1034,12 @@ async function renderFile(load: FileViewLoad, info: FilePathInfo): Promise<void>
     container.appendChild(video);
   } else if (previewKind === 'audio') {
     updateSaveButtonVisibility(false);
-    container.innerHTML = `<audio class="file-viewer-audio" controls src="${viewUrl}"></audio>`;
+    container.replaceChildren(createAudioView(viewUrl, load.signal));
+  } else if (previewKind === 'docx' || previewKind === 'xlsx' || previewKind === 'pptx') {
+    updateSaveButtonVisibility(false);
+    container.replaceChildren(
+      createOfficeView(previewKind, viewUrl, 'file-viewer-pdf', load.signal, info.size),
+    );
   } else if (previewKind === 'pdf') {
     updateSaveButtonVisibility(false);
     container.replaceChildren(
