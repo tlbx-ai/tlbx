@@ -53,7 +53,9 @@ export function syncSidebarSessionDisplayText(session: Session): boolean {
     if (!chip) {
       chip = document.createElement('span');
       chip.className = 'session-harness-chip';
-      titleRow.insertBefore(chip, title);
+      titleRow.appendChild(chip);
+    } else if (chip !== titleRow.lastElementChild) {
+      titleRow.appendChild(chip);
     }
     if (chip.textContent !== chipLabel) {
       chip.textContent = chipLabel;

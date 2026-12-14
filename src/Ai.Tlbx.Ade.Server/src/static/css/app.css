@@ -1148,6 +1148,9 @@ body::before {
     .session-details,
     .session-foreground,
     .session-extra-git,
+    .sidebar-peer-name,
+    .sidebar-peer-meta,
+    .sidebar-peer-status,
     .voice-section-title,
     .network-section-title,
     .sidebar-footer .version,
@@ -1165,6 +1168,8 @@ body::before {
     .session-details,
     .session-foreground,
     .session-extra-git,
+    .sidebar-peer-meta,
+    .sidebar-peer-status,
     .voice-section-title,
     .network-section-title,
     .sidebar-footer .version,
@@ -1921,19 +1926,24 @@ body::before {
 
 .session-harness-chip {
   flex: 0 0 auto;
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0 4px;
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--sidebar-readable-text-color) 22%, transparent);
   border-radius: 3px;
-  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
-  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--bg-sidebar-opaque, var(--bg-sidebar)) 72%, transparent);
+  color: var(--sidebar-readable-text-color);
   font-size: 9px;
-  font-weight: 600;
-  line-height: 1.35;
+  font-weight: 700;
+  line-height: 1.3;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   user-select: none;
+  box-shadow: 0 1px 3px
+    color-mix(in srgb, var(--bg-sidebar-opaque, var(--bg-sidebar)) 55%, transparent);
+  transition: opacity 0.15s;
 }
 
 .session-size-control-indicator {
@@ -2887,6 +2897,11 @@ body::before {
     opacity: 1;
     pointer-events: auto;
     transition: none;
+  }
+
+  .session-item:hover .session-harness-chip,
+  .session-item:focus-within .session-harness-chip {
+    opacity: 0;
   }
 }
 
@@ -28854,33 +28869,37 @@ button.tree-expand {
 
 .sidebar-peer-category {
   margin-inline: -8px;
-  border-top: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--sidebar-readable-text-color) 14%, transparent);
 }
 
-.sidebar-peer-category.offline {
-  opacity: 0.55;
+.sidebar-peer-category.offline .sidebar-peer-name {
+  color: var(--sidebar-readable-muted-text-color);
 }
 
 .sidebar-peer-header {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   width: 100%;
-  height: 22px;
+  height: 24px;
   padding: 0 8px;
   border: 0;
-  background: transparent;
-  color: var(--text-muted, var(--text-secondary));
+  background: color-mix(in srgb, var(--bg-sidebar-opaque, var(--bg-sidebar)) 48%, transparent);
+  color: var(--sidebar-readable-text-color);
   font-size: 0.71rem;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1;
   text-align: left;
   cursor: pointer;
 }
 
 .sidebar-peer-header:hover {
-  background: color-mix(in srgb, var(--bg-hover, #ffffff) 8%, transparent);
-  color: var(--text-primary);
+  background: color-mix(
+    in srgb,
+    var(--bg-sidebar-opaque, var(--bg-sidebar)) 64%,
+    var(--sidebar-readable-text-color) 8%
+  );
+  color: var(--sidebar-readable-text-color);
 }
 
 .sidebar-local-header[hidden] {
@@ -28897,7 +28916,10 @@ button.tree-expand {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #6b7280;
+  background: #9ca3af;
+  box-shadow: 0 0 0 1px
+    color-mix(in srgb, var(--bg-sidebar-opaque, var(--bg-sidebar)) 65%, transparent);
+  filter: var(--sidebar-readable-icon-shadow);
 }
 
 .sidebar-peer-dot.online {
@@ -28908,7 +28930,10 @@ button.tree-expand {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
-  color: var(--text-primary);
+  padding-block: 4px;
+  margin-block: -4px;
+  color: var(--sidebar-readable-text-color);
+  text-shadow: var(--sidebar-readable-text-shadow);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -28918,11 +28943,21 @@ button.tree-expand {
   min-width: 0;
   max-width: 45%;
   overflow: hidden;
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--sidebar-readable-text-color) 18%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--bg-sidebar-opaque, var(--bg-sidebar)) 62%, transparent);
+  color: var(--sidebar-readable-muted-text-color);
+  text-shadow: var(--sidebar-readable-text-shadow);
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-muted, var(--text-secondary));
-  font-size: 0.66rem;
-  opacity: 0.75;
+  font-size: 0.65rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.sidebar-peer-meta:empty {
+  display: none;
 }
 
 .sidebar-peer-sessions[hidden],
@@ -28932,7 +28967,8 @@ button.tree-expand {
 
 .sidebar-peer-status {
   padding: 2px 10px 4px 22px;
-  color: var(--text-muted, var(--text-secondary));
+  color: var(--sidebar-readable-muted-text-color);
+  text-shadow: var(--sidebar-readable-text-shadow);
   font-size: 0.68rem;
   line-height: 1.3;
 }
