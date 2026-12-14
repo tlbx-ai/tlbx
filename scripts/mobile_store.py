@@ -91,13 +91,15 @@ def record_upload(build, previous):
     print(f"Uploaded build {build}. Commit {COUNTER.relative_to(ROOT)} = {build} before the next release.")
 
 
-def run_store(name, description, deploy, *, default_version=None, upload_gate=None):
+def run_store(name, description, deploy, *, default_version=None, upload_gate=None, add_arguments=None):
     parser = argparse.ArgumentParser(description=description, allow_abbrev=False)
     parser.add_argument("action", choices=["plan", "export", "upload"],
                         help="Show the plan offline, build a signed package, or build and upload")
     parser.add_argument("--version", default=default_version, required=default_version is None,
                         help="Store version, e.g. 1.0.0")
     parser.add_argument("--build", help="Override the next shared mobile build number")
+    if add_arguments is not None:
+        add_arguments(parser)
     args = parser.parse_args()
     if not re.fullmatch(r"(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}", args.version):
         parser.error("Use a three-part numeric store version, e.g. 1.0.0.")

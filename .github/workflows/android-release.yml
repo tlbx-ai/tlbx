@@ -4,10 +4,22 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: 'Export a signed package or upload it to an internal Play draft'
+        description: 'Export a signed package or upload it to a Google Play track'
         type: choice
         options: [export, upload]
         default: export
+        required: true
+      track:
+        description: 'Target Google Play track for upload (alpha = Closed Testing)'
+        type: choice
+        options: [alpha, internal, beta]
+        default: alpha
+        required: true
+      status:
+        description: 'Release status on the target track'
+        type: choice
+        options: [draft, completed]
+        default: draft
         required: true
       version:
         description: 'Store version, e.g. 1.0.0'
@@ -31,6 +43,8 @@ jobs:
     timeout-minutes: 45
     env:
       OPERATION: ${{ inputs.operation }}
+      TRACK: ${{ inputs.track }}
+      STATUS: ${{ inputs.status }}
       VERSION: ${{ inputs.version }}
       BUILD: ${{ inputs.build }}
       GOOGLE_PLAY_UPLOAD_ENABLED: ${{ vars.GOOGLE_PLAY_UPLOAD_ENABLED }}
@@ -99,7 +113,7 @@ jobs:
           trap 'rm -f "$KEYSTORE_PATH"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           unset KEYSTORE_BASE64
-          python3 scripts/android-playstore.py "$OPERATION" --version "$VERSION" --build "$BUILD"
+          python3 scripts/android-playstore.py "$OPERATION" --version "$VERSION" --build "$BUILD" --track "$TRACK" --status "$STATUS"
 
       - name: Keep the signed export for seven days
         if: inputs.operation == 'export'
@@ -116,5 +130,5 @@ jobs:
       - name: Record the next step
         if: inputs.operation == 'upload'
         run: |
-          echo "Created a Google Play internal draft for $VERSION ($BUILD). No rollout requested." >> "$GITHUB_STEP_SUMMARY"
+          echo "Committed Google Play track '$TRACK' ($STATUS) for $VERSION ($BUILD)." >> "$GITHUB_STEP_SUMMARY"
           echo "Commit src/connectors/build-number = $BUILD via PR before the next mobile upload." >> "$GITHUB_STEP_SUMMARY"
