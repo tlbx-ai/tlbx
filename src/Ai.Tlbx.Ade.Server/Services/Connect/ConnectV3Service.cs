@@ -1030,6 +1030,57 @@ public sealed class ConnectV3Service : BackgroundService
         throw new IOException($"Failed to send tunneled HTTP request to peer '{peer.Name}'.");
     }
 
+    internal async Task StreamPeerHttpAsync(
+        string peerNameOrId,
+        string method,
+        string path,
+        string? contentType,
+        byte[]? bodyBytes,
+        string? rangeHeader,
+        Func<int, Dictionary<string, string>, Task> onHead,
+        Func<ReadOnlyMemory<byte>, Task> onChunk,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(peerNameOrId))
+            throw new ArgumentException("peer is required (box name such as 'jomacneo' or 32-hex nodeId).");
+        if (string.IsNullOrWhiteSpace(path) || !path.StartsWith("/", StringComparison.Ordinal))
+            throw new ArgumentException("path must start with '/' (e.g. '/api/sessions').");
+
+        var peer = ResolveBoxPeer(peerNameOrId);
+        var effectiveContentType = !string.IsNullOrWhiteSpace(contentType)
+            ? contentType
+            : (bodyBytes is { Length: > 0 } ? "application/json" : null);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var owner = await GetOrConnectOutgoingAsync(peer, ct).ConfigureAwait(false);
+            var headStarted = false;
+            try
+            {
+                await owner.Tunnel.SendHttpStreamAsync(
+                    method,
+                    path,
+                    effectiveContentType,
+                    bodyBytes,
+                    rangeHeader,
+                    async (status, headers) =>
+                    {
+                        headStarted = true;
+                        await onHead(status, headers).ConfigureAwait(false);
+                    },
+                    onChunk,
+                    ct).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception) when (attempt == 0 && !headStarted && !ct.IsCancellationRequested)
+            {
+                await RemoveOutgoingAsync(owner.ConnectionId).ConfigureAwait(false);
+            }
+        }
+
+        throw new IOException($"Failed to stream tunneled HTTP request to peer '{peer.Name}'.");
+    }
+
     public async Task<ConnectOutgoingWebSocket> OpenPeerWebSocketAsync(
         string peerNameOrId,
         string path,

@@ -251,9 +251,22 @@ public static class ConnectV3PeerProxyMiddleware
         var connectV3 = context.RequestServices.GetRequiredService<ConnectV3Service>();
         var peerSessions = context.RequestServices.GetRequiredService<ConnectV3PeerSessionService>();
 
+        var isSessionCreate = HttpMethods.IsPost(context.Request.Method)
+            && (string.Equals(targetPath, "/api/sessions", StringComparison.Ordinal)
+                || targetPath.StartsWith("/api/sessions?", StringComparison.Ordinal));
+        var isWorkerBootstrap = HttpMethods.IsPost(context.Request.Method)
+            && (string.Equals(targetPath, "/api/workers/bootstrap", StringComparison.Ordinal)
+                || targetPath.StartsWith("/api/workers/bootstrap?", StringComparison.Ordinal));
+
         var bodyBytes = await ReadRequestBodyAsync(context).ConfigureAwait(false);
         try
         {
+            if (!isSessionCreate && !isWorkerBootstrap)
+            {
+                await StreamProxyResponseAsync(connectV3, peerSelector, context, targetPath, bodyBytes).ConfigureAwait(false);
+                return;
+            }
+
             var (res, peerNodeId, peerName, peerOs) = await connectV3.SendPeerHttpRawAsync(
                 peerSelector,
                 context.Request.Method,
@@ -263,12 +276,6 @@ public static class ConnectV3PeerProxyMiddleware
                 context.RequestAborted).ConfigureAwait(false);
 
             var outBody = res.Body;
-            var isSessionCreate = HttpMethods.IsPost(context.Request.Method)
-                && (string.Equals(targetPath, "/api/sessions", StringComparison.Ordinal)
-                    || targetPath.StartsWith("/api/sessions?", StringComparison.Ordinal));
-            var isWorkerBootstrap = HttpMethods.IsPost(context.Request.Method)
-                && (string.Equals(targetPath, "/api/workers/bootstrap", StringComparison.Ordinal)
-                    || targetPath.StartsWith("/api/workers/bootstrap?", StringComparison.Ordinal));
 
             if (isSessionCreate && res.Status is >= 200 and < 300 && outBody.Length > 0)
             {
@@ -317,6 +324,12 @@ public static class ConnectV3PeerProxyMiddleware
         var bodyBytes = await ReadRequestBodyAsync(context).ConfigureAwait(false);
         try
         {
+            if (!isExactSessionGet && !isExactSessionDelete)
+            {
+                await StreamProxyResponseAsync(connectV3, route.PeerNodeId, context, targetPath, bodyBytes).ConfigureAwait(false);
+                return;
+            }
+
             var (res, _, _, _) = await connectV3.SendPeerHttpRawAsync(
                 route.PeerNodeId,
                 context.Request.Method,
@@ -448,25 +461,59 @@ public static class ConnectV3PeerProxyMiddleware
         return total > 0 ? ms.ToArray() : null;
     }
 
+    private static Task StreamProxyResponseAsync(
+        ConnectV3Service connectV3,
+        string peerSelector,
+        HttpContext context,
+        string targetPath,
+        byte[]? bodyBytes)
+    {
+        var rangeHeader = context.Request.Headers.Range.FirstOrDefault();
+        return connectV3.StreamPeerHttpAsync(
+            peerSelector,
+            context.Request.Method,
+            targetPath,
+            context.Request.ContentType,
+            bodyBytes,
+            rangeHeader,
+            (status, headers) =>
+            {
+                ApplyProxyHeaders(context, status, headers, includeLength: true);
+                return Task.CompletedTask;
+            },
+            chunk => context.Response.Body.WriteAsync(chunk, context.RequestAborted).AsTask(),
+            context.RequestAborted);
+    }
+
+    private static void ApplyProxyHeaders(
+        HttpContext context,
+        int status,
+        Dictionary<string, string> headers,
+        bool includeLength)
+    {
+        context.Response.StatusCode = status is >= 100 and < 600 ? status : 502;
+        if (headers.TryGetValue("Content-Type", out var contentType) && !string.IsNullOrWhiteSpace(contentType))
+            context.Response.ContentType = contentType;
+        if (headers.TryGetValue("Cache-Control", out var cacheControl) && !string.IsNullOrWhiteSpace(cacheControl))
+            context.Response.Headers.CacheControl = cacheControl;
+        if (headers.TryGetValue("Content-Disposition", out var disposition) && !string.IsNullOrWhiteSpace(disposition))
+            context.Response.Headers.ContentDisposition = disposition;
+        if (headers.TryGetValue("Accept-Ranges", out var acceptRanges) && !string.IsNullOrWhiteSpace(acceptRanges))
+            context.Response.Headers.AcceptRanges = acceptRanges;
+        if (headers.TryGetValue("Content-Range", out var contentRange) && !string.IsNullOrWhiteSpace(contentRange))
+            context.Response.Headers.ContentRange = contentRange;
+        if (includeLength && headers.TryGetValue("Content-Length", out var contentLength)
+            && long.TryParse(contentLength, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedLength))
+            context.Response.ContentLength = parsedLength;
+    }
+
     private static async Task WriteProxyResponseAsync(
         HttpContext context,
         int status,
         Dictionary<string, string> headers,
         byte[] body)
     {
-        context.Response.StatusCode = status is >= 100 and < 600 ? status : 502;
-        if (headers.TryGetValue("Content-Type", out var contentType) && !string.IsNullOrWhiteSpace(contentType))
-        {
-            context.Response.ContentType = contentType;
-        }
-        if (headers.TryGetValue("Cache-Control", out var cacheControl) && !string.IsNullOrWhiteSpace(cacheControl))
-        {
-            context.Response.Headers.CacheControl = cacheControl;
-        }
-        if (headers.TryGetValue("Content-Disposition", out var disposition) && !string.IsNullOrWhiteSpace(disposition))
-        {
-            context.Response.Headers.ContentDisposition = disposition;
-        }
+        ApplyProxyHeaders(context, status, headers, includeLength: false);
         if (body.Length > 0)
         {
             context.Response.ContentLength = body.Length;
@@ -476,6 +523,7 @@ public static class ConnectV3PeerProxyMiddleware
 
     private static async Task WriteProblemAsync(HttpContext context, int statusCode, string message)
     {
+        if (context.Response.HasStarted) return;
         context.Response.StatusCode = statusCode;
         context.Response.ContentType = "application/problem+json; charset=utf-8";
         byte[] payload;
