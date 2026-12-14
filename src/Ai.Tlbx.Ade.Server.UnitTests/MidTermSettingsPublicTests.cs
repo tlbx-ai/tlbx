@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Ai.Tlbx.Ade.Server.Settings;
 using Xunit;
 
@@ -30,6 +31,61 @@ public sealed class MidTermSettingsPublicTests
         using var unrelatedPatch = JsonDocument.Parse("""{"showAgentMessageTimestamps":true}""");
         MidTermSettingsPatch.Merge(MidTermSettingsPublic.FromSettings(saved), unrelatedPatch.RootElement).ApplyTo(saved);
         Assert.Equal(enabled, saved.ShowAgentTechnicalDetails);
+    }
+
+    [Fact]
+    public void AcpPromptSuggestionsViaAir_SettingsControlOnlyEligibleAdapters()
+    {
+        var directory = Directory.CreateTempSubdirectory("tlbx-acp-settings-");
+        try
+        {
+            var service = new SettingsService(directory.FullName);
+            var catalog = new AcpAgentCatalogService(service);
+            Assert.True(catalog.TryGetDefinition("codex-air", out var builtIn));
+            Assert.Equal("codex-acp", builtIn.CommandName);
+
+            var executable = Path.Combine(directory.FullName, "codex-acp.cmd");
+            var wrapper = Path.Combine(directory.FullName, "adapter");
+            File.WriteAllText(executable, string.Empty);
+            File.WriteAllText(wrapper, string.Empty);
+            File.WriteAllText(catalog.ManifestPath, JsonSerializer.Serialize(new
+            {
+                agents = new object[]
+                {
+                    new { profile = "custom-codex", name = "Custom Codex", command = executable },
+                    new { profile = "compatible", name = "Compatible", command = wrapper, jetBrainsAir = true },
+                    new { profile = "plain", name = "Plain", command = wrapper }
+                }
+            }));
+            Assert.False(catalog.ContainsProfile("codex-air"));
+
+            var settings = service.Load();
+            Assert.False(MidTermSettingsPublic.FromSettings(settings).AcpPromptSuggestionsViaAir);
+            Assert.False(AirEnabled("custom-codex"));
+            using var enable = JsonDocument.Parse("""{"acpPromptSuggestionsViaAir":true}""");
+            MidTermSettingsPatch.Merge(MidTermSettingsPublic.FromSettings(settings), enable.RootElement).ApplyTo(settings);
+            service.Save(settings);
+            var saved = new SettingsService(directory.FullName).Load();
+            Assert.True(MidTermSettingsPublic.FromSettings(saved).AcpPromptSuggestionsViaAir);
+            Assert.True(AirEnabled("custom-codex"));
+            Assert.True(AirEnabled("compatible"));
+            Assert.False(AirEnabled("plain"));
+
+            using var disable = JsonDocument.Parse("""{"acpPromptSuggestionsViaAir":false}""");
+            MidTermSettingsPatch.Merge(MidTermSettingsPublic.FromSettings(settings), disable.RootElement).ApplyTo(settings);
+            Assert.False(AirEnabled("custom-codex"));
+            Assert.False(AirEnabled("compatible"));
+
+            bool AirEnabled(string profile)
+            {
+                Assert.True(catalog.TryResolve(profile, null, out var agent));
+                return agent.JetBrainsAir;
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     [Fact]

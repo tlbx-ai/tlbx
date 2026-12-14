@@ -198,7 +198,6 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                 !string.Equals(Path.GetFullPath(attach.WorkingDirectory), Path.GetFullPath(_workingDirectory!), pathComparison) ||
                 !string.Equals(Path.GetFullPath(binaryPath), Path.GetFullPath(_binaryPath!), pathComparison) ||
                 !(attach.ExecutableArguments ?? []).SequenceEqual(_executableArguments, StringComparer.Ordinal) ||
-                attach.JetBrainsAir != _jetBrainsAir ||
                 !string.Equals(attach.AuthenticationMethodId, _authenticationMethodId, StringComparison.Ordinal) ||
                 !attach.EnvironmentVariables.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                     .SequenceEqual(_environmentVariables.OrderBy(pair => pair.Key, StringComparer.Ordinal)) ||
@@ -210,6 +209,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
 
             // mt reconnects to this persistent host after a web-server restart.
             // Its ownership handshake must not create another provider conversation.
+            // Keep the AIR capabilities negotiated at initialize until this process exits.
             return Accepted(command.CommandId, command.SessionId);
         }
 

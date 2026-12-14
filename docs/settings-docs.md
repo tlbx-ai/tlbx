@@ -204,6 +204,7 @@ Notes:
   `Per-machine Pin / Clear Pin` — hub trust pin API, endpoint-managed, Immediate.
   `Per-machine Remove Machine` — hub delete API, endpoint-managed, Immediate.
 - `Integrations`
+  `Tab prompt suggestions for ACP` — `acpPromptSuggestionsViaAir`, `settings.json`, new sessions. Enables JetBrains AIR for Codex via ACP and compatible custom adapters. Off by default.
   `Tmux Compatibility` — `tmuxCompatibility`, `settings.json`, Server-only. Injects the tlbx tmux shim for AI tools. Disable it if you are running real tmux inside tlbx sessions, especially over SSH.
 
 Notes:

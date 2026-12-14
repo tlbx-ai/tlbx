@@ -6774,6 +6774,7 @@
           "showAgentMessageTimestamps",
           "showAgentTechnicalDetails",
           "agentWarmPoolEnabled",
+          "acpPromptSuggestionsViaAir",
           "toolCallOutputLines",
           "agentImagePreviewWidth",
           "agentChatFontScale",
@@ -6905,6 +6906,9 @@
             "type": "boolean"
           },
           "agentWarmPoolEnabled": {
+            "type": "boolean"
+          },
+          "acpPromptSuggestionsViaAir": {
             "type": "boolean"
           },
           "toolCallOutputLines": {

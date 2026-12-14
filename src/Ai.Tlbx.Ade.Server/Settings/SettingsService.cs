@@ -583,6 +583,7 @@ public sealed class SettingsService
         current.CodexDefaultAppServerControlModel = old.CodexDefaultAppServerControlModel;
         current.CodexEnvironmentVariables = old.CodexEnvironmentVariables;
         current.AgentWarmPoolEnabled = old.AgentWarmPoolEnabled;
+        current.AcpPromptSuggestionsViaAir = old.AcpPromptSuggestionsViaAir;
         current.FontSize = old.FontSize;
         current.FontFamily = old.FontFamily;
         current.CustomGlyphs = old.CustomGlyphs;
