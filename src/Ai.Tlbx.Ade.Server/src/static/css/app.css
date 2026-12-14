@@ -6834,6 +6834,63 @@ body::before {
   }
 }
 
+#vault-content {
+  overflow-wrap: anywhere;
+}
+
+.vault-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#vault-content :is(input, select, textarea) {
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border-emphasis);
+  border-radius: var(--radius-md);
+  font: inherit;
+}
+
+#vault-content .vault-actions input {
+  flex: 1 1 140px;
+}
+
+#vault-content textarea {
+  font-family: var(--font-mono);
+  resize: vertical;
+}
+
+#vault-content label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.vault-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px;
+  background: var(--bg-dropdown);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+}
+
+#vault-content [role='alert'] {
+  color: var(--accent-red);
+}
+
+#vault-content [role='alert']:empty {
+  display: none;
+}
+
 /* Security, release evidence, and authoritative notices */
 .integrity-links {
   display: grid;

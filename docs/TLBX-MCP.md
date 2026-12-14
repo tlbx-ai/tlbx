@@ -156,6 +156,40 @@ and browser automation. Fixed API tools invoke the existing registered C# route
 handlers with the authenticated caller context. JSON arguments preserve literal
 Unicode, newlines and binary/base64 payloads without shell quoting.
 
+### Secrets
+
+Open Settings > Secrets to manage entries. Discover the `secrets` domain for schemas.
+`secrets_list` and `secrets_describe` expose metadata, including field names.
+Keep values out of metadata. `secrets_set` creates an entry or replaces the
+entire entry named by `originalName`. `secrets_delete` removes one entry.
+Explicit `secrets_get` and `secrets_set` expose values to the agent and its history.
+
+Native stdio supports `secrets_import` (new entry from a file or successful command
+stdout) and `secrets_exec` (run as the adapter user). Example `workflow_run` with
+a trusted script and a preexisting entry named `deploy`:
+
+```json
+{"steps":[["secrets_exec",{
+  "executable":"python",
+  "arguments":["deploy.py"],
+  "env":{"API_KEY":"secret://deploy/token"},
+  "files":{"CERT_PATH":"secret://deploy/certificate"}
+}]]}
+```
+
+URL-escape names and fields separately. `files` passes temporary file paths in
+environment variables. `stdin` takes one reference. Both support binary fields.
+The adapter resolves references in memory. Commands can disclose secrets through
+transformed output or child processes. Exact output masking is best effort.
+Only grant full MCP access to trusted clients.
+
+The installation password guards interactive reveal and JSON transfer.
+**Exports contain plaintext**, including Base64-encoded binary fields. Protect them
+separately. Use export/import for migration. The database alone cannot restore the
+vault. Keys use Windows DPAPI, macOS user Keychain, or a private key file under
+the service user's local application data (`tlbx-vault-keys`, fallback
+`/var/lib/tlbx-vault-keys`) on Unix without Keychain.
+
 ### Native adapter freshness
 
 Native `context_get` reports both `serverVersion` and `adapterVersion`, plus

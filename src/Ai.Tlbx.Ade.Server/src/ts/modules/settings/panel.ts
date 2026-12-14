@@ -9,6 +9,7 @@ import type { FirewallRuleStatusResponse, SystemHealth } from '../../types';
 import { sessionTerminals, dom } from '../../state';
 import { $settingsOpen, $activeSessionId, $sessionList, $windowsBuildNumber } from '../../stores';
 import { fetchSettings, unbindSettingsAutoSave } from './persistence';
+import { setVaultVisible } from './vault';
 import { initSettingsTabs } from './tabs';
 import { initAiProviderSettings } from './aiProviders';
 import { stopLatencyMeasurement } from '../diagnostics';
@@ -98,6 +99,7 @@ export function closeSettings(): void {
   releaseBackButtonLayer?.();
   releaseBackButtonLayer = null;
 
+  setVaultVisible(false);
   unbindSettingsAutoSave();
   stopLatencyMeasurement();
   $settingsOpen.set(false);

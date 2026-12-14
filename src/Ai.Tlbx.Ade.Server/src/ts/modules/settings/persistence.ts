@@ -872,7 +872,7 @@ export function bindSettingsAutoSave(): void {
       );
     });
 
-  settingsView.querySelectorAll('textarea').forEach((el) => {
+  settingsView.querySelectorAll('textarea:not(#vault-content textarea)').forEach((el) => {
     if (!(el instanceof HTMLTextAreaElement)) {
       return;
     }

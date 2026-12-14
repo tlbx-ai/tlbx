@@ -220,7 +220,7 @@ internal static class TlbxMcpStdioCommand
                             return await TlbxMcpIsolatedProcessTool.InvokeLocalAsync(effectiveParams, ct).ConfigureAwait(false);
                         if (effectiveParams?.Name == TlbxMcpProcessWaitTool.ToolName)
                             return await TlbxMcpProcessWaitTool.InvokeLocalAsync(effectiveParams, ct).ConfigureAwait(false);
-                        if (effectiveParams?.Name is TlbxMcpFileCallTool.ToolName or TlbxMcpArtifactSaveTool.ToolName or TlbxMcpOutputFileTool.ToolName)
+                        if (effectiveParams?.Name is "secrets_exec" or "secrets_import" or TlbxMcpFileCallTool.ToolName or TlbxMcpArtifactSaveTool.ToolName or TlbxMcpOutputFileTool.ToolName)
                             return await ExecuteWithReconnectAsync(
                                 getUpstream, reconnectUpstream, retryAfterReconnect: false,
                                 (upstream, token) => TlbxMcpNativeWorkflow.InvokeNativeStepAsync(upstream, effectiveParams, token),
@@ -404,7 +404,7 @@ internal static class TlbxMcpStdioCommand
             || string.IsNullOrWhiteSpace(toolVal.GetString()))
             return false;
         var name = toolVal.GetString()!.Trim();
-        if (name is not ("process_run_isolated" or TlbxMcpProcessWaitTool.ToolName or TlbxMcpFileCallTool.ToolName
+        if (name is not ("secrets_exec" or "secrets_import" or "process_run_isolated" or TlbxMcpProcessWaitTool.ToolName or TlbxMcpFileCallTool.ToolName
             or TlbxMcpArtifactSaveTool.ToolName or TlbxMcpOutputFileTool.ToolName or "update_apply"
             or "workflow_run" or "context_get" or "context_repair" or TlbxMcpDiscoverTool.ToolName))
             return false;

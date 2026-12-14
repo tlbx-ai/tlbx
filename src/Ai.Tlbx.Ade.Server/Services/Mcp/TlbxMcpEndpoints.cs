@@ -31,6 +31,7 @@ internal static class TlbxMcpEndpoints
             .Concat(TlbxMcpApiTools.CreateTools())
             .Concat(TlbxMcpTmuxTool.CreateTools())
             .Concat(TlbxMcpArtifactTools.CreateTools())
+            .Concat(TlbxMcpVaultTools.CreateTools())
             .Append(new TlbxMcpClientLocalTool())
             .Append(new TlbxMcpClientLocalTool(TlbxMcpProcessWaitTool.Definition))
             .Append(new TlbxMcpFileCallTool())
