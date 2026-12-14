@@ -229,6 +229,90 @@ public sealed class ConnectTunnelHttpBodyTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Fact]
+    [SuppressMessage("Usage", "IDISP014:Use a single instance of HttpClient", Justification = "Each protocol fixture owns one isolated capturing handler and client.")]
+    public async Task StreamedResponseExceedingTwentyMegabytesPreservesEveryByteAndContentLength()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Skip("This host fixture uses the Windows settings/DPAPI build.");
+        var directory = Path.Combine(Path.GetTempPath(), "tlbx-connect-stream-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var settings = new SettingsService(directory);
+            var auth = new AuthService(settings, new ApiKeyService(settings));
+            // 24 MiB binary payload — exceeds the legacy 20 MiB single-shot MaximumBody limit.
+            const int totalSize = 24 * 1024 * 1024 + 137;
+            var expected = new byte[totalSize];
+            for (var i = 0; i < expected.Length; i++) expected[i] = (byte)((i * 31) & 0xFF);
+
+            using var handler = new CaptureHandler(expected, knownLength: true, mediaType: "application/octet-stream");
+            using var http = new HttpClient(handler, disposeHandler: false);
+
+            var received = new ConnectFrames();
+            var challengeDone = new TaskCompletionSource<ConnectEnvelope>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var authDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var streamEnd = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            ConnectEnvelope? headMeta = null;
+            var chunkCount = 0;
+            using var assembled = new MemoryStream(totalSize);
+
+            using var peer = ConnectV3ProtocolTests.CreateUnauthenticatedPeer(out var prove);
+            await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"),
+                new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), auth, http,
+                (signal, _) =>
+                {
+                    var frame = received.ReceiveFrame(signal.Span);
+                    if (frame is not { } done) return Task.CompletedTask;
+                    if (done.Version == ConnectFrames.JsonFrameVersion)
+                    {
+                        var env = JsonSerializer.Deserialize(done.Payload, ConnectJsonContext.Default.ConnectEnvelope)!;
+                        if (env.Type == "authChallenge") challengeDone.TrySetResult(env);
+                        else if (env.Type == "authOk") authDone.TrySetResult();
+                        else if (env.Type == "http-head") headMeta = env;
+                        else if (env.Type == "http-end") streamEnd.TrySetResult();
+                        else if (env.Type == "http-error") streamEnd.TrySetException(new InvalidOperationException(env.Reason ?? "http-error"));
+                    }
+                    else if (done.Version == ConnectFrames.BinaryEnvelopeVersion)
+                    {
+                        var (metaUtf8, payload) = ConnectFrames.UnpackBinaryEnvelope(done.Payload);
+                        var env = JsonSerializer.Deserialize(metaUtf8.Span, ConnectJsonContext.Default.ConnectEnvelope)!;
+                        if (env.Type == "http-chunk")
+                        {
+                            chunkCount++;
+                            Assert.InRange(payload.Length, 1, ConnectTunnel.StreamChunkSize);
+                            assembled.Write(payload.Span);
+                        }
+                    }
+                    return Task.CompletedTask;
+                }, peer, TestContext.Current.CancellationToken);
+
+            await tunnel.BeginAuthenticationAsync();
+            var challenge = await challengeDone.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            var sender = new ConnectFrames();
+            var proof = prove(challenge);
+            proof.BinaryFrames = true;
+            foreach (var f in sender.Encode(JsonSerializer.SerializeToUtf8Bytes(proof, ConnectJsonContext.Default.ConnectEnvelope)))
+                await tunnel.ReceiveFrameAsync(f);
+            await authDone.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            var req = new ConnectEnvelope
+            {
+                Type = "http", Id = "stream-24m", Method = "GET", Path = "/api/files/view?path=large.bin",
+                AcceptStream = true
+            };
+            foreach (var f in sender.Encode(JsonSerializer.SerializeToUtf8Bytes(req, ConnectJsonContext.Default.ConnectEnvelope)))
+                await tunnel.ReceiveFrameAsync(f);
+
+            await streamEnd.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            Assert.NotNull(headMeta);
+            Assert.Equal(200, headMeta!.Status);
+            Assert.Equal(totalSize.ToString(System.Globalization.CultureInfo.InvariantCulture), headMeta.Headers!["Content-Length"]);
+            Assert.True(chunkCount >= 192, $"Expected >= 192 chunks for 24 MiB, got {chunkCount}");
+            Assert.Equal(expected, assembled.ToArray());
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [SuppressMessage("Usage", "IDISP014:Use a single instance of HttpClient", Justification = "Each protocol fixture owns one isolated capturing handler and client.")]
     private static async Task<ConnectEnvelope> RoundTripAsync(CaptureHandler handler, ConnectEnvelope request)
     {
@@ -264,7 +348,7 @@ public sealed class ConnectTunnelHttpBodyTests
         public override bool CanSeek => false;
     }
 
-    private sealed class CaptureHandler(byte[] response, bool knownLength = true) : HttpMessageHandler
+    private sealed class CaptureHandler(byte[] response, bool knownLength = true, string mediaType = "application/javascript") : HttpMessageHandler
     {
         public int RequestCount { get; private set; }
         public byte[]? Body { get; private set; }
@@ -276,7 +360,7 @@ public sealed class ConnectTunnelHttpBodyTests
             Body = request.Content is null ? null : await request.Content.ReadAsByteArrayAsync(cancellationToken);
             ContentType = request.Content?.Headers.ContentType?.ToString();
             HttpContent content = knownLength ? new ByteArrayContent(response) : new StreamContent(new NonSeekableMemoryStream(response));
-            content.Headers.ContentType = new MediaTypeHeaderValue("application/javascript");
+            content.Headers.ContentType = new MediaTypeHeaderValue(mediaType);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
         }
     }

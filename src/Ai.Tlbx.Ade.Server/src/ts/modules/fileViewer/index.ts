@@ -1011,6 +1011,7 @@ async function renderFile(load: FileViewLoad, info: FilePathInfo): Promise<void>
     const video = document.createElement('video');
     video.className = 'file-viewer-video';
     video.controls = true;
+    video.playsInline = true;
     video.autoplay = true;
     video.muted = true;
     video.src = viewUrl;
