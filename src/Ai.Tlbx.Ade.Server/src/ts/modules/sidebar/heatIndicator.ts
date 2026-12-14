@@ -1,13 +1,24 @@
 /** Text activity comes only from the server. CSS owns the finite cooldown;
  * transport bytes, replay and application busy state never rearm it. */
 import { $sessionList } from '../../stores';
+import {
+  APP_SERVER_CONTROL_TURN_ACCEPTED_EVENT,
+  APP_SERVER_CONTROL_TURN_FAILED_EVENT,
+  APP_SERVER_CONTROL_TURN_SUBMITTED_EVENT,
+  type AppServerControlTurnAcceptedEventDetail,
+  type AppServerControlTurnFailedEventDetail,
+  type AppServerControlTurnSubmittedEventDetail,
+} from '../appServerControl/input';
 import { getCurrentLocale, t } from '../i18n';
 
 const COOL_MS = 30_000;
+const OPTIMISTIC_BUSY_TIMEOUT_MS = 15_000;
 interface HeatState {
   stamp: string | null;
   activityAt: number | null;
   busy: boolean;
+  optimisticBusy: boolean;
+  optimisticBusyTimer: number | null;
   element: HTMLElement | null;
   cycle: boolean;
 }
@@ -16,18 +27,74 @@ let unsubscribe: (() => void) | null = null;
 function stateFor(id: string): HeatState {
   let state = sessions.get(id);
   if (!state) {
-    state = { stamp: null, activityAt: null, busy: false, element: null, cycle: false };
+    state = {
+      stamp: null,
+      activityAt: null,
+      busy: false,
+      optimisticBusy: false,
+      optimisticBusyTimer: null,
+      element: null,
+      cycle: false,
+    };
     sessions.set(id, state);
   }
   return state;
 }
+function isEffectiveBusy(state: HeatState): boolean {
+  return state.busy || state.optimisticBusy;
+}
+function clearOptimisticBusyTimer(state: HeatState): void {
+  if (state.optimisticBusyTimer !== null) {
+    window.clearTimeout(state.optimisticBusyTimer);
+    state.optimisticBusyTimer = null;
+  }
+}
+function markOptimisticBusy(id: string): void {
+  if (!id) return;
+  const state = stateFor(id);
+  const wasBusy = isEffectiveBusy(state);
+  clearOptimisticBusyTimer(state);
+  state.optimisticBusy = true;
+  state.activityAt = Date.now();
+  state.optimisticBusyTimer = window.setTimeout(() => {
+    state.optimisticBusyTimer = null;
+    if (!state.optimisticBusy) return;
+    state.optimisticBusy = false;
+    if (!state.busy) {
+      state.activityAt = Date.now();
+      render(state);
+    }
+  }, OPTIMISTIC_BUSY_TIMEOUT_MS);
+  if (!wasBusy) render(state);
+}
+function clearOptimisticBusy(id: string): void {
+  const state = sessions.get(id);
+  if (!state || !state.optimisticBusy) return;
+  clearOptimisticBusyTimer(state);
+  state.optimisticBusy = false;
+  if (!state.busy) {
+    render(state);
+  }
+}
+function onTurnSubmitted(event: Event): void {
+  const detail = (event as CustomEvent<AppServerControlTurnSubmittedEventDetail>).detail;
+  if (detail.sessionId) markOptimisticBusy(detail.sessionId);
+}
+function onTurnAccepted(event: Event): void {
+  const detail = (event as CustomEvent<AppServerControlTurnAcceptedEventDetail>).detail;
+  if (detail.sessionId) markOptimisticBusy(detail.sessionId);
+}
+function onTurnFailed(event: Event): void {
+  const detail = (event as CustomEvent<AppServerControlTurnFailedEventDetail>).detail;
+  if (detail.sessionId) clearOptimisticBusy(detail.sessionId);
+}
 function ageOf(state: HeatState): number {
-  if (state.busy) return 0;
+  if (isEffectiveBusy(state)) return 0;
   return state.activityAt === null ? COOL_MS : Math.max(0, Date.now() - state.activityAt);
 }
 function render(state: HeatState): void {
   if (!state.element) return;
-  if (state.busy && !document.hidden) {
+  if (isEffectiveBusy(state) && !document.hidden) {
     state.element.dataset.heatBusy = 'true';
     state.element.style.removeProperty('--heat-age');
     state.element.style.setProperty('--heat-fade', 'none');
@@ -64,27 +131,39 @@ export function recordTextActivity(id: string, stamp: string | null, ageMs: numb
   state.activityAt = activityAt;
   render(state);
 }
-function syncBusyState(id: string, isBusy: boolean): boolean {
+function syncBusyState(id: string, isBusy: boolean, supervisorState: string | null): boolean {
   if (isBusy) {
     const state = stateFor(id);
-    const wasBusy = state.busy;
+    const wasBusy = isEffectiveBusy(state);
+    clearOptimisticBusyTimer(state);
+    state.optimisticBusy = false;
     state.busy = true;
     state.activityAt = Date.now();
     if (!wasBusy) render(state);
     return true;
   }
   const existing = sessions.get(id);
-  if (existing?.busy) {
+  if (!existing) return false;
+  if (existing.optimisticBusy && (supervisorState === 'blocked' || supervisorState === 'dead')) {
+    clearOptimisticBusyTimer(existing);
+    existing.optimisticBusy = false;
+  }
+  if (existing.busy) {
     existing.busy = false;
     existing.activityAt = Date.now();
+    render(existing);
+  } else if (existing.optimisticBusy) {
+    return true;
+  } else if (supervisorState === 'blocked' || supervisorState === 'dead') {
     render(existing);
   }
   return false;
 }
 
 function syncSessionSnapshot(session: ReturnType<typeof $sessionList.get>[number]): void {
-  const isBusy = session.appServerControlOnly && session.supervisor?.state === 'busy-turn';
-  if (syncBusyState(session.id, isBusy)) return;
+  const supervisorState = session.supervisor?.state ?? null;
+  const isBusy = session.appServerControlOnly && supervisorState === 'busy-turn';
+  if (syncBusyState(session.id, isBusy, supervisorState)) return;
   if (session.appServerControlOnly && !session.supervisor?.lastTextOutputAt) {
     const state = sessions.get(session.id);
     if (state?.stamp) {
@@ -119,7 +198,12 @@ export function unregisterHeatCanvas(id: string): void {
 }
 export function pruneHeatSessions(ids: Iterable<string>): void {
   const valid = new Set(ids);
-  for (const id of sessions.keys()) if (!valid.has(id)) sessions.delete(id);
+  for (const [id, state] of sessions.entries()) {
+    if (!valid.has(id)) {
+      clearOptimisticBusyTimer(state);
+      sessions.delete(id);
+    }
+  }
 }
 export function getDisplayedSessionHeat(id: string): number {
   const state = sessions.get(id);
@@ -153,11 +237,20 @@ export function initHeatIndicator(): void {
   unsubscribe = $sessionList.subscribe(syncSnapshots);
   document.addEventListener('visibilitychange', resume);
   window.addEventListener('pageshow', resume);
+  window.addEventListener(APP_SERVER_CONTROL_TURN_SUBMITTED_EVENT, onTurnSubmitted);
+  window.addEventListener(APP_SERVER_CONTROL_TURN_ACCEPTED_EVENT, onTurnAccepted);
+  window.addEventListener(APP_SERVER_CONTROL_TURN_FAILED_EVENT, onTurnFailed);
 }
 export function destroyHeatIndicator(): void {
   unsubscribe?.();
   unsubscribe = null;
   document.removeEventListener('visibilitychange', resume);
   window.removeEventListener('pageshow', resume);
+  window.removeEventListener(APP_SERVER_CONTROL_TURN_SUBMITTED_EVENT, onTurnSubmitted);
+  window.removeEventListener(APP_SERVER_CONTROL_TURN_ACCEPTED_EVENT, onTurnAccepted);
+  window.removeEventListener(APP_SERVER_CONTROL_TURN_FAILED_EVENT, onTurnFailed);
+  for (const state of sessions.values()) {
+    clearOptimisticBusyTimer(state);
+  }
   sessions.clear();
 }
