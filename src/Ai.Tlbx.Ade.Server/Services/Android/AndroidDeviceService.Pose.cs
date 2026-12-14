@@ -103,9 +103,9 @@ public sealed partial class AndroidDeviceService
             if (preset == "auto")
             {
                 var initial = _initialRotations.GetValueOrDefault(key, ("default", fold.Rotation));
-                await _adb.ShellAsync(serial,
-                    $"cmd device_state state reset; settings put system user_rotation {initial.Item2}; wm fixed-to-user-rotation {initial.Item1}", token)
-                    .ConfigureAwait(false);
+                var restore = string.Create(CultureInfo.InvariantCulture,
+                    $"cmd device_state state reset; settings put system user_rotation {initial.Item2}; wm fixed-to-user-rotation {initial.Item1}");
+                await _adb.ShellAsync(serial, restore, token).ConfigureAwait(false);
                 _initialRotations.Remove(key);
             }
             else if (preset is not null || orientation is not null)
@@ -127,9 +127,12 @@ public sealed partial class AndroidDeviceService
                 _initialRotations.TryAdd(key, (fold.RotationMode, fold.Rotation));
                 // SystemUI can immediately reverse 'wm user-rotation lock' on posture changes.
                 // Fix this emulator's rotation until Auto restores the original settings.
-                var change = requested.HasValue ? $"cmd device_state state {requested.Value}; " : "";
-                await _adb.ShellAsync(serial, change + $"wm fixed-to-user-rotation enabled; settings put system user_rotation {rotation}", token)
-                    .ConfigureAwait(false);
+                var change = requested.HasValue
+                    ? string.Create(CultureInfo.InvariantCulture, $"cmd device_state state {requested.Value}; ")
+                    : "";
+                var command = string.Create(CultureInfo.InvariantCulture,
+                    $"{change}wm fixed-to-user-rotation enabled; settings put system user_rotation {rotation}");
+                await _adb.ShellAsync(serial, command, token).ConfigureAwait(false);
             }
 
             var changed = preset is not null || orientation is not null;
@@ -183,15 +186,15 @@ public sealed partial class AndroidDeviceService
 
     private static int Number(Match match, int group) => int.Parse(match.Groups[group].Value, CultureInfo.InvariantCulture);
 
-    [GeneratedRegex(@"(?:fold|hinge)-\[(\d{1,6}),(\d{1,6}),(\d{1,6}),(\d{1,6})\]", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:fold|hinge)-\[(\d{1,6}),(\d{1,6}),(\d{1,6}),(\d{1,6})\]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 1000)]
     private static partial Regex HingeBounds();
 
-    [GeneratedRegex(@"identifier=(\d{1,6}),\s*name='(CLOSED|HALF_OPENED|OPENED)'", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"identifier=(\d{1,6}),\s*name='(CLOSED|HALF_OPENED|OPENED)'", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 1000)]
     private static partial Regex FoldStates();
 
-    [GeneratedRegex(@"\bcur=(\d{1,6})x(\d{1,6})", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bcur=(\d{1,6})x(\d{1,6})", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 1000)]
     private static partial Regex DisplaySize();
 
-    [GeneratedRegex(@"^mRotation=([0-3])\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^mRotation=([0-3])\b", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 1000)]
     private static partial Regex DisplayRotation();
 }

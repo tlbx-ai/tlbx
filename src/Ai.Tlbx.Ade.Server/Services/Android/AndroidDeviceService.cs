@@ -17,7 +17,7 @@ public sealed class AndroidApprovalRequiredException(string serial, string sessi
 /// Manages cross-platform ADB device control, per-session one-time device approval,
 /// chained action batches, screenshot/screenrecord artifacts, and UI hierarchy dumps.
 /// </summary>
-public sealed partial class AndroidDeviceService
+public sealed partial class AndroidDeviceService : IDisposable
 {
     private const int MaxBatchSteps = 40;
     private const int MaxStepDelayMs = 15_000;
@@ -25,6 +25,7 @@ public sealed partial class AndroidDeviceService
     private static readonly TimeSpan MaxArtifactAge = TimeSpan.FromHours(24);
 
     private readonly AdbWireClient _adb;
+    private readonly TtyHostSessionManager? _sessionManager;
     private readonly IosMacDeviceService? _iosService;
     private readonly SessionPathAllowlistService? _allowlistService;
     private readonly string _artifactDir;
@@ -53,6 +54,7 @@ public sealed partial class AndroidDeviceService
         string? approvedDevicesPath = null)
     {
         _allowlistService = allowlistService;
+        _sessionManager = sessionManager;
         _iosService = iosService;
         _adb = adb ?? new AdbWireClient();
         _artifactDir = artifactDir ?? Path.Combine(Path.GetTempPath(), "tlbx-android-artifacts");
@@ -67,6 +69,12 @@ public sealed partial class AndroidDeviceService
         {
             sessionManager.OnSessionClosed += ClearSessionApprovals;
         }
+    }
+
+    public void Dispose()
+    {
+        if (_sessionManager is not null) _sessionManager.OnSessionClosed -= ClearSessionApprovals;
+        _androidPoseGate.Dispose();
     }
 
     public bool IsApprovedForSession(string? sessionId, string serial)
