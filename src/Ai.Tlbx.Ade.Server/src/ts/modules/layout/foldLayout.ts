@@ -1,3 +1,4 @@
+import { isNativeWorkspace } from '../nativeWorkspace';
 import { requestSizeControlForCurrentInput } from '../comms';
 import { autoResizeAllTerminalsImmediate } from '../terminal/scaling';
 import { hasPrecisePointer } from '../touchController/detection';
@@ -62,7 +63,7 @@ function undividedLayout(docked: Element | null, split: Element | null): string 
   return split ? 'book-split' : 'flat';
 }
 
-// Only the iOS workspace bridge supplies the visible division. A split-screen
+// The native shells report the visible division in viewport coordinates. A split-screen
 // window may have no division at all, even when the device itself is folded.
 function chooseLayout(app: HTMLElement, fold: string): string {
   const docked = app.querySelector(dockSelector + ':not(.hidden)');
@@ -90,9 +91,9 @@ function chooseLayout(app: HTMLElement, fold: string): string {
 export function initFoldLayout(renderSessions: () => void): void {
   const root = document.documentElement;
   const app = document.getElementById('app');
-  if (root.dataset.tlbxIos !== '1' || !app) return;
+  if (!isNativeWorkspace() || !app) return;
 
-  // A workspace can start on the cover, before iOS reports any division.
+  // A workspace can start on the cover before the system reports a fold.
   let listeningForTaps = hasPrecisePointer();
   if (listeningForTaps) bindTerminalTaps(app);
   let pending = 0;
@@ -123,8 +124,8 @@ export function initFoldLayout(renderSessions: () => void): void {
     panels.disconnect();
     window.removeEventListener('resize', refresh);
     if (root.dataset.tlbxFold || root.dataset.tlbxFoldKeys) {
-      // Only a workspace that actually visited the inner display opts in.
-      // Keep input working when the keyboard covers the division.
+      // The shell can confirm a hinge on the cover before the inner display
+      // opens. Keep input working when the keyboard covers the division.
       if (!root.dataset.tlbxFoldKeys) root.dataset.tlbxFoldKeys = '1';
       if (!listeningForTaps) {
         bindTerminalTaps(app);
@@ -140,6 +141,8 @@ export function initFoldLayout(renderSessions: () => void): void {
     }
     refresh();
   };
-  new MutationObserver(sync).observe(root, { attributeFilter: ['data-tlbx-fold'] });
+  new MutationObserver(sync).observe(root, {
+    attributeFilter: ['data-tlbx-fold', 'data-tlbx-fold-keys'],
+  });
   sync();
 }

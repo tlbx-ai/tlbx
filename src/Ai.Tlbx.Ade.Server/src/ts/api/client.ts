@@ -9,9 +9,9 @@
  */
 
 import {
-  requireIosAgentConsent,
-  requireIosProviderConsent,
-} from '../modules/appServerControl/iosAiConsent';
+  requireNativeAgentConsent,
+  requireNativeProviderConsent,
+} from '../modules/appServerControl/nativeAiConsent';
 import createClient from 'openapi-fetch';
 import type { FetchResponse, MaybeOptionalInit } from 'openapi-fetch';
 import type { MediaType, PathsWithMethod } from 'openapi-typescript-helpers';
@@ -451,7 +451,7 @@ export async function bootstrapWorker(
   request: WorkerBootstrapRequest,
 ): Promise<{ data: WorkerBootstrapResponse | undefined; response: Response }> {
   if (request.appServerControlOnly || request.handoffSourceSessionId) {
-    await requireIosProviderConsent(request.profile);
+    await requireNativeProviderConsent(request.profile);
   }
   return postJsonWithProblem(
     '/api/workers/bootstrap',
@@ -550,7 +550,7 @@ export async function getGlobalConversations(options?: {
 export async function resumeGlobalConversation(
   request: ResumeGlobalConversationRequest,
 ): Promise<ResumeGlobalConversationResponse> {
-  await requireIosProviderConsent(request.provider, request.model);
+  await requireNativeProviderConsent(request.provider, request.model);
   const response = await fetch('/api/conversations/resume', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -566,7 +566,7 @@ export async function switchAgentSessionHarness(
   sessionId: string,
   request: AgentHarnessHandoffRequest,
 ): Promise<AgentHarnessHandoffResponse> {
-  await requireIosProviderConsent(request.targetProvider, request.targetModel);
+  await requireNativeProviderConsent(request.targetProvider, request.targetModel);
   const response = await fetch(
     `/api/sessions/${encodeURIComponent(sessionId)}/agent-control/handoff`,
     {
@@ -706,7 +706,7 @@ export async function getSessionAgentFeed(
 }
 
 export async function sendSessionPrompt(id: string, request: SessionPromptRequest): Promise<void> {
-  await requireIosAgentConsent(id);
+  await requireNativeAgentConsent(id);
   const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/input/prompt`, {
     method: 'POST',
     headers: {
@@ -860,7 +860,7 @@ export async function compactAppServerControlSession(
   id: string,
   instructions?: string | null,
 ): Promise<AppServerControlCommandAcceptedResponse> {
-  await requireIosAgentConsent(id);
+  await requireNativeAgentConsent(id);
   const trimmed = instructions?.trim();
   const init: RequestInit = {
     method: 'POST',
@@ -913,7 +913,7 @@ export async function askAgentSideQuestion(
   id: string,
   question: string,
 ): Promise<AgentSideQuestionResponse> {
-  await requireIosAgentConsent(id);
+  await requireNativeAgentConsent(id);
   return fetchAppServerControlJson(
     `/api/sessions/${encodeURIComponent(id)}/agent-control/btw`,
     'Side question failed.',

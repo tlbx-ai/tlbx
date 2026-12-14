@@ -1,4 +1,4 @@
-import { requireIosAgentConsent } from '../appServerControl/iosAiConsent';
+import { requireNativeAgentConsent } from '../appServerControl/nativeAiConsent';
 import { beginQuestionAnswer, getQuestionAnswer } from '../smartInput/questionAnswer';
 import { showDevErrorDialog } from '../../utils/devErrorDialog';
 import {
@@ -318,7 +318,7 @@ function createApprovalButtonRow(
           request.requestId,
           async () => {
             if (option.kind === 'allow_once' || option.kind === 'allow_always') {
-              await requireIosAgentConsent(sessionId);
+              await requireNativeAgentConsent(sessionId);
             }
             return selectAppServerControlPermissionOption(
               sessionId,

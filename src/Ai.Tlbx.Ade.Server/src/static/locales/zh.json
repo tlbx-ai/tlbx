@@ -179,6 +179,7 @@
   "agentView.unknownTime": "未知",
   "androidDevice.angle": "折叠角度",
   "androidDevice.autoRefresh": "自动刷新屏幕",
+  "androidDevice.auto": "自动",
   "androidDevice.back": "返回",
   "androidDevice.book": "书本",
   "androidDevice.boot": "启动模拟器",

@@ -5,7 +5,7 @@
  * Files are uploaded to the server and the resulting path is inserted into the terminal.
  */
 
-import { requireIosAgentConsent } from '../appServerControl/iosAiConsent';
+import { requireNativeAgentConsent } from '../appServerControl/nativeAiConsent';
 import { $activeSessionId } from '../../stores';
 import type { AppServerControlAttachmentReference } from '../../api/types';
 import {
@@ -325,7 +325,7 @@ export async function uploadFile(
 ): Promise<string | null> {
   if (isAppServerControlActiveSession(sessionId)) {
     try {
-      await requireIosAgentConsent(sessionId);
+      await requireNativeAgentConsent(sessionId);
     } catch {
       return null;
     }

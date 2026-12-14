@@ -7,7 +7,7 @@
  * into unrelated sibling bars.
  */
 
-import { requireIosAgentConsent } from '../appServerControl/iosAiConsent';
+import { requireNativeAgentConsent } from '../appServerControl/nativeAiConsent';
 import {
   getQuestionAnswer,
   endQuestionAnswer,
@@ -3788,7 +3788,7 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
     if (!snapshot) return;
     const { draft, attachments, text } = snapshot;
     // Keep the draft and its attachments intact if consent is declined.
-    await requireIosAgentConsent(sessionId);
+    await requireNativeAgentConsent(sessionId);
     if (!isCurrentDocument()) return;
     if (
       await sendQuestionComposerAnswer({

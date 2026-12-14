@@ -1,3 +1,4 @@
+import { isNativeWorkspace } from '../nativeWorkspace';
 import { getAppServerControlQuickSettingsDraft } from './quickSettings';
 import { getSession } from '../../stores';
 import { showConfirm } from '../../utils/dialog';
@@ -8,15 +9,11 @@ import { t } from '../i18n';
 const grants = new Set<string>();
 const pending = new Map<string, Promise<boolean>>();
 let generation = 0;
-export const REVOKE_IOS_AI_CONSENT = 'tlbx:revoke-ai-consent';
-
-function isIosWorkspace(): boolean {
-  return typeof document !== 'undefined' && document.documentElement.dataset.tlbxIos === '1';
-}
+export const REVOKE_NATIVE_AI_CONSENT = 'tlbx:revoke-ai-consent';
 
 if (typeof window !== 'undefined') {
-  if (isIosWorkspace()) document.documentElement.dataset.tlbxConsent = '1';
-  window.addEventListener(REVOKE_IOS_AI_CONSENT, (event) => {
+  if (isNativeWorkspace()) document.documentElement.dataset.tlbxConsent = '1';
+  window.addEventListener(REVOKE_NATIVE_AI_CONSENT, (event) => {
     event.preventDefault();
     generation++;
     grants.clear();
@@ -58,11 +55,11 @@ async function ask(
   if (remember) grants.add(key);
 }
 
-export async function requireIosProviderConsent(
+export async function requireNativeProviderConsent(
   profile?: string | null,
   model?: string | null,
 ): Promise<void> {
-  if (!isIosWorkspace()) return;
+  if (!isNativeWorkspace()) return;
   const id = profile?.trim().toLowerCase();
   if (id === 'terminal') return ask('agent', t('iosConsent.configured'), false);
   const known = id && Object.prototype.hasOwnProperty.call(agents, id) ? agents[id] : undefined;
@@ -71,13 +68,13 @@ export async function requireIosProviderConsent(
   await ask('agent', provider || t('iosConsent.configured'), Boolean(id));
 }
 
-export async function requireIosAgentConsent(sessionId: string): Promise<void> {
-  if (!isIosWorkspace()) return;
+export async function requireNativeAgentConsent(sessionId: string): Promise<void> {
+  if (!isNativeWorkspace()) return;
   const session = getSession(sessionId);
   if (session?.appServerControlOnly === false) return;
   const profile = session?.profileHint;
   const model = getAppServerControlQuickSettingsDraft(sessionId).model;
-  await requireIosProviderConsent(profile, model);
+  await requireNativeProviderConsent(profile, model);
   if (
     getSession(sessionId)?.profileHint !== profile ||
     getAppServerControlQuickSettingsDraft(sessionId).model !== model
@@ -86,8 +83,8 @@ export async function requireIosAgentConsent(sessionId: string): Promise<void> {
   }
 }
 
-export async function requireIosAudioConsent(worker?: string): Promise<void> {
-  if (!isIosWorkspace()) return;
+export async function requireNativeAudioConsent(worker?: string): Promise<void> {
+  if (!isNativeWorkspace()) return;
   const provider = worker && worker !== 'openai' ? 'OpenAI + ' + worker : 'OpenAI';
   await ask(worker ? 'voice' : 'transcription', provider, true);
 }

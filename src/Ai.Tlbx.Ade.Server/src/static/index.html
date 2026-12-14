@@ -4164,12 +4164,13 @@ Enable terminal key log to capture Enter and modifier events.</pre>
                 <button type="button" id="android-device-pose-read" class="android-device-ctrl-btn" data-i18n-title="androidDevice.readPose" title="Read current pose">↻</button>
               </div>
               <div class="android-device-presets">
-                <button type="button" class="android-device-ctrl-btn" data-preset="closed" data-i18n="androidDevice.closed">Closed</button>
+                <button type="button" id="android-device-pose-closed" class="android-device-ctrl-btn" data-preset="closed" data-i18n="androidDevice.closed">Closed</button>
                 <button type="button" class="android-device-ctrl-btn" data-preset="book" data-i18n="androidDevice.book">Book</button>
                 <button type="button" class="android-device-ctrl-btn" data-preset="laptop" data-i18n="androidDevice.laptop">Laptop</button>
                 <button type="button" class="android-device-ctrl-btn" data-preset="flat" data-i18n="androidDevice.flat">Flat</button>
+                <button type="button" id="android-device-pose-auto" class="android-device-ctrl-btn hidden" data-preset="auto" data-i18n="androidDevice.auto">Auto</button>
               </div>
-              <label class="android-device-pose-row">
+              <label class="android-device-pose-row" id="android-device-angle-row">
                 <span data-i18n="androidDevice.angle">Hinge</span>
                 <input id="android-device-angle" type="range" min="0" max="180" step="1" />
                 <output id="android-device-angle-value" for="android-device-angle">—</output>

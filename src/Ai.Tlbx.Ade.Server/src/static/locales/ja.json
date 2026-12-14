@@ -179,6 +179,7 @@
   "agentView.unknownTime": "不明",
   "androidDevice.angle": "角度",
   "androidDevice.autoRefresh": "画面を自動更新",
+  "androidDevice.auto": "自動",
   "androidDevice.back": "戻る",
   "androidDevice.book": "ブック",
   "androidDevice.boot": "シミュレータを起動",

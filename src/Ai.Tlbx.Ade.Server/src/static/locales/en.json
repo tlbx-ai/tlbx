@@ -179,6 +179,7 @@
   "agentView.unknownTime": "Unknown",
   "androidDevice.angle": "Hinge",
   "androidDevice.autoRefresh": "Auto-refresh screen",
+  "androidDevice.auto": "Auto",
   "androidDevice.back": "Back",
   "androidDevice.book": "Book",
   "androidDevice.boot": "Start simulator",

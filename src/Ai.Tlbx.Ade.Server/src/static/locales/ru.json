@@ -179,6 +179,7 @@
   "agentView.unknownTime": "Неизвестно",
   "androidDevice.angle": "Угол",
   "androidDevice.autoRefresh": "Автообновление экрана",
+  "androidDevice.auto": "Авто",
   "androidDevice.back": "Назад",
   "androidDevice.book": "Книга",
   "androidDevice.boot": "Запустить симулятор",

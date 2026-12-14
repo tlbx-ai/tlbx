@@ -29125,8 +29125,60 @@ html[data-tlbx-fold-keys] #touch-controller .touch-bar-main {
   }
 }
 
-html[data-tlbx-fold-keys][data-tlbx-native-keys] #touch-controller .touch-arrows {
+html:is([data-tlbx-android], [data-tlbx-fold-keys])[data-tlbx-native-keys] #touch-controller .touch-arrows {
   display: none;
+}
+
+/* The app shell already accounts for system bars and adds a Link settings
+   button to the sidebar. Preserve room for all actions on narrow panes. */
+html[data-tlbx-android] #app.terminal-page {
+  padding-bottom: 0;
+}
+
+@container sidebar-header (width < 270px) {
+  html[data-tlbx-android] .sidebar-title {
+    display: none;
+  }
+
+  html[data-tlbx-android] .sidebar-header-buttons {
+    gap: 0;
+  }
+
+  html[data-tlbx-android] .sidebar-logo {
+    height: clamp(0px, 100cqi - 172px, 32px);
+  }
+}
+
+/* Android resizes the WebView above the IME. Leave the focused editor mounted
+   when a short landscape window can no longer fit the terminal and composer. */
+html[data-tlbx-android][data-tlbx-prompt-only]
+  #adaptive-footer-dock:has(.smart-input-editor:focus-within) {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 1250;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none !important;
+  background: var(--bg-terminal);
+  overflow: hidden;
+  padding: 4px !important;
+
+  & > :not(#adaptive-footer-primary),
+  & .smart-input-docked > :not(.smart-input-row) {
+    display: none !important;
+  }
+
+  & :is(#adaptive-footer-primary, .smart-input-docked.visible, .smart-input-row, .smart-input-editor,
+    .smart-input-textarea-shell, .smart-input-rich-composer, .ProseMirror, textarea.smart-input-textarea) {
+    box-sizing: border-box;
+    height: 100% !important;
+    max-height: none !important;
+    min-height: 0 !important;
+  }
+
+  & :is(.ProseMirror, textarea.smart-input-textarea) {
+    overflow-y: auto;
+  }
 }
 
 #app[data-fold-layout='top'] {
@@ -29153,6 +29205,27 @@ html[data-tlbx-fold-keys][data-tlbx-native-keys] #touch-controller .touch-arrows
 #app:is([data-fold-layout='compact'], [data-fold-layout='top'], [data-fold-layout$='-dock'])
   .layout-root > .layout-split:has(> .layout-leaf.focused) > .layout-leaf:not(.focused) {
   display: none;
+}
+
+/* Small inner displays can fall below the normal desktop breakpoint.
+   Use the same two regions only when both sides of the actual fold fit. */
+@media (max-width: 768px) {
+  #app[data-fold-layout='book'] > .sidebar {
+    display: flex;
+    position: relative;
+    visibility: visible;
+    transform: none;
+    transition: none;
+    box-shadow: none;
+    width: var(--pane-end) !important;
+    max-width: none;
+    flex: none;
+    margin-right: var(--pane-gap);
+  }
+
+  #app[data-fold-layout='book'] :is(.sidebar-overlay, .topbar-hamburger, .sidebar-resize-grip) {
+    display: none;
+  }
 }
 
 @media (min-width: 769px) {
@@ -29305,6 +29378,9 @@ html[data-tlbx-fold-keys][data-tlbx-native-keys] #touch-controller .touch-arrows
     display: flex;
     position: absolute;
     inset: var(--pane-start) 0 var(--adaptive-footer-reserved-height);
+    /* The footer reserve paints the terminal background in the next sibling. */
+    z-index: 2;
+    background: var(--bg-sidebar-opaque, var(--bg-sidebar));
     width: auto !important;
     max-width: none;
     transform: none;
@@ -30522,6 +30598,7 @@ html[data-tlbx-fold-keys][data-tlbx-native-keys] #touch-controller .touch-arrows
 }
 
 .android-device-ctrl-btn.hidden,
+.android-device-pose-row.hidden,
 .android-device-text-row.hidden,
 .android-device-empty.hidden,
 .android-device-screen.hidden,
@@ -30601,6 +30678,11 @@ html[data-tlbx-fold-keys][data-tlbx-native-keys] #touch-controller .touch-arrows
 
 .android-device-presets button {
   flex: 1 0 auto;
+}
+
+.android-device-presets button[aria-pressed='true'] {
+  color: var(--accent-blue);
+  border-color: currentColor;
 }
 
 .android-device-pose-row input {
