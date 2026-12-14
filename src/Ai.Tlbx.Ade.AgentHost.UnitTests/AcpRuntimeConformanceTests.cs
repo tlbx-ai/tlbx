@@ -271,6 +271,8 @@ rl.on('line', (line) => {
                 var sentVersion = init.GetProperty("params").GetProperty("info").GetProperty("version").GetString();
                 Assert.False(string.IsNullOrWhiteSpace(sentVersion));
                 Assert.NotEqual("dev", sentVersion, StringComparer.Ordinal);
+                foreach (var key in new[] { "capabilities", "clientCapabilities" })
+                    Assert.False(init.GetProperty("params").GetProperty(key).TryGetProperty("_meta", out _));
                 Assert.Contains(rpcLines, d => d.RootElement.TryGetProperty("method", out var m) && m.GetString() == "auth/login");
                 Assert.Contains(rpcLines, d => d.RootElement.TryGetProperty("method", out var m) && m.GetString() == "tool_call/cancel");
                 Assert.Contains(rpcLines, d => d.RootElement.TryGetProperty("method", out var m) && m.GetString() == "terminal/cancel");
@@ -783,6 +785,11 @@ const logPath = process.argv[2];
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 let speedVal = 'normal';
 
+function air(suggestions, sessionId = 'ses-c5-root') {
+  send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId,
+    update: { sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions } } } } });
+}
+
 function send(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n');
 }
@@ -831,11 +838,22 @@ rl.on('line', (line) => {
       }
     });
   } else if (msg.method === 'session/new') {
+    air([{ text: ' ' }, { text: 'x'.repeat(4097) }, { text: ' Review changes ' }, { text: 'Other' }]);
+    air([{ text: 'Foreign' }], 'another-session');
     send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'ses-c5-root', configOptions: configOptions() } });
-    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-c5-root', update: { sessionUpdate: 'prompt_suggestions_update', suggestions: [{ prompt: [{ type: 'text', text: 'Run tests' }] }, { prompt: [{ type: 'text', text: 'Review diff' }] }] } } });
     send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-c5-root', update: { sessionUpdate: 'cursor_update', cursorId: 'cur-42', capabilities: { fork: {} } } } });
     send({ jsonrpc: '2.0', method: 'auth/status_update', params: { state: 'authenticated', accounts: [{ id: 'acc-1', label: 'user@example.com' }] } });
     send({ jsonrpc: '2.0', id: 'mcp-in-1', method: 'mcp/message', params: { serverId: 'client-srv', requestId: 'req-1', method: 'tools/list', sessionId: 'ses-c5-root', toolCallId: 'tc-9' } });
+  } else if (msg.method === 'session/prompt') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { messageId: 'message-c5' } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-c5-root', update: { sessionUpdate: 'state_update', state: 'running' } } });
+    air([{ text: 'Late from previous turn' }]);
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-c5-root', update: { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' } } });
+    air([{ text: 'Check the diff' }]);
+    air([]);
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses-c5-root', update: { sessionUpdate: 'prompt_suggestions_update', suggestions: [{ prompt: [{ type: 'text', text: 'Run tests' }] }, { prompt: [{ type: 'text', text: 'Review diff' }] }] } } });
+    air([{ text: 'Stale AIR suggestion' }]);
+    air([]);
   } else if (msg.method === 'session/set_config_option') {
     speedVal = msg.params.value;
     send({ jsonrpc: '2.0', id: msg.id, result: { configOptions: configOptions() } });
@@ -882,13 +900,22 @@ rl.on('line', (line) => {
                         RuntimeKind = "acp-v1",
                         WorkingDirectory = tempDir,
                         ExecutablePath = node,
-                        ExecutableArguments = [scriptPath, logPath]
+                        ExecutableArguments = [scriptPath, logPath],
+                        JetBrainsAir = true
                     }
                 }, ct);
 
                 await WaitUntilAsync(() => events.Any(e => e.Raw?.Method == "cursor_update") && events.Any(e => e.Raw?.Method == "mcp/message"), ct);
 
-                Assert.Contains(events, e => e.AgentMetadataUpdated?.PromptSuggestion == "Run tests" && !e.IsReplay);
+                Assert.Contains(events, e => e.AgentMetadataUpdated?.PromptSuggestion == "Review changes" && !e.IsReplay);
+                await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
+                {
+                    CommandId = "c5-turn",
+                    SessionId = "s-c5",
+                    Type = "turn.start",
+                    StartTurn = new AppServerControlTurnRequest { Text = "Review changes" }
+                }, ct);
+                await WaitUntilAsync(() => events.Any(e => e.AgentMetadataUpdated?.PromptSuggestion == "Run tests"), ct);
 
                 // Configure fastMode -> ACP speed config option
                 var cfgOutcome = await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
@@ -907,6 +934,10 @@ rl.on('line', (line) => {
                 }, ct);
                 Assert.Equal("applied", cfgOutcome.Result.Configured!.Status);
                 Assert.Equal("on", cfgOutcome.Result.Configured.EffectiveSettings["fastMode"].GetString());
+
+                Assert.Equal(new[] { "Review changes", "Check the diff", string.Empty, "Run tests" },
+                    events.Select(e => e.AgentMetadataUpdated?.PromptSuggestion).OfType<string>(), StringComparer.Ordinal);
+                Assert.DoesNotContain(events, e => e.Raw?.Method == "session_info_update" && e.Type == "agent.state");
 
                 // Fork using captured cursor_update cursorId + initial configOptions
                 var forkOutcome = await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
@@ -958,7 +989,15 @@ rl.on('line', (line) => {
             {
                 var initialize = rpcLines.First(d => d.RootElement.TryGetProperty("method", out var m) && m.GetString() == "initialize").RootElement.GetProperty("params");
                 foreach (var key in new[] { "capabilities", "clientCapabilities" })
-                    Assert.Equal(JsonValueKind.Object, initialize.GetProperty(key).GetProperty("session").GetProperty("promptSuggestions").ValueKind);
+                {
+                    var caps = initialize.GetProperty(key);
+                    Assert.Equal(JsonValueKind.Object, caps.GetProperty("session").GetProperty("promptSuggestions").ValueKind);
+                    var air = caps.GetProperty("_meta").GetProperty("jetbrains").GetProperty("air");
+                    Assert.Equal(1, air.GetProperty("version").GetInt32());
+                    Assert.Equal(0, air.GetProperty("capabilities").GetArrayLength());
+                }
+                foreach (var key in new[] { "info", "clientInfo" })
+                    Assert.Equal("tlbx", initialize.GetProperty(key).GetProperty("name").GetString());
                 var forkRpc = rpcLines.First(d => d.RootElement.TryGetProperty("method", out var m) && m.GetString() == "session/fork").RootElement;
                 Assert.Equal("cur-42", forkRpc.GetProperty("params").GetProperty("cursorId").GetString());
                 Assert.Contains(rpcLines, d => d.RootElement.TryGetProperty("id", out var id) && id.GetString() == "mcp-in-1");

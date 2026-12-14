@@ -43,6 +43,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
     private string? _userProfileDirectory;
     private Dictionary<string, string?> _environmentVariables = new(StringComparer.Ordinal);
     private string? _authenticationMethodId;
+    private bool _jetBrainsAir;
     private string? _providerThreadId;
     private string? _activeTurnId;
     private string? _antigravityBackgroundReplyId;
@@ -154,6 +155,23 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         }
     }
 
+    private void WriteAirCapabilities(Utf8JsonWriter writer)
+    {
+        if (!_jetBrainsAir) return;
+
+        // codex-acp gates suggestions on the AIR envelope. Opt into no optional
+        // extensions and keep tlbx as the client identity in both ACP versions.
+        writer.WriteStartObject("_meta");
+        writer.WriteStartObject("jetbrains");
+        writer.WriteStartObject("air");
+        writer.WriteNumber("version", 1);
+        writer.WriteStartArray("capabilities");
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+    }
+
     private async Task<HostCommandOutcome> AttachAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)
     {
         var attach = command.AttachRuntime ?? throw new InvalidOperationException("runtime.attach payload is required.");
@@ -180,6 +198,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                 !string.Equals(Path.GetFullPath(attach.WorkingDirectory), Path.GetFullPath(_workingDirectory!), pathComparison) ||
                 !string.Equals(Path.GetFullPath(binaryPath), Path.GetFullPath(_binaryPath!), pathComparison) ||
                 !(attach.ExecutableArguments ?? []).SequenceEqual(_executableArguments, StringComparer.Ordinal) ||
+                attach.JetBrainsAir != _jetBrainsAir ||
                 !string.Equals(attach.AuthenticationMethodId, _authenticationMethodId, StringComparison.Ordinal) ||
                 !attach.EnvironmentVariables.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                     .SequenceEqual(_environmentVariables.OrderBy(pair => pair.Key, StringComparer.Ordinal)) ||
@@ -210,6 +229,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         _userProfileDirectory = attach.UserProfileDirectory;
         _environmentVariables = new Dictionary<string, string?>(attach.EnvironmentVariables, StringComparer.Ordinal);
         _authenticationMethodId = attach.AuthenticationMethodId;
+        _jetBrainsAir = attach.JetBrainsAir;
         _additionalDirectories = attach.AdditionalDirectories.Where(static d => !string.IsNullOrWhiteSpace(d)).Select(static d => d.Trim()).ToList();
         _systemPromptMode = attach.SystemPromptMode;
         _systemPromptText = attach.SystemPromptText;
@@ -229,8 +249,8 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                     {
                         writer.WriteStartObject();
                         writer.WriteNumber("protocolVersion", 2);
-                        writer.WritePropertyName("capabilities");
-                        writer.WriteStartObject();
+                        writer.WriteStartObject("capabilities");
+                        WriteAirCapabilities(writer);
                         writer.WriteStartObject("session");
                         writer.WriteStartObject("promptSuggestions");
                         writer.WriteEndObject();
@@ -251,8 +271,8 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                         writer.WriteString("title", "tlbx");
                         writer.WriteString("version", clientVersion);
                         writer.WriteEndObject();
-                        writer.WritePropertyName("clientCapabilities");
-                        writer.WriteStartObject();
+                        writer.WriteStartObject("clientCapabilities");
+                        WriteAirCapabilities(writer);
                         writer.WritePropertyName("elicitation");
                         writer.WriteStartObject();
                         writer.WritePropertyName("form");

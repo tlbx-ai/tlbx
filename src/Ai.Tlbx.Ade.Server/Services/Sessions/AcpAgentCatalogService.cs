@@ -88,7 +88,8 @@ public sealed partial class AcpAgentCatalogService(SettingsService settingsServi
             catalogDefinition.Arguments,
             catalogDefinition.EnvironmentVariables,
             catalogDefinition.AuthenticationMethodId,
-            catalogDefinition.RuntimeKind);
+            catalogDefinition.RuntimeKind,
+            catalogDefinition.JetBrainsAir);
         return true;
     }
 
@@ -145,7 +146,8 @@ public sealed partial class AcpAgentCatalogService(SettingsService settingsServi
                 definitions.Add(new AcpAgentDefinition(profile, name, command, arguments,
                     new Dictionary<string, string?>(entry.EnvironmentVariables, StringComparer.Ordinal),
                     string.IsNullOrWhiteSpace(entry.AuthenticationMethodId) ? null : entry.AuthenticationMethodId.Trim(),
-                    profile == "opencode" && entry.RuntimeKind == "opencode-http" ? "opencode-http" : "acp-v1"));
+                    profile == "opencode" && entry.RuntimeKind == "opencode-http" ? "opencode-http" : "acp-v1",
+                    JetBrainsAir: entry.JetBrainsAir));
             }
 
             return definitions;
@@ -180,7 +182,8 @@ public sealed record AcpAgentDefinition(
     IReadOnlyDictionary<string, string?>? EnvironmentVariables = null,
     string? AuthenticationMethodId = null,
     string RuntimeKind = "acp-v1",
-    string? RegistryId = null);
+    string? RegistryId = null,
+    bool JetBrainsAir = false);
 
 public sealed record ResolvedAcpAgentDefinition(
     string Profile,
@@ -189,7 +192,8 @@ public sealed record ResolvedAcpAgentDefinition(
     IReadOnlyList<string> Arguments,
     IReadOnlyDictionary<string, string?>? EnvironmentVariables = null,
     string? AuthenticationMethodId = null,
-    string RuntimeKind = "acp-v1");
+    string RuntimeKind = "acp-v1",
+    bool JetBrainsAir = false);
 
 internal sealed class AcpAgentManifest
 {
@@ -204,6 +208,7 @@ internal sealed class AcpAgentManifestEntry
     public List<string?> Arguments { get; set; } = [];
     public Dictionary<string, string?> EnvironmentVariables { get; set; } = new(StringComparer.Ordinal);
     public string? AuthenticationMethodId { get; set; }
+    public bool JetBrainsAir { get; set; }
     public string? RuntimeKind { get; set; }
     public bool? Enabled { get; set; }
 }

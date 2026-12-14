@@ -171,7 +171,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
             _replayEvents = events;
             // A new session can publish live suggestions immediately after session/new,
             // while its response and the initial state are still being assembled.
-            (JsonElement Root, string Raw)? initialSuggestion = null;
+            (JsonElement Update, JsonElement Root, string Raw, bool FromAir)? initialSuggestion = null;
             _applyingHistoryReplay = true;
             string? replayTurnId = null;
             var userText = new StringBuilder();
@@ -183,11 +183,14 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                 {
                     var update = Traverse(root, "params", "update");
                     var type = update is { } value ? GetString(value, "sessionUpdate") : null;
-                    if (type == "prompt_suggestions_update")
+                    if (newSession && type is ("prompt_suggestions_update" or "session_info_update") &&
+                        GetString(root, "params", "sessionId") == _providerThreadId)
                     {
-                        if (newSession && GetString(root, "params", "sessionId") == _providerThreadId)
-                            initialSuggestion = (root, raw);
-                        continue;
+                        var fromAir = type == "session_info_update";
+                        var suggestions = fromAir ? Traverse(update, "_meta", "promptSuggestions") : update;
+                        if (suggestions is { } payload && Traverse(payload, "suggestions") is { ValueKind: JsonValueKind.Array } &&
+                            (!fromAir || initialSuggestion is not { FromAir: false }))
+                            initialSuggestion = (payload, root, raw, fromAir);
                     }
                     if (type is "user_message" or "agent_message" or "agent_thought" or
                         "user_message_chunk" or "agent_message_chunk" or "agent_thought_chunk" or
@@ -249,7 +252,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
                 if (_protocolGeneration == 1) _tools.Clear();
             }
             if (initialSuggestion is { } initial)
-                ApplySessionUpdate(initial.Root, initial.Raw, null);
+                HandlePromptSuggestionsUpdate(initial.Update, initial.Root, initial.Raw, initial.FromAir);
         }
     }
 
@@ -282,10 +285,16 @@ internal sealed partial class AcpAppServerControlAgentRuntime
     {
         var title = GetString(update, "title");
         var updatedAt = GetString(update, "updatedAt");
+        if (Traverse(update, "_meta", "promptSuggestions") is { } suggestions)
+            HandlePromptSuggestionsUpdate(suggestions, root, rawLine, fromAir: true);
+
+        // A metadata-only patch can contain transient predictions and other
+        // provider state. Never copy the raw update into session notices.
+        if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(updatedAt)) return;
         var summary = string.IsNullOrWhiteSpace(title)
             ? $"{_agentName} session metadata updated."
             : $"{_agentName} session title updated: {title}";
-        var detail = string.IsNullOrWhiteSpace(updatedAt) ? title ?? rawLine : $"{title} ({updatedAt})";
+        var detail = string.IsNullOrWhiteSpace(updatedAt) ? title : $"{title} ({updatedAt})";
         EmitRuntimeMessage("agent.state", summary, detail, "acp", "session_info_update", root, rawLine, timelineVisible: false);
     }
 

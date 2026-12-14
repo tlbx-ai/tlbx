@@ -591,6 +591,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                         EnvironmentVariables = acpAgent?.EnvironmentVariables is { } environment
                             ? new Dictionary<string, string?>(environment, StringComparer.Ordinal) : new(StringComparer.Ordinal),
                         AuthenticationMethodId = acpAgent?.AuthenticationMethodId,
+                        JetBrainsAir = acpAgent?.JetBrainsAir == true,
                         UserProfileDirectory = preferredProfileDirectory,
                         ResumeThreadId = prepareReplacement is not null
                             ? resumeThreadIdOverride
