@@ -1089,11 +1089,6 @@ function createSidebarSessionNode(
   const titleRow = document.createElement('div');
   titleRow.className = 'session-title-row';
 
-  const harnessChip = document.createElement('span');
-  harnessChip.className = 'session-harness-chip';
-  harnessChip.textContent = getSessionHarnessChipLabel(entry.session);
-  titleRow.appendChild(harnessChip);
-
   const primaryTitle = getSidebarPrimaryTitle(entry.session);
   const title = document.createElement('div');
   title.className = 'session-title';
@@ -1102,6 +1097,11 @@ function createSidebarSessionNode(
   titleRow.appendChild(title);
 
   syncTerminalSizeControlIndicator(titleRow, entry);
+
+  const harnessChip = document.createElement('span');
+  harnessChip.className = 'session-harness-chip';
+  harnessChip.textContent = getSessionHarnessChipLabel(entry.session);
+  titleRow.appendChild(harnessChip);
 
   info.appendChild(titleRow);
 
@@ -1265,7 +1265,9 @@ function syncSidebarSessionItemDisplayText(item: HTMLElement, session: Session):
   if (!chip) {
     chip = document.createElement('span');
     chip.className = 'session-harness-chip';
-    titleRow.insertBefore(chip, title);
+    titleRow.appendChild(chip);
+  } else if (chip !== titleRow.lastElementChild) {
+    titleRow.appendChild(chip);
   }
   if (chip.textContent !== chipLabel) {
     chip.textContent = chipLabel;
@@ -1298,7 +1300,8 @@ function syncTerminalSizeControlIndicator(titleRow: HTMLElement, entry: SidebarS
     indicator = document.createElement('span');
     indicator.className = 'session-size-control-indicator';
     indicator.setAttribute('role', 'img');
-    titleRow.appendChild(indicator);
+    const chip = titleRow.querySelector<HTMLElement>('.session-harness-chip');
+    titleRow.insertBefore(indicator, chip);
   }
 
   const label = status.isOwner
