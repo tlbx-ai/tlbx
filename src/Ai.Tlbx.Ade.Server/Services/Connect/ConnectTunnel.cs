@@ -18,6 +18,8 @@ namespace Ai.Tlbx.Ade.Server.Services.Connect;
 internal sealed class ConnectTunnel : IAsyncDisposable
 {
     private const int MaximumBody = 20 * 1024 * 1024;
+    internal const int StreamThreshold = 256 * 1024;
+    internal const int StreamChunkSize = 128 * 1024;
     private readonly Uri _origin;
     private readonly Uri? _previewOrigin;
     private readonly BrowserPreviewRegistry _previewRegistry;
@@ -34,6 +36,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
     private readonly SemaphoreSlim _requestSlots = new(16, 16);
     private readonly ConcurrentDictionary<string, ConnectWebSocketRelay> _sockets = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Task> _requests = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _requestCancels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ConnectPreviewClient> _previews = new(StringComparer.Ordinal);
     private readonly Lock _previewGate = new();
     private readonly Lock _socketGate = new();
@@ -125,6 +128,15 @@ internal sealed class ConnectTunnel : IAsyncDisposable
             await DispatchSocketAsync(message, rawPayload, _lifetime.Token);
             return;
         }
+        if (message.Type == "http-cancel")
+        {
+            if (_requestCancels.TryGetValue(message.Id, out var requestCancel))
+            {
+                try { requestCancel.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+            return;
+        }
         if (message.Type is not ("http" or "ws-open"))
             throw new InvalidDataException("Unsupported Connect request type.");
         if (_requests.ContainsKey(message.Id)) throw new InvalidDataException("Duplicate Connect request identifier.");
@@ -138,33 +150,49 @@ internal sealed class ConnectTunnel : IAsyncDisposable
     private async Task CompleteRequestAsync(ConnectEnvelope message, ReadOnlyMemory<byte>? rawPayload, TaskCompletionSource completion)
     {
         var entered = false;
+        using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _requestCancels.TryAdd(message.Id, requestCts);
+        var streamStarted = false;
         try
         {
-            await _requestSlots.WaitAsync(_lifetime.Token);
+            await _requestSlots.WaitAsync(requestCts.Token);
             entered = true;
-            if (message.Type == "http") await ForwardHttpAsync(message, rawPayload, _lifetime.Token);
-            else await OpenSocketAsync(message, _lifetime.Token);
+            if (message.Type == "http") streamStarted = await ForwardHttpAsync(message, rawPayload, requestCts.Token);
+            else await OpenSocketAsync(message, requestCts.Token);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested || requestCts.IsCancellationRequested) { }
         catch (Exception ex) when (ex is HttpRequestException or WebSocketException or InvalidDataException or FormatException
             or ArgumentException or IOException or OperationCanceledException or ConnectLocalAccessException)
         {
             try
             {
-                await SendEnvelopeAsync(message.Type == "http"
-                    ? new ConnectEnvelope
+                if (message.Type == "http" && streamStarted)
+                {
+                    await SendEnvelopeAsync(new ConnectEnvelope
                     {
-                        Type = "http-result", Id = message.Id, Status = ex is ConnectLocalAccessException ? 403 : 502,
-                        Headers = new(StringComparer.OrdinalIgnoreCase) { ["Content-Type"] = "text/plain; charset=utf-8" },
-                        Body = Convert.ToBase64String(Encoding.UTF8.GetBytes(PreviewProxyFailure.Describe(ex, message.Surface == "preview" && _previewOrigin is not null ? _previewOrigin : _origin, "Link tunnel to local tlbx listener")))
-                    }
-                    : new ConnectEnvelope { Type = "ws-close", Id = message.Id, Code = ex is ConnectLocalAccessException ? 1008 : 1011, Reason = "Local connection failed." },
-                    _lifetime.Token);
+                        Type = "http-error",
+                        Id = message.Id,
+                        Reason = PreviewProxyFailure.Describe(ex, message.Surface == "preview" && _previewOrigin is not null ? _previewOrigin : _origin, "Link tunnel to local tlbx listener")
+                    }, _lifetime.Token);
+                }
+                else
+                {
+                    await SendEnvelopeAsync(message.Type == "http"
+                        ? new ConnectEnvelope
+                        {
+                            Type = "http-result", Id = message.Id, Status = ex is ConnectLocalAccessException ? 403 : 502,
+                            Headers = new(StringComparer.OrdinalIgnoreCase) { ["Content-Type"] = "text/plain; charset=utf-8" },
+                            Body = Convert.ToBase64String(Encoding.UTF8.GetBytes(PreviewProxyFailure.Describe(ex, message.Surface == "preview" && _previewOrigin is not null ? _previewOrigin : _origin, "Link tunnel to local tlbx listener")))
+                        }
+                        : new ConnectEnvelope { Type = "ws-close", Id = message.Id, Code = ex is ConnectLocalAccessException ? 1008 : 1011, Reason = "Local connection failed." },
+                        _lifetime.Token);
+                }
             }
             catch (Exception sendException) when (sendException is IOException or OperationCanceledException or ObjectDisposedException) { }
         }
         finally
         {
+            _requestCancels.TryRemove(message.Id, out _);
             if (entered) _requestSlots.Release();
             _requests.TryRemove(message.Id, out _);
             completion.TrySetResult();
@@ -180,7 +208,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         }
         : new ConnectEnvelope { Type = "ws-close", Id = message.Id, Code = 1008, Reason = "Too many pending requests." }, _lifetime.Token);
 
-    private async Task ForwardHttpAsync(ConnectEnvelope message, ReadOnlyMemory<byte>? rawPayload, CancellationToken ct)
+    private async Task<bool> ForwardHttpAsync(ConnectEnvelope message, ReadOnlyMemory<byte>? rawPayload, CancellationToken ct)
     {
         var (destination, preview) = ResolveDestination(message);
         var method = message.Method?.ToUpperInvariant() ?? "GET";
@@ -230,11 +258,82 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         if (response.Headers.Location is { IsAbsoluteUri: true } location && location.Authority == destination.Authority)
             headers["Location"] = location.PathAndQuery;
         await using var source = await response.Content.ReadAsStreamAsync(ct);
+        var contentLength = response.Content.Headers.ContentLength;
         var mediaType = response.Content.Headers.ContentType?.MediaType;
-        var gzip = message.AcceptBodyEncoding == "gzip" && response.Content.Headers.ContentLength is not < 1024
+        var gzip = message.AcceptBodyEncoding == "gzip" && contentLength is not < 1024
             && (mediaType?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true
                 || mediaType is "application/javascript" or "application/json" or "application/xml" or "application/wasm" or "image/svg+xml");
-        var responseBytes = await ReadBoundedBytesAsync(source, MaximumBody, response.Content.Headers.ContentLength, gzip, ct);
+
+        // Content-agnostic streaming for any large or unbounded response when the peer supports streaming.
+        var shouldStream = message.AcceptStream == true
+            && !gzip
+            && method != "HEAD"
+            && (contentLength is null || contentLength > StreamThreshold);
+
+        if (shouldStream)
+        {
+            if (contentLength is >= 0)
+                headers["Content-Length"] = contentLength.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+            await SendEnvelopeAsync(new ConnectEnvelope
+            {
+                Type = "http-head", Id = message.Id, Status = (int)response.StatusCode, Headers = headers
+            }, ct);
+
+            var buffer = ArrayPool<byte>.Shared.Rent(StreamChunkSize);
+            try
+            {
+                int read;
+                while ((read = await source.ReadAsync(buffer.AsMemory(0, StreamChunkSize), ct)) > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (_binaryFrames)
+                    {
+                        await SendBinaryEnvelopeAsync(new ConnectEnvelope
+                        {
+                            Type = "http-chunk", Id = message.Id
+                        }, buffer.AsMemory(0, read), ct);
+                    }
+                    else
+                    {
+                        await SendEnvelopeAsync(new ConnectEnvelope
+                        {
+                            Type = "http-chunk", Id = message.Id, Body = Convert.ToBase64String(buffer, 0, read)
+                        }, ct);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested && !_lifetime.IsCancellationRequested)
+            {
+                return true;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
+            {
+                if (!_lifetime.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await SendEnvelopeAsync(new ConnectEnvelope
+                        {
+                            Type = "http-error",
+                            Id = message.Id,
+                            Reason = PreviewProxyFailure.Describe(ex, message.Surface == "preview" && _previewOrigin is not null ? _previewOrigin : _origin, "Link tunnel stream to local tlbx listener")
+                        }, _lifetime.Token);
+                    }
+                    catch (Exception sendEx) when (sendEx is IOException or OperationCanceledException or ObjectDisposedException) { }
+                }
+                return true;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            }
+
+            await SendEnvelopeAsync(new ConnectEnvelope { Type = "http-end", Id = message.Id }, ct);
+            return true;
+        }
+
+        var responseBytes = await ReadBoundedBytesAsync(source, MaximumBody, contentLength, gzip, ct);
         if (_binaryFrames)
         {
             await SendBinaryEnvelopeAsync(new ConnectEnvelope
@@ -251,6 +350,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
                 Headers = headers, Body = Convert.ToBase64String(responseBytes), BodyEncoding = gzip ? "gzip" : null
             }, ct);
         }
+        return false;
     }
 
     private async Task OpenSocketAsync(ConnectEnvelope message, CancellationToken ct)

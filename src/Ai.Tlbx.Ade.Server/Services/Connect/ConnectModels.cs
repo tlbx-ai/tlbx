@@ -44,6 +44,7 @@ internal sealed class ConnectEnvelope
     public Dictionary<string, string>? Headers { get; set; }
     public string? Body { get; set; }
     public string? AcceptBodyEncoding { get; set; }
+    public bool? AcceptStream { get; set; }
     public string? BodyEncoding { get; set; }
     public bool? BulkHttp { get; set; }
     public bool? BinaryFrames { get; set; }
