@@ -139,7 +139,14 @@ import { invalidateHarnessCatalogCache } from '../smartInput/harnessModelPicker'
 import { showDropToast } from '../terminal/fileDrop';
 import { t } from '../i18n';
 import type { LayoutNode, Session } from '../../types';
-import { $activeSessionId, $focusedSessionId, $layout, getSession, setSession } from '../../stores';
+import {
+  $activeSessionId,
+  $focusedSessionId,
+  $layout,
+  $sessionList,
+  getSession,
+  setSession,
+} from '../../stores';
 import { clearAgentTileComposerDraft, syncAgentTileComposer } from './tileComposer';
 
 const log = createLogger('agentView');
@@ -965,6 +972,20 @@ function tryRestoreExistingAppServerControlHistory(
   return tryLoadReadonlyAppServerControlHistory(sessionId, state, activationRunId);
 }
 
+function doesAgentViewLookBusy(state: {
+  optimisticTurns: readonly unknown[];
+  snapshot: { currentTurn: { state?: string | null } } | null;
+}): boolean {
+  if (state.optimisticTurns.length > 0) return true;
+  const turnState = (state.snapshot?.currentTurn.state || '').toLowerCase();
+  return (
+    turnState === 'running' ||
+    turnState === 'in_progress' ||
+    turnState === 'starting' ||
+    turnState === 'submitted'
+  );
+}
+
 async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean): Promise<void> {
   const state = viewStates.get(sessionId);
   if (!state) {
@@ -983,7 +1004,10 @@ async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean
     !state.needsForegroundRefresh
   ) {
     renderCurrentAgentView(sessionId, { immediate: true });
-    if (state.historyAutoScrollPinned && state.snapshot.hasNewerHistory) {
+    if (
+      (state.historyAutoScrollPinned && state.snapshot.hasNewerHistory) ||
+      doesAgentViewLookBusy(state)
+    ) {
       void refreshAppServerControlSnapshot(sessionId, { latestWindow: true });
     }
     return;
@@ -2441,21 +2465,21 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
     onHistoryWindow: (snapshot) => {
       const current = viewStates.get(sessionId);
       if (!current) {
-        return;
+        return false;
       }
 
       current.lastLiveUpdateAtMs = Date.now();
       const isNewerSequence = snapshot.latestSequence > (current.snapshot?.latestSequence ?? -1);
-      if (
-        applyFetchedAppServerControlHistoryWindow(sessionId, current, snapshot, {
-          requireRevisionMatch: !isNewerSequence,
-        })
-      ) {
+      const applied = applyFetchedAppServerControlHistoryWindow(sessionId, current, snapshot, {
+        requireRevisionMatch: !isNewerSequence,
+      });
+      if (applied) {
         current.needsForegroundRefresh = false;
         syncAppServerControlTurnExecutionState(sessionId, snapshot.currentTurn);
         traceAppServerControlHistoryFetch(sessionId, snapshot, 'stream-window');
         renderCurrentAgentView(sessionId);
       }
+      return applied;
     },
     onPatch: (delta) => {
       const current = viewStates.get(sessionId);
@@ -3246,11 +3270,32 @@ function bindActiveAppServerControlSessionRendering(): void {
     }
 
     const state = viewStates.get(sessionId);
-    if (!state || !state.renderDirty) {
+    if (!state) {
+      return;
+    }
+
+    if (doesAgentViewLookBusy(state)) {
+      void refreshAppServerControlSnapshot(sessionId, { latestWindow: true });
+    }
+
+    if (!state.renderDirty) {
       return;
     }
 
     renderCurrentAgentView(sessionId, { immediate: true });
+  });
+
+  // Reconcile stuck "working" agent views whenever StateWS reports the session is no longer busy-turn.
+  $sessionList.subscribe((sessions) => {
+    const now = Date.now();
+    for (const session of sessions) {
+      const state = viewStates.get(session.id);
+      if (!state || state.refreshInFlight) continue;
+      if (session.supervisor?.state === 'busy-turn') continue;
+      if (!doesAgentViewLookBusy(state)) continue;
+      if (now - state.lastLiveUpdateAtMs < 2000) continue;
+      void refreshAppServerControlSnapshot(session.id, { latestWindow: true });
+    }
   });
 
   const activateAllTiledAgentPanels = (): void => {

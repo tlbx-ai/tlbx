@@ -1700,6 +1700,40 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             StateChanged?.Invoke(state.SessionId);
             TextActivity?.Invoke(state.SessionId);
         }
+
+        var startedAt = state.PendingTurnStartAt;
+        if (startedAt is not null)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(PendingTurnStartTimeout + TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
+                    var expired = false;
+                    lock (state.HistoryCacheSync)
+                    {
+                        if (state.PendingTurnStart && state.PendingTurnStartAt == startedAt)
+                        {
+                            var wasBusy = IsStateBusyLocked(state, state.CachedHistoryWindow);
+                            state.PendingTurnStart = false;
+                            state.PendingTurnStartAt = null;
+                            if (wasBusy != IsStateBusyLocked(state, state.CachedHistoryWindow))
+                            {
+                                expired = true;
+                            }
+                        }
+                    }
+                    if (expired)
+                    {
+                        StateChanged?.Invoke(state.SessionId);
+                    }
+                }
+                catch
+                {
+                    // Never fault background timeout cleanup.
+                }
+            });
+        }
     }
 
     private void ClearPendingTurnStart(HostRuntimeState state)
@@ -1843,7 +1877,9 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
     public bool TryGetCachedHistoryWindow(string sessionId, out AppServerControlHistoryWindowResponse historyWindow)
     {
         historyWindow = default!;
-        if (!_states.TryGetValue(sessionId, out var state) || !state.ProviderReady)
+        if (!_states.TryGetValue(sessionId, out var state)
+            || !state.ProviderReady
+            || (state.ReaderTask is not null && state.ReaderTask.IsCompleted))
         {
             return false;
         }
@@ -2373,6 +2409,17 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             state.LastError = ex.Message;
             state.Status = HostRuntimeStatus.Error;
             Log.Warn(() => $"SessionAppServerControlHostRuntimeService read loop failed for {state.SessionId}: {ex.Message}");
+        }
+        finally
+        {
+            state.ProviderReady = false;
+            lock (state.HistoryCacheSync)
+            {
+                state.PendingTurnStart = false;
+                state.PendingTurnStartAt = null;
+            }
+            CompleteHistorySubscribers(state);
+            StateChanged?.Invoke(state.SessionId);
         }
     }
 

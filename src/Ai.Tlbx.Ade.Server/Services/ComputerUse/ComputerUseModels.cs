@@ -472,6 +472,11 @@ public sealed class ComputerSessionStateItem
     public int? PreferredMonitorIndex { get; set; }
     public bool ProtectSensitiveWindows { get; set; } = true;
     public DateTimeOffset UpdatedAt { get; set; }
+    public string? OriginPeerName { get; set; }
+    public string? OriginPeerNodeId { get; set; }
+    public string? OriginPeerPlatform { get; set; }
+    public string? RemoteSessionId { get; set; }
+    public string? SessionLabel { get; set; }
 }
 
 public sealed class ComputerSessionStateMessage
@@ -485,6 +490,11 @@ public sealed class ComputerSessionStateMessage
     public int? PreferredMonitorIndex { get; set; }
     public bool ProtectSensitiveWindows { get; set; } = true;
     public DateTimeOffset UpdatedAt { get; set; }
+    public string? OriginPeerName { get; set; }
+    public string? OriginPeerNodeId { get; set; }
+    public string? OriginPeerPlatform { get; set; }
+    public string? RemoteSessionId { get; set; }
+    public string? SessionLabel { get; set; }
 }
 
 public sealed class ComputerSessionSnapshotMessage

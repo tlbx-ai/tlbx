@@ -63,6 +63,7 @@ public sealed class AppServerControlWebSocketHandler
         var sendLock = new SemaphoreSlim(1, 1);
         var subscriptions = new Dictionary<string, AppServerControlSocketSubscription>(StringComparer.Ordinal);
         var remotePeerSockets = new Dictionary<string, Services.Connect.ConnectOutgoingWebSocket>(StringComparer.Ordinal);
+        var remoteSubscribedAliases = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         var remotePeerGate = new SemaphoreSlim(1, 1);
         var remoteReaderTasks = new List<Task>();
         var shutdownToken = _shutdownService.Token;
@@ -118,6 +119,42 @@ public sealed class AppServerControlWebSocketHandler
                     catch (Exception ex)
                     {
                         Log.Verbose(() => $"[AppServerControlWS] Remote relay ended for peer {peerNodeId}: {ex.Message}");
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            await remotePeerGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                            try
+                            {
+                                if (remotePeerSockets.TryGetValue(peerNodeId, out var current) && ReferenceEquals(current, opened))
+                                {
+                                    remotePeerSockets.Remove(peerNodeId);
+                                }
+                            }
+                            finally
+                            {
+                                remotePeerGate.Release();
+                            }
+                        }
+                        catch (ObjectDisposedException) { }
+
+                        var affectedAliases = remoteSubscribedAliases
+                            .Where(kv => string.Equals(kv.Value, peerNodeId, StringComparison.Ordinal))
+                            .Select(static kv => kv.Key)
+                            .ToArray();
+                        foreach (var aliasId in affectedAliases)
+                        {
+                            remoteSubscribedAliases.TryRemove(aliasId, out _);
+                            try
+                            {
+                                await SendErrorAsync(null, "subscribe", aliasId, "Remote peer stream closed; resubscribe required.").ConfigureAwait(false);
+                            }
+                            catch
+                            {
+                                // Browser socket may already be closing.
+                            }
+                        }
                     }
                 }, CancellationToken.None);
                 remoteReaderTasks.Add(readerTask);
@@ -410,6 +447,14 @@ public sealed class AppServerControlWebSocketHandler
                             .Replace($"\"{remoteRoute.AliasId}\"", $"\"{remoteRoute.RemoteSessionId}\"", StringComparison.Ordinal);
                         var outboundBytes = System.Text.Encoding.UTF8.GetBytes(outboundJson);
                         var reqId = root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String ? idProp.GetString() : null;
+                        if (string.Equals(type, "subscribe", StringComparison.Ordinal))
+                        {
+                            remoteSubscribedAliases[remoteRoute.AliasId] = remoteRoute.PeerNodeId;
+                        }
+                        else if (string.Equals(type, "unsubscribe", StringComparison.Ordinal))
+                        {
+                            remoteSubscribedAliases.TryRemove(remoteRoute.AliasId, out _);
+                        }
                         var reqAction = root.TryGetProperty("action", out var actProp) && actProp.ValueKind == JsonValueKind.String ? actProp.GetString() : type;
                         var forwardTask = Task.Run(async () =>
                         {

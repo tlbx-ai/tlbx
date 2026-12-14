@@ -18,6 +18,7 @@ import type {
 import {
   formatAbsoluteTime,
   historyLabel,
+  isStaleSettledTurn,
   normalizeSnapshotHistoryKind,
   prettify,
   toneFromState,
@@ -824,25 +825,23 @@ export function applyOptimisticAppServerControlTurns(
   entries: readonly AppServerControlHistoryEntry[],
   optimisticTurns: readonly PendingAppServerControlTurn[],
 ): { entries: AppServerControlHistoryEntry[]; optimisticTurns: PendingAppServerControlTurn[] } {
-  if (optimisticTurns.length === 0) {
-    return { entries: [...entries], optimisticTurns: [] };
-  }
+  if (optimisticTurns.length === 0) return { entries: [...entries], optimisticTurns: [] };
 
   const optimisticEntries = [...entries];
   const remainingTurns: PendingAppServerControlTurn[] = [];
-  let nextOrder =
-    optimisticEntries.reduce((maxOrder, entry) => Math.max(maxOrder, entry.order), 0) + 1;
+  let nextOrder = optimisticEntries.reduce((max, e) => Math.max(max, e.order), 0) + 1;
 
   const claimedUsers = new Set<string>();
   for (const turn of optimisticTurns) {
-    const knownUserIds = new Set(turn.knownUserIds ?? []);
-    const committedUser = findCommittedOptimisticUser(entries, turn, knownUserIds, claimedUsers);
+    const knownIds = new Set(turn.knownUserIds ?? []);
+    const committedUser = findCommittedOptimisticUser(entries, turn, knownIds, claimedUsers);
     if (committedUser) {
       claimedUsers.add(committedUser.id);
-      // Canonical user output owns the row even when it beats the HTTP acknowledgement.
-      // Its matching native turn also supplies the normal busy/assistant presentation.
       continue;
     }
+    const submittedMs = Date.parse(turn.submittedAt);
+    const elapsedMs = Number.isFinite(submittedMs) ? Math.max(0, Date.now() - submittedMs) : 0;
+    if (isStaleSettledTurn(snapshot, turn.status, elapsedMs)) continue;
     const assistantCommitted = isOptimisticAssistantCommitted(snapshot, optimisticEntries, turn);
 
     optimisticEntries.push({
@@ -863,8 +862,6 @@ export function applyOptimisticAppServerControlTurns(
     });
 
     if (!assistantCommitted) {
-      const submittedMs = Date.parse(turn.submittedAt);
-      const elapsedMs = Number.isFinite(submittedMs) ? Math.max(0, Date.now() - submittedMs) : 0;
       optimisticEntries.push({
         id: `optimistic-assistant:${turn.optimisticId}`,
         order: nextOrder++,

@@ -436,8 +436,13 @@ public sealed class ConnectV3Service : BackgroundService
                 {
                     _signalingConnected = false;
                 }
-                await CloseAllIncomingAsync();
-                await CloseAllOutgoingAsync();
+                // Preserve healthy live P2P WebRTC tunnels across transient signaling WS reconnects;
+                // only tear them down when this scope generation is shutting down or unenrolling.
+                if (genCts.IsCancellationRequested)
+                {
+                    await CloseAllIncomingAsync();
+                    await CloseAllOutgoingAsync();
+                }
             }
 
             if (!genCts.IsCancellationRequested)

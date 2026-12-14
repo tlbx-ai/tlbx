@@ -6,13 +6,13 @@ export const RESUME_PROBE_TIMEOUT_MS = 1000;
 // Keep direct-local recovery fast without treating relay latency as failure.
 export function socketProgressTimeoutMs(): number {
   return typeof window !== 'undefined' && window.__tlbxConnectPreview
-    ? 15000
+    ? 5000
     : SOCKET_PROGRESS_TIMEOUT_MS;
 }
 
 export function resumeProbeTimeoutMs(): number {
   return typeof window !== 'undefined' && window.__tlbxConnectPreview
-    ? 15000
+    ? 3500
     : RESUME_PROBE_TIMEOUT_MS;
 }
 

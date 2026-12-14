@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Server.Models.Sessions;
+using Ai.Tlbx.Ade.Server.Services.ComputerUse;
 
 namespace Ai.Tlbx.Ade.Server.Services.Connect;
 
@@ -27,16 +28,20 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
     private readonly ConcurrentDictionary<string, PeerSessionRoute> _byAlias = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _aliasByPeerRemote = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IReadOnlyList<SessionInfoDto>> _sessionsByPeer = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, IReadOnlyList<ComputerSessionStateItem>> _computerUseByPeer = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, bool> _enabledPeers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _peerBackoffUntilTick = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> _computerUseBackoffUntilTick = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _refreshSignal = new(0, 1);
 
     private CancellationTokenSource? _cts;
     private Task? _loopTask;
     private string _lastFingerprint = string.Empty;
+    private string _lastComputerUseFingerprint = string.Empty;
     private bool _disposed;
 
     public event Action? SessionsChanged;
+    public event Action? ComputerUseStatesChanged;
 
     public ConnectV3PeerSessionService(ConnectV3Service connectV3)
     {
@@ -79,6 +84,17 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
     public bool TryGetAlias(string peerNodeId, string remoteSessionId, out string aliasId)
     {
         return _aliasByPeerRemote.TryGetValue($"{peerNodeId}:{remoteSessionId}", out aliasId!);
+    }
+
+    public IReadOnlyList<ComputerSessionStateItem> GetRemoteComputerUseItems()
+    {
+        if (_computerUseByPeer.IsEmpty) return [];
+        var list = new List<ComputerSessionStateItem>();
+        foreach (var items in _computerUseByPeer.Values)
+        {
+            list.AddRange(items);
+        }
+        return list;
     }
 
     public IReadOnlyList<SessionInfoDto> GetFederatedSessions()
@@ -239,9 +255,12 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
     {
         var snapshot = _connectV3.GetScopeBoxPeers();
         var nowTick = Environment.TickCount64;
-        var activePeers = snapshot.Enrolled
-            ? snapshot.Peers.Where(p => p.Online && _enabledPeers.ContainsKey(p.NodeId)).ToArray()
+        var allOnlinePeers = snapshot.Enrolled
+            ? snapshot.Peers.Where(static p => p.Online).ToArray()
             : [];
+        var activePeers = allOnlinePeers
+            .Where(p => _enabledPeers.ContainsKey(p.NodeId))
+            .ToArray();
 
         var activeNodeIds = new HashSet<string>(activePeers.Select(static p => p.NodeId), StringComparer.Ordinal);
         foreach (var staleNodeId in _sessionsByPeer.Keys.Where(id => !activeNodeIds.Contains(id)).ToArray())
@@ -249,14 +268,33 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
             _sessionsByPeer.TryRemove(staleNodeId, out _);
         }
 
+        var onlineNodeIds = new HashSet<string>(allOnlinePeers.Select(static p => p.NodeId), StringComparer.Ordinal);
+        foreach (var staleNodeId in _computerUseByPeer.Keys.Where(id => !onlineNodeIds.Contains(id)).ToArray())
+        {
+            _computerUseByPeer.TryRemove(staleNodeId, out _);
+        }
+
         var duePeers = activePeers
             .Where(p => !_peerBackoffUntilTick.TryGetValue(p.NodeId, out var until) || nowTick >= until)
             .ToArray();
 
-        if (duePeers.Length > 0)
+        var dueComputerUsePeers = allOnlinePeers
+            .Where(p => !_computerUseBackoffUntilTick.TryGetValue(p.NodeId, out var until) || nowTick >= until)
+            .ToArray();
+
+        var pollTasks = new List<Task>(duePeers.Length + dueComputerUsePeers.Length);
+        foreach (var peer in duePeers)
         {
-            var tasks = duePeers.Select(peer => PollPeerAsync(peer, ct));
-            await Task.WhenAll(tasks).ConfigureAwait(false);
+            pollTasks.Add(PollPeerAsync(peer, ct));
+        }
+        foreach (var peer in dueComputerUsePeers)
+        {
+            pollTasks.Add(PollPeerComputerUseAsync(peer, ct));
+        }
+
+        if (pollTasks.Count > 0)
+        {
+            await Task.WhenAll(pollTasks).ConfigureAwait(false);
         }
 
         var current = GetFederatedSessions();
@@ -265,6 +303,100 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
         {
             _lastFingerprint = fp;
             NotifySessionsChanged();
+        }
+
+        var currentCu = GetRemoteComputerUseItems();
+        var cuFp = BuildComputerUseFingerprint(currentCu);
+        if (!string.Equals(cuFp, _lastComputerUseFingerprint, StringComparison.Ordinal))
+        {
+            _lastComputerUseFingerprint = cuFp;
+            NotifyComputerUseStatesChanged();
+        }
+    }
+
+    private async Task PollPeerComputerUseAsync(ConnectV3PeerInfo peer, CancellationToken ct)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
+        try
+        {
+            var (res, peerNodeId, peerName, peerOs) = await _connectV3.SendPeerHttpRawAsync(
+                peer.NodeId,
+                "GET",
+                "/api/computer/snapshot",
+                null,
+                null,
+                timeoutCts.Token).ConfigureAwait(false);
+
+            if (res.Status < 200 || res.Status >= 300 || res.Body.Length == 0)
+            {
+                if (res.Status == 404)
+                {
+                    // Older peer without /api/computer/snapshot; back off quietly.
+                    _computerUseBackoffUntilTick[peer.NodeId] = Environment.TickCount64 + 60_000;
+                }
+                _computerUseByPeer.TryRemove(peer.NodeId, out _);
+                return;
+            }
+
+            var snap = JsonSerializer.Deserialize(res.Body, AppJsonContext.Default.ComputerSessionSnapshotMessage);
+            if (snap is null || !snap.GlobalEnabled || snap.Items.Count == 0)
+            {
+                _computerUseBackoffUntilTick.TryRemove(peerNodeId, out _);
+                _computerUseByPeer.TryRemove(peerNodeId, out _);
+                return;
+            }
+
+            var active = new List<ComputerSessionStateItem>();
+            foreach (var item in snap.Items)
+            {
+                if (!string.IsNullOrEmpty(item.OriginPeerNodeId) || IsPeerAliasId(item.SessionId))
+                {
+                    continue;
+                }
+                if (item.ApprovalState is not ("pending" or "approved"))
+                {
+                    continue;
+                }
+                var aliasId = ComputeAliasId(peerNodeId, item.SessionId);
+                var route = new PeerSessionRoute(aliasId, peerNodeId, peerName, peerOs ?? peer.Os, item.SessionId);
+                _byAlias[aliasId] = route;
+                _aliasByPeerRemote[$"{peerNodeId}:{item.SessionId}"] = aliasId;
+
+                active.Add(new ComputerSessionStateItem
+                {
+                    SessionId = aliasId,
+                    RemoteSessionId = item.SessionId,
+                    ApprovalState = item.ApprovalState,
+                    IsExecuting = item.IsExecuting,
+                    LastAction = item.LastAction,
+                    PreferredMonitorIndex = item.PreferredMonitorIndex,
+                    ProtectSensitiveWindows = item.ProtectSensitiveWindows,
+                    UpdatedAt = item.UpdatedAt,
+                    OriginPeerNodeId = peerNodeId,
+                    OriginPeerName = peerName,
+                    OriginPeerPlatform = peerOs ?? peer.Os,
+                    SessionLabel = item.SessionLabel
+                });
+            }
+
+            _computerUseBackoffUntilTick.TryRemove(peerNodeId, out _);
+            if (active.Count == 0)
+            {
+                _computerUseByPeer.TryRemove(peerNodeId, out _);
+            }
+            else
+            {
+                _computerUseByPeer[peerNodeId] = active;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            _computerUseBackoffUntilTick[peer.NodeId] = Environment.TickCount64 + 15_000;
         }
     }
 
@@ -398,6 +530,36 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
               .Append(s.Supervisor?.State).Append(';');
         }
         return sb.ToString();
+    }
+
+    private static string BuildComputerUseFingerprint(IReadOnlyList<ComputerSessionStateItem> items)
+    {
+        if (items.Count == 0) return string.Empty;
+        var sb = new StringBuilder(items.Count * 80);
+        foreach (var item in items)
+        {
+            sb.Append(item.SessionId).Append('|')
+              .Append(item.ApprovalState).Append('|')
+              .Append(item.IsExecuting ? '1' : '0').Append('|')
+              .Append(item.LastAction).Append('|')
+              .Append(item.PreferredMonitorIndex).Append('|')
+              .Append(item.ProtectSensitiveWindows ? '1' : '0').Append('|')
+              .Append(item.OriginPeerName).Append('|')
+              .Append(item.SessionLabel).Append(';');
+        }
+        return sb.ToString();
+    }
+
+    private void NotifyComputerUseStatesChanged()
+    {
+        try
+        {
+            ComputerUseStatesChanged?.Invoke();
+        }
+        catch
+        {
+            // Keep polling loop resilient.
+        }
     }
 
     private void NotifySessionsChanged()
