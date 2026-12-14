@@ -147,7 +147,9 @@ public sealed class ComputerUseService : IDisposable
         }
     }
 
-    internal ComputerSessionSnapshotMessage GetSnapshot(IEnumerable<string> validSessionIds)
+    internal ComputerSessionSnapshotMessage GetSnapshot(
+        IEnumerable<string> validSessionIds,
+        Func<string, string?>? labelResolver = null)
     {
         var validSet = validSessionIds.ToHashSet(StringComparer.Ordinal);
         foreach (var key in _sessions.Keys)
@@ -171,7 +173,8 @@ public sealed class ComputerUseService : IDisposable
                     LastAction = state.LastAction,
                     PreferredMonitorIndex = state.PreferredMonitorIndex,
                     ProtectSensitiveWindows = state.ProtectSensitiveWindows,
-                    UpdatedAt = state.UpdatedAt
+                    UpdatedAt = state.UpdatedAt,
+                    SessionLabel = labelResolver?.Invoke(sessionId)
                 });
             }
         }
@@ -181,6 +184,50 @@ public sealed class ComputerUseService : IDisposable
             GlobalEnabled = IsGlobalEnabled,
             Items = items
         };
+    }
+
+    internal ComputerSessionStateMessage RequestSessionApproval(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            throw new ArgumentException("sessionId is required.");
+        }
+
+        if (!IsGlobalEnabled)
+        {
+            throw new ComputerUseAccessException(
+                "TLBX_COMPUTER_DISABLED",
+                "Computer Use is disabled globally. Enable it in tlbx Settings → Security & Remote first.");
+        }
+
+        var state = _sessions.GetOrAdd(sessionId, static _ => new SessionComputerState());
+        string approvalState;
+        bool isExecuting;
+        string? lastAction;
+        int? preferredMonitor;
+        bool protectSensitive;
+        lock (state.Sync)
+        {
+            if (state.ApprovalState != "approved")
+            {
+                state.ApprovalState = "pending";
+                state.LastAction = "Approval requested";
+                state.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+            approvalState = state.ApprovalState;
+            isExecuting = state.IsExecuting;
+            lastAction = state.LastAction;
+            preferredMonitor = state.PreferredMonitorIndex;
+            protectSensitive = state.ProtectSensitiveWindows;
+        }
+
+        return BroadcastState(
+            sessionId,
+            approvalState,
+            isExecuting,
+            lastAction,
+            preferredMonitor,
+            protectSensitive);
     }
 
     internal ComputerSessionStateMessage SetSessionApproval(

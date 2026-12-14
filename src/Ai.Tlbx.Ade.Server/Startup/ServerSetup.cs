@@ -435,15 +435,25 @@ public static class ServerSetup
                 await next();
                 return;
             }
+            var renderedHtml = PwaManifest.WithServerNameHtml(html, Environment.MachineName);
+            if (string.Equals(path, "/index.html", StringComparison.OrdinalIgnoreCase))
+            {
+                renderedHtml = InjectModStylesheets(renderedHtml, app.Services.GetRequiredService<Services.Mods.ModStorageService>(), context.Request);
+            }
+            var eTag = StaticAssetCacheHeaders.CreateContentETag(renderedHtml);
             context.Response.ContentType = "text/html; charset=utf-8";
             context.Response.Headers.CacheControl = "no-cache, must-revalidate";
+            context.Response.Headers.ETag = eTag;
+            var ifNoneMatch = context.Request.Headers.IfNoneMatch.ToString();
+            if (!string.IsNullOrEmpty(ifNoneMatch)
+                && (ifNoneMatch.Contains('*', StringComparison.Ordinal)
+                    || ifNoneMatch.Split(',').Any(tag => string.Equals(tag.Trim(), eTag, StringComparison.Ordinal))))
+            {
+                context.Response.StatusCode = StatusCodes.Status304NotModified;
+                return;
+            }
             if (HttpMethods.IsGet(context.Request.Method))
             {
-                var renderedHtml = PwaManifest.WithServerNameHtml(html, Environment.MachineName);
-                if (string.Equals(path, "/index.html", StringComparison.OrdinalIgnoreCase))
-                {
-                    renderedHtml = InjectModStylesheets(renderedHtml, app.Services.GetRequiredService<Services.Mods.ModStorageService>(), context.Request);
-                }
                 await context.Response.WriteAsync(renderedHtml, context.RequestAborted);
             }
         });
@@ -490,7 +500,7 @@ public static class ServerSetup
                     ctx.Context.Response.Headers.Pragma = "no-cache";
 #else
                     // Let StaticFileMiddleware keep its built-in per-file validators.
-                    ctx.Context.Response.Headers.CacheControl = StaticAssetCacheHeaders.GetCacheControl(path);
+                    ctx.Context.Response.Headers.CacheControl = StaticAssetCacheHeaders.GetCacheControl(path, ctx.Context.Request.QueryString.Value);
 #endif
                 }
             }

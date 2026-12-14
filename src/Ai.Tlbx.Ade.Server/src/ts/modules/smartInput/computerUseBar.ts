@@ -1,6 +1,7 @@
 /**
  * Computer Use per-session approval banner & live kill switch above the prompt box.
  * Driven by `/ws/state` (`computer-use-snapshot`, `computer-use-state`).
+ * Supports stacking multiple local and Link v3 swarm-wide peer bars simultaneously.
  */
 
 export interface ComputerUseSessionState {
@@ -9,6 +10,11 @@ export interface ComputerUseSessionState {
   lastAction: string | null;
   preferredMonitorIndex: number | null;
   protectSensitiveWindows: boolean;
+  originPeerName: string | null;
+  originPeerNodeId: string | null;
+  originPeerPlatform: string | null;
+  remoteSessionId: string | null;
+  sessionLabel: string | null;
 }
 
 interface ComputerMonitorOption {
@@ -37,11 +43,57 @@ export interface ComputerUseWsMessage {
   lastAction?: string | null;
   preferredMonitorIndex?: number | null;
   protectSensitiveWindows?: boolean;
+  originPeerName?: string | null;
+  originPeerNodeId?: string | null;
+  originPeerPlatform?: string | null;
+  remoteSessionId?: string | null;
+  sessionLabel?: string | null;
   items?: unknown[];
 }
 
 function parseMonitorIndex(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+function parseOptionalString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+}
+
+function pickOptionalString(value: unknown, fallback?: string | null): string | null {
+  return parseOptionalString(value) ?? fallback ?? null;
+}
+
+function parseComputerUseStateRecord(
+  item: Record<string, unknown>,
+  prev?: ComputerUseSessionState,
+): ComputerUseSessionState {
+  return {
+    approvalState: normalizeApprovalState(item.approvalState),
+    isExecuting: Boolean(item.isExecuting),
+    lastAction: typeof item.lastAction === 'string' ? item.lastAction : null,
+    preferredMonitorIndex: parseMonitorIndex(item.preferredMonitorIndex),
+    protectSensitiveWindows: item.protectSensitiveWindows !== false,
+    originPeerName: pickOptionalString(item.originPeerName, prev?.originPeerName),
+    originPeerNodeId: pickOptionalString(item.originPeerNodeId, prev?.originPeerNodeId),
+    originPeerPlatform: pickOptionalString(item.originPeerPlatform, prev?.originPeerPlatform),
+    remoteSessionId: pickOptionalString(item.remoteSessionId, prev?.remoteSessionId),
+    sessionLabel: pickOptionalString(item.sessionLabel, prev?.sessionLabel),
+  };
+}
+
+function disableLocalComputerUseSessions(): void {
+  for (const [key, existing] of sessionStates.entries()) {
+    // Never wipe remote peer Computer Use bars when local Computer Use is toggled off.
+    if (existing.originPeerNodeId) continue;
+    sessionStates.set(key, {
+      ...existing,
+      approvalState: 'disabled',
+      isExecuting: false,
+      lastAction: null,
+      preferredMonitorIndex: null,
+      protectSensitiveWindows: true,
+    });
+  }
 }
 
 export function handleComputerUseWsMessage(data: {
@@ -53,6 +105,11 @@ export function handleComputerUseWsMessage(data: {
   lastAction?: unknown;
   preferredMonitorIndex?: unknown;
   protectSensitiveWindows?: unknown;
+  originPeerName?: unknown;
+  originPeerNodeId?: unknown;
+  originPeerPlatform?: unknown;
+  remoteSessionId?: unknown;
+  sessionLabel?: unknown;
   items?: unknown;
 }): void {
   if (data.type === 'computer-use-snapshot') {
@@ -64,39 +121,22 @@ export function handleComputerUseWsMessage(data: {
       const item = raw as Record<string, unknown>;
       const sid = typeof item.sessionId === 'string' ? item.sessionId : '';
       if (!sid) continue;
-      sessionStates.set(sid, {
-        approvalState: normalizeApprovalState(item.approvalState),
-        isExecuting: Boolean(item.isExecuting),
-        lastAction: typeof item.lastAction === 'string' ? item.lastAction : null,
-        preferredMonitorIndex: parseMonitorIndex(item.preferredMonitorIndex),
-        protectSensitiveWindows: item.protectSensitiveWindows !== false,
-      });
+      sessionStates.set(sid, parseComputerUseStateRecord(item));
     }
     dispatchChanged();
     return;
   }
 
   if (data.type === 'computer-use-state') {
-    globalEnabled = Boolean(data.globalEnabled);
+    const isRemote = parseOptionalString(data.originPeerNodeId) !== null;
+    if (!isRemote) {
+      globalEnabled = Boolean(data.globalEnabled);
+    }
     const sid = typeof data.sessionId === 'string' ? data.sessionId : '';
     if (sid) {
-      sessionStates.set(sid, {
-        approvalState: normalizeApprovalState(data.approvalState),
-        isExecuting: Boolean(data.isExecuting),
-        lastAction: typeof data.lastAction === 'string' ? data.lastAction : null,
-        preferredMonitorIndex: parseMonitorIndex(data.preferredMonitorIndex),
-        protectSensitiveWindows: data.protectSensitiveWindows !== false,
-      });
-    } else if (!globalEnabled) {
-      for (const key of sessionStates.keys()) {
-        sessionStates.set(key, {
-          approvalState: 'disabled',
-          isExecuting: false,
-          lastAction: null,
-          preferredMonitorIndex: null,
-          protectSensitiveWindows: true,
-        });
-      }
+      sessionStates.set(sid, parseComputerUseStateRecord(data, sessionStates.get(sid)));
+    } else if (!isRemote && !globalEnabled) {
+      disableLocalComputerUseSessions();
     }
     dispatchChanged();
   }
@@ -114,25 +154,35 @@ function normalizeApprovalState(value: unknown): ComputerUseSessionState['approv
   return 'unapproved';
 }
 
+function emptyState(
+  approvalState: ComputerUseSessionState['approvalState'],
+): ComputerUseSessionState {
+  return {
+    approvalState,
+    isExecuting: false,
+    lastAction: null,
+    preferredMonitorIndex: null,
+    protectSensitiveWindows: true,
+    originPeerName: null,
+    originPeerNodeId: null,
+    originPeerPlatform: null,
+    remoteSessionId: null,
+    sessionLabel: null,
+  };
+}
+
 export function getComputerUseSessionState(sessionId: string | null): ComputerUseSessionState {
-  if (!globalEnabled || !sessionId) {
-    return {
-      approvalState: 'disabled',
-      isExecuting: false,
-      lastAction: null,
-      preferredMonitorIndex: null,
-      protectSensitiveWindows: true,
-    };
+  if (!sessionId) {
+    return emptyState('disabled');
   }
-  return (
-    sessionStates.get(sessionId) ?? {
-      approvalState: 'unapproved',
-      isExecuting: false,
-      lastAction: null,
-      preferredMonitorIndex: null,
-      protectSensitiveWindows: true,
-    }
-  );
+  const existing = sessionStates.get(sessionId);
+  if (existing?.originPeerNodeId) {
+    return existing;
+  }
+  if (!globalEnabled) {
+    return emptyState('disabled');
+  }
+  return existing ?? emptyState('unapproved');
 }
 
 async function postComputerUseAction(url: string, body?: Record<string, unknown>): Promise<void> {
@@ -151,10 +201,12 @@ async function postComputerUseAction(url: string, body?: Record<string, unknown>
   }
 }
 
-async function fetchMonitors(): Promise<ComputerMonitorOption[]> {
+async function fetchMonitors(sessionId: string): Promise<ComputerMonitorOption[]> {
   if (typeof fetch !== 'function') return [];
   try {
-    const res = await fetch('/api/computer/status', { credentials: 'same-origin' });
+    const res = await fetch(`/api/computer/status?sessionId=${encodeURIComponent(sessionId)}`, {
+      credentials: 'same-origin',
+    });
     if (!res.ok) return [];
     const data = (await res.json()) as { monitors?: ComputerMonitorOption[] };
     return Array.isArray(data.monitors) ? data.monitors : [];
@@ -168,9 +220,11 @@ export function reconcileComputerUseSessions(
   sessionsChanged: boolean,
 ): void {
   if (!sessionStates.size) return;
-  // An optimistic close may already have removed the entry from the UI store.
   const before = sessionStates.size;
-  for (const id of sessionStates.keys()) {
+  for (const [id, state] of sessionStates.entries()) {
+    // Remote peer Computer Use entries may belong to collapsed peers not in the expanded session list;
+    // their lifecycle is driven by server-side computer-use-snapshot broadcasts.
+    if (state.originPeerNodeId) continue;
     if (!validIds.has(id)) sessionStates.delete(id);
   }
   if (sessionsChanged || sessionStates.size !== before) dispatchChanged();
@@ -183,15 +237,21 @@ export function initializeComputerUseBar(args: {
   onVisibilityChange?: (visible: boolean) => void;
 }): () => void {
   let shown = false;
+  const stack = document.createElement('div');
+  stack.className = 'smart-input-computer-use-stack';
+  stack.hidden = true;
+  args.host.prepend(stack);
+
   const rows = new Map<string, ReturnType<typeof createComputerUseRow>>();
   const sync = (): void => {
     const active = args.activeSession();
     const visible = new Set<string>();
     if (active) visible.add(active);
-    if (globalEnabled) {
-      for (const [id, state] of sessionStates) {
-        if (state.approvalState === 'pending' || state.approvalState === 'approved')
-          visible.add(id);
+    for (const [id, state] of sessionStates) {
+      const isRemote = Boolean(state.originPeerNodeId);
+      if (!isRemote && !globalEnabled) continue;
+      if (state.approvalState === 'pending' || state.approvalState === 'approved') {
+        visible.add(id);
       }
     }
     for (const [id, row] of rows) {
@@ -200,17 +260,29 @@ export function initializeComputerUseBar(args: {
         rows.delete(id);
       }
     }
+
+    // Order stacked bars deterministically: pending approvals first, then active/approved.
+    const orderedIds = Array.from(visible).sort((a, b) => {
+      const sa = getComputerUseSessionState(a);
+      const sb = getComputerUseSessionState(b);
+      const pa = sa.approvalState === 'pending' ? 0 : 1;
+      const pb = sb.approvalState === 'pending' ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return a.localeCompare(b);
+    });
+
     let anyVisible = false;
-    for (const id of visible) {
+    for (const id of orderedIds) {
       let row = rows.get(id);
       if (!row) {
         row = createComputerUseRow(id);
         rows.set(id, row);
-        args.host.prepend(row.bar);
       }
+      stack.append(row.bar);
       row.sync(args.sessionName?.(id));
       anyVisible ||= !row.bar.hidden;
     }
+    stack.hidden = !anyVisible;
     if (shown !== anyVisible) {
       shown = anyVisible;
       args.onVisibilityChange?.(shown);
@@ -221,7 +293,7 @@ export function initializeComputerUseBar(args: {
   return sync;
 }
 
-// Bind every action to the session that requested it, even when another tab has focus.
+// Bind every action to the session that requested it, even when another tab or peer has focus.
 function createComputerUseRow(sid: string): { bar: HTMLElement; sync: (name?: string) => void } {
   const bar = document.createElement('div');
   bar.className = 'smart-input-computer-use-bar';
@@ -231,6 +303,10 @@ function createComputerUseRow(sid: string): { bar: HTMLElement; sync: (name?: st
 
   const dot = document.createElement('span');
   dot.className = 'computer-use-status-dot';
+
+  const peerBadge = document.createElement('span');
+  peerBadge.className = 'computer-use-peer-badge';
+  peerBadge.hidden = true;
 
   const label = document.createElement('span');
   label.className = 'computer-use-status-label';
@@ -262,7 +338,7 @@ function createComputerUseRow(sid: string): { bar: HTMLElement; sync: (name?: st
   const ensureMonitorsLoaded = (): void => {
     if (monitorsLoaded) return;
     monitorsLoaded = true;
-    void fetchMonitors().then((monitors) => {
+    void fetchMonitors(sid).then((monitors) => {
       if (monitors.length === 0) return;
       for (const mon of monitors) {
         const opt = document.createElement('option');
@@ -322,7 +398,7 @@ function createComputerUseRow(sid: string): { bar: HTMLElement; sync: (name?: st
   });
 
   actions.append(monitorSelect, protectLabel, allowBtn, denyBtn, killBtn);
-  bar.append(dot, label, actions);
+  bar.append(dot, peerBadge, label, actions);
   bar.dataset.computerUseSession = sid;
 
   const sync = (name?: string): void => {
@@ -332,8 +408,23 @@ function createComputerUseRow(sid: string): { bar: HTMLElement; sync: (name?: st
     bar.hidden = !isPending && !isApproved;
     if (bar.hidden) return;
 
-    const owner = name ? `${name} (${sid})` : sid;
-    bar.setAttribute('aria-label', `Computer Use · ${owner}`);
+    const resolvedName = name || state.sessionLabel || undefined;
+    const displayId = state.remoteSessionId ?? sid;
+    const owner = resolvedName ? `${resolvedName} (${displayId})` : displayId;
+    if (state.originPeerName) {
+      peerBadge.hidden = false;
+      peerBadge.textContent = state.originPeerPlatform
+        ? `${state.originPeerName} · ${state.originPeerPlatform}`
+        : state.originPeerName;
+      bar.dataset.originPeer = state.originPeerName;
+    } else {
+      peerBadge.hidden = true;
+      peerBadge.textContent = '';
+      delete bar.dataset.originPeer;
+    }
+
+    const ariaHost = state.originPeerName ? `${state.originPeerName} · ` : '';
+    bar.setAttribute('aria-label', `Computer Use · ${ariaHost}${owner}`);
     bar.dataset.state = state.approvalState;
     bar.dataset.executing = String(state.isExecuting);
 

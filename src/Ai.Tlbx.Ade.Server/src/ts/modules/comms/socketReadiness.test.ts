@@ -106,7 +106,7 @@ it('allows Link handshake and resume latency but still retires an unresponsive s
   vi.stubGlobal('window', { __tlbxConnectPreview: {} });
   vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
   try {
-    expect(resumeProbeTimeoutMs()).toBe(15000);
+    expect(resumeProbeTimeoutMs()).toBe(3500);
     const reconnect = vi.fn();
     new SocketReadiness().watch(
       new EventTarget() as WebSocket,
@@ -115,7 +115,7 @@ it('allows Link handshake and resume latency but still retires an unresponsive s
       reconnect,
       () => 6000,
     );
-    vi.advanceTimersByTime(14999);
+    vi.advanceTimersByTime(5999);
     expect(reconnect).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(reconnect).toHaveBeenCalledOnce();

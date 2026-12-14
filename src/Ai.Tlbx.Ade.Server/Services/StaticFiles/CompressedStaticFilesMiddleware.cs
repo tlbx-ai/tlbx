@@ -82,7 +82,7 @@ public sealed class CompressedStaticFilesMiddleware
         }
 
         var eTag = StaticAssetCacheHeaders.CreateETag(path, fileInfo);
-        var cacheControl = StaticAssetCacheHeaders.GetCacheControl(path);
+        var cacheControl = StaticAssetCacheHeaders.GetCacheControl(path, context.Request.QueryString.Value);
         context.Response.Headers.ETag = eTag;
         context.Response.Headers.CacheControl = cacheControl;
         context.Response.Headers.Vary = "Accept-Encoding";

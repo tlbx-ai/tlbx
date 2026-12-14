@@ -475,3 +475,19 @@ export function resolveHistoryBadgeLabel(
 ): string {
   return kind === 'assistant' && agentName?.trim() ? agentName.trim() : historyLabel(kind);
 }
+
+export function isStaleSettledTurn(
+  snapshot: {
+    hasOlderHistory: boolean;
+    currentTurn: { state?: string | null; completedAt?: string | null };
+  } | null,
+  turnStatus: string,
+  elapsedMs: number,
+): boolean {
+  if (!snapshot || turnStatus === 'submitted') return false;
+  const state = (snapshot.currentTurn.state || '').toLowerCase();
+  const settled =
+    Boolean(snapshot.currentTurn.completedAt) ||
+    (state.length > 0 && !['running', 'in_progress', 'starting', 'submitted'].includes(state));
+  return settled && (snapshot.hasOlderHistory || elapsedMs > 15_000);
+}

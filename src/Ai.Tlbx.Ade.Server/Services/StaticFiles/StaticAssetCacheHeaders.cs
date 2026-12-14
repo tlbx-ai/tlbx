@@ -10,6 +10,8 @@ internal static class StaticAssetCacheHeaders
 {
     private static readonly Regex AssetVersionQueryRegex =
         new(@"\?v=[^""'\s>]+", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex ImmutableVersionParamRegex =
+        new(@"(?:^|[?&])v=[a-f0-9]{8,64}(?:&|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     private static readonly Regex DevScriptUrlRegex =
         new(@"(?<prefix>\bsrc\s*=\s*[""'])/js/", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     private static readonly Regex DevStyleUrlRegex =
@@ -35,8 +37,24 @@ internal static class StaticAssetCacheHeaders
                || requestPath.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase);
     }
 
-    public static string GetCacheControl(string requestPath)
+    public static string CreateContentETag(string content)
     {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(content));
+        return $"\"{Convert.ToHexString(hash.AsSpan(0, 8))}\"";
+    }
+
+    public static bool HasImmutableVersionQuery(string? queryString)
+    {
+        return !string.IsNullOrEmpty(queryString) && ImmutableVersionParamRegex.IsMatch(queryString);
+    }
+
+    public static string GetCacheControl(string requestPath, string? queryString = null)
+    {
+        if (!IsHtmlEntryPoint(requestPath) && HasImmutableVersionQuery(queryString))
+        {
+            return "public, max-age=31536000, immutable";
+        }
+
         return IsEntryPointAsset(requestPath)
             ? "public, max-age=0, must-revalidate"
             : "public, max-age=86400";

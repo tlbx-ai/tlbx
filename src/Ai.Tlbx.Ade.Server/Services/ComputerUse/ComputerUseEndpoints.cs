@@ -1,4 +1,5 @@
 using Ai.Tlbx.Ade.Server.Services.Mcp;
+using Ai.Tlbx.Ade.Server.Services.Sessions;
 
 namespace Ai.Tlbx.Ade.Server.Services.ComputerUse;
 
@@ -6,12 +7,54 @@ internal static class ComputerUseEndpoints
 {
     internal static void Map(WebApplication app)
     {
+        app.MapGet("/api/computer/snapshot", (HttpContext ctx) =>
+        {
+            var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
+            var sessionManager = ctx.RequestServices.GetRequiredService<TtyHostSessionManager>();
+            var sessions = sessionManager.GetAllSessions();
+            var labels = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var s in sessions)
+            {
+                var label = !string.IsNullOrWhiteSpace(s.Topic) ? s.Topic
+                    : !string.IsNullOrWhiteSpace(s.Name) ? s.Name
+                    : !string.IsNullOrWhiteSpace(s.TerminalTitle) ? s.TerminalTitle
+                    : s.Id;
+                labels[s.Id] = label;
+            }
+            var snapshot = svc.GetSnapshot(sessions.Select(static s => s.Id), id => labels.GetValueOrDefault(id));
+            return Results.Json(snapshot, AppJsonContext.Default.ComputerSessionSnapshotMessage);
+        });
+
         app.MapGet("/api/computer/status", async (HttpContext ctx, string? sessionId, CancellationToken ct) =>
         {
             var effectiveSessionId = ResolveSessionId(ctx, sessionId);
             var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
             var response = await svc.GetStatusAsync(effectiveSessionId, ct).ConfigureAwait(false);
             return Results.Json(response, AppJsonContext.Default.ComputerStatusResponse);
+        });
+
+        app.MapPost("/api/computer/sessions/{sessionId}/request", (HttpContext ctx, string sessionId) =>
+        {
+            try
+            {
+                var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
+                var msg = svc.RequestSessionApproval(sessionId);
+                return Results.Json(msg, AppJsonContext.Default.ComputerSessionStateMessage);
+            }
+            catch (ComputerUseAccessException ex)
+            {
+                return Results.Json(
+                    new ComputerErrorResponse { ErrorCode = ex.ErrorCode, Error = ex.Message },
+                    AppJsonContext.Default.ComputerErrorResponse,
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Json(
+                    new ComputerErrorResponse { ErrorCode = "TLBX_COMPUTER_INVALID_ARGUMENT", Error = ex.Message },
+                    AppJsonContext.Default.ComputerErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
         });
 
         app.MapPost("/api/computer/sessions/{sessionId}/approve", (HttpContext ctx, string sessionId, ComputerApprovalRequest request) =>
@@ -79,7 +122,7 @@ internal static class ComputerUseEndpoints
             bool? includeMinimized,
             CancellationToken ct) =>
         {
-            var isMcp = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var requireApproval = RequiresApproval(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, sessionId);
             var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
             try
@@ -89,7 +132,7 @@ internal static class ComputerUseEndpoints
                     titleContains,
                     processName,
                     includeMinimized ?? false,
-                    requireApproval: isMcp,
+                    requireApproval: requireApproval,
                     ct).ConfigureAwait(false);
                 return Results.Json(response, AppJsonContext.Default.ComputerWindowsResponse);
             }
@@ -111,12 +154,12 @@ internal static class ComputerUseEndpoints
 
         app.MapPost("/api/computer/capture", async (HttpContext ctx, ComputerCaptureRequest request, CancellationToken ct) =>
         {
-            var isMcp = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var requireApproval = RequiresApproval(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, request.SessionId);
             var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
             try
             {
-                var result = await svc.CaptureAsync(effectiveSessionId, request, requireApproval: isMcp, ct).ConfigureAwait(false);
+                var result = await svc.CaptureAsync(effectiveSessionId, request, requireApproval: requireApproval, ct).ConfigureAwait(false);
                 return Results.Json(result, AppJsonContext.Default.ComputerCaptureResult);
             }
             catch (ComputerUseAccessException ex)
@@ -144,12 +187,12 @@ internal static class ComputerUseEndpoints
 
         app.MapPost("/api/computer/ocr", async (HttpContext ctx, ComputerOcrRequest request, CancellationToken ct) =>
         {
-            var isMcp = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var requireApproval = RequiresApproval(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, request.SessionId);
             var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
             try
             {
-                var result = await svc.OcrAsync(effectiveSessionId, request, requireApproval: isMcp, ct).ConfigureAwait(false);
+                var result = await svc.OcrAsync(effectiveSessionId, request, requireApproval: requireApproval, ct).ConfigureAwait(false);
                 return Results.Json(result, AppJsonContext.Default.ComputerOcrResult);
             }
             catch (ComputerUseAccessException ex)
@@ -177,12 +220,12 @@ internal static class ComputerUseEndpoints
 
         app.MapPost("/api/computer/batch", async (HttpContext ctx, ComputerBatchRequest request, CancellationToken ct) =>
         {
-            var isMcp = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var requireApproval = RequiresApproval(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, request.SessionId);
             var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
             try
             {
-                var response = await svc.ExecuteBatchAsync(effectiveSessionId, request, requireApproval: isMcp, ct).ConfigureAwait(false);
+                var response = await svc.ExecuteBatchAsync(effectiveSessionId, request, requireApproval: requireApproval, ct).ConfigureAwait(false);
                 return Results.Json(response, AppJsonContext.Default.ComputerBatchResponse);
             }
             catch (ComputerUseAccessException ex)
@@ -210,12 +253,12 @@ internal static class ComputerUseEndpoints
 
         app.MapPost("/api/computer/ui-tree", async (HttpContext ctx, ComputerUiTreeRequest request, CancellationToken ct) =>
         {
-            var isMcp = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var requireApproval = RequiresApproval(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, request.SessionId);
             var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
             try
             {
-                var response = await svc.GetUiTreeAsync(effectiveSessionId, request, requireApproval: isMcp, ct).ConfigureAwait(false);
+                var response = await svc.GetUiTreeAsync(effectiveSessionId, request, requireApproval: requireApproval, ct).ConfigureAwait(false);
                 return Results.Json(response, AppJsonContext.Default.ComputerUiTreeResponse);
             }
             catch (ComputerUseAccessException ex)
@@ -243,12 +286,12 @@ internal static class ComputerUseEndpoints
 
         app.MapPost("/api/computer/clipboard", async (HttpContext ctx, ComputerClipboardRequest request, CancellationToken ct) =>
         {
-            var isMcp = ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem);
+            var requireApproval = RequiresApproval(ctx);
             var effectiveSessionId = ResolveSessionId(ctx, request.SessionId);
             var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
             try
             {
-                var response = await svc.ClipboardAsync(effectiveSessionId, request, requireApproval: isMcp, ct).ConfigureAwait(false);
+                var response = await svc.ClipboardAsync(effectiveSessionId, request, requireApproval: requireApproval, ct).ConfigureAwait(false);
                 return Results.Json(response, AppJsonContext.Default.ComputerClipboardResponse);
             }
             catch (ComputerUseAccessException ex)
@@ -295,6 +338,21 @@ internal static class ComputerUseEndpoints
         {
             return explicitSessionId;
         }
-        return ctx.Items.TryGetValue(TlbxMcpEndpoints.SessionItem, out var selfObj) ? selfObj as string : null;
+        if (ctx.Items.TryGetValue(TlbxMcpEndpoints.SessionItem, out var selfObj) && selfObj is string selfId && !string.IsNullOrWhiteSpace(selfId))
+        {
+            return selfId;
+        }
+        if (ctx.Request.Headers.TryGetValue("X-MidTerm-Session-Id", out var hdr) && !string.IsNullOrWhiteSpace(hdr.ToString()))
+        {
+            return hdr.ToString().Trim();
+        }
+        return null;
+    }
+
+    private static bool RequiresApproval(HttpContext ctx)
+    {
+        return ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem)
+            || ctx.Request.Headers.ContainsKey("X-MidTerm-Session-Id")
+            || ctx.Request.Headers.ContainsKey("X-API-Key");
     }
 }

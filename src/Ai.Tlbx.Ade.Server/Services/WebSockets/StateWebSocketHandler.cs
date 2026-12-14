@@ -509,10 +509,40 @@ public sealed class StateWebSocketHandler
             _ = SendJsonAsync(msg, AppJsonContext.Default.PromptDraftUpdatedMessage);
         }
 
+        void SendMergedComputerUseSnapshot()
+        {
+            if (shareAccess is not null || isSizeControlOnly || _computerUseService is null) return;
+            var allSessions = _sessionManager.GetAllSessions();
+            var labels = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var s in allSessions)
+            {
+                var lbl = !string.IsNullOrWhiteSpace(s.Topic) ? s.Topic
+                    : !string.IsNullOrWhiteSpace(s.Name) ? s.Name
+                    : !string.IsNullOrWhiteSpace(s.TerminalTitle) ? s.TerminalTitle
+                    : s.Id;
+                labels[s.Id] = lbl;
+            }
+            var cuSnapshot = _computerUseService.GetSnapshot(allSessions.Select(static s => s.Id), id => labels.GetValueOrDefault(id));
+            if (_peerSessionService is not null)
+            {
+                var remoteItems = _peerSessionService.GetRemoteComputerUseItems();
+                if (remoteItems.Count > 0)
+                {
+                    cuSnapshot.Items.AddRange(remoteItems);
+                }
+            }
+            _ = SendJsonAsync(cuSnapshot, AppJsonContext.Default.ComputerSessionSnapshotMessage);
+        }
+
         void OnComputerUseStateChanged(Services.ComputerUse.ComputerSessionStateMessage msg)
         {
             if (shareAccess is not null || isSizeControlOnly) return;
             _ = SendJsonAsync(msg, AppJsonContext.Default.ComputerSessionStateMessage);
+        }
+
+        void OnRemoteComputerUseStatesChanged()
+        {
+            SendMergedComputerUseSnapshot();
         }
 
         if (shareAccess is null && !isSizeControlOnly)
@@ -521,6 +551,10 @@ public sealed class StateWebSocketHandler
             if (_computerUseService is not null)
             {
                 _computerUseService.OnStateChanged += OnComputerUseStateChanged;
+            }
+            if (_peerSessionService is not null)
+            {
+                _peerSessionService.ComputerUseStatesChanged += OnRemoteComputerUseStatesChanged;
             }
         }
 
@@ -724,8 +758,7 @@ public sealed class StateWebSocketHandler
                     await SendJsonAsync(draftSnapshot, AppJsonContext.Default.PromptDraftSnapshotMessage);
                     if (_computerUseService is not null)
                     {
-                        var cuSnapshot = _computerUseService.GetSnapshot(validIds);
-                        await SendJsonAsync(cuSnapshot, AppJsonContext.Default.ComputerSessionSnapshotMessage);
+                        SendMergedComputerUseSnapshot();
                     }
                 }
             }
@@ -817,6 +850,10 @@ public sealed class StateWebSocketHandler
                 if (_computerUseService is not null)
                 {
                     _computerUseService.OnStateChanged -= OnComputerUseStateChanged;
+                }
+                if (_peerSessionService is not null)
+                {
+                    _peerSessionService.ComputerUseStatesChanged -= OnRemoteComputerUseStatesChanged;
                 }
             }
             _terminalNotificationDeliveryService.NotificationReady -= OnTerminalNotification;

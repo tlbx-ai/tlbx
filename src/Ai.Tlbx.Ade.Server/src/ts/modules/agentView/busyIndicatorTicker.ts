@@ -40,12 +40,12 @@ export function syncBusyIndicatorTicker(args: {
         ? optimisticElapsedMs
         : 0;
     const elapsedText = formatAppServerControlTurnDuration(elapsedMs);
+    args.onBusyTick?.(sessionId);
     if (!updateBusyIndicatorElapsed(sessionId, elapsedText)) {
       renderCurrentAgentView(sessionId, { immediate: true });
       return;
     }
 
-    args.onBusyTick?.(sessionId);
     syncBusyIndicatorTicker(args);
   }, 1000);
 }

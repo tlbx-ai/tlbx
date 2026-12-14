@@ -15,6 +15,7 @@ public static class ConnectV3PeerProxyMiddleware
 {
     private const string ExplicitPrefix = "/api/connect/v3/peer-proxy/";
     private const string SessionsPrefix = "/api/sessions/";
+    private const string ComputerSessionsPrefix = "/api/computer/sessions/";
     private const int MaxProxyBodyBytes = 16 * 1024 * 1024;
 
     public static IApplicationBuilder UseConnectV3PeerProxy(this IApplicationBuilder app)
@@ -60,6 +61,22 @@ public static class ConnectV3PeerProxyMiddleware
             {
                 await next().ConfigureAwait(false);
                 return;
+            }
+
+            // 2a-computer) Path-based Computer Use session proxy: /api/computer/sessions/{aliasId}/(approve|kill|request)
+            if (path.StartsWith(ComputerSessionsPrefix, StringComparison.Ordinal))
+            {
+                var afterComp = path[ComputerSessionsPrefix.Length..];
+                var slashIdx = afterComp.IndexOf('/', StringComparison.Ordinal);
+                var candidateId = slashIdx >= 0 ? afterComp[..slashIdx] : afterComp;
+                if (ConnectV3PeerSessionService.IsPeerAliasId(candidateId)
+                    && peerSessions.TryResolveAlias(candidateId, out var compRoute))
+                {
+                    var suffix = slashIdx >= 0 ? afterComp[slashIdx..] : string.Empty;
+                    var targetPath = $"{ComputerSessionsPrefix}{compRoute.RemoteSessionId}{suffix}{context.Request.QueryString.Value}";
+                    await ForwardComputerSessionActionAsync(context, peerSessions, compRoute, targetPath).ConfigureAwait(false);
+                    return;
+                }
             }
 
             // 2a) Path-based session proxy: /api/sessions/{aliasId}(/.*)?
@@ -110,10 +127,15 @@ public static class ConnectV3PeerProxyMiddleware
                 }
             }
 
-            // 2c) JSON body-based session proxy: /api/command-bay/queue and /api/manager-bar/queue
+            // 2c) JSON body-based session proxy: /api/command-bay/queue, /api/manager-bar/queue, and /api/computer/*
             if (HttpMethods.IsPost(context.Request.Method)
                 && (string.Equals(path, "/api/command-bay/queue", StringComparison.Ordinal)
-                    || string.Equals(path, "/api/manager-bar/queue", StringComparison.Ordinal))
+                    || string.Equals(path, "/api/manager-bar/queue", StringComparison.Ordinal)
+                    || string.Equals(path, "/api/computer/capture", StringComparison.Ordinal)
+                    || string.Equals(path, "/api/computer/ocr", StringComparison.Ordinal)
+                    || string.Equals(path, "/api/computer/batch", StringComparison.Ordinal)
+                    || string.Equals(path, "/api/computer/ui-tree", StringComparison.Ordinal)
+                    || string.Equals(path, "/api/computer/clipboard", StringComparison.Ordinal))
                 && context.Request.HasJsonContentType())
             {
                 context.Request.EnableBuffering();
@@ -505,6 +527,66 @@ public static class ConnectV3PeerProxyMiddleware
         if (includeLength && headers.TryGetValue("Content-Length", out var contentLength)
             && long.TryParse(contentLength, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedLength))
             context.Response.ContentLength = parsedLength;
+    }
+
+    private static async Task ForwardComputerSessionActionAsync(
+        HttpContext context,
+        ConnectV3PeerSessionService peerSessions,
+        PeerSessionRoute route,
+        string targetPath)
+    {
+        var connectV3 = context.RequestServices.GetService<ConnectV3Service>();
+        if (connectV3 is null)
+        {
+            await WriteProblemAsync(context, 503, "Connect v3 service is unavailable.").ConfigureAwait(false);
+            return;
+        }
+
+        var body = await ReadRequestBodyAsync(context).ConfigureAwait(false);
+        var contentType = context.Request.ContentType;
+        try
+        {
+            var (res, _, _, _) = await connectV3.SendPeerHttpRawAsync(
+                route.PeerNodeId,
+                context.Request.Method,
+                targetPath,
+                contentType,
+                body,
+                context.RequestAborted).ConfigureAwait(false);
+
+            var outBody = res.Body;
+            if (res.Status is >= 200 and < 300 && res.Body.Length > 0)
+            {
+                try
+                {
+                    var msg = JsonSerializer.Deserialize(res.Body, AppJsonContext.Default.ComputerSessionStateMessage);
+                    if (msg is not null)
+                    {
+                        msg.SessionId = route.AliasId;
+                        msg.RemoteSessionId = route.RemoteSessionId;
+                        msg.OriginPeerNodeId = route.PeerNodeId;
+                        msg.OriginPeerName = route.PeerName;
+                        msg.OriginPeerPlatform = route.PeerPlatform;
+                        outBody = JsonSerializer.SerializeToUtf8Bytes(msg, AppJsonContext.Default.ComputerSessionStateMessage);
+                    }
+                }
+                catch
+                {
+                    // Return raw peer body if deserialization fails.
+                }
+                peerSessions.TriggerRefresh();
+            }
+
+            await WriteProxyResponseAsync(context, res.Status, res.Headers, outBody).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            await WriteProblemAsync(context, 502, $"Peer computer-use action failed: {ex.Message}").ConfigureAwait(false);
+        }
     }
 
     private static async Task WriteProxyResponseAsync(

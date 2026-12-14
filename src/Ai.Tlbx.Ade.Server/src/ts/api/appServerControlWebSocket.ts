@@ -54,7 +54,7 @@ type AppServerControlWsPending =
 
 type AppServerControlSubscriptionCallbacks = {
   onPatch(patch: AppServerControlHistoryDelta): void;
-  onHistoryWindow?(historyWindow: AppServerControlHistorySnapshot): void;
+  onHistoryWindow?(historyWindow: AppServerControlHistorySnapshot): unknown;
   onOpen?(): void;
   onError?(error: Event): void;
 };
@@ -107,7 +107,6 @@ const APP_SERVER_CONTROL_HISTORY_REQUEST_TIMEOUT_MS = 5000;
 const APP_SERVER_CONTROL_COMMAND_REQUEST_TIMEOUT_MS = 30000;
 const SUBSCRIBE_RETRY_BASE_DELAY_MS = 1000;
 const SUBSCRIBE_RETRY_MAX_DELAY_MS = 30_000;
-const SUBSCRIBE_RETRY_MAX_ATTEMPTS = 8;
 const subscribeRetryTimers = new Map<string, ReturnType<typeof globalThis.setTimeout>>();
 const subscribeRetryAttempts = new Map<string, number>();
 let ws: WebSocket | null = null;
@@ -256,14 +255,10 @@ function scheduleSubscribeRetry(sessionId: string): void {
   }
 
   const attempts = subscribeRetryAttempts.get(sessionId) ?? 0;
-  if (attempts >= SUBSCRIBE_RETRY_MAX_ATTEMPTS) {
-    return;
-  }
-
   subscribeRetryAttempts.set(sessionId, attempts + 1);
   const delayMs = Math.min(
     SUBSCRIBE_RETRY_MAX_DELAY_MS,
-    SUBSCRIBE_RETRY_BASE_DELAY_MS * 2 ** attempts,
+    SUBSCRIBE_RETRY_BASE_DELAY_MS * 2 ** Math.min(attempts, 6),
   );
   const timer = globalThis.setTimeout(() => {
     subscribeRetryTimers.delete(sessionId);
@@ -330,13 +325,21 @@ function handleHistoryWindowMessage(
       return;
     }
 
-    subscription.afterSequence = Math.max(
-      subscription.afterSequence,
-      message.historyWindow.latestSequence,
+    let anyAccepted = false;
+    const normalized = normalizeHistoryWindowResponse(
+      message.historyWindow,
+      message.windowRevision,
     );
     for (const listener of subscription.listeners) {
-      listener.onHistoryWindow?.(
-        normalizeHistoryWindowResponse(message.historyWindow, message.windowRevision),
+      const res = listener.onHistoryWindow?.(normalized);
+      if (res !== false) {
+        anyAccepted = true;
+      }
+    }
+    if (anyAccepted || subscription.listeners.size === 0) {
+      subscription.afterSequence = Math.max(
+        subscription.afterSequence,
+        message.historyWindow.latestSequence,
       );
     }
     return;

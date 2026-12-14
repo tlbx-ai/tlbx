@@ -644,11 +644,13 @@ describe('appServerControlWebSocket', () => {
     }
     expect(socket.sent).toHaveLength(9);
 
-    // Further subscribe errors stop retrying instead of looping forever.
+    // Further subscribe errors continue retrying at the 30s capped interval while the socket stays open.
     sendSubscribeError();
     await Promise.resolve();
-    await vi.advanceTimersByTimeAsync(120_000);
+    await vi.advanceTimersByTimeAsync(29_999);
     expect(socket.sent).toHaveLength(9);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(socket.sent).toHaveLength(10);
 
     disconnect();
   });

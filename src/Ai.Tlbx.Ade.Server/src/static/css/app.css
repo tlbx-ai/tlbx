@@ -28733,6 +28733,17 @@ button.tree-expand {
   width: auto;
 }
 
+.smart-input-computer-use-stack {
+  display: flex;
+  flex-direction: column;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.smart-input-computer-use-stack[hidden] {
+  display: none;
+}
+
 .smart-input-computer-use-bar {
   display: flex;
   flex-wrap: wrap;
@@ -28743,6 +28754,22 @@ button.tree-expand {
   border-bottom: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
   font-size: 0.76rem;
   line-height: 1.25;
+}
+
+.computer-use-peer-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--accent-color, #2563eb) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-color, #2563eb) 16%, transparent);
+  color: var(--text-primary);
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.computer-use-peer-badge[hidden] {
+  display: none;
 }
 
 .smart-input-computer-use-bar[hidden] {
