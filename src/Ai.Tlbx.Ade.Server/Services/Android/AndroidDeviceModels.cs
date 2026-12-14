@@ -15,6 +15,8 @@ public sealed class AndroidDeviceInfo
     public bool SupportsTouchControl { get; set; } = true;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SupportsHinge { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? HasCoverDisplay { get; set; }
     public bool ApprovedForSession { get; set; }
 }
 
@@ -77,11 +79,14 @@ public sealed class AndroidBatchStepResult
     public bool Ok { get; set; }
     public long ElapsedMs { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public IosSimulatorPose? Pose { get; set; }
+    public SimulatorPose? Pose { get; set; }
     public string? Error { get; set; }
 }
 
-public sealed record IosSimulatorPose(double Angle, string Orientation, string Display, int Width, int Height);
+public sealed record SimulatorPose(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Angle,
+    string Orientation, string Display, int Width, int Height,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Preset = null);
 
 public sealed class AndroidScreenshotInfo
 {

@@ -4,8 +4,8 @@
         android:shortcutId="tunnel_setup"
         android:enabled="true"
         android:icon="@mipmap/ic_launcher"
-        android:shortcutShortLabel="@string/shortcut_tunnel_short"
-        android:shortcutLongLabel="@string/shortcut_tunnel_long">
+        android:shortcutShortLabel="@string/link_settings"
+        android:shortcutLongLabel="@string/link_settings">
         <intent
             android:action="ai.tlbx.app.ACTION_TUNNEL_SETUP"
             android:targetPackage="ai.tlbx.app"

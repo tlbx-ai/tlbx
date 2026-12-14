@@ -31,6 +31,7 @@ interface AndroidDeviceInfo {
   platform?: string;
   supportsTouchControl?: boolean;
   supportsHinge?: boolean;
+  hasCoverDisplay?: boolean;
   isEmulator: boolean;
   approvedForSession: boolean;
 }
@@ -200,7 +201,9 @@ function syncLiveStream(): void {
     stream.stop();
     return;
   }
-  if (owner) stream.start(dev.serial, owner);
+  // Android screenrecord keeps its initial canvas across a display handoff.
+  // Full frames track both the active display and its touch coordinate space.
+  if (owner) stream.start(dev.serial, owner, dev.platform === 'android' && !!dev.supportsHinge);
 }
 
 function formatDeviceLabel(device: AndroidDeviceInfo, allDevices: AndroidDeviceInfo[]): string {
@@ -292,24 +295,77 @@ function showAngle(angle?: number): void {
   if (output) output.textContent = angle === undefined ? '—' : `${Math.round(angle * 10) / 10}°`;
 }
 
+function renderPosePresets(pose?: SimulatorPose): void {
+  const hint = getEl('android-device-split-hint');
+  if (hint) {
+    hint.hidden =
+      getSelectedDevice()?.platform !== 'ios' ||
+      !pose ||
+      pose.display !== 'inner' ||
+      pose.width <= pose.height;
+  }
+  getEl('android-device-pose')
+    ?.querySelectorAll<HTMLButtonElement>('[data-preset]')
+    .forEach((button) => {
+      if (pose?.preset)
+        button.setAttribute('aria-pressed', String(button.dataset.preset === pose.preset));
+      else button.removeAttribute('aria-pressed');
+    });
+}
+
 function renderPose(pose?: SimulatorPose): void {
   displayedPose = pose;
+  renderPosePresets(pose);
   const slider = getInputEl('android-device-angle');
   const rotation = getSelectEl('android-device-rotation');
   const display = getEl('android-device-display');
-  const hint = getEl('android-device-split-hint');
-  if (hint) hint.hidden = !pose || pose.display !== 'inner' || pose.width <= pose.height;
   if (display) {
     display.textContent = pose
       ? t(pose.display === 'inner' ? 'androidDevice.inner' : 'androidDevice.outer')
       : '';
   }
   showAngle(pose?.angle);
-  if (slider && pose) slider.value = String(Math.round(pose.angle));
+  if (slider && pose?.angle !== undefined) slider.value = String(Math.round(pose.angle));
   if (rotation) rotation.value = pose?.orientation ?? '';
 }
 
-async function requestPose(change?: Partial<SimulatorPose> | { preset: string }): Promise<void> {
+async function waitForDisplay(pose: SimulatorPose, signal: AbortSignal): Promise<void> {
+  const canvas = getCanvasEl('android-device-canvas');
+  if (!canvas || !videoStream?.isActive()) return;
+  const ready = (): boolean => canvas.width === pose.width && canvas.height === pose.height;
+  if (ready()) return;
+  // The HTTP response can beat the screen stream. Keep input paused until
+  // the new canvas is painted, with a bound in case the socket disconnects.
+  await new Promise<void>((resolve) => {
+    const observer = new MutationObserver(() => {
+      if (ready()) finish();
+    });
+    const timer = window.setTimeout(finish, 2500);
+    function finish(): void {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    }
+    signal.addEventListener('abort', finish, { once: true });
+    observer.observe(canvas, { attributeFilter: ['width', 'height'] });
+  });
+}
+
+async function sendPose(
+  dev: AndroidDeviceInfo,
+  change: Partial<SimulatorPose> | undefined,
+  signal: AbortSignal,
+): Promise<SimulatorPose | undefined> {
+  const result = await sendBatchSteps([{ action: 'pose', ...change }], !!change);
+  const pose = result?.results?.[0]?.pose;
+  if (change && dev.platform === 'android' && pose && !signal.aborted) {
+    await waitForDisplay(pose, signal);
+  }
+  return pose;
+}
+
+async function requestPose(change?: Partial<SimulatorPose>): Promise<void> {
   const dev = getSelectedDevice();
   const panel = getEl('android-device-pose') as HTMLFieldSetElement | null;
   if (!dev?.supportsHinge || dev.state !== 'device' || !panel || panel.disabled) return;
@@ -322,10 +378,10 @@ async function requestPose(change?: Partial<SimulatorPose> | { preset: string })
   if (!change) renderPose();
   const previous = displayedPose;
   try {
-    const result = await sendBatchSteps([{ action: 'pose', ...change }], !!change);
+    const pose = await sendPose(dev, change, signal);
     if (signal.aborted || selectedSerial !== dev.serial) return;
     // Keep a newer measured result delivered on the live stream during the request.
-    if (displayedPose === previous) renderPose(result?.results?.[0]?.pose);
+    if (displayedPose === previous) renderPose(pose);
   } finally {
     if (!signal.aborted) {
       panel.disabled = false;
@@ -368,12 +424,16 @@ function showDeviceControl(suffix: string, visible: boolean): void {
 }
 
 function updateRotationControls(dev: AndroidDeviceInfo | null): void {
-  const simulator = dev?.platform === 'ios' && dev.isEmulator && canControl(dev);
+  const simulator = !!dev?.isEmulator && canControl(dev);
+  const ios = dev?.platform === 'ios';
   const foldable = simulator && !!dev.supportsHinge;
   showDeviceControl('pose-toggle', foldable);
+  showDeviceControl('angle-row', ios);
+  showDeviceControl('pose-auto', !ios);
+  showDeviceControl('pose-closed', dev?.hasCoverDisplay !== false);
   if (!foldable) setPosePopoverOpen(false);
-  showDeviceControl('portrait', simulator && !foldable);
-  showDeviceControl('landscape', simulator && !foldable);
+  showDeviceControl('portrait', ios && simulator && !foldable);
+  showDeviceControl('landscape', ios && simulator && !foldable);
 }
 
 function updateControls(dev: AndroidDeviceInfo | null): void {
@@ -739,10 +799,8 @@ function mapPointerToDevice(
   let touchH = target instanceof HTMLCanvasElement ? target.height : target.naturalHeight;
   if (target instanceof HTMLCanvasElement && videoStream) {
     const dims = videoStream.getTouchDimensions();
-    if (dims.width > 0 && dims.height > 0) {
-      touchW = dims.width;
-      touchH = dims.height;
-    }
+    touchW = dims.width;
+    touchH = dims.height;
   }
   if (touchW <= 0 || touchH <= 0) return null;
 

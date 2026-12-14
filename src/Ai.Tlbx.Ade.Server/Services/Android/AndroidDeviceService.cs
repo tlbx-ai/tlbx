@@ -17,7 +17,7 @@ public sealed class AndroidApprovalRequiredException(string serial, string sessi
 /// Manages cross-platform ADB device control, per-session one-time device approval,
 /// chained action batches, screenshot/screenrecord artifacts, and UI hierarchy dumps.
 /// </summary>
-public sealed partial class AndroidDeviceService
+public sealed partial class AndroidDeviceService : IDisposable
 {
     private const int MaxBatchSteps = 40;
     private const int MaxStepDelayMs = 15_000;
@@ -25,6 +25,7 @@ public sealed partial class AndroidDeviceService
     private static readonly TimeSpan MaxArtifactAge = TimeSpan.FromHours(24);
 
     private readonly AdbWireClient _adb;
+    private readonly TtyHostSessionManager? _sessionManager;
     private readonly IosMacDeviceService? _iosService;
     private readonly SessionPathAllowlistService? _allowlistService;
     private readonly string _artifactDir;
@@ -34,7 +35,7 @@ public sealed partial class AndroidDeviceService
     private readonly ConcurrentDictionary<(string? Session, string Serial), CachedScreenshot> _latestScreenshots = new();
     private readonly ConcurrentDictionary<string, ArtifactEntry> _artifacts = new(StringComparer.Ordinal);
     private long _revisionCounter;
-    internal event Action<string, IosSimulatorPose>? SimulatorPoseChanged;
+    internal event Action<string, SimulatorPose>? SimulatorPoseChanged;
 
     private sealed record CachedScreenshot(byte[] PngBytes, AndroidScreenshotInfo Info);
     public sealed record ArtifactEntry(string Id, string FilePath, string ContentType, DateTimeOffset CreatedAt, string? SessionId)
@@ -53,6 +54,7 @@ public sealed partial class AndroidDeviceService
         string? approvedDevicesPath = null)
     {
         _allowlistService = allowlistService;
+        _sessionManager = sessionManager;
         _iosService = iosService;
         _adb = adb ?? new AdbWireClient();
         _artifactDir = artifactDir ?? Path.Combine(Path.GetTempPath(), "tlbx-android-artifacts");
@@ -67,6 +69,12 @@ public sealed partial class AndroidDeviceService
         {
             sessionManager.OnSessionClosed += ClearSessionApprovals;
         }
+    }
+
+    public void Dispose()
+    {
+        if (_sessionManager is not null) _sessionManager.OnSessionClosed -= ClearSessionApprovals;
+        _androidPoseGate.Dispose();
     }
 
     public bool IsApprovedForSession(string? sessionId, string serial)
@@ -202,6 +210,8 @@ public sealed partial class AndroidDeviceService
         {
             var devices = await _adb.ListDevicesAsync(ct).ConfigureAwait(false);
             adbAvailable = true;
+            await Task.WhenAll(devices.Where(d => d.IsEmulator && d.State == "device")
+                .Select(d => DescribeEmulatorAsync(d, ct))).ConfigureAwait(false);
             foreach (var d in devices)
             {
                 d.ApprovedForSession = IsApprovedForSession(sessionId, d.Serial);
@@ -320,7 +330,7 @@ public sealed partial class AndroidDeviceService
         }
         else
         {
-            png = await _adb.ExecBytesAsync(serial, "screencap -p", ct).ConfigureAwait(false);
+            png = await CaptureAndroidRawPngAsync(serial, ct).ConfigureAwait(false);
         }
 
         var (width, height) = AdbWireClient.TryReadPngDimensions(png);
@@ -394,8 +404,10 @@ public sealed partial class AndroidDeviceService
         return string.Create(CultureInfo.InvariantCulture, $"--size {scaledW}x{scaledH} ");
     }
 
+    // ADB exec merges stderr into the binary stream. On multi-display devices
+    // screencap prints a warning before the PNG when selecting the active display.
     public Task<byte[]> CaptureAndroidRawPngAsync(string serial, CancellationToken ct) =>
-        _adb.ExecBytesAsync(serial, "screencap -p", ct);
+        _adb.ExecBytesAsync(serial, "screencap -p 2>/dev/null", ct);
 
     public Task<(byte[] Bytes, string ContentType)> CaptureIosRawFrameAsync(string serial, bool preferJpeg, CancellationToken ct)
     {
@@ -552,21 +564,24 @@ public sealed partial class AndroidDeviceService
         };
     }
 
-    private async Task<IosSimulatorPose?> ExecuteSingleStepAsync(string serial, AndroidBatchStep step, CancellationToken ct)
+    private async Task<SimulatorPose?> ExecuteSingleStepAsync(string serial, AndroidBatchStep step, CancellationToken ct)
     {
         var action = (step.Action ?? string.Empty).Trim().ToLowerInvariant();
+        if (action == "pose")
+        {
+            var pose = IosMacDeviceService.IsIosSerial(serial)
+                ? await (_iosService ?? throw new AdbProtocolException("iOS device provider is not available."))
+                    .ExecutePoseAsync(serial, step, ct).ConfigureAwait(false)
+                : await ExecuteAndroidPoseAsync(serial, step, ct).ConfigureAwait(false);
+            if (step.Angle is not null || step.Orientation is not null || step.Preset is not null)
+                SimulatorPoseChanged?.Invoke(serial, pose);
+            return pose;
+        }
         if (IosMacDeviceService.IsIosSerial(serial))
         {
             if (_iosService is null)
             {
                 throw new AdbProtocolException("iOS device provider is not available.");
-            }
-            if (action == "pose")
-            {
-                var pose = await _iosService.ExecutePoseAsync(serial, step, ct).ConfigureAwait(false);
-                if (step.Angle is not null || step.Orientation is not null || step.Preset is not null)
-                    SimulatorPoseChanged?.Invoke(serial, pose);
-                return pose;
             }
             await _iosService.ExecuteStepAsync(serial, step, ct).ConfigureAwait(false);
             return null;

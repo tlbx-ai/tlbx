@@ -65,7 +65,7 @@ public sealed partial class IosMacDeviceService
         }
     }
 
-    internal async Task<IosSimulatorPose> ExecutePoseAsync(string serial, AndroidBatchStep step, CancellationToken ct, TimeSpan? settleTimeout = null)
+    internal async Task<SimulatorPose> ExecutePoseAsync(string serial, AndroidBatchStep step, CancellationToken ct, TimeSpan? settleTimeout = null)
     {
         if (!SupportsHinge(serial))
             throw new AdbProtocolException("pose requires a foldable iOS Simulator with idb hinge and rotation support. Check supportsHinge.");

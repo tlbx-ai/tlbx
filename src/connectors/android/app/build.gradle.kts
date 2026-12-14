@@ -4,17 +4,17 @@ plugins {
 
 android {
     namespace = "ai.tlbx.app"
-    compileSdk = 36
+    compileSdk = 37
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "ai.tlbx.app"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 37
         versionCode = providers.gradleProperty("tlbxStoreBuild").orNull?.toInt() ?: 3
         versionName = providers.gradleProperty("tlbxStoreVersion").orNull ?: "3.0.0"
 
-        androidResources.localeFilters += "en"
+        androidResources.localeFilters += listOf("en", "de", "es", "fr", "pt", "ru", "ja", "zh", "hi", "bn")
     }
 
     buildFeatures {
@@ -78,6 +78,12 @@ android {
             )
         }
     }
+}
+
+dependencies {
+    implementation("androidx.window:window:1.5.1")
+    implementation("androidx.webkit:webkit:1.18.0")
+    implementation("com.google.zxing:core:3.5.4")
 }
 
 kotlin {

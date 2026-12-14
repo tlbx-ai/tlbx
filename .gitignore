@@ -104,6 +104,7 @@ __pycache__/
 
 # Gradle local state
 .gradle/
+src/connectors/android/.kotlin/
 src/connectors/android/build/
 src/connectors/android/app/build/
 

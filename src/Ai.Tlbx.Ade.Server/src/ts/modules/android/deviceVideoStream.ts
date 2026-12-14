@@ -14,7 +14,8 @@ const FRAME_PNG = 0x03;
 const FRAME_JPEG = 0x04;
 
 export interface SimulatorPose {
-  angle: number;
+  angle?: number;
+  preset?: string;
   orientation: string;
   display: 'inner' | 'outer';
   width: number;
@@ -77,6 +78,7 @@ export class DeviceVideoStream {
   private sawKeyframe = false;
   private hasRenderedFrame = false;
   private decodingBitmap = false;
+  private nextBitmap: { payload: Uint8Array; mime: string } | null = null;
   private frameCounter = 0;
   private framesThisSecond = 0;
   private targetPaintIntervalMs = Math.round(1000 / DEFAULT_TARGET_FPS);
@@ -100,6 +102,11 @@ export class DeviceVideoStream {
     const cw = this.callbacks.canvas.width;
     const ch = this.callbacks.canvas.height;
     if (this.touchWidth > 0 && this.touchHeight > 0) {
+      // Full PNG frames have a 1:1 coordinate space. During a display
+      // handoff the new metadata can arrive before the first matching image.
+      if (this.mode === 'frames' && (cw !== this.touchWidth || ch !== this.touchHeight)) {
+        return { width: 0, height: 0 };
+      }
       if (cw > 0 && ch > 0) {
         const canvasLandscape = cw > ch;
         const touchLandscape = this.touchWidth > this.touchHeight;
@@ -141,7 +148,6 @@ export class DeviceVideoStream {
     this.closeSocket();
     this.closeDecoder();
     this.sawKeyframe = false;
-    this.decodingBitmap = false;
     this.framesThisSecond = 0;
     this.callbacks.onBadge('');
   }
@@ -333,7 +339,13 @@ export class DeviceVideoStream {
   }
 
   private async decodeBitmapFrame(payload: Uint8Array, mime: string): Promise<void> {
-    if (this.decodingBitmap || this.stopped) return;
+    if (this.stopped) return;
+    if (this.decodingBitmap) {
+      // Identical frames are suppressed on the server. Keep the latest one,
+      // otherwise a static cover screen may never be painted.
+      this.nextBitmap = { payload, mime };
+      return;
+    }
     const socket = this.ws;
     this.decodingBitmap = true;
     try {
@@ -350,7 +362,12 @@ export class DeviceVideoStream {
     } catch {
       // ignore transient corrupt frame
     } finally {
-      this.decodingBitmap = false;
+      if (socket === this.ws) {
+        this.decodingBitmap = false;
+        const next = this.nextBitmap;
+        this.nextBitmap = null;
+        if (next) void this.decodeBitmapFrame(next.payload, next.mime);
+      }
     }
   }
 
@@ -405,6 +422,8 @@ export class DeviceVideoStream {
   }
 
   private closeSocket(): void {
+    this.nextBitmap = null;
+    this.decodingBitmap = false;
     if (this.ws) {
       try {
         this.ws.close();

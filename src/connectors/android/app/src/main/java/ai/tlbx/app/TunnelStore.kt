@@ -3,90 +3,71 @@ package ai.tlbx.app
 import android.content.Context
 import java.net.URI
 
-/**
- * Stores non-secret Link v3 client configuration (server origin and last visited machine path).
- * All PQ-hardened Scope/Node keys stay inside WebView IndexedDB (`tlbx-link-v3`) as WebCrypto keys.
- */
-class TunnelStore(context: Context) {
-
-    private val prefs = context.applicationContext
-        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+/** Only preferences live here. Link owns the non-exportable keys in WebView IndexedDB. */
+internal class TunnelStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("tlbx_link_v3", Context.MODE_PRIVATE)
 
     var serverOrigin: String
-        get() = prefs.getString(KEY_SERVER_ORIGIN, null) ?: DEFAULT_LINK_ORIGIN
+        get() = runCatching { normalizeOrigin(prefs.getString("server_origin", null).orEmpty()) }
+            .getOrDefault(DEFAULT_LINK_ORIGIN)
         set(value) {
-            prefs.edit().putString(KEY_SERVER_ORIGIN, normalizeOrigin(value)).apply()
+            prefs.edit().putString("server_origin", normalizeOrigin(value)).remove("last_path").apply()
         }
 
-    var lastPath: String?
-        get() = prefs.getString(KEY_LAST_PATH, null)?.takeIf { it.startsWith("/") && it != "/" }
-        set(value) {
-            val normalized = value?.trim()?.takeIf { it.startsWith("/") && it != "/" }
-            prefs.edit().apply {
-                if (normalized == null) remove(KEY_LAST_PATH) else putString(KEY_LAST_PATH, normalized)
-            }.apply()
+    var locked: Boolean
+        get() = prefs.getBoolean("lock_app", false)
+        set(value) { prefs.edit().putBoolean("lock_app", value).apply() }
+
+    val overviewUrl get() = "$serverOrigin/"
+    val targetUrl: String
+        get() {
+            val path = prefs.getString("last_path", null) ?: return overviewUrl
+            if (!path.startsWith('/') || path.startsWith("//")) return overviewUrl
+            val target = serverOrigin + path
+            return if (sameOrigin(target, serverOrigin)) target else overviewUrl
         }
 
-    fun targetUrl(): String {
-        val origin = serverOrigin
-        val path = lastPath
-        return if (path.isNullOrBlank()) "$origin/" else "$origin$path"
+    fun showComputers() {
+        prefs.edit().remove("last_path").apply()
     }
 
-    fun overviewUrl(): String = "$serverOrigin/"
-
-    fun clear() {
-        prefs.edit()
-            .remove(KEY_LAST_PATH)
-            .apply()
+    fun record(url: String?) {
+        if (url == null || !sameOrigin(url, serverOrigin)) return
+        val parts = URI(url).rawPath.orEmpty().split('/').filter { it.isNotEmpty() }
+        val first = parts.firstOrNull()?.lowercase()
+        if (first == null || first == "index.html") {
+            showComputers()
+        } else if (parts.size <= 2 && first !in setOf("api", "__connect", "ws", "workspace.html", ".", "..")) {
+            prefs.edit().putString("last_path", "/" + parts.joinToString("/")).apply()
+        }
     }
 
     companion object {
         const val DEFAULT_LINK_ORIGIN = "https://lnk.tlbx.ai"
-        private const val PREFS_NAME = "tlbx_link_v3"
-        private const val KEY_SERVER_ORIGIN = "server_origin"
-        private const val KEY_LAST_PATH = "last_path"
 
         fun normalizeOrigin(raw: String): String {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) return DEFAULT_LINK_ORIGIN
-            val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
-            val uri = try {
-                URI(withScheme)
-            } catch (_: Exception) {
-                throw IllegalArgumentException("Invalid Link server URL.")
-            }
-            if (!uri.scheme.equals("https", ignoreCase = true)) {
-                throw IllegalArgumentException("Link server must use HTTPS.")
-            }
-            val host = uri.host?.lowercase()
-                ?: throw IllegalArgumentException("Missing host in Link server URL.")
-            val portSuffix = if (uri.port > 0 && uri.port != 443) ":${uri.port}" else ""
-            return "https://$host$portSuffix"
+            val value = raw.trim().ifEmpty { return DEFAULT_LINK_ORIGIN }
+            val uri = URI.create(if (value.contains("://")) value else "https://$value")
+            val host = requireNotNull(uri.host).lowercase()
+            require(uri.scheme.equals("https", ignoreCase = true) && uri.rawUserInfo == null &&
+                '%' !in host && (uri.port == -1 || uri.port in 1..65535))
+            val port = if (uri.port > 0 && uri.port != 443) ":${uri.port}" else ""
+            return "https://$host$port"
         }
 
-        fun isTrustedLinkOrigin(candidateUrl: String?, configuredOrigin: String): Boolean = runCatching {
-            val candidate = URI(candidateUrl ?: return false)
-            val configured = URI(configuredOrigin)
-            if (!candidate.scheme.equals(configured.scheme, ignoreCase = true)) return false
-            if (effectivePort(candidate) != effectivePort(configured)) return false
-            val candHost = candidate.host?.lowercase() ?: return false
-            val confHost = configured.host?.lowercase() ?: return false
-            candHost == confHost || candHost == "workspace.$confHost"
-        }.getOrDefault(false)
-
-        fun sameOrigin(candidateUrl: String?, configuredOrigin: String): Boolean = runCatching {
-            val candidate = URI(candidateUrl ?: return false)
-            val configured = URI(configuredOrigin)
-            candidate.scheme.equals(configured.scheme, ignoreCase = true) &&
-                candidate.host.equals(configured.host, ignoreCase = true) &&
-                effectivePort(candidate) == effectivePort(configured)
-        }.getOrDefault(false)
-
-        private fun effectivePort(uri: URI): Int = when {
-            uri.port >= 0 -> uri.port
-            uri.scheme.equals("https", ignoreCase = true) -> 443
-            else -> 80
+        fun allowedOrigins(server: String): Set<String> {
+            val host = URI(server).host
+            if (host.startsWith("[") || host.all { it.isDigit() || it == '.' }) return setOf(server)
+            return setOf(server, "https://workspace." + server.removePrefix("https://"))
         }
+
+        private fun origin(url: String?): String? = runCatching {
+            val uri = URI(url ?: return null)
+            if (!uri.scheme.equals("https", ignoreCase = true) || uri.host == null) return null
+            normalizeOrigin(url)
+        }.getOrNull()
+
+        fun sameOrigin(url: String?, server: String) = origin(url) == server
+        fun trusted(url: String?, server: String) = origin(url) in allowedOrigins(server)
     }
 }

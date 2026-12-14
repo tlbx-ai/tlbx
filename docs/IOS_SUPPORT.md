@@ -1,12 +1,14 @@
-# tlbx for iPhone and iPad
+# tlbx for iPhone, iPad and Android
 
-For help, feedback or feature requests, email [kontakt@tlbx.ai](mailto:kontakt@tlbx.ai). Include your device model, iOS or iPadOS version, tlbx version and the steps that led to the problem. Keep invitations, QR codes, recovery keys and private workspace content out of messages and screenshots.
+For help, feedback or feature requests, email [kontakt@tlbx.ai](mailto:kontakt@tlbx.ai). Include your device model, operating system version, tlbx version and the steps that led to the problem. Keep invitations, QR codes, recovery keys and private workspace content out of messages and screenshots.
 
-[Provider and postal address](https://tlbx.ai/impressum) · [Privacy and data controls](IOS_PRIVACY.md) · [Public issue tracker](https://github.com/tlbx-ai/tlbx/issues)
+[Provider and postal address](https://tlbx.ai/impressum) · [iOS privacy and data controls](IOS_PRIVACY.md) · [Public issue tracker](https://github.com/tlbx-ai/tlbx/issues)
 
 ## Try the app
 
 Tap **Explore demo workspace**. Apply the suggested change, check another task, then open **Terminal** to compare `git status` and `git diff`. The demo uses local sample data and simulated commands. It works without a computer or account.
+
+On foldables, open the inner screen or prop the phone up to use the review and terminal together. A smaller window or the on-screen keyboard can leave room for only one pane. Use **Review** or **Terminal** to switch without losing your edits.
 
 ## Connect your computer
 
@@ -21,6 +23,7 @@ Use a computer you control with **tlbx Link v3**. The [desktop downloads](https:
 ## If something goes wrong
 
 - **Invalid or expired invitation** — Create a fresh **+ Add Browser** invitation in the right scope. Each invitation works once and expires in 15 minutes.
-- **Camera unavailable** — Paste the invitation directly in the app or allow camera access in iOS Settings.
+- **Camera unavailable** — Paste the invitation directly in the app or allow camera access in your device settings.
+- **Android** — Keep Android System WebView up to date. In **Link Settings**, open **Privacy** for data controls or enable **Lock app** after setting up a screen lock.
 - **Computer offline** — Check that tlbx is running on the computer and that both devices have network access. Check the scope in **Settings → Link**.
 - **Lost device** — Revoke its access from the trusted Link browser. Resetting local app data clears the saved connections on that device only.

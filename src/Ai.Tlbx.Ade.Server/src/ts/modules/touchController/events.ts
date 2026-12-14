@@ -1,3 +1,4 @@
+import { isNativeWorkspace } from '../nativeWorkspace';
 /**
  * Touch Event Handlers
  *
@@ -42,11 +43,11 @@ const KEY_ALTERNATES: Record<string, string[]> = {
   ctrlz: ['ctrlc', 'ctrld'],
 };
 
-function handleIosTerminalKey(event: Event): void {
+function handleNativeTerminalKey(event: Event): void {
   if (
-    document.documentElement.dataset.tlbxIos !== '1' ||
+    !isNativeWorkspace() ||
     !document.activeElement?.matches(
-      'textarea.xterm-helper-textarea, html[data-tlbx-fold-keys] textarea.tlbx-terminal-input-proxy',
+      'textarea.xterm-helper-textarea, html:is([data-tlbx-android], [data-tlbx-fold-keys]) textarea.tlbx-terminal-input-proxy',
     ) ||
     !(event instanceof CustomEvent) ||
     typeof event.detail !== 'string' ||
@@ -59,7 +60,7 @@ function handleIosTerminalKey(event: Event): void {
 
 export function initEvents(container: HTMLElement): void {
   document.documentElement.dataset.tlbxKeys = '1';
-  window.addEventListener('tlbx:terminal-key', handleIosTerminalKey);
+  window.addEventListener('tlbx:terminal-key', handleNativeTerminalKey);
   controllerElement = container;
 
   container.addEventListener('touchstart', handleTouchStart, { passive: false });
@@ -73,7 +74,7 @@ export function initEvents(container: HTMLElement): void {
  */
 export function teardownEvents(): void {
   delete document.documentElement.dataset.tlbxKeys;
-  window.removeEventListener('tlbx:terminal-key', handleIosTerminalKey);
+  window.removeEventListener('tlbx:terminal-key', handleNativeTerminalKey);
   if (controllerElement) {
     controllerElement.removeEventListener('touchstart', handleTouchStart);
     controllerElement.removeEventListener('touchend', handleTouchEnd);

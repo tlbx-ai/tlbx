@@ -135,20 +135,16 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
 
         try
         {
-            if (IosMacDeviceService.IsIosSerial(serial))
+            if (IosMacDeviceService.IsIosSerial(serial) || mode == "frames")
             {
-                await StreamIosFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
-            }
-            else if (mode == "frames")
-            {
-                await StreamAndroidPngFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
+                await StreamDeviceFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
             }
             else
             {
                 var h264Worked = await TryStreamAndroidH264Async(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
                 if (!h264Worked && !cts.IsCancellationRequested && ws.State == WebSocketState.Open)
                 {
-                    await StreamAndroidPngFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
+                    await StreamDeviceFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
                 }
             }
         }
@@ -257,7 +253,7 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
             if (initialPng.Length > 24)
             {
                 var (pw, ph) = AdbWireClient.TryReadPngDimensions(initialPng);
-                if (touchW <= 0 || touchH <= 0)
+                if (pw > 0 && ph > 0)
                 {
                     touchW = pw;
                     touchH = ph;
@@ -338,68 +334,39 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         return emittedAnyKeyframe;
     }
 
-    private async Task StreamAndroidPngFramesAsync(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
+    private async Task StreamDeviceFramesAsync(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
     {
-        var frameIntervalMs = Math.Max(33, 1000 / Math.Max(1, targetFps));
-        var sentMeta = false;
-        ulong? lastHash = null;
-        while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
-        {
-            var startedAt = Stopwatch.GetTimestamp();
-            var png = await deviceService.CaptureAndroidRawPngAsync(serial, ct).ConfigureAwait(false);
-            if (png.Length > 24)
-            {
-                if (!sentMeta)
-                {
-                    var (w, h) = AdbWireClient.TryReadPngDimensions(png);
-                    await SendMetaAsync(ws, sendLock, "frames", "android", w, h, null, targetFps, ct).ConfigureAwait(false);
-                    sentMeta = true;
-                }
-                var hash = ComputeFrameHash(png);
-                if (hash != lastHash)
-                {
-                    lastHash = hash;
-                    await SendBinaryFrameAsync(ws, sendLock, FramePng, png, ct).ConfigureAwait(false);
-                }
-            }
-            var elapsedMs = (int)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
-            var remainingMs = frameIntervalMs - elapsedMs;
-            if (remainingMs > 0)
-            {
-                await Task.Delay(remainingMs, ct).ConfigureAwait(false);
-            }
-        }
-    }
-
-    private async Task StreamIosFramesAsync(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
-    {
-        // A capture starts an Xcode process and may transfer a full PNG over USB.
+        var ios = IosMacDeviceService.IsIosSerial(serial);
         var simulator = IosMacDeviceService.IsSimulatorSerial(serial);
-        targetFps = Math.Min(targetFps, simulator ? 6 : 2);
+        // An iOS capture starts an Xcode process and may transfer a full PNG over USB.
+        if (ios) targetFps = Math.Min(targetFps, simulator ? 6 : 2);
         var frameIntervalMs = Math.Max(33, 1000 / Math.Max(1, targetFps));
-        var sentMeta = false;
+        (int Width, int Height)? previousSize = null;
         ulong? lastHash = null;
         // A hinge change can leave every pixel unchanged. Forward the latest
-        // measured result to viewers of this simulator without polling idb.
-        IosSimulatorPose? pendingPose = null;
-        void QueuePose(string source, IosSimulatorPose pose)
+        // measured result without polling either simulator backend.
+        SimulatorPose? pendingPose = null;
+        void QueuePose(string source, SimulatorPose pose)
         {
             if (source == serial) Interlocked.Exchange(ref pendingPose, pose);
         }
 
-        if (simulator) deviceService.SimulatorPoseChanged += QueuePose;
+        deviceService.SimulatorPoseChanged += QueuePose;
         try
         {
             while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
             {
                 var startedAt = Stopwatch.GetTimestamp();
-                var (bytes, contentType) = await deviceService.CaptureIosRawFrameAsync(serial, preferJpeg: true, ct).ConfigureAwait(false);
+                var (bytes, contentType) = ios
+                    ? await deviceService.CaptureIosRawFrameAsync(serial, preferJpeg: true, ct).ConfigureAwait(false)
+                    : (await deviceService.CaptureAndroidRawPngAsync(serial, ct).ConfigureAwait(false), "image/png");
+                var size = ios ? (Width: 0, Height: 0) : AdbWireClient.TryReadPngDimensions(bytes);
                 var pose = Interlocked.Exchange(ref pendingPose, null);
-                if (!sentMeta || pose is not null)
+                if (size != previousSize || pose is not null)
                 {
-                    var meta = BuildMetaJson("frames", "ios", 0, 0, null, targetFps, pose);
+                    var meta = BuildMetaJson("frames", ios ? "ios" : "android", size.Width, size.Height, null, targetFps, pose);
                     await SendTextJsonAsync(ws, sendLock, meta, ct).ConfigureAwait(false);
-                    sentMeta = true;
+                    previousSize = size;
                 }
                 var hash = ComputeFrameHash(bytes);
                 if (hash != lastHash)
@@ -410,15 +377,12 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
                 }
                 var elapsedMs = (int)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
                 var remainingMs = frameIntervalMs - elapsedMs;
-                if (remainingMs > 0)
-                {
-                    await Task.Delay(remainingMs, ct).ConfigureAwait(false);
-                }
+                if (remainingMs > 0) await Task.Delay(remainingMs, ct).ConfigureAwait(false);
             }
         }
         finally
         {
-            if (simulator) deviceService.SimulatorPoseChanged -= QueuePose;
+            deviceService.SimulatorPoseChanged -= QueuePose;
         }
     }
 
@@ -498,10 +462,10 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
     }
 
     internal static string BuildMetaJson(string mode, string platform, int width, int height, string? codec, int targetFps,
-        IosSimulatorPose? pose = null)
+        SimulatorPose? pose = null)
     {
         var codecPart = codec is null ? "null" : $"\"{JsonEncodedText.Encode(codec)}\"";
-        var posePart = pose is null ? "" : $",\"pose\":{JsonSerializer.Serialize(pose, AppJsonContext.Default.IosSimulatorPose)}";
+        var posePart = pose is null ? "" : $",\"pose\":{JsonSerializer.Serialize(pose, AppJsonContext.Default.SimulatorPose)}";
         return string.Create(
             CultureInfo.InvariantCulture,
             $"{{\"type\":\"meta\",\"mode\":\"{JsonEncodedText.Encode(mode)}\",\"platform\":\"{JsonEncodedText.Encode(platform)}\",\"width\":{width},\"height\":{height},\"codec\":{codecPart},\"targetFps\":{targetFps}{posePart}}}");

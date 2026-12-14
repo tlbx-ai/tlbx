@@ -1,4 +1,4 @@
-import { requireIosAgentConsent } from '../appServerControl/iosAiConsent';
+import { requireNativeAgentConsent } from '../appServerControl/nativeAiConsent';
 import type {
   AppServerControlTurnRequest,
   AppServerControlTurnStartResponse,
@@ -19,7 +19,7 @@ export async function enqueueCommandBayAction(
   sessionId: string,
   action: NormalizedManagerButton,
 ): Promise<void> {
-  await requireIosAgentConsent(sessionId);
+  await requireNativeAgentConsent(sessionId);
   const response = await fetch('/api/command-bay/queue', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -36,7 +36,7 @@ export async function sendCommandBayPrompt(
   turn: AppServerControlTurnRequest,
 ): Promise<AppServerControlTurnStartResponse | null> {
   await waitForTurnQuickSettings(sessionId);
-  await requireIosAgentConsent(sessionId);
+  await requireNativeAgentConsent(sessionId);
   const response = await fetch('/api/command-bay/queue', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

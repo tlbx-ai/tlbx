@@ -1,4 +1,4 @@
-import { requireIosProviderConsent } from '../appServerControl/iosAiConsent';
+import { requireNativeProviderConsent } from '../appServerControl/nativeAiConsent';
 import {
   BoardApiError,
   boardRequest,
@@ -101,7 +101,7 @@ export class BoardSessions {
     this.requests.set(key, request);
     this.active.add(key);
     try {
-      await requireIosProviderConsent(item.sessionProfile ?? board.sessionProfile);
+      await requireNativeProviderConsent(item.sessionProfile ?? board.sessionProfile);
       const launch = await boardRequest<BoardLaunch>(
         `/${board.id}/items/${item.id}/launch`,
         'POST',

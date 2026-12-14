@@ -168,6 +168,9 @@ function renderLeaf(leaf: LayoutLeaf): HTMLElement {
   const pane = document.createElement('div');
   pane.className = 'layout-leaf';
   pane.dataset.sessionId = leaf.sessionId;
+  // Rebuilding a split does not re-emit an unchanged focus ID. Compact
+  // layouts need the focused pane immediately, before the next tap.
+  pane.classList.toggle('focused', leaf.sessionId === $focusedSessionId.get());
 
   // Add click handler for focus
   pane.addEventListener('click', (event) => {

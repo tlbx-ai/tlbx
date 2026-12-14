@@ -1,5 +1,8 @@
 /** Browser audio and UI bridge for the tlbx-owned voice orchestrator. */
-import { requireIosAudioConsent, REVOKE_IOS_AI_CONSENT } from './appServerControl/iosAiConsent';
+import {
+  requireNativeAudioConsent,
+  REVOKE_NATIVE_AI_CONSENT,
+} from './appServerControl/nativeAiConsent';
 import { setVoiceStatus, setToggleRecording } from './sidebar/voiceSection';
 import {
   addChatMessage,
@@ -229,7 +232,7 @@ export async function startVoiceSession(): Promise<void> {
     if (!(await refreshVoiceAvailability()))
       throw new Error('Add an OpenAI key in AI & Voice settings');
     if (current !== generation) return;
-    await requireIosAudioConsent(voiceWorkerProvider);
+    await requireNativeAudioConsent(voiceWorkerProvider);
     if (current !== generation) return;
     const socket = new WebSocket(
       `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/voice`,
@@ -296,7 +299,7 @@ export function bindVoiceEvents(): void {
     else void startVoiceSession();
   });
   document.getElementById('btn-voice-chat')?.addEventListener('click', toggleChatPanel);
-  window.addEventListener(REVOKE_IOS_AI_CONSENT, () => {
+  window.addEventListener(REVOKE_NATIVE_AI_CONSENT, () => {
     if (ws || starting) void stopVoiceSession();
   });
   window.addEventListener('pagehide', () => {
