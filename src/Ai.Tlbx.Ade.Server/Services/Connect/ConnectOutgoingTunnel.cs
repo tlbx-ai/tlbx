@@ -106,7 +106,16 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
     private readonly ConnectFrameSender _sender;
     private readonly ConnectFrameSender _handshakeSender;
     private readonly TaskCompletionSource _authenticated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private sealed class OutgoingHttpStreamState
+    {
+        public TaskCompletionSource<(int Status, Dictionary<string, string> Headers)> Head { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Channel<byte[]> Chunks { get; } =
+            Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+    }
+
     private readonly ConcurrentDictionary<string, TaskCompletionSource<ConnectOutgoingHttpResult>> _pending = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, OutgoingHttpStreamState> _streams = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConnectOutgoingWebSocket> _sockets = new(StringComparer.Ordinal);
     private bool _disposed;
 
@@ -150,6 +159,7 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
         if (message.Type == "authChallenge")
         {
             var proof = _peer.VerifyChallengeAndCreateProof(message);
+            proof.BinaryFrames = true;
             // authProof MUST go over the wire unencrypted because the responder derives its
             // channel keys only after verifying this proof. Subsequent frames use _sender (encrypted).
             var proofBytes = JsonSerializer.SerializeToUtf8Bytes(proof, ConnectJsonContext.Default.ConnectEnvelope);
@@ -163,14 +173,56 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
             return;
         }
 
-        if (message.Type == "http-result" && !string.IsNullOrEmpty(message.Id) && _pending.TryRemove(message.Id, out var tcs))
+        if (message.Type == "http-head" && !string.IsNullOrEmpty(message.Id) && _streams.TryGetValue(message.Id, out var headStream))
         {
-            var bodyBytes = await ExtractPayloadAsync(rawPayload, message.Body, message.BodyEncoding, _lifetime.Token).ConfigureAwait(false);
-            tcs.TrySetResult(new ConnectOutgoingHttpResult(
+            headStream.Head.TrySetResult((
                 message.Status ?? 200,
-                message.Headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-                bodyBytes));
+                message.Headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)));
             return;
+        }
+
+        if (message.Type == "http-chunk" && !string.IsNullOrEmpty(message.Id) && _streams.TryGetValue(message.Id, out var chunkStream))
+        {
+            var chunkBytes = await ExtractPayloadAsync(rawPayload, message.Body, message.BodyEncoding, _lifetime.Token).ConfigureAwait(false);
+            if (chunkBytes.Length > 0) chunkStream.Chunks.Writer.TryWrite(chunkBytes);
+            return;
+        }
+
+        if (message.Type == "http-end" && !string.IsNullOrEmpty(message.Id) && _streams.TryRemove(message.Id, out var endStream))
+        {
+            endStream.Chunks.Writer.TryComplete();
+            return;
+        }
+
+        if (message.Type == "http-error" && !string.IsNullOrEmpty(message.Id) && _streams.TryRemove(message.Id, out var errStream))
+        {
+            var ex = new IOException(message.Reason ?? "Remote peer HTTP stream error.");
+            errStream.Head.TrySetException(ex);
+            errStream.Chunks.Writer.TryComplete(ex);
+            return;
+        }
+
+        if (message.Type == "http-result" && !string.IsNullOrEmpty(message.Id))
+        {
+            if (_streams.TryRemove(message.Id, out var singleStream))
+            {
+                var bodyBytes = await ExtractPayloadAsync(rawPayload, message.Body, message.BodyEncoding, _lifetime.Token).ConfigureAwait(false);
+                singleStream.Head.TrySetResult((
+                    message.Status ?? 200,
+                    message.Headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)));
+                if (bodyBytes.Length > 0) singleStream.Chunks.Writer.TryWrite(bodyBytes);
+                singleStream.Chunks.Writer.TryComplete();
+                return;
+            }
+            if (_pending.TryRemove(message.Id, out var tcs))
+            {
+                var bodyBytes = await ExtractPayloadAsync(rawPayload, message.Body, message.BodyEncoding, _lifetime.Token).ConfigureAwait(false);
+                tcs.TrySetResult(new ConnectOutgoingHttpResult(
+                    message.Status ?? 200,
+                    message.Headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                    bodyBytes));
+                return;
+            }
         }
 
         if (message.Type == "ws-opened" && !string.IsNullOrEmpty(message.Id) && _sockets.TryGetValue(message.Id, out var openedWs))
@@ -274,6 +326,80 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
         }
     }
 
+    public async Task SendHttpStreamAsync(
+        string method,
+        string path,
+        string? contentType,
+        byte[]? body,
+        string? rangeHeader,
+        Func<int, Dictionary<string, string>, Task> onHead,
+        Func<ReadOnlyMemory<byte>, Task> onChunk,
+        CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await WaitForAuthenticatedAsync(ct).ConfigureAwait(false);
+
+        var id = Guid.NewGuid().ToString("N")[..16];
+        var state = new OutgoingHttpStreamState();
+        if (!_streams.TryAdd(id, state))
+        {
+            throw new InvalidOperationException("Duplicate outgoing Connect stream ID.");
+        }
+
+        var headReceived = false;
+        try
+        {
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(contentType))
+                headers["Content-Type"] = contentType;
+            if (!string.IsNullOrWhiteSpace(rangeHeader))
+                headers["Range"] = rangeHeader;
+            headers["Accept"] = "*/*";
+
+            var envelope = new ConnectEnvelope
+            {
+                Type = "http",
+                Id = id,
+                Method = method.ToUpperInvariant(),
+                Path = path,
+                Headers = headers,
+                AcceptBodyEncoding = "gzip",
+                AcceptStream = true,
+                Body = body is { Length: > 0 } ? Convert.ToBase64String(body) : null
+            };
+
+            await SendEnvelopeAsync(envelope, ct).ConfigureAwait(false);
+
+            using var headTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+            headTimeout.CancelAfter(TimeSpan.FromSeconds(60));
+            var (status, responseHeaders) = await state.Head.Task.WaitAsync(headTimeout.Token).ConfigureAwait(false);
+            headReceived = true;
+            await onHead(status, responseHeaders).ConfigureAwait(false);
+
+            using var streamLinked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+            await foreach (var chunk in state.Chunks.Reader.ReadAllAsync(streamLinked.Token).ConfigureAwait(false))
+            {
+                await onChunk(chunk).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && !_lifetime.IsCancellationRequested)
+        {
+            if (headReceived || _streams.ContainsKey(id))
+            {
+                try
+                {
+                    await SendEnvelopeAsync(new ConnectEnvelope { Type = "http-cancel", Id = id }, _lifetime.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
+            }
+            throw;
+        }
+        finally
+        {
+            _streams.TryRemove(id, out _);
+        }
+    }
+
     public async Task<ConnectOutgoingWebSocket> OpenWebSocketAsync(
         string path,
         string[]? protocols,
@@ -359,6 +485,12 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
             kv.Value.TrySetCanceled(_lifetime.Token);
         }
         _pending.Clear();
+        foreach (var kv in _streams)
+        {
+            kv.Value.Head.TrySetCanceled(_lifetime.Token);
+            kv.Value.Chunks.Writer.TryComplete(new IOException("Tunnel closed"));
+        }
+        _streams.Clear();
         foreach (var kv in _sockets)
         {
             kv.Value.MarkClosed(1001, "Tunnel closed");
