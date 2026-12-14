@@ -177,6 +177,18 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     validation: 'boolean',
     applyMode: 'immediate',
   }),
+  controlEntry(
+    'acpPromptSuggestionsViaAir',
+    'setting-acp-prompt-suggestions-via-air',
+    'checkbox',
+    false,
+    {
+      editable: true,
+      storage: 'settings.json',
+      validation: 'boolean',
+      applyMode: 'new-session',
+    },
+  ),
   controlEntry('agentImagePreviewWidth', 'setting-agent-image-preview-width', 'int', 520, {
     editable: true,
     storage: 'settings.json',

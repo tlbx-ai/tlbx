@@ -10,6 +10,8 @@ public sealed partial class AcpAgentCatalogService(SettingsService settingsServi
 {
     public const string ManifestFileName = "acp-agents.json";
 
+    private static readonly AcpAgentDefinition CodexAcp = new("codex-air", "Codex via ACP", "codex-acp", []);
+
     private static readonly IReadOnlyList<AcpAgentDefinition> BuiltInDefinitions =
     [
         new("grok", "Grok Build", "grok", ["agent", "stdio"], RegistryId: "grok-build"),
@@ -33,6 +35,10 @@ public sealed partial class AcpAgentCatalogService(SettingsService settingsServi
         {
             definitions[definition.Profile] = definition;
         }
+
+        // A custom installation may already expose codex-acp under another profile.
+        if (!definitions.Values.Any(static definition => definition.IsCodexAcp))
+            definitions.TryAdd(CodexAcp.Profile, CodexAcp);
 
         return definitions.Values.OrderBy(static definition => definition.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
@@ -89,7 +95,8 @@ public sealed partial class AcpAgentCatalogService(SettingsService settingsServi
             catalogDefinition.EnvironmentVariables,
             catalogDefinition.AuthenticationMethodId,
             catalogDefinition.RuntimeKind,
-            catalogDefinition.JetBrainsAir);
+            (catalogDefinition.IsCodexAcp || catalogDefinition.SupportsJetBrainsAir) &&
+                settingsService.Load().AcpPromptSuggestionsViaAir);
         return true;
     }
 
@@ -147,7 +154,7 @@ public sealed partial class AcpAgentCatalogService(SettingsService settingsServi
                     new Dictionary<string, string?>(entry.EnvironmentVariables, StringComparer.Ordinal),
                     string.IsNullOrWhiteSpace(entry.AuthenticationMethodId) ? null : entry.AuthenticationMethodId.Trim(),
                     profile == "opencode" && entry.RuntimeKind == "opencode-http" ? "opencode-http" : "acp-v1",
-                    JetBrainsAir: entry.JetBrainsAir));
+                    SupportsJetBrainsAir: entry.JetBrainsAir));
             }
 
             return definitions;
@@ -183,7 +190,11 @@ public sealed record AcpAgentDefinition(
     string? AuthenticationMethodId = null,
     string RuntimeKind = "acp-v1",
     string? RegistryId = null,
-    bool JetBrainsAir = false);
+    bool SupportsJetBrainsAir = false)
+{
+    internal bool IsCodexAcp => string.Equals(
+        Path.GetFileNameWithoutExtension(CommandName), "codex-acp", StringComparison.OrdinalIgnoreCase);
+}
 
 public sealed record ResolvedAcpAgentDefinition(
     string Profile,

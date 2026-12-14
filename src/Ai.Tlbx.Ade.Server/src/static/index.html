@@ -2777,7 +2777,34 @@
                   </div>
 
                   <div class="settings-section">
-                    <h3 data-i18n="settings.behavior.integrations">CLI Compatibility</h3>
+                    <h3 data-i18n="settings.behavior.integrations">Integrations</h3>
+                    <div class="setting-row">
+                      <label
+                        for="setting-acp-prompt-suggestions-via-air"
+                        data-i18n="settings.behavior.acpPromptSuggestionsViaAir"
+                        >Tab prompt suggestions for ACP</label
+                      >
+                      <input
+                        type="checkbox"
+                        id="setting-acp-prompt-suggestions-via-air"
+                        aria-describedby="setting-acp-prompt-suggestions-via-air-hint"
+                      />
+                    </div>
+                    <p class="setting-hint">
+                      <span
+                        id="setting-acp-prompt-suggestions-via-air-hint"
+                        data-i18n="settings.behavior.acpPromptSuggestionsViaAirHint"
+                        >For new “Codex via ACP” sessions and compatible ACP profiles. JetBrains AIR
+                        may make one extra model request per reply.</span
+                      >
+                      <a
+                        href="https://github.com/agentclientprotocol/codex-acp#installation"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-i18n="settings.behavior.acpPromptSuggestionsViaAirSetup"
+                        >Set up codex-acp</a
+                      >
+                    </p>
                     <div class="setting-row">
                       <label
                         for="setting-tmux-compatibility"

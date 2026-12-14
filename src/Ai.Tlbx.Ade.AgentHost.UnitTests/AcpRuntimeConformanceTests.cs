@@ -888,7 +888,7 @@ rl.on('line', (line) => {
                 [scriptPath, logPath],
                 events.Enqueue))
             {
-                await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
+                var attach = new AppServerControlHostCommandEnvelope
                 {
                     CommandId = "c5-attach",
                     SessionId = "s-c5",
@@ -903,11 +903,16 @@ rl.on('line', (line) => {
                         ExecutableArguments = [scriptPath, logPath],
                         JetBrainsAir = true
                     }
-                }, ct);
+                };
+                await runtime.ExecuteAsync(attach, ct);
 
                 await WaitUntilAsync(() => events.Any(e => e.Raw?.Method == "cursor_update") && events.Any(e => e.Raw?.Method == "mcp/message"), ct);
 
                 Assert.Contains(events, e => e.AgentMetadataUpdated?.PromptSuggestion == "Review changes" && !e.IsReplay);
+                // Changing the preference must not disconnect or renegotiate a live process.
+                attach.CommandId = "c5-reattach";
+                attach.AttachRuntime.JetBrainsAir = false;
+                await runtime.ExecuteAsync(attach, ct);
                 await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
                 {
                     CommandId = "c5-turn",
