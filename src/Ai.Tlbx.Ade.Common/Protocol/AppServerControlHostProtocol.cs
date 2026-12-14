@@ -786,6 +786,7 @@ public sealed class AppServerControlAttachRuntimeRequest
     public List<string> ExecutableArguments { get; set; } = [];
     public Dictionary<string, string?> EnvironmentVariables { get; set; } = new(StringComparer.Ordinal);
     public string? AuthenticationMethodId { get; set; }
+    public bool JetBrainsAir { get; set; }
     public string? UserProfileDirectory { get; set; }
     public string? ResumeThreadId { get; set; }
     public bool ForkSession { get; set; }
