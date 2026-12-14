@@ -264,7 +264,7 @@ public static class HarnessHandoffBuilder
             ? $"Note: {skippedTools.ToString(CultureInfo.InvariantCulture)} routine tool calls/reasoning steps were omitted to save tokens. Use `agent_history` only if you need raw earlier output."
             : string.Empty;
 
-        // Anchor-first + recency selection within the character budget (t3code-style):
+        // Anchor-first + recency selection within the character budget:
         // always prioritize the latest user message, latest assistant message, and the
         // original user request so the core goal is never lost in long threads, then fill
         // backwards from the newest messages until the budget is reached.
