@@ -34,7 +34,7 @@ Instead of splitting agent chats, terminal CLIs, diffs and app previews across s
 
 Open the same workspace from desktop, tablet or phone over a trusted LAN, private VPN or **[tlbx Link](https://lnk.tlbx.ai)** (encrypted WebRTC, no inbound port forwarding). Sessions stay alive on the host when the browser disconnects, while the host remains awake and online. Your agent provider's usual charges still apply.
 
-**[Install tlbx](https://tlbx.ai/install)** · **[Agent Controller & ACP](https://tlbx.ai/agent-controller)** · **[ADE guide](https://tlbx.ai/agentic-development-environment)** · **[Explore the features](https://tlbx.ai/features)** · **[How it works](https://tlbx.ai/architecture)** · **[tlbx vs T3 Code](https://tlbx.ai/t3code-alternative)**
+**[Install tlbx](https://tlbx.ai/install)** · **[Agent Controller & ACP](https://tlbx.ai/agent-controller)** · **[ADE guide](https://tlbx.ai/agentic-development-environment)** · **[Explore the features](https://tlbx.ai/features)** · **[How it works](https://tlbx.ai/architecture)**
 
 ## Product screenshots
 

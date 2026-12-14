@@ -46,7 +46,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
         if (GetString(FindNativeConfigOption("mode"), "currentValue") != requestedMode)
             throw new InvalidOperationException($"{_agentName} did not report the requested '{requestedMode}' execution mode.");
 
-        // Like T3, keep agy in its supervised native mode for explicit Full access.
+        // Keep agy in its supervised native mode for explicit Full access.
         // The ACP client answers the resulting one-time tool requests for this runtime.
         if (planMode != "on" && permissionMode is not null)
             _antigravityFullAccess = permissionMode == AppServerControlQuickSettings.PermissionModeFullAccess;
