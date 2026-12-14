@@ -401,8 +401,19 @@ function dockViewer(): void {
   handleDockLayoutChange();
 }
 
+function stopMediaInElement(root: Element | null | undefined): void {
+  if (!root) return;
+  root.querySelectorAll('video, audio').forEach((el) => {
+    const media = el as HTMLMediaElement;
+    media.pause();
+    media.removeAttribute('src');
+    media.load();
+  });
+}
+
 export function closeFileViewerDock(): void {
   cancelViewerLoad();
+  stopMediaInElement(document.getElementById('file-viewer-dock'));
   hideFileDock();
   currentPath = null;
   currentSessionId = null;
@@ -588,6 +599,7 @@ function showModal(): void {
 
 function closeViewer(): void {
   cancelViewerLoad();
+  stopMediaInElement(modal);
   hideModal();
   currentPath = null;
   currentSessionId = null;
@@ -988,6 +1000,7 @@ async function renderFile(load: FileViewLoad, info: FilePathInfo): Promise<void>
 
   if (previewKind === 'image') {
     updateSaveButtonVisibility(false);
+    stopMediaInElement(container);
     container.innerHTML = '';
     const annotation =
       pendingImageAnnotation?.path === path ? pendingImageAnnotation.options : undefined;
@@ -1031,6 +1044,7 @@ async function renderFile(load: FileViewLoad, info: FilePathInfo): Promise<void>
       },
       { once: true },
     );
+    stopMediaInElement(container);
     container.innerHTML = '';
     container.appendChild(video);
   } else if (previewKind === 'audio') {
@@ -1174,6 +1188,7 @@ async function renderBinaryContent(load: FileViewLoad, info: FilePathInfo): Prom
     viewer.pre.classList.add('file-viewer-binary-text');
     updateViewerHeaders(path, formatBinaryHeaderMetadata(info));
 
+    stopMediaInElement(container);
     container.innerHTML = '';
     stack.appendChild(viewer.root);
 
