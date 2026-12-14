@@ -51,13 +51,13 @@ python scripts/android-playstore.py export --version 1.0.0
 
 The script uses the Gradle wrapper, platform 36 and build tools 37.0.0. It checks the release metadata and the AAB signature against the upload key. Use `tlbx.aab` for Play and `tlbx.apk` for direct installation. The debug key is unsuitable for Play.
 
-### Enable draft uploads later
+### Enable track uploads
 
-1. Set up `tlbx` (`ai.tlbx.app`) in Play Console with Play App Signing. Keep the upload key separate from Google's app-signing key. Complete the [initial console upload](https://developers.google.com/android-publisher/edits) and configure internal testing.
-2. [Enable the Google Play Developer API](https://developers.google.com/android-publisher/getting_started). Grant the publisher access to this app's testing track. For local uploads, supply a short-lived `GOOGLE_PLAY_ACCESS_TOKEN` scoped to `https://www.googleapis.com/auth/androidpublisher`.
-3. Uploads are disabled by default. Only when ready, set `GOOGLE_PLAY_UPLOAD_ENABLED=true` in the process environment and run `python3 scripts/android-playstore.py upload --version 1.0.0` with the intended version.
+1. `tlbx` (`ai.tlbx.app`) is configured in Play Console with Play App Signing and Closed Testing (`alpha`). Keep the upload key separate from Google's app-signing key.
+2. Google Play Developer API (`androidpublisher.googleapis.com`) is enabled on GCP project `jpa-agent` with service account `tlbx-play-publisher@jpa-agent.iam.gserviceaccount.com` (granted app-scoped testing-track release and store-presence permissions in Play Console). For local uploads, supply a short-lived `GOOGLE_PLAY_ACCESS_TOKEN` scoped to `https://www.googleapis.com/auth/androidpublisher`.
+3. Uploads are disabled by default. Only when ready, set `GOOGLE_PLAY_UPLOAD_ENABLED=true` in the process environment and run `python3 scripts/android-playstore.py upload --version 1.0.0 --track alpha --status draft` (optionally with `--sync-assets src/connectors/android/store-assets` to sync store listings and graphics).
 
-The script checks the bundle hash and version code returned by Google and creates an [internal draft](https://developers.google.com/android-publisher/tracks#draft_releases). It refuses to overwrite a pending release or cancel a review. Roll out to testers separately in Play Console. Verify scope invitations, machine switching, login persistence, external links, background/foreground return, rotation and the keyboard before a wider rollout.
+The script checks the bundle hash and version code returned by Google and creates a [closed-track (`alpha`) release](https://developers.google.com/android-publisher/tracks#draft_releases) by default (use `--track internal` or `--track beta` for other tracks, and `--status completed` when rolling out directly). It refuses to overwrite a pending release unless `--replace-draft` is passed, and never cancels an active review. Verify scope invitations, machine switching, login persistence, external links, background/foreground return, rotation and the keyboard before a wider rollout.
 
 ### Complete Play Console declarations
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a signed tlbx APK and AAB. Upload creates only an internal Google Play draft."""
+"""Build a signed tlbx APK and AAB. Upload delivers to a Google Play track (default: closed testing / alpha)."""
 
 import hashlib
 from http.client import HTTPSConnection, HTTPException
@@ -14,14 +14,15 @@ from mobile_store import BUNDLE, CONNECTORS, checked, file, run_build, run_store
 
 ANDROID = CONNECTORS / "android"
 EDITS = f"/androidpublisher/v3/applications/{BUNDLE}/edits"
+IMAGE_TYPES = ("icon", "featureGraphic", "phoneScreenshots", "sevenInchScreenshots", "tenInchScreenshots")
 
 
-def play_request(token, method, path, data=None):
+def play_request(token, method, path, data=None, content_type=None):
     headers = {"Authorization": f"Bearer {token}"}
     if isinstance(data, bytes):
-        headers["Content-Type"] = "application/octet-stream"
+        headers["Content-Type"] = content_type or "application/octet-stream"
     elif data is not None:
-        headers["Content-Type"] = "application/json"
+        headers["Content-Type"] = content_type or "application/json"
         data = json.dumps(data).encode()
     client = HTTPSConnection("androidpublisher.googleapis.com", timeout=180)
     try:
@@ -41,30 +42,86 @@ def play_request(token, method, path, data=None):
         client.close()
 
 
-def upload_draft(token, bundle, args):
+def sync_store_assets(token, edit_path, assets_dir):
+    assets = Path(assets_dir)
+    if not assets.is_dir():
+        raise SystemExit(f"Store assets directory not found: {assets}")
+
+    details_file = assets / "details.json"
+    if details_file.is_file():
+        details = json.loads(details_file.read_text(encoding="utf-8"))
+        play_request(token, "PUT", f"{edit_path}/details", details)
+        print("Updated Google Play app details.", flush=True)
+
+    listings_file = assets / "listings.json"
+    if listings_file.is_file():
+        listings = json.loads(listings_file.read_text(encoding="utf-8"))
+        for lang, listing in listings.items():
+            play_request(token, "PUT", f"{edit_path}/listings/{quote(lang, safe='')}", listing)
+            print(f"Updated Google Play store listing for {lang}.", flush=True)
+
+    graphics_root = assets / "graphics"
+    if graphics_root.is_dir():
+        for lang_dir in sorted(p for p in graphics_root.iterdir() if p.is_dir()):
+            lang = lang_dir.name
+            for image_type in IMAGE_TYPES:
+                type_dir = lang_dir / image_type
+                if not type_dir.is_dir():
+                    continue
+                images = sorted(p for p in type_dir.iterdir() if p.is_file() and p.suffix.lower() in (".png", ".jpg", ".jpeg"))
+                if not images:
+                    continue
+                play_request(token, "DELETE", f"{edit_path}/listings/{quote(lang, safe='')}/{image_type}")
+                for img in images:
+                    ctype = "image/jpeg" if img.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+                    play_request(
+                        token,
+                        "POST",
+                        f"/upload{edit_path}/listings/{quote(lang, safe='')}/{image_type}?uploadType=media",
+                        img.read_bytes(),
+                        content_type=ctype,
+                    )
+                print(f"Uploaded {len(images)} {image_type} asset(s) for {lang}.", flush=True)
+
+
+def upload_release(token, bundle, args):
     edit = play_request(token, "POST", EDITS, {})["id"]
     path = f"{EDITS}/{quote(edit, safe='')}"
     try:
-        tracks = play_request(token, "GET", f"{path}/tracks")["tracks"]
-        internal = next((t for t in tracks if t["track"] == "internal"), None)
-        if internal is None:
-            internal = next((t for t in tracks if t["track"] == "qa"), None)
-        if internal is None:
-            raise SystemExit("Set up the internal test track in Play Console first.")
-        if any(r["status"] != "completed" for r in internal.get("releases", [])):
-            raise SystemExit("Finish or discard the existing internal release in Play Console first.")
+        tracks = play_request(token, "GET", f"{path}/tracks").get("tracks", [])
+        target_track = args.track
+        existing = next((t for t in tracks if t["track"] == target_track), None)
+        if existing is not None and not args.replace_draft:
+            if any(r.get("status") not in ("completed", "halted") for r in existing.get("releases", [])):
+                raise SystemExit(
+                    f"Finish or discard the existing release on track '{target_track}' in Play Console first "
+                    f"(or pass --replace-draft)."
+                )
         data = bundle.read_bytes()
         result = play_request(token, "POST", f"/upload{path}/bundles?uploadType=media", data)
         if (result["versionCode"] != int(args.build)
                 or result["sha256"].lower() != hashlib.sha256(data).hexdigest()):
             raise SystemExit("Google Play returned an unexpected bundle version or SHA-256.")
-        track = internal["track"]
-        release = {"name": f"{args.version} ({args.build})", "versionCodes": [args.build], "status": "draft"}
-        updated = play_request(token, "PUT", f"{path}/tracks/{track}", {"releases": [release]})
-        if updated["track"] != track or not any(
-            r["status"] == "draft" and r["versionCodes"] == [args.build] for r in updated["releases"]
+        release = {
+            "name": f"{args.version} ({args.build})",
+            "versionCodes": [args.build],
+            "status": args.status,
+        }
+        notes = []
+        if args.release_notes_en:
+            notes.append({"language": "en-US", "text": args.release_notes_en})
+        if args.release_notes_de:
+            notes.append({"language": "de-DE", "text": args.release_notes_de})
+        if notes:
+            release["releaseNotes"] = notes
+        updated = play_request(token, "PUT", f"{path}/tracks/{quote(target_track, safe='')}", {"releases": [release]})
+        if updated.get("track") != target_track or not any(
+            r.get("status") == args.status and r.get("versionCodes") == [args.build] for r in updated.get("releases", [])
         ):
-            raise SystemExit("Google Play did not confirm the requested internal draft.")
+            raise SystemExit(f"Google Play did not confirm the requested '{target_track}' ({args.status}) release.")
+
+        if args.sync_assets:
+            sync_store_assets(token, path, args.sync_assets)
     except BaseException:
         try:
             play_request(token, "DELETE", path)
@@ -79,7 +136,7 @@ def upload_draft(token, bundle, args):
             raise SystemExit("Google Play returned a different edit ID.")
     except SystemExit as exc:
         raise SystemExit(f"{exc} Check Play Console before retrying build {args.build}.")
-    print("Saved an internal Google Play draft. No rollout was requested.")
+    print(f"Committed Google Play track '{target_track}' release {args.version} ({args.build}) with status '{args.status}'.")
 
 
 def deploy(args, output, work, log):
@@ -87,6 +144,16 @@ def deploy(args, output, work, log):
     token = os.environ.pop("GOOGLE_PLAY_ACCESS_TOKEN", "")
     if args.action == "upload" and not token:
         raise SystemExit("Supply GOOGLE_PLAY_ACCESS_TOKEN with the Android Publisher scope.")
+
+    if args.aab:
+        bundle = Path(args.aab)
+        if not bundle.is_file():
+            raise SystemExit(f"Prebuilt AAB not found: {bundle}")
+        print(f"Using prebuilt signed bundle: {bundle}", flush=True)
+        if args.action == "upload":
+            upload_release(token, bundle, args)
+        return
+
     required = ("KEYSTORE_PATH", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")
     missing = [key for key in required if not os.environ.get(key)]
     if missing:
@@ -123,8 +190,21 @@ def deploy(args, output, work, log):
     (work / bundle.name).replace(bundle)
     print(f"Signed APK: {apk}\nVerified upload bundle: {bundle}", flush=True)
     if args.action == "upload":
-        upload_draft(token, bundle, args)
+        upload_release(token, bundle, args)
+
+
+def add_arguments(parser):
+    parser.add_argument("--track", default="alpha",
+                        help="Google Play track (default: alpha for Closed Testing; e.g. internal, alpha, beta)")
+    parser.add_argument("--status", choices=["draft", "completed"], default="draft",
+                        help="Release status on the target track (default: draft)")
+    parser.add_argument("--replace-draft", action="store_true",
+                        help="Allow replacing an existing draft release on the target track")
+    parser.add_argument("--aab", help="Upload an already-built and signed AAB instead of running Gradle")
+    parser.add_argument("--sync-assets", help="Path to a store-assets directory (details.json, listings.json, graphics/)")
+    parser.add_argument("--release-notes-en", default="", help="Optional en-US release notes")
+    parser.add_argument("--release-notes-de", default="", help="Optional de-DE release notes")
 
 
 if __name__ == "__main__":
-    run_store("android-playstore", __doc__, deploy, upload_gate="GOOGLE_PLAY_UPLOAD_ENABLED")
+    run_store("android-playstore", __doc__, deploy, upload_gate="GOOGLE_PLAY_UPLOAD_ENABLED", add_arguments=add_arguments)
