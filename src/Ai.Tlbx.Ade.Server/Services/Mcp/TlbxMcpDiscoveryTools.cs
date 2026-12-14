@@ -31,6 +31,7 @@ internal sealed class TlbxMcpCatalog
         "queue",
         "history",
         "artifacts",
+        "secrets",
         "local",
         "updates",
         "workflows",
@@ -138,6 +139,7 @@ internal sealed class TlbxMcpCatalog
             || name.StartsWith("notification_", StringComparison.Ordinal)) return "control_plane";
         if (name.StartsWith("queue_", StringComparison.Ordinal)) return "queue";
         if (name.StartsWith("input_history_", StringComparison.Ordinal)) return "history";
+        if (name.StartsWith("secrets_", StringComparison.Ordinal)) return "secrets";
         if (name.StartsWith("artifact", StringComparison.Ordinal)) return "artifacts";
         if (name.StartsWith("process_", StringComparison.Ordinal) || name is TlbxMcpFileCallTool.ToolName or TlbxMcpOutputFileTool.ToolName) return "local";
         if (name.StartsWith("update_", StringComparison.Ordinal)) return "updates";

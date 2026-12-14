@@ -454,6 +454,7 @@ public class Program
         _ = EndpointSetup.DetectGitAsync();
         EndpointSetup.DetectCodeSigning();
 
+        Services.Secrets.VaultEndpoints.Map(app, settingsService, authService);
         AuthEndpoints.MapAuthEndpoints(app, settingsService, authService);
         Services.Connect.ConnectEndpoints.MapConnectEndpoints(app);
         Services.Voice.VoiceEndpoints.MapVoiceEndpoints(app, settingsService);

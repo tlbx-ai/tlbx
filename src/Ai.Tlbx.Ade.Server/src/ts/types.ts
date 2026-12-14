@@ -451,6 +451,7 @@ export type VoiceSettingsTab =
   | 'ai-voice'
   | 'link'
   | 'security'
+  | 'secrets'
   | 'connected-hosts'
   | 'advanced';
 

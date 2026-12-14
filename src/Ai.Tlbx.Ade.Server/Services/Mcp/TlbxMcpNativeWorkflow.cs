@@ -141,7 +141,7 @@ internal static class TlbxMcpNativeWorkflow
                 && step[0].ValueKind == JsonValueKind.String) name = step[0].GetString();
             else if (step.ValueKind == JsonValueKind.Object && step.TryGetProperty("tool", out var tool)
                 && tool.ValueKind == JsonValueKind.String) name = tool.GetString();
-            return name is null or "process_run_isolated" or TlbxMcpProcessWaitTool.ToolName
+            return name is null or "secrets_exec" or "secrets_import" or "process_run_isolated" or TlbxMcpProcessWaitTool.ToolName
                 or TlbxMcpFileCallTool.ToolName or TlbxMcpArtifactSaveTool.ToolName or TlbxMcpOutputFileTool.ToolName
                 or "update_apply" or "workflow_run";
         }
@@ -188,6 +188,7 @@ internal static class TlbxMcpNativeWorkflow
                 }
             call = new CallToolRequestParams { Name = call.Name, Arguments = values };
         }
+        if (call.Name is "secrets_exec" or "secrets_import") return TlbxMcpVaultTools.InvokeLocalAsync(upstream, call, ct);
         if (call.Name == "process_run_isolated") return InvokeProcessAsync(upstream, call, inheritedScope, ct);
         if (call.Name == TlbxMcpProcessWaitTool.ToolName) return TlbxMcpProcessWaitTool.InvokeLocalAsync(call, ct);
         if (call.Name == TlbxMcpFileCallTool.ToolName) return TlbxMcpFileCallTool.InvokeLocalAsync(call,

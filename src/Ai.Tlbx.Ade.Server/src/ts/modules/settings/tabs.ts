@@ -5,6 +5,7 @@
  */
 
 import { startLatencyMeasurement, stopLatencyMeasurement } from '../diagnostics';
+import { setVaultVisible } from './vault';
 import { initModsSettingsPanel, refreshModsSettingsPanel } from '../mods';
 
 export type SettingsTab =
@@ -15,6 +16,7 @@ export type SettingsTab =
   | 'terminal'
   | 'sessions'
   | 'security'
+  | 'secrets'
   | 'updates'
   | 'advanced';
 
@@ -28,6 +30,7 @@ const VALID_TABS: SettingsTab[] = [
   'terminal',
   'sessions',
   'security',
+  'secrets',
   'updates',
   'advanced',
 ];
@@ -65,6 +68,8 @@ export function switchSettingsTab(tab: SettingsTab): void {
     const isActive = panel.getAttribute('data-panel') === tab;
     panel.classList.toggle('hidden', !isActive);
   });
+
+  setVaultVisible(tab === 'secrets');
 
   if (tab === 'advanced') {
     startLatencyMeasurement();
