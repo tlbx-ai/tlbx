@@ -748,6 +748,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         var state = await AcquireReadyStateAsync(sessionId, ct).ConfigureAwait(false);
         try
         {
+            MarkPendingTurnStart(state);
             var effectiveRequest = ApplyPendingHandoffIfEligible(sessionId, request, out var deliveredPendingHandoff);
             var result = await SendCommandAsync(
                 state,
@@ -770,6 +771,11 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                               ?? throw new InvalidOperationException("App Server Controller host did not return turn-start metadata.");
             return turnStarted;
         }
+        catch
+        {
+            ClearPendingTurnStart(state);
+            throw;
+        }
         finally
         {
             state.Gate.Release();
@@ -785,6 +791,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         var state = await AcquireReadyStateAsync(sessionId, ct).ConfigureAwait(false);
         try
         {
+            MarkPendingTurnStart(state);
             // Read authoritative turn metadata under the same dispatch gate.
             // This also covers a second send before the first start patch arrives.
             var current = await SendCommandAsync(state, id => new AppServerControlHostCommandEnvelope
@@ -832,6 +839,11 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                 QuickSettings = current.HistoryWindow.QuickSettings
             };
         }
+        catch
+        {
+            ClearPendingTurnStart(state);
+            throw;
+        }
         finally
         {
             state.Gate.Release();
@@ -859,6 +871,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                     InterruptTurn = request
                 },
                 ct).ConfigureAwait(false);
+
+            ClearPendingTurnStart(state);
 
             return result.Accepted ?? new AppServerControlCommandAcceptedResponse
             {
@@ -1656,12 +1670,94 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         lock (state.HistoryCacheSync) return state.CachedHistoryWindow?.Session.LastActivityAt;
     }
 
+    private static readonly TimeSpan PendingTurnStartTimeout = TimeSpan.FromSeconds(15);
+
     public bool IsBusy(string sessionId)
     {
         if (!_states.TryGetValue(sessionId, out var state) || !state.ProviderReady) return false;
         lock (state.HistoryCacheSync)
         {
-            return IsHistoryBusy(state.CachedHistoryWindow);
+            return IsStateBusyLocked(state, state.CachedHistoryWindow);
+        }
+    }
+
+    private void MarkPendingTurnStart(HostRuntimeState state)
+    {
+        var notify = false;
+        lock (state.HistoryCacheSync)
+        {
+            var wasBusy = IsStateBusyLocked(state, state.CachedHistoryWindow);
+            state.PendingTurnStart = true;
+            state.PendingTurnStartAt = DateTimeOffset.UtcNow;
+            if (!wasBusy && IsStateBusyLocked(state, state.CachedHistoryWindow))
+            {
+                notify = true;
+            }
+        }
+
+        if (notify)
+        {
+            StateChanged?.Invoke(state.SessionId);
+            TextActivity?.Invoke(state.SessionId);
+        }
+    }
+
+    private void ClearPendingTurnStart(HostRuntimeState state)
+    {
+        var notify = false;
+        lock (state.HistoryCacheSync)
+        {
+            if (!state.PendingTurnStart) return;
+            var wasBusy = IsStateBusyLocked(state, state.CachedHistoryWindow);
+            state.PendingTurnStart = false;
+            state.PendingTurnStartAt = null;
+            if (wasBusy != IsStateBusyLocked(state, state.CachedHistoryWindow))
+            {
+                notify = true;
+            }
+        }
+
+        if (notify)
+        {
+            StateChanged?.Invoke(state.SessionId);
+        }
+    }
+
+    private static bool IsPendingTurnStartActive(HostRuntimeState state, AppServerControlHistoryWindowResponse? history)
+    {
+        if (!state.PendingTurnStart) return false;
+        if (HasOpenRequest(history)) return false;
+        if (state.PendingTurnStartAt is { } startedAt &&
+            DateTimeOffset.UtcNow - startedAt > PendingTurnStartTimeout)
+        {
+            state.PendingTurnStart = false;
+            state.PendingTurnStartAt = null;
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsStateBusyLocked(HostRuntimeState state, AppServerControlHistoryWindowResponse? history)
+    {
+        return IsHistoryBusy(history) || IsPendingTurnStartActive(state, history);
+    }
+
+    private static void ReconcilePendingTurnStartLocked(
+        HostRuntimeState state,
+        AppServerControlHistoryWindowResponse? previousHistory,
+        AppServerControlHistoryWindowResponse? updatedHistory)
+    {
+        if (!state.PendingTurnStart || updatedHistory is null) return;
+        if (IsHistoryBusy(updatedHistory) ||
+            HasOpenRequest(updatedHistory) ||
+            updatedHistory.Session.State is "error" or "failed" ||
+            !string.IsNullOrWhiteSpace(updatedHistory.Session.LastError) ||
+            (!string.IsNullOrWhiteSpace(updatedHistory.CurrentTurn.TurnId) &&
+             !string.Equals(updatedHistory.CurrentTurn.TurnId, previousHistory?.CurrentTurn.TurnId, StringComparison.Ordinal)))
+        {
+            state.PendingTurnStart = false;
+            state.PendingTurnStartAt = null;
         }
     }
 
@@ -2544,7 +2640,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             }
 
             var previousHistory = state.CachedHistoryWindow;
-            var wasBusy = IsHistoryBusy(previousHistory);
+            var wasHistoryBusy = IsHistoryBusy(previousHistory);
+            var wasBusy = IsStateBusyLocked(state, previousHistory);
             var hadOpenRequest = HasOpenRequest(previousHistory);
             var previousOpenRequestIds = previousHistory?.Requests
                 .Where(static request => string.Equals(request.State, "open", StringComparison.OrdinalIgnoreCase))
@@ -2554,8 +2651,10 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             var previousActivity = previousHistory?.Session.LastActivityAt;
             var updatedHistory = ApplyCachedHistoryPatch(previousHistory, patch);
             state.CachedHistoryWindow = updatedHistory;
+            ReconcilePendingTurnStartLocked(state, previousHistory, updatedHistory);
 
-            var isBusy = IsHistoryBusy(updatedHistory);
+            var isHistoryBusy = IsHistoryBusy(updatedHistory);
+            var isBusy = IsStateBusyLocked(state, updatedHistory);
             var hasOpenRequest = HasOpenRequest(updatedHistory);
             if (wasBusy != isBusy || hadOpenRequest != hasOpenRequest)
             {
@@ -2572,11 +2671,11 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                 {
                     notificationToSend = BuildApprovalNotification(state.SessionId, updatedHistory, newlyOpenedRequest.KindLabel);
                 }
-                else if (wasBusy && !isBusy && !hasOpenRequest)
+                else if (wasHistoryBusy && !isHistoryBusy && !hasOpenRequest)
                 {
                     notificationToSend = BuildIdleNotification(state.SessionId, updatedHistory);
                 }
-                else if (!wasBusy && !isBusy && !hasOpenRequest &&
+                else if (!wasHistoryBusy && !isHistoryBusy && !hasOpenRequest &&
                          HasNewlyCompletedBackgroundReply(previousHistory, patch))
                 {
                     notifyStateChanged = true;
@@ -2652,18 +2751,21 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             if (expectedGeneration is { } generation && state.ConversationGeneration != generation)
                 throw new InvalidOperationException("The conversation changed while loading history.");
             var previousHistory = state.CachedHistoryWindow;
-            var wasBusy = IsHistoryBusy(previousHistory);
+            var wasHistoryBusy = IsHistoryBusy(previousHistory);
+            var wasBusy = IsStateBusyLocked(state, previousHistory);
             var hadOpenRequest = HasOpenRequest(previousHistory);
             var accepted = AcceptCachedHistoryWindow(previousHistory, historyWindow);
             state.CachedHistoryWindow = accepted;
-            var isBusy = IsHistoryBusy(accepted);
+            ReconcilePendingTurnStartLocked(state, previousHistory, accepted);
+            var isHistoryBusy = IsHistoryBusy(accepted);
+            var isBusy = IsStateBusyLocked(state, accepted);
             var hasOpenRequest = HasOpenRequest(accepted);
             if (wasBusy != isBusy || hadOpenRequest != hasOpenRequest)
             {
                 notifyStateChanged = true;
                 updatedWindow = accepted;
             }
-            if (state.ProviderReady && wasBusy && !isBusy && !hasOpenRequest)
+            if (state.ProviderReady && wasHistoryBusy && !isHistoryBusy && !hasOpenRequest)
             {
                 notificationToSend = BuildIdleNotification(state.SessionId, accepted);
             }
@@ -3809,6 +3911,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         public Lock HistoryCacheSync { get; } = new();
         public long ConversationGeneration { get; set; }
         public AppServerControlHistoryWindowResponse? CachedHistoryWindow { get; set; }
+        public bool PendingTurnStart { get; set; }
+        public DateTimeOffset? PendingTurnStartAt { get; set; }
         public Lock HistorySubscribersSync { get; } = new();
         public DateTimeOffset? LastActivityNotificationAt { get; set; }
         public List<AppServerControlHistoryPatchSubscriber> HistoryPatchSubscribers { get; } = [];
