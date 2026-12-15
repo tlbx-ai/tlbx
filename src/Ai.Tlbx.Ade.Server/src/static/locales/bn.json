@@ -539,6 +539,7 @@
   "error.passwordsNoMatch": "পাসওয়ার্ড মিলছে না",
   "fileBrowser.accessDenied": "এই ফোল্ডারে অ্যাক্সেস অনুমোদিত নয়।",
   "fileBrowser.actions": "কাজ",
+  "fileBrowser.sessionHere": "এখানে সেশন শুরু করুন",
   "fileBrowser.address": "Folder or file path",
   "fileBrowser.allFiltered": "All entries are hidden by the visibility filters.",
   "fileBrowser.apply": "প্রয়োগ করুন",

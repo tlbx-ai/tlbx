@@ -539,6 +539,7 @@
   "error.passwordsNoMatch": "पासवर्ड मेल नहीं खाते",
   "fileBrowser.accessDenied": "इस फ़ोल्डर तक पहुँच अस्वीकृत है।",
   "fileBrowser.actions": "कार्रवाइयाँ",
+  "fileBrowser.sessionHere": "यहाँ सत्र शुरू करें",
   "fileBrowser.address": "Folder or file path",
   "fileBrowser.allFiltered": "All entries are hidden by the visibility filters.",
   "fileBrowser.apply": "लागू करें",

@@ -523,7 +523,8 @@ export class FileActions {
     let action: Action | undefined;
     if (modifier && event.key.toLowerCase() === 'c') action = 'copy';
     else if (modifier && event.key.toLowerCase() === 'x') action = 'cut';
-    else if (modifier && event.key.toLowerCase() === 'v') action = 'paste';
+    else if (modifier && event.key.toLowerCase() === 'v' && clipboard?.paths.length)
+      action = 'paste';
     else if (event.key === 'F2') action = 'rename';
     else if (event.key === 'Delete') action = 'delete';
     if (!action) return;

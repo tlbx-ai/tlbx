@@ -18,7 +18,7 @@ public sealed class FileService
     private static int _fileInfoCacheRingIndex;
     private static long _fileInfoCacheGeneration;
 
-    private static readonly HashSet<string> _skipDirectories = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> _skipDirectories = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
     {
         "node_modules", ".git", "bin", "obj", "__pycache__", ".next",
         ".nuget", "packages", ".vs", ".idea", ".cache", ".npm", ".yarn", "vendor"
@@ -60,17 +60,34 @@ public sealed class FileService
 
     public static string NormalizeRequestedPath(string path)
     {
-        var trimmed = path.Trim();
+        // Raw absolute Unix paths can end in significant whitespace or quotes.
+        var trimmed = path.StartsWith("/", StringComparison.Ordinal) && !OperatingSystem.IsWindows() ? path : path.Trim();
+        if (trimmed.Length >= 2 && trimmed[0] is '"' or '\'' && trimmed[^1] == trimmed[0])
+            trimmed = trimmed[1..^1];
+        if (trimmed.StartsWith("file://", StringComparison.OrdinalIgnoreCase) &&
+            Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && uri.IsFile &&
+            (OperatingSystem.IsWindows() || uri.IsLoopback || uri.Host.Length == 0))
+            trimmed = uri.LocalPath;
+        if (trimmed == "~" || trimmed.StartsWith("~/", StringComparison.Ordinal) ||
+            (OperatingSystem.IsWindows() && trimmed.StartsWith(@"~\", StringComparison.Ordinal)))
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (home.Length != 0) trimmed = trimmed.Length == 1 ? home : Path.Join(home, trimmed[2..]);
+        }
         if (OperatingSystem.IsWindows() && trimmed.Length == 2 && char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':')
             return trimmed + "\\";
         return trimmed;
     }
 
+    internal static bool HasParentSegment(string path) =>
+        path.Contains("..", StringComparison.Ordinal) &&
+        path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains("..", StringComparer.Ordinal);
+
     public bool IsPathAccessible(string sessionId, string path, string? workingDirectory)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
         var normalized = NormalizeRequestedPath(path);
-        if (normalized.Contains("..", StringComparison.Ordinal)) return false;
+        if (HasParentSegment(normalized)) return false;
         return Path.IsPathRooted(normalized);
     }
 
@@ -107,7 +124,7 @@ public sealed class FileService
         // Terminal output may contain up to 1,000 paths, including offline shares.
         // Discovering these optional locations must not delay the first folder listing.
         if (includeDetectedRoots)
-            candidates.AddRange(_allowlistService.GetRegisteredPaths(sessionId).Where(Directory.Exists)
+            candidates.AddRange(_allowlistService.GetRegisteredPaths(sessionId)
                 .Select(path => new FileNavigationRoot { Path = path, Name = FileNavigationService.LocationName(path), Kind = "opened" }));
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         return candidates.DistinctBy(root => Path.GetFullPath(root.Path), comparer)
@@ -125,7 +142,7 @@ public sealed class FileService
             return false;
         }
 
-        if (path.Contains("..", StringComparison.Ordinal))
+        if (HasParentSegment(path))
         {
             errorResult = Results.BadRequest("Path traversal not allowed");
             return false;
@@ -153,6 +170,7 @@ public sealed class FileService
     {
         yield return path;
 
+        if (!OperatingSystem.IsWindows()) yield break;
         if (path.Contains('/', StringComparison.Ordinal))
         {
             var windowsPath = path.Replace('/', '\\');
@@ -173,8 +191,10 @@ public sealed class FileService
 
     public static string? SearchTree(string rootDir, string searchPattern, int maxDepth)
     {
-        var hasDirectory = searchPattern.Contains('/', StringComparison.Ordinal) || searchPattern.Contains('\\', StringComparison.Ordinal);
-        var normalizedPattern = searchPattern.Replace('\\', '/');
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var normalizedPattern = searchPattern.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+        var suffix = Path.DirectorySeparatorChar + normalizedPattern;
+        bool Matches(string candidate) => candidate.EndsWith(suffix, comparison);
 
         try
         {
@@ -187,23 +207,7 @@ public sealed class FileService
 
                 foreach (var file in Directory.EnumerateFiles(currentDir))
                 {
-                    var relativePath = Path.GetRelativePath(rootDir, file).Replace('\\', '/');
-
-                    if (hasDirectory)
-                    {
-                        if (relativePath.EndsWith(normalizedPattern, StringComparison.OrdinalIgnoreCase) ||
-                            relativePath.Equals(normalizedPattern, StringComparison.OrdinalIgnoreCase))
-                        {
-                            return file;
-                        }
-                    }
-                    else
-                    {
-                        if (Path.GetFileName(file).Equals(searchPattern, StringComparison.OrdinalIgnoreCase))
-                        {
-                            return file;
-                        }
-                    }
+                    if (Matches(file)) return file;
                 }
 
                 if (depth >= maxDepth) continue;
@@ -213,24 +217,8 @@ public sealed class FileService
                     var dirName = Path.GetFileName(subDir);
                     if (_skipDirectories.Contains(dirName)) continue;
 
-                    var relativePath = Path.GetRelativePath(rootDir, subDir).Replace('\\', '/');
-
-                    if (hasDirectory)
-                    {
-                        if (relativePath.EndsWith(normalizedPattern, StringComparison.OrdinalIgnoreCase) ||
-                            relativePath.Equals(normalizedPattern, StringComparison.OrdinalIgnoreCase))
-                        {
-                            return subDir;
-                        }
-                    }
-                    else
-                    {
-                        if (dirName.Equals(searchPattern, StringComparison.OrdinalIgnoreCase))
-                        {
-                            return subDir;
-                        }
-                    }
-
+                    if (Matches(subDir)) return subDir;
+                    if (FileEntryLinks.IsLink(subDir)) continue;
                     queue.Enqueue((subDir, depth + 1));
                 }
             }
@@ -270,7 +258,7 @@ public sealed class FileService
 
     public static FilePathInfo GetFileInfo(string path, bool fresh = false)
     {
-        if (string.IsNullOrWhiteSpace(path) || path.Contains("..", StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(path) || HasParentSegment(path))
         {
             return new FilePathInfo { Exists = false };
         }

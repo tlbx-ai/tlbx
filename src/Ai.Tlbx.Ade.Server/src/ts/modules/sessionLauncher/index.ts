@@ -1,3 +1,4 @@
+import { bindAddressBar } from '../fileAddress';
 import { escapeHtml } from '../../utils/dom';
 import type { AgentControllerInstallation } from '../../api/types';
 import { showTextPrompt } from '../../utils/dialog';
@@ -57,7 +58,6 @@ import {
 } from './launcherApi';
 import {
   buildBookmarksPaneHtml,
-  buildBreadcrumbsHtml,
   buildFolderListHtml,
   buildLauncherModalShellHtml,
   buildPlacesSidebarHtml,
@@ -289,11 +289,13 @@ function getLauncherTargetWarning(target: SessionLauncherTarget): string | null 
   return null;
 }
 
-export async function openSessionLauncher(): Promise<SessionLauncherSelection | null> {
+export async function openSessionLauncher(
+  preset?: string,
+): Promise<SessionLauncherSelection | null> {
   if (activeLauncherPromise) {
     return null;
   }
-  activeLauncherPromise = openSessionLauncherInternal();
+  activeLauncherPromise = openSessionLauncherInternal(preset);
   try {
     return await activeLauncherPromise;
   } finally {
@@ -302,7 +304,9 @@ export async function openSessionLauncher(): Promise<SessionLauncherSelection | 
 }
 
 /* eslint-disable complexity, max-lines-per-function -- modal controller coordinates keyboard navigation, async directory loading, and cached places in one closure. */
-async function openSessionLauncherInternal(): Promise<SessionLauncherSelection | null> {
+async function openSessionLauncherInternal(
+  preset?: string,
+): Promise<SessionLauncherSelection | null> {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay session-launcher-overlay';
@@ -310,7 +314,7 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
 
     const cachedInstallations = getCachedInstallations();
     const rememberedProvider = getRememberedSessionLauncherProvider() ?? 'terminal';
-    const openingPresetPath = resolveOpeningPresetPath();
+    const openingPresetPath = preset ?? resolveOpeningPresetPath();
     const cachedHome = getCachedHomeDefaults(LOCAL_TARGET_ID);
     const cachedRoots = getCachedTargetRoots(LOCAL_TARGET_ID) ?? [];
     const initialCandidatePath =
@@ -357,7 +361,18 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
     const providersEl = requireEl('[data-role="providers"]');
     const providerHintEl = requireEl('[data-role="provider-hint"]');
     const addressBarEl = requireEl('[data-role="address-bar"]');
-    const breadcrumbsEl = requireEl('[data-role="breadcrumbs"]');
+    const address = bindAddressBar(
+      addressBarEl,
+      (path) => {
+        clearPendingPathFollow();
+        state.pathDraft = path;
+        state.pathDirty = true;
+        void loadDirectory(path).then((ok) => {
+          if (ok && state.pathDraft === state.currentPath) exitPathEditMode(false);
+        });
+      },
+      enterPathEditMode,
+    );
     const pathEl = requireEl('[data-role="path"]') as HTMLInputElement;
     const filterEl = requireEl('[data-role="filter"]') as HTMLInputElement;
     const placesEl = requireEl('[data-role="places"]');
@@ -491,10 +506,9 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
     function renderNavigation(): void {
       backBtn.disabled = state.pathHistory.length === 0;
       upBtn.disabled = !state.parentPath;
-      breadcrumbsEl.hidden = state.pathEditing;
-      pathEl.hidden = !state.pathEditing;
+      address.setEditing(state.pathEditing);
       if (!state.pathEditing) {
-        breadcrumbsEl.innerHTML = buildBreadcrumbsHtml(state.currentPath || state.pathDraft);
+        address.show(state.currentPath || state.pathDraft);
       } else if (pathEl.value !== state.pathDraft) {
         pathEl.value = state.pathDraft;
       }
@@ -1016,19 +1030,6 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
       loadInstallationsForTarget(nextTarget);
     });
 
-    addressBarEl.addEventListener('click', (event) => {
-      const target = event.target as HTMLElement | null;
-      const crumb = target?.closest<HTMLElement>('[data-crumb-path]');
-      if (crumb?.dataset.crumbPath) {
-        clearPendingPathFollow();
-        void loadDirectory(crumb.dataset.crumbPath);
-        return;
-      }
-      if (!state.pathEditing && target !== pathEl) {
-        enterPathEditMode();
-      }
-    });
-
     pathEl.addEventListener('input', () => {
       state.pathDraft = pathEl.value;
       state.pathDirty = true;
@@ -1059,6 +1060,8 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
     });
 
     pathEl.addEventListener('blur', () => {
+      if (!state.pathEditing) return;
+      clearPendingPathFollow();
       const candidate = state.pathDraft.trim();
       exitPathEditMode(false);
       if (candidate && candidate !== state.currentPath) {

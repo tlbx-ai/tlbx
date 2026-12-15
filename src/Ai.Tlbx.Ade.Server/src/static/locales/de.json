@@ -539,6 +539,7 @@
   "error.passwordsNoMatch": "Passwörter stimmen nicht überein",
   "fileBrowser.accessDenied": "Zugriff auf diesen Ordner verweigert.",
   "fileBrowser.actions": "Aktionen",
+  "fileBrowser.sessionHere": "Hier eine Sitzung starten",
   "fileBrowser.address": "Ordner- oder Dateipfad",
   "fileBrowser.allFiltered": "Alle Einträge sind durch die Sichtbarkeitsfilter ausgeblendet.",
   "fileBrowser.apply": "Anwenden",

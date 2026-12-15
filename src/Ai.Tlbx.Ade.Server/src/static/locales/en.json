@@ -539,6 +539,7 @@
   "error.passwordsNoMatch": "Passwords do not match",
   "fileBrowser.accessDenied": "Access denied to this folder.",
   "fileBrowser.actions": "Actions",
+  "fileBrowser.sessionHere": "Start session here",
   "fileBrowser.address": "Folder or file path",
   "fileBrowser.allFiltered": "All entries are hidden by the visibility filters.",
   "fileBrowser.apply": "Apply",

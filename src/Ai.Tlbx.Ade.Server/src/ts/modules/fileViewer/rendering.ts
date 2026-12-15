@@ -158,7 +158,7 @@ const VIEWER_LINE_HEIGHT = 1.5;
 const BINARY_BYTES_PER_LINE = 16;
 
 export function getFileName(path: string): string {
-  const parts = path.replace(/\\/g, '/').split('/');
+  const parts = path.startsWith('/') ? path.split('/') : path.split(/[\\/]/);
   return parts[parts.length - 1] || path;
 }
 
@@ -169,7 +169,7 @@ export function getExtension(path: string): string {
 }
 
 export function joinPath(base: string, name: string): string {
-  const sep = base.includes('\\') ? '\\' : '/';
+  const sep = !base.startsWith('/') && base.includes('\\') ? '\\' : '/';
   return base.endsWith(sep) ? base + name : base + sep + name;
 }
 

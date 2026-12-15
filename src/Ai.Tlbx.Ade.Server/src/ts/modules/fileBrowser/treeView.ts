@@ -65,6 +65,10 @@ interface TreeState {
 const treeStates = new Map<string, TreeState>();
 const rowEntries = new WeakMap<HTMLElement, FileTreeEntry>();
 
+export function hasExpandedFolders(sessionId: string): boolean {
+  return !!treeStates.get(sessionId)?.expandedPaths.size;
+}
+
 export function getTreeSelection(sessionId: string): FileTreeEntry | null {
   const state = treeStates.get(sessionId);
   if (!state?.selectedPath) return null;
@@ -267,6 +271,10 @@ export function applyTreeRoot(sessionId: string, rootPath: string, data: FileTre
   state.viewSelection = [...(saved?.paths ?? [])];
   state.viewAnchor = saved?.anchor ?? null;
   state.surface.selection.restore(state.viewSelection, state.viewAnchor);
+  // History retains selections and expansion, never every previously visited listing.
+  for (const path of state.treeData.keys()) {
+    if (!state.expandedPaths.has(path)) state.treeData.delete(path);
+  }
   state.treeData.set(rootPath, data.entries);
   state.excludedCount = data.visibility.excludedCount;
   renderTree(state);
@@ -624,6 +632,7 @@ async function navigateTreeBranch(state: TreeState, node: HTMLElement, key: stri
 async function toggleExpand(state: TreeState, entry: FileTreeEntry): Promise<void> {
   if (state.expandedPaths.has(entry.fullPath)) {
     state.expandedPaths.delete(entry.fullPath);
+    state.treeData.delete(entry.fullPath);
   } else {
     state.expandedPaths.add(entry.fullPath);
     const request = state.rootRequest;

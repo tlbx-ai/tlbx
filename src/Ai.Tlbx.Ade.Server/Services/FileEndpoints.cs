@@ -298,15 +298,16 @@ public static class FileEndpoints
         readers.MapGet("/navigation", async (string path, string? sessionId, bool includeDetectedRoots = true) =>
         {
             path = FileService.NormalizeRequestedPath(path);
-            var (_, error) = await ResolveFileAccessAsync(path, sessionId, fileService);
-            if (error is not null) return error;
+            if (!FileService.ValidatePath(path, out var error)) return error!;
+            if (!string.IsNullOrEmpty(sessionId) && !fileService.IsSessionValid(sessionId))
+                return DocumentError(new FileDocumentException(404, "session_closed", "The file's session is no longer available."), sessionId, fileService);
             var cwd = await fileService.GetSessionWorkingDirectoryAsync(sessionId);
             try
             {
                 var navigation = FileNavigationService.Describe(path, candidate =>
                     string.IsNullOrEmpty(sessionId) || fileService.IsPathAccessible(sessionId, candidate, cwd));
                 navigation.WorkingDirectory = cwd;
-                if (!string.IsNullOrEmpty(sessionId)) navigation.Roots = fileService.GetNavigationRoots(sessionId, cwd, includeDetectedRoots);
+                if (includeDetectedRoots && !string.IsNullOrEmpty(sessionId)) navigation.Roots = fileService.GetNavigationRoots(sessionId, cwd);
                 return Results.Json(navigation, AppJsonContext.Default.FileNavigationResponse);
             }
             catch (UnauthorizedAccessException)
@@ -325,6 +326,7 @@ public static class FileEndpoints
             var (resolved, error) = await ResolveFileAccessAsync(path, sessionId, fileService);
             if (error is not null) return error;
             var fullPath = resolved!;
+            var logicalPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(FileService.NormalizeRequestedPath(path)));
 
             if (!Directory.Exists(fullPath))
             {
@@ -333,7 +335,7 @@ public static class FileEndpoints
 
             try
             {
-                var listing = await FileDirectoryService.ReadAsync(fullPath, showHidden, showIgnored, async candidate =>
+                var listing = await FileDirectoryService.ReadAsync(fullPath, logicalPath, showHidden, showIgnored, async candidate =>
                 {
                     var (accessible, candidateError) = await ResolveFileAccessAsync(candidate, sessionId, fileService);
                     return candidateError is null ? accessible : null;
@@ -342,10 +344,10 @@ public static class FileEndpoints
                 { Name = entry.Name, IsDirectory = entry.IsDirectory, Size = entry.Size, Modified = entry.Modified,
                     MimeType = entry.MimeType, IsHidden = entry.IsHidden, IsIgnored = entry.IsIgnored }).ToArray();
 
-                if (!string.IsNullOrEmpty(sessionId)) fileService.RegisterPaths(sessionId, [Path.GetFullPath(FileService.NormalizeRequestedPath(path)), fullPath]);
+                if (!string.IsNullOrEmpty(sessionId)) fileService.RegisterPaths(sessionId, [logicalPath, fullPath]);
 
                 return Results.Json(
-                    new DirectoryListResponse { Path = Path.GetFullPath(path), Entries = entries, Visibility = listing.Visibility },
+                    new DirectoryListResponse { Path = logicalPath, Entries = entries, Visibility = listing.Visibility },
                     AppJsonContext.Default.DirectoryListResponse);
             }
             catch (UnauthorizedAccessException)
@@ -426,11 +428,12 @@ public static class FileEndpoints
 
         readers.MapGet("/resolve", async (string sessionId, string path, bool deep = false, CancellationToken ct = default) =>
         {
-            if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(path) || path.Contains("..", StringComparison.Ordinal))
+            if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(path) || FileService.HasParentSegment(path))
             {
                 return Results.Json(new FileResolveResponse { Exists = false }, AppJsonContext.Default.FileResolveResponse);
             }
 
+            path = FileService.NormalizeRequestedPath(path);
             var session = await sessionManager.GetSessionFreshAsync(sessionId, ct);
             var cwd = session?.CurrentDirectory;
             if (string.IsNullOrEmpty(cwd) || !Directory.Exists(cwd))
@@ -473,49 +476,28 @@ public static class FileEndpoints
             var (resolved, error) = await ResolveFileAccessAsync(path, sessionId, fileService);
             if (error is not null) return error;
             var fullPath = resolved!;
+            var logicalPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(FileService.NormalizeRequestedPath(path)));
             if (!Directory.Exists(fullPath))
             {
                 return Results.NotFound("Directory not found");
             }
 
-            var isGitRepo = false;
-            string? repoRoot = null;
-            Dictionary<string, string>? gitStatusMap = null;
+            (FileTreeEntry[] Entries, FileVisibilitySummary Visibility, string? RepoRoot) listing;
 
             try
             {
-                repoRoot = await GitCommandRunner.GetRepoRootAsync(fullPath);
-                if (!string.IsNullOrEmpty(repoRoot))
-                {
-                    isGitRepo = true;
-                    if (!string.IsNullOrEmpty(sessionId))
-                    {
-                        var cachedStatus = gitWatcher.GetCachedStatus(sessionId, repoRoot);
-                        // The Git watcher owns status refreshes. Folder names must not wait
-                        // for its refresh gate, history, stash count or diff statistics.
-                        if (cachedStatus is not null)
-                        {
-                            gitStatusMap = GitFileStatusMapBuilder.Build(cachedStatus);
-                        }
-                    }
-                }
-            }
-            catch
-            {
-            }
-
-            (FileTreeEntry[] Entries, FileVisibilitySummary Visibility) listing;
-
-            try
-            {
-                listing = await FileDirectoryService.ReadAsync(fullPath, showHidden, showIgnored, async candidate =>
+                listing = await FileDirectoryService.ReadAsync(fullPath, logicalPath, showHidden, showIgnored, async candidate =>
                 {
                     var (accessible, candidateError) = await ResolveFileAccessAsync(candidate, sessionId, fileService);
                     return candidateError is null ? accessible : null;
                 });
+                var repoRoot = listing.RepoRoot;
+                var cachedStatus = repoRoot is not null && !string.IsNullOrEmpty(sessionId)
+                    ? gitWatcher.GetCachedStatus(sessionId, repoRoot) : null;
+                var gitStatusMap = cachedStatus is null ? null : GitFileStatusMapBuilder.Build(cachedStatus);
                 foreach (var entry in listing.Entries)
                     if (gitStatusMap is not null && repoRoot is not null &&
-                        gitStatusMap.TryGetValue(Path.GetRelativePath(repoRoot, entry.FullPath).Replace('\\', '/'), out var badge))
+                        gitStatusMap.TryGetValue(Path.GetRelativePath(repoRoot, Path.Combine(fullPath, entry.Name)).Replace(Path.DirectorySeparatorChar, '/'), out var badge))
                         entry.GitStatus = badge;
             }
             catch (UnauthorizedAccessException)
@@ -525,12 +507,12 @@ public static class FileEndpoints
 
             var response = new FileTreeResponse
             {
-                Path = fullPath,
+                Path = logicalPath,
                 Entries = listing.Entries,
-                IsGitRepo = isGitRepo,
+                IsGitRepo = listing.Visibility.IsGitRepo,
                 Visibility = listing.Visibility
             };
-            if (!string.IsNullOrEmpty(sessionId)) fileService.RegisterPaths(sessionId, [Path.GetFullPath(FileService.NormalizeRequestedPath(path)), fullPath]);
+            if (!string.IsNullOrEmpty(sessionId)) fileService.RegisterPaths(sessionId, [logicalPath, fullPath]);
 
             return Results.Json(response, AppJsonContext.Default.FileTreeResponse);
         });
@@ -933,7 +915,7 @@ public static class FileEndpoints
         fullPath = string.Empty;
         errorResult = null;
 
-        path = NormalizeLauncherPath(path);
+        path = FileService.NormalizeRequestedPath(Environment.ExpandEnvironmentVariables(path));
         if (string.IsNullOrWhiteSpace(path))
         {
             errorResult = Results.BadRequest("Path is required");
@@ -942,9 +924,15 @@ public static class FileEndpoints
 
         try
         {
-            fullPath = Path.GetFullPath(path);
+            fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            if (OperatingSystem.IsWindows())
+            {
+                var hierarchy = new List<(string Logical, string Physical)>();
+                FileDocumentService.ResolveHierarchy(fullPath, hierarchy);
+                fullPath = hierarchy[^1].Logical;
+            }
         }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException)
         {
             errorResult = Results.BadRequest("Invalid path");
             return false;
@@ -1054,18 +1042,5 @@ public static class FileEndpoints
         }
 
         return TryValidateLauncherDirectoryName(candidate, out directoryName, out _);
-    }
-
-    private static string NormalizeLauncherPath(string path)
-    {
-        var trimmed = path.Trim();
-        if (trimmed.Length >= 2 &&
-            ((trimmed[0] == '"' && trimmed[^1] == '"') ||
-             (trimmed[0] == '\'' && trimmed[^1] == '\'')))
-        {
-            trimmed = trimmed[1..^1];
-        }
-
-        return Environment.ExpandEnvironmentVariables(trimmed);
     }
 }

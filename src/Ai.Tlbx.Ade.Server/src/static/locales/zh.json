@@ -539,6 +539,7 @@
   "error.passwordsNoMatch": "密码不匹配",
   "fileBrowser.accessDenied": "无权访问此文件夹。",
   "fileBrowser.actions": "操作",
+  "fileBrowser.sessionHere": "在此启动会话",
   "fileBrowser.address": "Folder or file path",
   "fileBrowser.allFiltered": "All entries are hidden by the visibility filters.",
   "fileBrowser.apply": "应用",

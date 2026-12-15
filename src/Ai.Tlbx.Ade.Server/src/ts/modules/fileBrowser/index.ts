@@ -22,6 +22,7 @@ import {
   createTreeView,
   destroyTreeView,
   getTreeSelection,
+  hasExpandedFolders,
   setTreeSelection,
   getTreeEntry,
   revealTreeFile,
@@ -33,6 +34,7 @@ import {
   openPreviewEditor,
   type GitDiffPreviewTarget,
 } from './filePreview';
+import { parsePathBreadcrumbs } from '../filePaths';
 import { repositoryFilePath } from '../fileViewer/pathDetails';
 import { $activeSessionId, $processStates } from '../../stores';
 import { confirmFileNavigation, filePathAffected } from '../fileViewer/editState';
@@ -247,6 +249,13 @@ function ensureFileBrowserForSession(sessionId: string, panel: HTMLDivElement): 
     if (browser) {
       browser.dataset.filePane = 'tree';
       const navigation = new BrowserNavigation(sessionId, {
+        restoredExpansion: () => hasExpandedFolders(sessionId),
+        previewDirectory: () => {
+          const path = previewContainer.dataset.selectedPath;
+          if (!path || browser.dataset.filePane !== 'detail') return null;
+          const parts = parsePathBreadcrumbs(path);
+          return parts[parts.length - 2]?.fullPath ?? null;
+        },
         returnToFiles: () =>
           browser.querySelector<HTMLButtonElement>('.file-browser-back')?.click(),
         refilter: (path, data, signal) => applyTreeVisibility(sessionId, path, data, signal),
@@ -274,6 +283,9 @@ function ensureFileBrowserForSession(sessionId: string, panel: HTMLDivElement): 
       });
       navigators.set(sessionId, navigation);
       browser.prepend(navigation.root);
+      browser.addEventListener('paste', (event) => {
+        navigation.pasteAddress(event);
+      });
 
       // Close open toolbar dropdowns when clicking elsewhere in the file browser or pressing Escape.
       browser.addEventListener('pointerdown', (event) => {

@@ -119,10 +119,11 @@ function normalizeRemoteBookmarkSelection(
 
 export async function runCreateSessionFlow<TShell>(
   deps: CreateSessionFlowDeps<TShell>,
+  preset?: string,
 ): Promise<void> {
   let selection: SessionLauncherSelection | null;
   try {
-    selection = await openSessionLauncher();
+    selection = await openSessionLauncher(preset);
   } catch (error) {
     void showAlert(getSessionLaunchErrorMessage(error), { title: t('sessionLauncher.loadFailed') });
     return;

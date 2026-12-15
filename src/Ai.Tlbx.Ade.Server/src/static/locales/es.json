@@ -539,6 +539,7 @@
   "error.passwordsNoMatch": "Las contraseñas no coinciden",
   "fileBrowser.accessDenied": "Acceso denegado a esta carpeta.",
   "fileBrowser.actions": "Acciones",
+  "fileBrowser.sessionHere": "Iniciar sesión aquí",
   "fileBrowser.address": "Folder or file path",
   "fileBrowser.allFiltered": "All entries are hidden by the visibility filters.",
   "fileBrowser.apply": "Aplicar",

@@ -8678,7 +8678,21 @@ body::before {
   border-color: color-mix(in srgb, var(--accent-blue) 65%, var(--border-color));
 }
 
+.sl-edit-path {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 24px;
+  height: 100%;
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
 .sl-breadcrumbs {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -9107,7 +9121,7 @@ body::before {
     padding: 8px 10px;
   }
 
-  .sl-address-bar {
+  .sl-toolbar .sl-address-bar {
     flex: 1 1 calc(100% - 76px);
     height: 34px;
   }
@@ -12551,16 +12565,20 @@ body.shared-session-mode .session-tab-bar {
 }
 
 .file-viewer-navigation {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   flex: 0 0 auto;
-  gap: 2px;
-  padding-right: 8px;
-  margin-right: 2px;
-  border-right: 1px solid var(--border-color);
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-color);
 }
 
-.file-viewer-navigation button {
+.file-viewer-navigation[hidden],
+.sl-address-bar [hidden] {
+  display: none;
+}
+
+.file-viewer-navigation > button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -12574,12 +12592,12 @@ body.shared-session-mode .session-tab-bar {
   cursor: pointer;
 }
 
-.file-viewer-navigation button:hover:not(:disabled) {
+.file-viewer-navigation > button:hover:not(:disabled) {
   background: var(--bg-tertiary);
   color: var(--text-primary);
 }
 
-.file-viewer-navigation button:disabled {
+.file-viewer-navigation > button:disabled {
   opacity: 0.35;
   cursor: default;
 }
@@ -19124,23 +19142,16 @@ button.agent-history-attachment-image {
   min-width: 0;
 }
 
-.file-browser-navigation-actions,
-.file-browser-address-form,
-.file-browser-breadcrumbs {
+.file-browser-navigation-actions {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-
-.file-browser-navigation-actions {
   flex-wrap: nowrap;
-  gap: 6px;
 }
 
-.file-browser-navigation button,
-.file-browser-navigation select,
-.file-browser-address-form input {
+.file-browser-navigation button:where(:not(.sl-crumb, .sl-edit-path)),
+.file-browser-navigation select {
   min-height: 36px;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
@@ -19150,13 +19161,8 @@ button.agent-history-attachment-image {
   padding: 4px 8px;
 }
 
-.file-browser-navigation select,
-.file-browser-address-form input {
-  flex: 1;
-  min-width: 0;
-}
-
 .file-browser-navigation select {
+  min-width: 0;
   flex: 0 0 110px;
   width: 110px;
   max-width: 110px;
@@ -19177,75 +19183,9 @@ button.agent-history-attachment-image {
   outline-offset: -2px;
 }
 
-.file-browser-location {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  height: 36px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--workspace-pane-background);
-  cursor: text;
-}
-
-.file-browser-location .file-browser-breadcrumbs {
-  flex: 1;
-  gap: 0;
-  padding-left: 4px;
-  scrollbar-width: none;
-}
-
-.file-browser-breadcrumbs button + button::before {
-  content: '›';
-  margin-right: 10px;
-  color: var(--text-muted);
-}
-
-.file-browser-location .file-browser-edit-address {
-  flex: 0 0 32px;
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font: var(--fs-base) var(--font-mono);
-}
-
-.file-browser-location .file-browser-address-form {
-  display: none;
-  flex: 1;
-}
-
-.file-browser-navigation[data-editing-address='true'] .file-browser-address-form {
-  display: flex;
-}
-
-.file-browser-navigation[data-editing-address='true']
-  :is(.file-browser-breadcrumbs, .file-browser-edit-address) {
-  display: none;
-}
-
-.file-browser-address-form input {
-  border: 0;
-  background: transparent;
-  font-family: var(--font-mono);
-}
-
 .file-browser-navigation button:disabled {
   opacity: 0.35;
   cursor: default;
-}
-
-.file-browser-breadcrumbs {
-  overflow: auto;
-}
-
-.file-browser-breadcrumbs button {
-  flex: 0 0 auto;
-  border-color: transparent;
-}
-
-.file-browser-breadcrumbs [aria-current='location'] {
-  color: var(--accent-blue);
 }
 
 .file-browser-navigation-error {
@@ -26045,9 +25985,9 @@ button.tree-expand {
   .git-path-details,
   .file-viewer-zoom-btn,
   .file-viewer-zoom-level,
-  .file-browser-navigation button,
+  .file-browser-navigation button:where(:not(.sl-crumb, .sl-edit-path)),
   .file-browser-back,
-  .file-viewer-navigation button,
+  .file-viewer-navigation > button,
   .file-viewer-dock-actions button,
   .file-viewer-header-actions button,
   .file-viewer-modal-content .modal-close {
@@ -26396,33 +26336,6 @@ button.tree-expand {
 .file-browser-navigation-actions > .file-browser-upload-btn.is-uploading {
   opacity: 0.6;
   pointer-events: none;
-}
-.file-browser .file-browser-location {
-  min-height: 28px;
-  height: 28px;
-  padding: 0 4px 0 6px;
-  border-radius: var(--radius-sm);
-}
-.file-browser .file-browser-address-form input {
-  height: 26px;
-  min-height: 26px;
-  padding: 0 6px;
-  font-size: var(--fs-sm);
-}
-.file-browser-edit-address {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  min-width: 24px;
-  height: 24px;
-  min-height: 24px;
-  padding: 0;
-  opacity: 0.55;
-}
-.file-browser-location:hover .file-browser-edit-address,
-.file-browser-edit-address:focus-visible {
-  opacity: 1;
 }
 .file-locations-menu {
   position: relative;
@@ -27043,10 +26956,10 @@ button.tree-expand {
     min-width: 44px;
     min-height: 44px;
   }
-  .file-browser-location {
+  .sl-address-bar {
     height: 44px;
   }
-  .file-browser-location .file-browser-edit-address {
+  .sl-address-bar .sl-edit-path {
     min-width: 44px;
   }
   .file-browser-open-hint {
@@ -27221,7 +27134,7 @@ button.tree-expand {
     min-height: 42px;
     padding: calc(3px + env(safe-area-inset-top, 0px)) 4px 3px 10px;
   }
-  #file-viewer-modal .file-viewer-navigation {
+  #file-viewer-modal .file-viewer-navigation > [data-file-navigation] {
     display: none;
   }
   #file-viewer-modal .file-viewer-header-info {

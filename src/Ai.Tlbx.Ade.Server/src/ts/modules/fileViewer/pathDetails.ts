@@ -4,7 +4,10 @@ import { getFileName, joinPath } from './rendering';
 import { writeTextToClipboard } from './shared';
 
 export function repositoryFilePath(root: string, path: string): string {
-  return joinPath(root, path.replace(/\//g, root.includes('\\') ? '\\' : '/'));
+  return joinPath(
+    root,
+    path.replace(/\//g, !root.startsWith('/') && root.includes('\\') ? '\\' : '/'),
+  );
 }
 
 /** Full selectable paths remain readable on touch and with keyboard focus. */

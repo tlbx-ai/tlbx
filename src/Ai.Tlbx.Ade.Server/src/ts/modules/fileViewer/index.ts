@@ -1,3 +1,11 @@
+import { createViewerAddress } from './viewerAddress';
+import { sessionHereButton } from '../fileAddress';
+import {
+  checkFilePath,
+  readFileNavigation,
+  navigationInfo,
+  type FileNavigation,
+} from './navigationApi';
 import { createAudioView, createOfficeView } from '../fileViewer/mediaView';
 import { createPdfView } from '../fileViewer/pdfView';
 /**
@@ -24,13 +32,7 @@ import { handleDockLayoutChange } from '../terminal/scaling';
 import { closeCommandsDock } from '../commands/dock';
 import { closeGitDock } from '../git/gitDock';
 import { adjustInnerDockPositions, updateAllDockMargins } from '../web';
-import {
-  getFileName,
-  formatSize,
-  formatViewerHeaderSubtitle,
-  formatBinaryDump,
-  createLineNumberedViewer,
-} from './rendering';
+import { getFileName, formatSize, formatBinaryDump, createLineNumberedViewer } from './rendering';
 import {
   copyFileToClipboard,
   downloadFile as triggerFileDownload,
@@ -50,7 +52,6 @@ import { readFileDocument, writeFileDocument, type FileDocument } from './docume
 import { createFileSaveStatus } from './saveStatus';
 import { createDocumentNotice } from './documentNotice';
 import { FileNavigationHistory, type FileNavigationSnapshot } from './navigationHistory';
-import type { Schemas } from '../../api/types';
 import { createFileVisibilityControls, getFileVisibility } from './visibility';
 import { DirectoryListing } from './directoryListing';
 import { resizeFilePane } from './paneResize';
@@ -73,6 +74,8 @@ let currentSessionId: string | null = null;
 const navigationHistory = new FileNavigationHistory();
 let parentPath: string | null = null;
 let navigationBar: HTMLElement | null = null;
+let viewerAddress: ReturnType<typeof createViewerAddress> | undefined;
+let viewerDirectory: string | null = null;
 let releaseDirectoryVisibility: (() => void) | null = null;
 let directoryVisibilityGeneration = 0;
 let directoryListing: DirectoryListing | null = null;
@@ -265,7 +268,15 @@ function initViewerNavigation(viewer: HTMLElement): void {
     });
     navigationBar.appendChild(button);
   }
-  viewer.querySelector('.modal-header')?.prepend(navigationBar);
+  viewerAddress = createViewerAddress(
+    () => currentSessionId,
+    (next, request) => openFile(next.path, null, request, 'push', undefined, next),
+  );
+  navigationBar.append(
+    viewerAddress.root,
+    sessionHereButton(() => viewerDirectory),
+  );
+  viewer.querySelector('.modal-header')?.after(navigationBar);
   updateNavigationButtons();
 }
 
@@ -390,7 +401,7 @@ function dockViewer(): void {
   terminalPage?.classList.add('file-viewer-docked');
 
   updateDockHeader(currentPath);
-  if (navigationBar) dockPanel.querySelector('.file-viewer-dock-header')?.prepend(navigationBar);
+  if (navigationBar) dockPanel.querySelector('.file-viewer-dock-header')?.after(navigationBar);
   transferViewerBody(source, target);
   hideModal(false);
   registerDockBackLayer();
@@ -412,6 +423,7 @@ function stopMediaInElement(root: Element | null | undefined): void {
 }
 
 export function closeFileViewerDock(): void {
+  viewerAddress?.cancel();
   cancelViewerLoad();
   stopMediaInElement(document.getElementById('file-viewer-dock'));
   hideFileDock();
@@ -466,7 +478,7 @@ async function restoreFileViewerDock(path: string, state?: FileNavigationSnapsho
   const dockPanel = document.getElementById('file-viewer-dock');
   const terminalPage = document.getElementById('app');
   if (dockPanel) dockPanel.classList.remove('hidden');
-  if (navigationBar) dockPanel?.querySelector('.file-viewer-dock-header')?.prepend(navigationBar);
+  if (navigationBar) dockPanel?.querySelector('.file-viewer-dock-header')?.after(navigationBar);
   terminalPage?.classList.add('file-viewer-docked');
   hideModal(false);
 
@@ -550,9 +562,7 @@ async function renderInDock(path: string): Promise<void> {
   const load = beginViewerLoad(path, bodyEl);
   parentPath = null;
   updateNavigationButtons();
-  void updateNavigation(load);
-  if (!load.isActive()) return;
-  const info = await checkFilePath(load);
+  const info = await updateNavigation(load);
   if (!load.isActive()) return;
 
   if (!info || !info.exists) {
@@ -585,7 +595,7 @@ function hideModal(restoreFocus = true): void {
 function showModal(): void {
   const opening = modal?.classList.contains('hidden');
   if (opening) modalFocus?.remember($fileViewerDocked.get());
-  if (navigationBar) modal?.querySelector('.modal-header')?.prepend(navigationBar);
+  if (navigationBar) modal?.querySelector('.modal-header')?.after(navigationBar);
   if (!releaseBackButtonLayer) {
     releaseBackButtonLayer = registerBackButtonLayer(() => {
       if (isViewerMaximized()) setViewerMaximized(false);
@@ -598,6 +608,7 @@ function showModal(): void {
 }
 
 function closeViewer(): void {
+  viewerAddress?.cancel();
   cancelViewerLoad();
   stopMediaInElement(modal);
   hideModal();
@@ -631,6 +642,7 @@ export async function openFile(
   request = beginFileOpen(),
   historyAction: 'push' | 'back' | 'forward' = 'push',
   imageAnnotation?: ImageAnnotationOptions,
+  navigation?: FileNavigation,
 ): Promise<void> {
   const bodyEl = await prepareOpenFileTarget(path, request, historyAction);
   if (!bodyEl) {
@@ -646,12 +658,8 @@ export async function openFile(
     pendingImageAnnotation = { path, options: imageAnnotation };
   }
   const load = beginViewerLoad(path, bodyEl);
-  void updateNavigation(load);
-  if (!load.isActive()) return;
-
-  if (!info) {
-    info = await checkFilePath(load);
-  }
+  const pending = updateNavigation(load, navigation);
+  info ??= await pending;
   if (!load.isActive()) return;
 
   if (!info || !info.exists) {
@@ -690,6 +698,10 @@ async function resolveCommitDetails(
   return { details: null };
 }
 
+function hideFileNavigation(): void {
+  navigationBar?.setAttribute('hidden', '');
+}
+
 /** Lazy-load and display a single Git commit diff in the File Viewer modal. */
 export async function openCommitDiff(
   sessionId: string,
@@ -709,6 +721,7 @@ export async function openCommitDiff(
   resetEditState();
 
   showModal();
+  hideFileNavigation();
   const titleEl = modal.querySelector('.file-viewer-title');
   const pathEl = modal.querySelector('.file-viewer-path');
   const bodyEl = modal.querySelector<HTMLElement>('.file-viewer-body');
@@ -775,7 +788,9 @@ function captureCurrentVisit(): void {
 }
 
 function updateNavigationButtons(): void {
-  for (const button of navigationBar?.querySelectorAll<HTMLButtonElement>('button') ?? []) {
+  for (const button of navigationBar?.querySelectorAll<HTMLButtonElement>(
+    '[data-file-navigation]',
+  ) ?? []) {
     const action = button.dataset.fileNavigation;
     button.disabled =
       action === 'back'
@@ -786,18 +801,27 @@ function updateNavigationButtons(): void {
   }
 }
 
-async function updateNavigation(load: FileViewLoad): Promise<void> {
-  const params = new URLSearchParams({ path: load.path });
-  if (load.sessionId) params.set('sessionId', load.sessionId);
+async function updateNavigation(
+  load: FileViewLoad,
+  known?: FileNavigation,
+): Promise<FilePathInfo | null> {
+  viewerDirectory = null;
+  if (navigationBar) navigationBar.hidden = false;
+  const launch = navigationBar?.querySelector<HTMLButtonElement>('.file-session-here');
+  if (launch) launch.disabled = true;
+  viewerAddress?.show(load.path);
   try {
-    const response = await fetch(`/api/files/navigation?${params}`, { signal: load.signal });
-    if (!response.ok) return;
-    const result = (await response.json()) as Schemas['FileNavigationResponse'];
-    if (load.isActive()) parentPath = result.parentPath;
+    const result =
+      known ?? (await readFileNavigation(load.path, load.sessionId, load.signal, false));
+    if (!load.isActive()) return null;
+    parentPath = result.parentPath;
+    viewerDirectory = result.exists ? (result.isDirectory ? result.path : parentPath) : null;
+    if (launch) launch.disabled = !viewerDirectory;
+    updateNavigationButtons();
+    return navigationInfo(result);
   } catch {
-    /* Existing visit history remains usable if hierarchy lookup fails. */
+    return load.isActive() ? checkFilePath(load) : null;
   }
-  if (load.isActive()) updateNavigationButtons();
 }
 
 async function navigateHistory(action: 'back' | 'forward' | 'up'): Promise<void> {
@@ -809,28 +833,6 @@ async function navigateHistory(action: 'back' | 'forward' | 'up'): Promise<void>
         : parentPath;
   if (!path) return;
   await openFile(path, null, beginFileOpen(currentSessionId), action === 'up' ? 'push' : action);
-}
-
-async function checkFilePath(load: FileViewLoad): Promise<FilePathInfo | null> {
-  try {
-    const sessionId = load.sessionId;
-    const url = sessionId
-      ? `/api/files/check?sessionId=${encodeURIComponent(sessionId)}`
-      : '/api/files/check';
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths: [load.path] }),
-      signal: load.signal,
-    });
-    if (!resp.ok) return null;
-    const data = (await resp.json()) as { results: Record<string, FilePathInfo> };
-    return load.isActive() ? data.results[load.path] || null : null;
-  } catch (e) {
-    if (!load.isActive()) return null;
-    log.error(() => `Failed to check file path: ${String(e)}`);
-    return null;
-  }
 }
 
 async function renderDirectory(load: FileViewLoad): Promise<void> {
@@ -955,7 +957,7 @@ function updateModalHeader(path: string, metadata?: string | null): void {
     titleEl.setAttribute('title', path);
   }
   if (pathEl) {
-    pathEl.textContent = formatViewerHeaderSubtitle(path, metadata);
+    pathEl.textContent = metadata ?? '';
     pathEl.setAttribute('title', path);
   }
 }
@@ -973,7 +975,7 @@ function updateDockHeader(path: string, metadata?: string | null): void {
     titleEl.setAttribute('title', path);
   }
   if (pathEl) {
-    pathEl.textContent = formatViewerHeaderSubtitle(path, metadata);
+    pathEl.textContent = metadata ?? '';
     pathEl.setAttribute('title', path);
   }
 }
