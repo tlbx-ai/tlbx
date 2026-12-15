@@ -340,6 +340,22 @@ public sealed class ConnectTunnelHttpBodyTests
         }
     }
 
+    [Theory]
+    [InlineData("/api/auth/login", "POST", false, "true")]
+    [InlineData("/api/auth/logout", "POST", true, "true")]
+    [InlineData("/api/sessions?localOnly=true", "GET", true, "false")]
+    public async Task LoginIndicatorReflectsActualHostSession(string path, string method, bool signedIn, string required)
+    {
+        // This listener returns 200 without a session cookie even for login.
+        using var handler = new CaptureHandler([]);
+        var response = await RoundTripAsync(handler, new ConnectEnvelope
+        {
+            Id = "login-indicator", Type = "http", Path = path, Method = method
+        }, signedIn);
+        Assert.Equal(200, response.Status);
+        Assert.Equal(required, response.Headers![AuthService.AuthRequiredHeaderName]);
+    }
+
     [SuppressMessage("Usage", "IDISP014:Use a single instance of HttpClient", Justification = "Each protocol fixture owns one isolated capturing handler and client.")]
     private static async Task<ConnectEnvelope> RoundTripAsync(CaptureHandler handler, ConnectEnvelope request, bool signedIn = true)
     {

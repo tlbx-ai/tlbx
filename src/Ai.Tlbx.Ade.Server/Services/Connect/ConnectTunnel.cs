@@ -258,6 +258,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
                 if (value.Length > 16384 || value.Any(c => c is '\r' or '\n'))
                     throw new InvalidDataException("Invalid Connect request header.");
                 if (name.Equals("Accept-Encoding", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals(AuthService.AuthRequiredHeaderName, StringComparison.OrdinalIgnoreCase)
                     || !(preview is null ? ConnectRequestPolicy.AllowHeader(name) : ConnectRequestPolicy.AllowPreviewHeader(name))) continue;
                 if (!request.Headers.TryAddWithoutValidation(name, value) && request.Content is not null)
                     request.Content.Headers.TryAddWithoutValidation(name, value);
@@ -281,14 +282,17 @@ internal sealed class ConnectTunnel : IAsyncDisposable
             if (header.Key.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase)
                 || header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)
                 || header.Key.Equals("Content-Encoding", StringComparison.OrdinalIgnoreCase)
+                || (header.Key.Equals(AuthService.AuthRequiredHeaderName, StringComparison.OrdinalIgnoreCase)
+                    && (preview is not null || response.StatusCode != HttpStatusCode.Unauthorized))
                 || !ConnectRequestPolicy.AllowHeader(header.Key)) continue;
             headers[header.Key] = string.Join(", ", header.Value);
         }
         // An older host that grants access on pairing cannot offer a
         // meaningful sign-out. Mark only password-backed peer responses.
-        if (token is not null && preview is null && response.IsSuccessStatusCode
-            && message.Path is "/api/sessions?localOnly=true" or "/api/computer/snapshot")
-            headers[AuthService.AuthRequiredHeaderName] = "false";
+        if (preview is null && response.IsSuccessStatusCode
+            && ((method == "POST" && destination.AbsolutePath is "/api/auth/login" or "/api/auth/logout")
+                || message.Path is "/api/sessions?localOnly=true" or "/api/computer/snapshot"))
+            headers[AuthService.AuthRequiredHeaderName] = _session.GetToken() is null ? "true" : "false";
         if (response.Headers.Location is { IsAbsoluteUri: true } location && location.Authority == destination.Authority)
             headers["Location"] = location.PathAndQuery;
         await using var source = await response.Content.ReadAsStreamAsync(ct);
