@@ -36,6 +36,13 @@ describe('address input', () => {
     );
     expect(normalizeLauncherPathKey('C:')).toBe(normalizeLauncherPathKey('c:\\'));
   });
+  it('coalesces repeated Windows visits and retains corrected spelling', () => {
+    const history = new FileNavigationHistory();
+    history.push('c:\\users\\example');
+    history.push('C:\\Users\\Example');
+    expect(history.canBack).toBe(false);
+    expect(history.current?.path).toBe('C:\\Users\\Example');
+  });
   it('preserves case-distinct visits across dock restoration', () => {
     const history = new FileNavigationHistory();
     history.push('/dir/A');

@@ -1,6 +1,11 @@
 import { createViewerAddress } from './viewerAddress';
 import { sessionHereButton } from '../fileAddress';
-import { checkFilePath, readFileNavigation } from './navigationApi';
+import {
+  checkFilePath,
+  readFileNavigation,
+  navigationInfo,
+  type FileNavigation,
+} from './navigationApi';
 import { createAudioView, createOfficeView } from '../fileViewer/mediaView';
 import { createPdfView } from '../fileViewer/pdfView';
 /**
@@ -27,13 +32,7 @@ import { handleDockLayoutChange } from '../terminal/scaling';
 import { closeCommandsDock } from '../commands/dock';
 import { closeGitDock } from '../git/gitDock';
 import { adjustInnerDockPositions, updateAllDockMargins } from '../web';
-import {
-  getFileName,
-  formatSize,
-  formatViewerHeaderSubtitle,
-  formatBinaryDump,
-  createLineNumberedViewer,
-} from './rendering';
+import { getFileName, formatSize, formatBinaryDump, createLineNumberedViewer } from './rendering';
 import {
   copyFileToClipboard,
   downloadFile as triggerFileDownload,
@@ -271,7 +270,7 @@ function initViewerNavigation(viewer: HTMLElement): void {
   }
   viewerAddress = createViewerAddress(
     () => currentSessionId,
-    (path, request) => openFile(path, null, request),
+    (next, request) => openFile(next.path, null, request, 'push', undefined, next),
   );
   navigationBar.append(
     viewerAddress.root,
@@ -563,9 +562,7 @@ async function renderInDock(path: string): Promise<void> {
   const load = beginViewerLoad(path, bodyEl);
   parentPath = null;
   updateNavigationButtons();
-  void updateNavigation(load);
-  if (!load.isActive()) return;
-  const info = await checkFilePath(load);
+  const info = await updateNavigation(load);
   if (!load.isActive()) return;
 
   if (!info || !info.exists) {
@@ -645,6 +642,7 @@ export async function openFile(
   request = beginFileOpen(),
   historyAction: 'push' | 'back' | 'forward' = 'push',
   imageAnnotation?: ImageAnnotationOptions,
+  navigation?: FileNavigation,
 ): Promise<void> {
   const bodyEl = await prepareOpenFileTarget(path, request, historyAction);
   if (!bodyEl) {
@@ -660,12 +658,8 @@ export async function openFile(
     pendingImageAnnotation = { path, options: imageAnnotation };
   }
   const load = beginViewerLoad(path, bodyEl);
-  void updateNavigation(load);
-  if (!load.isActive()) return;
-
-  if (!info) {
-    info = await checkFilePath(load);
-  }
+  const pending = updateNavigation(load, navigation);
+  info ??= await pending;
   if (!load.isActive()) return;
 
   if (!info || !info.exists) {
@@ -807,22 +801,27 @@ function updateNavigationButtons(): void {
   }
 }
 
-async function updateNavigation(load: FileViewLoad): Promise<void> {
+async function updateNavigation(
+  load: FileViewLoad,
+  known?: FileNavigation,
+): Promise<FilePathInfo | null> {
   viewerDirectory = null;
   if (navigationBar) navigationBar.hidden = false;
   const launch = navigationBar?.querySelector<HTMLButtonElement>('.file-session-here');
   if (launch) launch.disabled = true;
   viewerAddress?.show(load.path);
   try {
-    const result = await readFileNavigation(load.path, load.sessionId, load.signal, false);
-    if (!load.isActive()) return;
+    const result =
+      known ?? (await readFileNavigation(load.path, load.sessionId, load.signal, false));
+    if (!load.isActive()) return null;
     parentPath = result.parentPath;
     viewerDirectory = result.exists ? (result.isDirectory ? result.path : parentPath) : null;
     if (launch) launch.disabled = !viewerDirectory;
+    updateNavigationButtons();
+    return navigationInfo(result);
   } catch {
-    /* Existing visit history remains usable if hierarchy lookup fails. */
+    return load.isActive() ? checkFilePath(load) : null;
   }
-  if (load.isActive()) updateNavigationButtons();
 }
 
 async function navigateHistory(action: 'back' | 'forward' | 'up'): Promise<void> {
@@ -958,7 +957,7 @@ function updateModalHeader(path: string, metadata?: string | null): void {
     titleEl.setAttribute('title', path);
   }
   if (pathEl) {
-    pathEl.textContent = formatViewerHeaderSubtitle(path, metadata);
+    pathEl.textContent = metadata ?? '';
     pathEl.setAttribute('title', path);
   }
 }
@@ -976,7 +975,7 @@ function updateDockHeader(path: string, metadata?: string | null): void {
     titleEl.setAttribute('title', path);
   }
   if (pathEl) {
-    pathEl.textContent = formatViewerHeaderSubtitle(path, metadata);
+    pathEl.textContent = metadata ?? '';
     pathEl.setAttribute('title', path);
   }
 }

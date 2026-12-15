@@ -46,8 +46,9 @@ try {
       apply() {}, confirm: async () => true, file: async entry => { opened.push(entry.fullPath); return true; },
     });
     document.querySelector('main').append(pane.root);
+    document.querySelector('main').addEventListener('paste', event => pane.pasteAddress(event));
     await pane.navigate('/Home/A');
-    const viewer = explorer.createViewerAddress(() => 'files-test', async path => { opened.push(path); });
+    const viewer = explorer.createViewerAddress(() => 'files-test', async next => { opened.push(next.path); });
     document.body.append(viewer.root);
     viewer.root.id = 'viewer';
     viewer.show('/Home/A/old.txt');
@@ -87,6 +88,14 @@ try {
   await paste(page.locator('#viewer'), '/Home/A/next.txt');
   await page.waitForFunction(() => window.opened.length === 2);
   assert.deepEqual(await page.evaluate(() => window.opened), ['/Home/a/one & two.txt', '/Home/A/next.txt']);
+  await nav.evaluate(root => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', '/Home/another.txt');
+    root.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await page.waitForFunction(() => window.opened.length === 3);
+  assert.equal(await page.evaluate(() => window.opened[2]), '/Home/another.txt');
+  assert.equal(await page.evaluate(() => requests.filter(([route, path]) => route.endsWith('/navigation') && path === '/Home/a').length), 1, 'Only Forward requires a separate folder lookup');
   assert.deepEqual(errors, []);
   console.log('Chrome passed: edit, Escape, quoted paste, case-distinct parent, launch preset, Back, Forward, breadcrumb, missing path and viewer paste.');
 } finally {

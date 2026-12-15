@@ -58,3 +58,14 @@ export async function checkFilePath(load: FileViewLoad): Promise<FilePathInfo | 
     return null;
   }
 }
+
+export function navigationInfo(result: FileNavigation): FilePathInfo {
+  return {
+    exists: result.exists,
+    isDirectory: result.isDirectory,
+    size: result.file?.size ?? null,
+    isText: result.file?.isText ?? null,
+    mimeType: result.file?.mimeType ?? null,
+    modified: result.file?.modified ?? null,
+  };
+}

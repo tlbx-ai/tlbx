@@ -68,13 +68,22 @@ export function bindAddressBar(root: HTMLElement, open: (path: string) => void, 
     if (path) open(path);
     else if (target !== input) focus();
   });
-  input.addEventListener('paste', (event) => {
+  function paste(event: ClipboardEvent): void {
+    if (event.defaultPrevented || event.clipboardData?.files.length) return;
+    if (
+      event.target !== input &&
+      event.target instanceof Element &&
+      event.target.closest('input, textarea, [contenteditable]')
+    )
+      return;
     const path = pastedAddress(event.clipboardData?.getData('text/plain') ?? '');
     if (!path) return;
     event.preventDefault();
+    if (input.hidden) focus();
     input.value = path;
     open(path);
-  });
+  }
+  input.addEventListener('paste', paste);
   if (!edit) {
     input.addEventListener('keydown', (event) => {
       if (event.isComposing || event.key === 'Tab') return;
@@ -92,7 +101,7 @@ export function bindAddressBar(root: HTMLElement, open: (path: string) => void, 
       if (input.value === current) show(current);
     });
   }
-  return { show, focus, input, setEditing };
+  return { show, focus, input, setEditing, paste };
 }
 
 export function createAddressBar(open: (path: string) => void) {

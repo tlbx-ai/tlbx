@@ -12,9 +12,11 @@ import { uploadFilesToDirectory } from './uploadApi';
 
 interface BrowserNavigationActions {
   returnToFiles: () => void;
+  previewDirectory?: () => string | null;
   confirm: () => Promise<boolean>;
   apply: (path: string, data: FileTreeResponse) => void;
   file: (entry: FileTreeEntry) => Promise<boolean>;
+  restoredExpansion?: () => boolean;
   refilter: (path: string, data: FileTreeResponse, signal: AbortSignal) => Promise<void>;
 }
 
@@ -42,7 +44,9 @@ export class BrowserNavigation {
   private readonly address = createAddressBar((path) => {
     void this.navigate(path);
   });
-  private readonly sessionHere = sessionHereButton(() => this.currentPath);
+  private readonly sessionHere = sessionHereButton(
+    () => this.actions.previewDirectory?.() ?? this.currentPath,
+  );
   private readonly locationsMenu = document.createElement('details');
   private readonly locationsList = document.createElement('div');
   private readonly uploadInput = document.createElement('input');
@@ -170,6 +174,10 @@ export class BrowserNavigation {
     this.syncControls();
   }
 
+  public pasteAddress(event: ClipboardEvent): void {
+    this.address.paste(event);
+  }
+
   public setCwd(path: string): void {
     this.cwd = path;
     this.syncControls();
@@ -203,7 +211,10 @@ export class BrowserNavigation {
       this.events = null;
       if (this.refreshTimer) clearTimeout(this.refreshTimer);
       this.refreshTimer = null;
-    } else this.startWatching();
+    } else {
+      this.startWatching();
+      if (this.metadata && !this.busy) this.scheduleRefresh();
+    }
   }
 
   private startWatching(): void {
@@ -303,6 +314,7 @@ export class BrowserNavigation {
     if (!path) return false;
     const generation = ++this.generation;
     this.locationController?.abort();
+    this.refreshController?.abort();
     // Initial folder hydration belongs to this pane, even if another session opens a file.
     // Interactive navigation still invalidates superseded document opens.
     this.openRequest = this.metadata && this.active ? beginFileOpen(this.sessionId) : null;
@@ -314,7 +326,8 @@ export class BrowserNavigation {
       const next = await readFileNavigation(path, this.sessionId, this.controller.signal, false);
       if (!this.current(generation)) return false;
       if (!next.exists) throw new Error(t('fileViewer.fileNotFound'));
-      if (!next.isDirectory) return await this.openFileLocation(next);
+      if (!next.isDirectory)
+        return await this.openFileLocation(next, generation, this.controller.signal);
       return await this.openDirectoryLocation(next, action, generation, this.controller.signal);
     } catch (reason: unknown) {
       if (!this.current(generation)) return false;
@@ -330,15 +343,30 @@ export class BrowserNavigation {
     }
   }
 
-  private async openFileLocation(next: FileNavigation): Promise<boolean> {
+  private async openFileLocation(
+    next: FileNavigation,
+    generation: number,
+    signal: AbortSignal,
+  ): Promise<boolean> {
     if (!next.file) throw new Error(t('fileViewer.fileNotFound'));
     if (
       next.parentPath &&
-      normalizeLauncherPathKey(next.parentPath) !==
-        normalizeLauncherPathKey(this.currentPath ?? '') &&
-      !(await this.navigate(next.parentPath))
-    )
-      return false;
+      normalizeLauncherPathKey(next.parentPath) !== normalizeLauncherPathKey(this.currentPath ?? '')
+    ) {
+      // The server already supplied the authorized parent chain for this file.
+      const parent: FileNavigation = {
+        ...next,
+        path: next.parentPath,
+        parentPath: next.breadcrumbs[next.breadcrumbs.length - 2]?.path ?? null,
+        isDirectory: true,
+        file: null,
+      };
+      if (
+        !(await this.openDirectoryLocation(parent, 'push', generation, signal)) ||
+        !this.current(generation)
+      )
+        return false;
+    }
     const accepted = await this.actions.file(next.file);
     this.restoreAddress();
     return accepted;
@@ -365,6 +393,7 @@ export class BrowserNavigation {
     else this.history.push(next.path);
     this.metadata = next;
     this.actions.apply(next.path, data);
+    if (this.actions.restoredExpansion?.()) this.scheduleRefresh();
     this.visibility.update(data.visibility);
     this.renderLocation();
     this.startWatching();

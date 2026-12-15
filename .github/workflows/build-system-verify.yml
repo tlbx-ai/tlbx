@@ -6,7 +6,7 @@ on:
         description: Test suite to run against the selected branch or tag
         type: choice
         default: all
-        options: [all, frontend, server, runtime, installers, build, distribution, native, platform, tooling, security]
+        options: [all, frontend, files, server, runtime, installers, build, distribution, native, platform, tooling, security]
 permissions:
   contents: read
 env:
@@ -114,7 +114,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
   tests:
-    if: contains(fromJSON('["all","frontend","server","runtime","build"]'), inputs.suite)
+    if: contains(fromJSON('["all","frontend","files","server","runtime","build"]'), inputs.suite)
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -134,19 +134,24 @@ jobs:
         working-directory: src/Ai.Tlbx.Ade.Server
         run: npm ci --include=dev --prefer-offline --no-audit --no-fund
       - name: Verify file address interactions in Chrome
-        if: inputs.suite == 'frontend' || inputs.suite == 'all'
+        if: inputs.suite == 'frontend' || inputs.suite == 'files' || inputs.suite == 'all'
         shell: pwsh
         run: |
           npm ci --prefix docs/marketing/ScreenshotAutomation --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/perf/file-address-browser.mjs
+      - name: Run Files and launcher tests
+        if: inputs.suite == 'files'
+        working-directory: src/Ai.Tlbx.Ade.Server
+        run: npx --no-install vitest run src/ts/modules/filePaths.test.ts src/ts/modules/fileBrowser src/ts/modules/fileViewer src/ts/modules/sessionLauncher
       - name: Prepare application assets for integration and AOT tests
-        if: inputs.suite != 'frontend'
+        if: inputs.suite != 'frontend' && inputs.suite != 'files'
         shell: pwsh
         run: |
           $version = (Get-Content src/version.json | ConvertFrom-Json).web
           ./src/Ai.Tlbx.Ade.Server/frontend-build.ps1 -Publish -SkipVerify -Version $version
       - name: Run explicitly selected test clusters
+        if: inputs.suite != 'files'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,11 +1,11 @@
 import { createAddressBar } from '../fileAddress';
 import { t } from '../i18n';
 import { beginFileOpen, isFileOpenCurrent, type FileOpenRequest } from './loadState';
-import { readFileNavigation } from './navigationApi';
+import { readFileNavigation, type FileNavigation } from './navigationApi';
 
 export function createViewerAddress(
   session: () => string | null,
-  open: (path: string, request: FileOpenRequest) => Promise<void>,
+  open: (path: FileNavigation, request: FileOpenRequest) => Promise<void>,
 ) {
   const address = createAddressBar((path) => {
     void navigateAddress(path);
@@ -26,7 +26,7 @@ export function createViewerAddress(
       const next = await readFileNavigation(path, request.sessionId, addressRequest.signal, false);
       if (addressRequest.signal.aborted || !isFileOpenCurrent(request)) return;
       if (!next.exists) throw new Error(t('fileViewer.fileNotFound'));
-      await open(next.path, request);
+      await open(next, request);
     } catch (error) {
       if (addressRequest.signal.aborted || !isFileOpenCurrent(request)) return;
       input.setCustomValidity(
@@ -49,6 +49,16 @@ export function createViewerAddress(
     }
   }
   document.addEventListener('keydown', shortcut);
+  document.addEventListener('paste', (event) => {
+    const pane = address.root.closest('.file-viewer-modal-content, .file-viewer-dock');
+    if (
+      event.target instanceof Node &&
+      pane?.contains(event.target) &&
+      address.root.getClientRects().length
+    ) {
+      address.paste(event);
+    }
+  });
   return {
     ...address,
     cancel: () => {
