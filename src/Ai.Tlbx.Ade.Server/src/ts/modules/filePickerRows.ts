@@ -1,3 +1,4 @@
+import { startSessionHere } from './fileAddress';
 import { reconcileKeyedChildren } from '../utils/domReconcile';
 import { pickerPart, quickLaunchButton } from './filePicker';
 import { fileBrowserIcon, type FileBrowserIconName } from './fileBrowser/icons';
@@ -59,6 +60,8 @@ export function patchPickerRow(
   if (name.textContent !== entry.name) name.textContent = entry.name;
   const icon = pickerPart(row, '.sl-folder-icon');
   if (icon.dataset.icon !== kind) {
+    if (kind === 'folder' || icon.dataset.icon === 'folder')
+      updateFolderLaunch(row, kind === 'folder');
     icon.dataset.icon = kind;
     icon.innerHTML = fileBrowserIcon(kind, 15);
   }
@@ -97,4 +100,25 @@ export function renderPickerFolders(
       row.setAttribute('aria-selected', String(index === options.highlightedIndex));
     },
   });
+}
+
+function updateFolderLaunch(row: HTMLElement, folder: boolean): void {
+  const label = row.querySelector('.file-entry-label');
+  if (!label) return;
+  if (!folder) {
+    label.querySelector('.sl-quick-launch-btn')?.remove();
+    return;
+  }
+  const button = quickLaunchButton();
+  button.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+  });
+  button.addEventListener('dblclick', (event) => {
+    event.stopPropagation();
+  });
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (row.dataset.path) startSessionHere(row.dataset.path);
+  });
+  label.append(button);
 }

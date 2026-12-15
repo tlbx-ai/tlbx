@@ -12578,30 +12578,6 @@ body.shared-session-mode .session-tab-bar {
   display: none;
 }
 
-.file-viewer-navigation > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.file-viewer-navigation > button:hover:not(:disabled) {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-.file-viewer-navigation > button:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
 .file-list-item.selected {
   background: var(--bg-hover);
 }

@@ -21,7 +21,15 @@ const DRIVE_SVG =
 const PLAY_SVG =
   '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M4.5 3.2 12.6 8l-8.1 4.8V3.2Z"/></svg>';
 
-type PickerAction = 'back' | 'forward' | 'up' | 'cwd' | 'refresh';
+export const historyActions = ['back', 'forward', 'up'] as const;
+type PickerAction = (typeof historyActions)[number] | 'cwd' | 'refresh';
+
+export function historyButton(action: (typeof historyActions)[number]): HTMLButtonElement {
+  const template = document.createElement('template');
+  template.innerHTML = actionButton(action);
+  return template.content.firstElementChild as HTMLButtonElement;
+}
+
 function actionButton(action: PickerAction): string {
   const label = escapeHtml(
     t(
@@ -46,7 +54,7 @@ export function pickerHtml(mode: 'folders' | 'files'): string {
                     <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5.5" r="1.8"/><circle cx="14" cy="5.5" r="1.8"/><circle cx="10" cy="14.5" r="1.8"/><path d="M6 7.3v1.5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V7.3M10 10.8v1.9"/></svg>
                   </button>`
     : actionButton('refresh');
-  const controls: PickerAction[] = folders ? ['back', 'up'] : ['back', 'forward', 'up', 'cwd'];
+  const controls: PickerAction[] = folders ? ['back', 'up'] : [...historyActions, 'cwd'];
   const navigation = controls.map(actionButton).join('');
   const content = folders
     ? `<div class="sl-status" data-role="status" hidden></div>

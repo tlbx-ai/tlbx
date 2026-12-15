@@ -22,9 +22,13 @@ export function buildBreadcrumbsHtml(
 
   return segments
     .map((segment, index) => {
+      const label =
+        index === 0 && /^[a-z]:[\\/]?$/i.test(segment.fullPath)
+          ? segment.fullPath.slice(0, 2).toUpperCase()
+          : segment.label;
       const isLast = index === segments.length - 1;
       const sep = index > 0 ? '<span class="sl-crumb-sep" aria-hidden="true">›</span>' : '';
-      return `${sep}<button type="button" class="sl-crumb${isLast ? ' current' : ''}" ${isLast ? 'aria-current="location"' : ''} data-crumb-path="${escapeHtml(segment.fullPath)}" title="${escapeHtml(segment.fullPath)}">${escapeHtml(segment.label)}</button>`;
+      return `${sep}<button type="button" class="sl-crumb${isLast ? ' current' : ''}" ${isLast ? 'aria-current="location"' : ''} data-crumb-path="${escapeHtml(segment.fullPath)}" title="${escapeHtml(segment.fullPath)}">${escapeHtml(label)}</button>`;
     })
     .join('');
 }
