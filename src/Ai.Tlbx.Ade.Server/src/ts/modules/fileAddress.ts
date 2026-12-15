@@ -120,7 +120,11 @@ export function sessionHereButton(directory: () => string | null): HTMLButtonEle
   button.setAttribute('aria-label', button.title);
   button.addEventListener('click', () => {
     const path = directory();
-    if (path) document.dispatchEvent(new CustomEvent('tlbx-session-here', { detail: path }));
+    if (path) startSessionHere(path);
   });
   return button;
+}
+
+export function startSessionHere(path: string): void {
+  document.dispatchEvent(new CustomEvent('tlbx-session-here', { detail: path }));
 }

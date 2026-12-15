@@ -282,7 +282,7 @@ function ensureFileBrowserForSession(sessionId: string, panel: HTMLDivElement): 
         },
       });
       navigators.set(sessionId, navigation);
-      browser.prepend(navigation.root);
+      navigation.mount(browser);
       browser.addEventListener('paste', (event) => {
         navigation.pasteAddress(event);
       });

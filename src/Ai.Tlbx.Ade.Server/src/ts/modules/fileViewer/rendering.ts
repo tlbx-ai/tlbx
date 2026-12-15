@@ -1,3 +1,4 @@
+import type { FileBrowserIconName } from '../fileBrowser/icons';
 /**
  * File Viewer Rendering Utilities
  *
@@ -173,17 +174,18 @@ export function joinPath(base: string, name: string): string {
   return base.endsWith(sep) ? base + name : base + sep + name;
 }
 
-export function getFileIcon(name: string, isDir?: boolean): string {
-  if (isDir) return '📁';
+export function getFileIconName(name: string, isDir?: boolean): FileBrowserIconName {
+  if (isDir) return 'folder';
   const ext = getExtension(name).toLowerCase();
-  if (IMAGE_EXTENSIONS.has(ext)) return '🖼️';
-  if (VIDEO_EXTENSIONS.has(ext)) return '🎬';
-  if (AUDIO_EXTENSIONS.has(ext)) return '🎵';
-  if (ext === '.pdf') return '📕';
-  if (['.zip', '.tar', '.gz', '.7z', '.rar'].includes(ext)) return '📦';
-  if (['.js', '.ts', '.py', '.go', '.rs', '.java', '.c', '.cpp', '.cs'].includes(ext)) return '📝';
-  if (['.json', '.xml', '.yaml', '.yml', '.toml'].includes(ext)) return '⚙️';
-  return '📄';
+  if (IMAGE_EXTENSIONS.has(ext)) return 'image';
+  if (VIDEO_EXTENSIONS.has(ext)) return 'video';
+  if (AUDIO_EXTENSIONS.has(ext)) return 'audio';
+  if (ext === '.pdf') return 'pdf';
+  if (['.zip', '.tar', '.gz', '.7z', '.rar'].includes(ext)) return 'archive';
+  if (['.js', '.ts', '.py', '.go', '.rs', '.java', '.c', '.cpp', '.cs'].includes(ext))
+    return 'code';
+  if (['.json', '.xml', '.yaml', '.yml', '.toml'].includes(ext)) return 'settings';
+  return 'document';
 }
 
 export function formatSize(bytes: number): string {

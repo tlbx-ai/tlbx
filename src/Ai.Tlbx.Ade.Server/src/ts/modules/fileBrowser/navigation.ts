@@ -1,4 +1,6 @@
-import { createAddressBar, sessionHereButton } from '../fileAddress';
+import { pickerHtml, pickerPart } from '../filePicker';
+import { BrowserPlaces } from './places';
+import { bindAddressBar, sessionHereButton } from '../fileAddress';
 import { normalizeLauncherPathKey } from '../filePaths';
 import { t } from '../i18n';
 import { readFileNavigation, type FileNavigation } from '../fileViewer/navigationApi';
@@ -7,7 +9,7 @@ import { fetchTree, type FileTreeEntry, type FileTreeResponse } from './treeApi'
 import { beginFileOpen, isFileOpenCurrent, type FileOpenRequest } from '../fileViewer/loadState';
 import { createFileVisibilityControls, getFileVisibility } from '../fileViewer/visibility';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
-import { fileBrowserIcon, type FileBrowserIconName } from './icons';
+import { fileBrowserIcon } from './icons';
 import { uploadFilesToDirectory } from './uploadApi';
 
 interface BrowserNavigationActions {
@@ -40,10 +42,10 @@ function isAddressShortcut(event: KeyboardEvent): boolean {
 
 /** Per-session address/history UI. The server defines hierarchy and authorized roots. */
 export class BrowserNavigation {
-  public readonly root = document.createElement('nav');
-  private readonly address = createAddressBar((path) => {
-    void this.navigate(path);
-  });
+  public readonly root = document.createElement('div');
+  private readonly navigation = document.createElement('nav');
+  private readonly address: ReturnType<typeof bindAddressBar>;
+  private readonly places: BrowserPlaces;
   private readonly sessionHere = sessionHereButton(
     () => this.actions.previewDirectory?.() ?? this.currentPath,
   );
@@ -76,7 +78,7 @@ export class BrowserNavigation {
     return this.metadata !== null;
   }
   public get busy(): boolean {
-    return this.root.getAttribute('aria-busy') === 'true';
+    return this.navigation.getAttribute('aria-busy') === 'true';
   }
   public get currentPath(): string | null {
     return this.metadata?.path ?? null;
@@ -86,29 +88,34 @@ export class BrowserNavigation {
     private readonly sessionId: string,
     private readonly actions: BrowserNavigationActions,
   ) {
-    this.root.className = 'file-browser-navigation';
-    this.root.setAttribute('aria-label', t('fileViewer.navigation'));
-    const actionsRow = document.createElement('div');
-    actionsRow.className = 'file-browser-navigation-actions';
+    this.root.className = 'file-picker-host';
+    this.root.innerHTML = pickerHtml('files');
+    const toolbar = pickerPart(this.root, '.sl-toolbar');
+    this.navigation.className = 'file-browser-navigation';
+    this.navigation.setAttribute('aria-label', t('fileViewer.navigation'));
+    toolbar.replaceWith(this.navigation);
+    this.navigation.append(toolbar);
+    const actionsRow = pickerPart(this.root, '.sl-toolbar-actions');
+    actionsRow.classList.add('file-browser-navigation-actions');
+    const location = pickerPart(this.root, '.sl-address-bar');
+    const navigate = (path: string): void => {
+      void this.navigate(path);
+    };
+    this.address = bindAddressBar(location, navigate);
+    this.places = new BrowserPlaces(
+      pickerPart(this.root, '.sl-places'),
+      this.locationsList,
+      this.locationsMenu,
+      navigate,
+    );
     for (const action of ['back', 'forward', 'up', 'cwd', 'refresh'] as const) {
-      const button = document.createElement('button');
-      button.type = 'button';
+      const button = pickerPart(toolbar, '[data-action="' + action + '"]') as HTMLButtonElement;
       button.dataset.browserNavigation = action;
-      button.title = t(
-        action === 'cwd'
-          ? 'fileBrowser.toCwd'
-          : action === 'refresh'
-            ? 'fileBrowser.refresh'
-            : `fileViewer.${action}`,
-      );
-      button.setAttribute('aria-label', button.title);
-      button.innerHTML = fileBrowserIcon(action, 15);
       button.addEventListener('click', () => {
         if (action === 'refresh') void this.refresh();
         else void this.navigateAction(action);
       });
       this.buttons.set(action, button);
-      actionsRow.appendChild(button);
     }
 
     this.locationsMenu.className = 'file-locations-menu';
@@ -118,9 +125,10 @@ export class BrowserNavigation {
     locationsSummary.setAttribute('aria-label', locationsSummary.title);
     locationsSummary.innerHTML = `${fileBrowserIcon('drive', 14)}<span class="file-toolbar-label">${t('fileBrowser.locations')}</span>${fileBrowserIcon('chevronDown', 12)}`;
     this.locationsList.className = 'file-locations-list';
-    this.locationsList.setAttribute('role', 'menu');
+    this.locationsList.setAttribute('aria-label', locationsSummary.title);
     this.locationsMenu.append(locationsSummary, this.locationsList);
     this.locationsMenu.addEventListener('toggle', () => {
+      if (this.locationsMenu.open) this.places.render(this.metadata);
       if (this.locationsMenu.open && this.metadata)
         void this.refreshLocation(this.cwd ?? this.metadata.path);
     });
@@ -136,7 +144,7 @@ export class BrowserNavigation {
     });
 
     this.uploadButton.type = 'button';
-    this.uploadButton.className = 'file-browser-upload-btn';
+    this.uploadButton.className = 'sl-icon-btn file-browser-upload-btn';
     this.uploadButton.title = t('fileBrowser.upload');
     this.uploadButton.setAttribute('aria-label', this.uploadButton.title);
     this.uploadButton.innerHTML = `${fileBrowserIcon('upload', 14)}<span class="file-toolbar-label">${t('fileBrowser.upload')}</span>`;
@@ -144,13 +152,11 @@ export class BrowserNavigation {
       this.uploadInput.click();
     });
 
-    const location = this.address.root;
     location.classList.add('file-browser-location');
     this.error.className = 'file-browser-navigation-error';
     this.error.setAttribute('role', 'alert');
     this.error.hidden = true;
-    actionsRow.insertBefore(this.locationsMenu, this.buttons.get('cwd') ?? null);
-    actionsRow.insertBefore(location, this.buttons.get('refresh') ?? null);
+    actionsRow.prepend(this.locationsMenu);
     actionsRow.insertBefore(this.sessionHere, this.buttons.get('refresh') ?? null);
     actionsRow.insertBefore(this.uploadButton, this.buttons.get('refresh') ?? null);
     const visibilityMenu = document.createElement('details');
@@ -161,7 +167,7 @@ export class BrowserNavigation {
     visibilitySummary.setAttribute('aria-label', visibilitySummary.title);
     visibilityMenu.append(visibilitySummary, this.visibility.root);
     actionsRow.append(visibilityMenu, this.uploadInput);
-    this.root.append(actionsRow, this.error);
+    toolbar.after(this.error);
     document.addEventListener(
       'keydown',
       (event) => {
@@ -196,6 +202,7 @@ export class BrowserNavigation {
 
   public setActive(active: boolean): void {
     if (active === this.active && this.events) return;
+    if (active && !this.active) this.places.activate();
     this.active = active;
     this.releaseBackLayer?.();
     this.releaseBackLayer = active
@@ -268,7 +275,7 @@ export class BrowserNavigation {
   public cancelPending(): void {
     this.generation++;
     this.controller?.abort();
-    this.root.setAttribute('aria-busy', 'false');
+    this.navigation.setAttribute('aria-busy', 'false');
   }
 
   private async refreshLocation(cwd: string): Promise<void> {
@@ -321,7 +328,7 @@ export class BrowserNavigation {
     this.controller?.abort();
     this.controller = new AbortController();
     this.error.hidden = true;
-    this.root.setAttribute('aria-busy', 'true');
+    this.navigation.setAttribute('aria-busy', 'true');
     try {
       const next = await readFileNavigation(path, this.sessionId, this.controller.signal, false);
       if (!this.current(generation)) return false;
@@ -337,7 +344,7 @@ export class BrowserNavigation {
       return false;
     } finally {
       if (generation === this.generation) {
-        this.root.setAttribute('aria-busy', 'false');
+        this.navigation.setAttribute('aria-busy', 'false');
         this.syncControls();
       }
     }
@@ -516,42 +523,13 @@ export class BrowserNavigation {
   private renderLocation(preserveAddress = false): void {
     if (!this.metadata) return;
     if (!preserveAddress) this.restoreAddress();
-    this.locationsList.replaceChildren();
-    const rootIcon = (kind: string): FileBrowserIconName => {
-      if (kind === 'drive') return 'drive';
-      if (kind === 'cwd' || kind === 'home') return 'cwd';
-      if (kind === 'repo') return 'repo';
-      return 'folder';
-    };
-    for (const root of this.metadata.roots) {
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'file-locations-item';
-      item.setAttribute('role', 'menuitem');
-      const isCurrent =
-        normalizeLauncherPathKey(root.path) === normalizeLauncherPathKey(this.metadata.path);
-      item.classList.toggle('active', isCurrent);
-      item.title = root.path;
-      const iconSpan = document.createElement('span');
-      iconSpan.className = 'file-menu-icon';
-      iconSpan.innerHTML = fileBrowserIcon(rootIcon(root.kind), 14);
-      const textWrap = document.createElement('span');
-      textWrap.className = 'file-locations-item-text';
-      const nameSpan = document.createElement('span');
-      nameSpan.className = 'file-locations-item-name';
-      nameSpan.textContent = root.name;
-      const pathSpan = document.createElement('span');
-      pathSpan.className = 'file-locations-item-path';
-      pathSpan.textContent = root.path;
-      textWrap.append(nameSpan);
-      if (root.path !== root.name) textWrap.append(pathSpan);
-      item.append(iconSpan, textWrap);
-      item.addEventListener('click', () => {
-        this.locationsMenu.open = false;
-        void this.navigate(root.path);
-      });
-      this.locationsList.appendChild(item);
-    }
+    this.places.render(this.metadata);
+  }
+
+  public mount(browser: HTMLElement): void {
+    const layout = pickerPart(browser, '.file-browser-layout');
+    pickerPart(this.root, '.sl-main').append(layout);
+    browser.prepend(this.root);
   }
 
   private syncControls(): void {

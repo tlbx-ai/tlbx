@@ -8,7 +8,7 @@ const { chromium } = require('../../docs/marketing/ScreenshotAutomation/node_mod
 const { build } = require('../../src/Ai.Tlbx.Ade.Server/node_modules/esbuild');
 const base = resolve('src/Ai.Tlbx.Ade.Server/src');
 const { outputFiles } = await build({
-  stdin: { contents: "export {BrowserNavigation} from './modules/fileBrowser/navigation'; export {createViewerAddress} from './modules/fileViewer/viewerAddress'; export {$activeSessionId} from './stores';", resolveDir: resolve(base, 'ts') },
+  stdin: { contents: "export {createTreeView,applyTreeRoot} from './modules/fileBrowser/treeView'; export {buildLauncherModalShellHtml} from './modules/sessionLauncher/launcherRender'; export {renderPickerFolders} from './modules/filePickerRows'; export {setCachedHomeDefaults,setCachedTargetRoots} from './modules/sessionLauncher/launcherCache'; export {BrowserNavigation} from './modules/fileBrowser/navigation'; export {createViewerAddress} from './modules/fileViewer/viewerAddress'; export {$activeSessionId} from './stores';", resolveDir: resolve(base, 'ts') },
   bundle: true, write: false, format: 'iife', globalName: 'explorer', platform: 'browser',
 });
 const browser = await chromium.launch({ channel: 'chrome' });
@@ -45,7 +45,12 @@ try {
     const pane = new explorer.BrowserNavigation('files-test', {
       apply() {}, confirm: async () => true, file: async entry => { opened.push(entry.fullPath); return true; },
     });
-    document.querySelector('main').append(pane.root);
+    const main = document.querySelector('main');
+    main.innerHTML='<div class="file-browser-layout"><div class="file-browser-tree"></div><div class="file-browser-detail"></div></div>';
+    main.dataset.filePane='tree';
+    explorer.setCachedHomeDefaults('local',{homePath:'/Home', path:'/Home', startPath:'/Home'});
+    explorer.setCachedTargetRoots('local',[{name:'/',fullPath:'/'}]);
+    pane.mount(main);
     document.querySelector('main').addEventListener('paste', event => pane.pasteAddress(event));
     await pane.navigate('/Home/A');
     const viewer = explorer.createViewerAddress(() => 'files-test', async next => { opened.push(next.path); });
@@ -96,6 +101,39 @@ try {
   await page.waitForFunction(() => window.opened.length === 3);
   assert.equal(await page.evaluate(() => window.opened[2]), '/Home/another.txt');
   assert.equal(await page.evaluate(() => requests.filter(([route, path]) => route.endsWith('/navigation') && path === '/Home/a').length), 1, 'Only Forward requires a separate folder lookup');
+  await page.evaluate(() => {
+    const tree = document.querySelector('.file-browser-tree');
+    explorer.createTreeView(tree, 'files-test', () => {});
+    const entries = ['Archive','Projects','projects','Notes & drafts','example.ts','readme.txt'].map(name=>({
+      name,fullPath:'/Home/'+name,isDirectory:!name.includes('.'), size:1024, modified:'2026-01-03T12:00:00Z',
+    }));
+    explorer.applyTreeRoot('files-test','/Home',{entries,visibility:{excludedCount:0}});
+    const launcher=document.createElement('div');
+    launcher.innerHTML=explorer.buildLauncherModalShellHtml();
+    const list=launcher.querySelector('.sl-folder-list');
+    const folders=entries.filter(item=>item.isDirectory);
+    const render=entries=>explorer.renderPickerFolders(list,{entries,highlightedIndex:0,filterQuery:''});
+    document.body.append(list);
+    render(folders);
+    const open=list.querySelector('.sl-folder-open');
+    open.focus();
+    render(folders.slice(0,3));
+    if(document.activeElement!==open || list.querySelectorAll('.sl-folder-row').length!==3) throw Error('Folder focus or case lost');
+    if(open.querySelector('svg').outerHTML!==tree.querySelector('[data-is-dir="true"] .sl-folder-icon svg').outerHTML) throw Error('Inconsistent folder icon');
+    list.remove();
+  });
+  assert.equal(await nav.locator('.tree-node .sl-folder-icon svg').count(),6);
+  assert.ok(await nav.locator('.sl-places [data-place-path="/Home"]').isVisible());
+  await nav.locator('.tree-node').first().click();
+  await nav.locator('.tree-node').nth(1).click({modifiers:['Control']});
+  assert.equal(await nav.locator('.tree-node.selected').count(),2);
+  await page.screenshot({path:'TestResults/file-picker.png'});
+  await page.setViewportSize({width:390,height:720});
+  assert.equal(await nav.locator('.sl-places').isVisible(),false);
+  assert.ok(await nav.locator('.sl-toolbar').evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await nav.locator('.file-locations-menu summary').click();
+  await nav.locator('.file-locations-list [data-place-path="/"]').click();
+  await page.waitForFunction(()=>document.querySelector('main .sl-path-input').value==='/');
   assert.deepEqual(errors, []);
   console.log('Chrome passed: edit, Escape, quoted paste, case-distinct parent, launch preset, Back, Forward, breadcrumb, missing path and viewer paste.');
 } finally {
