@@ -1995,7 +1995,7 @@ body::before {
 }
 
 .session-title {
-  font-size: var(--fs-sm);
+  font-size: calc(var(--fs-sm) + 1pt);
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;

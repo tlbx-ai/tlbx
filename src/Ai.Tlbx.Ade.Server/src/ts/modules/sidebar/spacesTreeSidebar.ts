@@ -1,6 +1,7 @@
 import type { LaunchEntry, Session } from '../../api/types';
 import type { SessionSelectionOptions } from '../../sessionActions';
 import { patchHistoryEntry, setSessionNotes as apiSetSessionNotes } from '../../api/client';
+import { patchPeerHistoryEntry } from '../history';
 import { icon } from '../../constants';
 import { dom } from '../../state';
 import {
@@ -1178,9 +1179,15 @@ function updateSessionNotes(sessionId: string, notes: string | null): void {
         if (currentSession) {
           setSession({ ...currentSession, notes: updatedSession.notes ?? null });
           if (currentSession.bookmarkId) {
-            patchHistoryEntry(currentSession.bookmarkId, {
-              notes: updatedSession.notes ?? '',
-            }).catch(() => {});
+            const peerNodeId = currentSession.originPeerNodeId?.trim() || null;
+            const notesPatch = { notes: updatedSession.notes ?? '' };
+            if (peerNodeId) {
+              patchPeerHistoryEntry(peerNodeId, currentSession.bookmarkId, notesPatch).catch(
+                () => {},
+              );
+            } else {
+              patchHistoryEntry(currentSession.bookmarkId, notesPatch).catch(() => {});
+            }
           }
         }
       })
