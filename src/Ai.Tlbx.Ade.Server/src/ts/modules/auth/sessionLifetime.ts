@@ -1,3 +1,4 @@
+import { wrapConnectWorkspaceUrl } from '../web/connectPreview';
 import { WS_CLOSE_AUTH_FAILED } from '../../constants';
 
 const AUTH_REQUIRED_HEADER = 'X-MidTerm-Auth-Required';
@@ -124,6 +125,11 @@ function redirectToLogin(): void {
   if (redirectPending || isLoginPage()) return;
   redirectPending = true;
 
+  if (wrapConnectWorkspaceUrl('/') !== '/') {
+    window.location.replace(wrapConnectWorkspaceUrl('/login.html'));
+    return;
+  }
+
   try {
     window.sessionStorage.setItem(
       'midterm-auth-return-url',
@@ -133,9 +139,9 @@ function redirectToLogin(): void {
     // Session storage can be unavailable in hardened/private browser contexts.
   }
 
-  window.location.assign('/login.html');
+  window.location.replace('/login.html');
 }
 
 function isLoginPage(): boolean {
-  return window.location.pathname === '/login' || window.location.pathname === '/login.html';
+  return document.body.classList.contains('login-page');
 }

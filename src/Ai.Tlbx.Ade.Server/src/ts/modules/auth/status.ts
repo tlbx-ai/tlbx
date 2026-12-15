@@ -4,8 +4,10 @@
  * Handles authentication status checking and security warning display.
  */
 
+import { wrapConnectWorkspaceUrl } from '../web/connectPreview';
 import { getAuthStatus, logout as apiLogout } from '../../api/client';
 import { $authStatus } from '../../stores';
+import { showAlert } from '../../utils/dialog';
 import { t } from '../i18n';
 import { createLogger } from '../logging';
 
@@ -19,7 +21,7 @@ export async function checkAuthStatus(): Promise<void> {
     const { data, response } = await getAuthStatus();
 
     if (response.status === 401) {
-      window.location.href = '/login.html';
+      window.location.replace(wrapConnectWorkspaceUrl('/login.html'));
       return;
     }
 
@@ -89,9 +91,11 @@ export function dismissSecurityWarning(): void {
  */
 export async function logout(): Promise<void> {
   try {
-    await apiLogout();
+    const { response } = await apiLogout();
+    if (!response.ok && response.status !== 401) throw new Error('Logout failed');
   } catch {
-    // Ignore errors - we're logging out anyway
+    await showAlert(t('auth.connectionError'));
+    return;
   }
-  window.location.href = '/login';
+  window.location.replace(wrapConnectWorkspaceUrl('/login.html'));
 }

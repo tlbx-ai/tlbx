@@ -16,6 +16,41 @@ namespace Ai.Tlbx.Ade.Server.Tests;
 public sealed class ConnectWorkerIsolationTests
 {
     [Fact]
+    public async Task StandbyHandsOffAnUnusedProcessOnceAndDoesNotOwnItAfterHandoff()
+    {
+        using var app = new AuthenticatedAppFixture();
+        var directory = app.Services.GetRequiredService<SettingsService>().SettingsDirectory;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        await using var standby = new ConnectResponderStandby(directory, deadline.Token);
+        standby.Prepare();
+        standby.Prepare();
+        Process? ready;
+        do
+        {
+            await Task.Delay(20, deadline.Token);
+            ready = standby.TryTake();
+        } while (ready is null);
+
+        using var worker = ready;
+        try
+        {
+            Assert.Null(standby.TryTake());
+            await standby.DisposeAsync();
+            Assert.False(worker.HasExited);
+            var init = new ConnectWorkerInitialization(directory, new ConnectSignal { IceServers = [] });
+            await ConnectWorkerProtocol.WriteAsync(worker.StandardInput.BaseStream, ConnectWorkerMessage.Initialize,
+                JsonSerializer.SerializeToUtf8Bytes(init, ConnectJsonContext.Default.ConnectWorkerInitialization), deadline.Token);
+            var response = await ConnectWorkerProtocol.ReadAsync(worker.StandardOutput.BaseStream, deadline.Token);
+            Assert.Equal(ConnectWorkerMessage.Ready, response?.Kind);
+        }
+        finally
+        {
+            await ConnectWebRtcTransport.StopWorkerAsync(worker);
+        }
+        Assert.True(worker.HasExited);
+    }
+
+    [Fact]
     public async Task KilledNativeWorkerLeavesHttpOtherPeerAndFreshConnectionsAlive()
     {
         using var app = new AuthenticatedAppFixture();

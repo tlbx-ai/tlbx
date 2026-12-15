@@ -15,6 +15,7 @@ import {
 } from '../../stores';
 import { getHubSidebarSections } from '../hub/runtime';
 import { t } from '../i18n';
+import { createPeerLogin, patchPeerLogout } from './remotePeerLogin';
 import { addProcessStateListener, getForegroundInfo } from '../process';
 import { addGitRepoCacheListener } from '../git';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
@@ -324,7 +325,7 @@ function patchRemotePeerCategorySection(
 ): void {
   wrapper.dataset.peerNodeId = peer.nodeId;
   const expanded = isSidebarRemotePeerExpanded(peer.nodeId);
-  const hasVisibleSessions = expanded && sessions.length > 0;
+  const hasVisibleSessions = expanded && !peer.requiresLogin && sessions.length > 0;
   wrapper.classList.toggle('expanded', expanded);
   wrapper.classList.toggle('offline', !peer.online);
   wrapper.classList.toggle('is-empty', !hasVisibleSessions);
@@ -374,6 +375,15 @@ function patchRemotePeerStatus(
 ): void {
   const statusEl = wrapper.querySelector<HTMLElement>('.sidebar-peer-status');
   if (!statusEl) return;
+
+  patchPeerLogout(wrapper, peer, expanded);
+  if (expanded && peer.online && peer.requiresLogin) {
+    statusEl.hidden = false;
+    // Keep an in-progress password across background sidebar refreshes.
+    if (!statusEl.querySelector('form')) statusEl.replaceChildren(createPeerLogin(peer));
+    return;
+  }
+  if (statusEl.querySelector('form')) statusEl.replaceChildren();
 
   if (!expanded || sessionCount > 0) {
     statusEl.hidden = true;

@@ -162,9 +162,9 @@ public sealed class ConnectTunnelHttpBodyTests
             var pongDone = new TaskCompletionSource<ConnectEnvelope>(TaskCreationOptions.RunContinuationsAsynchronously);
             var httpDone = new TaskCompletionSource<(byte Version, ConnectEnvelope Meta, byte[] Body)>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            using var peer = ConnectV3ProtocolTests.CreateUnauthenticatedPeer(out var prove);
+            using var pair = new ConnectV3ProtocolTests.PeerPair(authenticated: false);
             await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"),
-                new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), auth, http,
+                new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), ConnectProtocolTests.SignedInPeer(auth), http,
                 (signal, _) =>
                 {
                     var frame = received.ReceiveFrame(signal.Span);
@@ -183,14 +183,14 @@ public sealed class ConnectTunnelHttpBodyTests
                         if (env.Type == "http-result") httpDone.TrySetResult((done.Version, env, payload.ToArray()));
                     }
                     return Task.CompletedTask;
-                }, peer, TestContext.Current.CancellationToken);
+                }, pair.Responder, TestContext.Current.CancellationToken);
 
             await tunnel.BeginAuthenticationAsync();
             Assert.True(completed.TryDequeue(out var challengeFrame));
             var challenge = JsonSerializer.Deserialize(challengeFrame.Payload, ConnectJsonContext.Default.ConnectEnvelope)!;
 
             var sender = new ConnectFrames();
-            var proof = prove(challenge);
+            var proof = pair.Initiator.VerifyChallengeAndCreateProof(challenge);
             proof.BinaryFrames = true;
             foreach (var f in sender.Encode(JsonSerializer.SerializeToUtf8Bytes(proof, ConnectJsonContext.Default.ConnectEnvelope)))
                 await tunnel.ReceiveFrameAsync(f);
@@ -256,9 +256,9 @@ public sealed class ConnectTunnelHttpBodyTests
             var chunkCount = 0;
             using var assembled = new MemoryStream(totalSize);
 
-            using var peer = ConnectV3ProtocolTests.CreateUnauthenticatedPeer(out var prove);
+            using var pair = new ConnectV3ProtocolTests.PeerPair(authenticated: false);
             await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"),
-                new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), auth, http,
+                new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), ConnectProtocolTests.SignedInPeer(auth), http,
                 (signal, _) =>
                 {
                     var frame = received.ReceiveFrame(signal.Span);
@@ -284,12 +284,12 @@ public sealed class ConnectTunnelHttpBodyTests
                         }
                     }
                     return Task.CompletedTask;
-                }, peer, TestContext.Current.CancellationToken);
+                }, pair.Responder, TestContext.Current.CancellationToken);
 
             await tunnel.BeginAuthenticationAsync();
             var challenge = await challengeDone.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             var sender = new ConnectFrames();
-            var proof = prove(challenge);
+            var proof = pair.Initiator.VerifyChallengeAndCreateProof(challenge);
             proof.BinaryFrames = true;
             foreach (var f in sender.Encode(JsonSerializer.SerializeToUtf8Bytes(proof, ConnectJsonContext.Default.ConnectEnvelope)))
                 await tunnel.ReceiveFrameAsync(f);
@@ -307,14 +307,41 @@ public sealed class ConnectTunnelHttpBodyTests
             Assert.NotNull(headMeta);
             Assert.Equal(200, headMeta!.Status);
             Assert.Equal(totalSize.ToString(System.Globalization.CultureInfo.InvariantCulture), headMeta.Headers!["Content-Length"]);
-            Assert.True(chunkCount >= 192, $"Expected >= 192 chunks for 24 MiB, got {chunkCount}");
+            Assert.True(chunkCount >= 192, FormattableString.Invariant($"Expected >= 192 chunks for 24 MiB, got {chunkCount}"));
             Assert.Equal(expected, assembled.ToArray());
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Theory]
+    [InlineData("http", "/api/sessions", null)]
+    [InlineData("http", "/api/sessions/12345678/upload", null)]
+    [InlineData("http", "/", "preview")]
+    [InlineData("ws-open", "/ws/state", null)]
+    [InlineData("ws-open", "/ws/browser", "preview")]
+    public async Task VerifiedPeerCannotOpenProtectedResourcesBeforePasswordLogin(string type, string path, string? surface)
+    {
+        using var handler = new CaptureHandler([]);
+        var response = await RoundTripAsync(handler, new ConnectEnvelope
+        {
+            Id = "login-required", Type = type, Path = path, Surface = surface,
+            Method = path.EndsWith("/upload", StringComparison.Ordinal) ? "POST" : "GET"
+        }, signedIn: false);
+        Assert.Equal(0, handler.RequestCount);
+        if (type == "http")
+        {
+            Assert.Equal(401, response.Status);
+            Assert.Equal("true", response.Headers![AuthService.AuthRequiredHeaderName]);
+        }
+        else
+        {
+            Assert.Equal("ws-close", response.Type);
+            Assert.Equal(4401, response.Code);
+        }
+    }
+
     [SuppressMessage("Usage", "IDISP014:Use a single instance of HttpClient", Justification = "Each protocol fixture owns one isolated capturing handler and client.")]
-    private static async Task<ConnectEnvelope> RoundTripAsync(CaptureHandler handler, ConnectEnvelope request)
+    private static async Task<ConnectEnvelope> RoundTripAsync(CaptureHandler handler, ConnectEnvelope request, bool signedIn = true)
     {
         if (!OperatingSystem.IsWindows()) Assert.Skip("This host fixture uses the Windows settings/DPAPI build.");
         var directory = Path.Combine(Path.GetTempPath(), "tlbx-connect-http-body-" + Guid.NewGuid().ToString("N"));
@@ -326,15 +353,16 @@ public sealed class ConnectTunnelHttpBodyTests
             using var http = new HttpClient(handler, disposeHandler: false);
             var result = new TaskCompletionSource<ConnectEnvelope>(TaskCreationOptions.RunContinuationsAsynchronously);
             var received = new ConnectFrames();
-            using var peer = ConnectV3ProtocolTests.CreateAuthenticatedPeer();
+            using var pair = new ConnectV3ProtocolTests.PeerPair(authenticated: true);
+            var session = signedIn ? ConnectProtocolTests.SignedInPeer(auth) : new ConnectPeerSession(auth);
             await using var tunnel = new ConnectTunnel(new ServerBindingInfo(2100, "127.0.0.1"),
-                new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), auth, http,
+                new BrowserPreviewOriginService(2100), new BrowserPreviewRegistry(), session, http,
                 (signal, _) =>
                 {
                     var bytes = received.Receive(signal.Span);
                     if (bytes is not null) result.TrySetResult(JsonSerializer.Deserialize(bytes, ConnectJsonContext.Default.ConnectEnvelope)!);
                     return Task.CompletedTask;
-                }, peer, TestContext.Current.CancellationToken);
+                }, pair.Responder, TestContext.Current.CancellationToken);
             var frames = new ConnectFrames();
             foreach (var frame in frames.Encode(JsonSerializer.SerializeToUtf8Bytes(request, ConnectJsonContext.Default.ConnectEnvelope)))
                 await tunnel.ReceiveFrameAsync(frame);

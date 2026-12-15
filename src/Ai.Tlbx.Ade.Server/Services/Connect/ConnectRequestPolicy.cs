@@ -7,13 +7,32 @@ internal static class ConnectRequestPolicy
 {
     private static readonly HashSet<string> BlockedHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Authorization", "Proxy-Authorization", "Cookie", "Host", "Origin", "Referer", "Connection",
+        AuthService.ExplicitSessionRefreshHeaderName,
+        "Authorization", "Proxy-Authorization", "X-API-Key", "Cookie", "Host", "Origin", "Referer", "Connection",
         "Upgrade", "Keep-Alive", "Transfer-Encoding", "TE", "Trailer", "Content-Length",
         "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol",
         "Forwarded", "X-Forwarded-Host", "X-Forwarded-For", "X-Forwarded-Proto", "X-MidTerm-Internal-Proxy"
     };
 
     public static Uri ResolvePath(Uri origin, string? path) => ResolveLocalPath(origin, path, allowPreview: false);
+
+    public static bool IsLoginRequest(ConnectEnvelope request)
+    {
+        if (request.Type != "http" || request.Surface is not (null or "main") || request.Path is null) return false;
+        var path = request.Path.Split('?', 2)[0];
+        return (request.Method ?? "GET").ToUpperInvariant() switch
+        {
+            "POST" => path == "/api/auth/login",
+            "GET" or "HEAD" => path is "/" or "/index.html" or "/login.html" or "/api/bootstrap/login"
+                or "/favicon.svg" or "/favicon.ico" or "/android-chrome-192x192.png"
+                || path.StartsWith("/css/", StringComparison.Ordinal)
+                || path.StartsWith("/js/", StringComparison.Ordinal)
+                || path.StartsWith("/fonts/", StringComparison.Ordinal)
+                || path.StartsWith("/locales/", StringComparison.Ordinal)
+                || path.StartsWith("/img/", StringComparison.Ordinal),
+            _ => false
+        };
+    }
 
     // Browser identity is not authentication. Carry only its UUID across the
     // cookie-free peer transport; the session credential always remains host-owned.

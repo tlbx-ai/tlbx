@@ -138,8 +138,8 @@
   <PropertyGroup>
     <FrontendPublishFlag Condition="'$(IsPublishing)' == 'true'">-Publish</FrontendPublishFlag>
     <FrontendPublishFlag Condition="'$(IsPublishing)' != 'true'"></FrontendPublishFlag>
-    <!-- Capture if terminal.min.js exists at project load time (for re-invocation check) -->
-    <_TerminalJsExistsAtLoad Condition="Exists('wwwroot\js\terminal.min.js')">true</_TerminalJsExistsAtLoad>
+    <!-- Capture whether both entry points exist at project load time (for re-invocation check) -->
+    <_FrontendEntriesExistAtLoad Condition="Exists('wwwroot\js\terminal.min.js') And Exists('wwwroot\js\login.min.js')">true</_FrontendEntriesExistAtLoad>
   </PropertyGroup>
 
   <!--
@@ -155,7 +155,7 @@
     SkipFrontendBuild=true (CI) skips the target entirely when frontend was pre-built.
   -->
 
-  <!-- Debug builds: run frontend build, only re-invoke if terminal.min.js is missing -->
+  <!-- Debug builds: run frontend build, only re-invoke if an entry point is missing -->
   <Target Name="EnsureFrontendDebug" BeforeTargets="PrepareForBuild" DependsOnTargets="ReadVersionJson"
           Condition="'$(_FrontendReady)' != 'true' And '$(SkipFrontendBuild)' != 'true' And '$(IsPublishing)' != 'true'">
 
@@ -163,12 +163,12 @@
           WorkingDirectory="$(MSBuildProjectDirectory)"
           ConsoleToMsBuild="true" />
 
-    <!-- Only re-invoke if terminal.min.js didn't exist at project load (first build after clean) -->
+    <!-- Re-evaluate embedded resources when new entry points have just been built -->
     <MSBuild Projects="$(MSBuildProjectFile)"
              Targets="Build"
              Properties="_FrontendReady=true;Configuration=$(Configuration)"
-             Condition="'$(_TerminalJsExistsAtLoad)' != 'true'" />
-    <Error Text="_REINVOKE_SUCCESS_" Condition="'$(_TerminalJsExistsAtLoad)' != 'true'" />
+             Condition="'$(_FrontendEntriesExistAtLoad)' != 'true'" />
+    <Error Text="_REINVOKE_SUCCESS_" Condition="'$(_FrontendEntriesExistAtLoad)' != 'true'" />
   </Target>
 
   <!-- Publish builds: always re-invoke because .br files are generated fresh -->

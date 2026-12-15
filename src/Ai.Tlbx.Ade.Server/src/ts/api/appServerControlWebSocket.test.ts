@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../utils', () => ({
+vi.mock('../utils/websocket', () => ({
   createWsUrl: () => 'ws://localhost/ws/app-server-control',
+}));
+
+vi.mock('../utils/reconnect', () => ({
   ReconnectController: class {
     cancel(): void {}
     reset(): void {}

@@ -100,7 +100,10 @@ public static class AuthMiddleware
             {
                 RequestAccessContext.SetFullUser(context, true);
                 RequestAccessContext.SetApiKeyAuthenticated(context, authentication.Method == RequestAuthMethod.ApiKey);
-                if (authentication.Method == RequestAuthMethod.SessionCookie && !context.WebSockets.IsWebSocketRequest)
+                // Link uses /api/auth/refresh. Passive peer polling must not keep
+                // stream leases alive past the cookie held by the linked device.
+                if (authentication.Method == RequestAuthMethod.SessionCookie && !context.WebSockets.IsWebSocketRequest
+                    && !context.Request.Headers.ContainsKey(AuthService.ExplicitSessionRefreshHeaderName))
                 {
                     var freshToken = authService.RenewSessionToken(authentication.SessionTokenId!);
                     context.Response.Cookies.Append(

@@ -155,7 +155,8 @@ public sealed record ConnectV3PeerInfo(
     int SessionCount,
     bool NeedsAttention,
     bool TunnelConnected,
-    string EmbedUrl);
+    string EmbedUrl,
+    bool? RequiresLogin = null);
 
 public sealed record ConnectV3PeersResponse(
     bool Enrolled,

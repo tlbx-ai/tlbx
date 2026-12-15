@@ -23,11 +23,10 @@ internal sealed class ConnectTunnel : IAsyncDisposable
     private readonly Uri _origin;
     private readonly Uri? _previewOrigin;
     private readonly BrowserPreviewRegistry _previewRegistry;
-    private string? _cookie;
     private readonly string _browserClientId = Guid.NewGuid().ToString("D");
     private readonly ConnectV3PeerAuthentication _peer;
     private readonly HttpClient _http;
-    private readonly AuthService _auth;
+    private readonly ConnectPeerSession _session;
     private readonly CancellationTokenSource _lifetime;
     private readonly ConnectFrames _frames = new();
     private readonly ConnectFrameSender _sender;
@@ -40,25 +39,28 @@ internal sealed class ConnectTunnel : IAsyncDisposable
     private readonly Dictionary<string, ConnectPreviewClient> _previews = new(StringComparer.Ordinal);
     private readonly Lock _previewGate = new();
     private readonly Lock _socketGate = new();
+    private Action? _onSignedIn;
     private bool _binaryFrames;
     private bool _disposed;
 
     public ConnectTunnel(ServerBindingInfo binding, BrowserPreviewOriginService previewOrigin, BrowserPreviewRegistry previewRegistry,
-        AuthService auth, HttpClient http,
+        ConnectPeerSession session, HttpClient http,
         Func<ReadOnlyMemory<byte>, CancellationToken, Task> send, ConnectV3PeerAuthentication peer, CancellationToken ct,
-        Func<ReadOnlyMemory<byte>, CancellationToken, Task>? sendBulk = null, Func<bool>? bulkOpen = null)
+        Func<ReadOnlyMemory<byte>, CancellationToken, Task>? sendBulk = null, Func<bool>? bulkOpen = null,
+        Action? onSignedIn = null)
     {
         var host = binding.BindAddress is "0.0.0.0" or "*" or "+" ? "127.0.0.1"
             : binding.BindAddress == "::" ? "::1" : binding.BindAddress;
         _origin = new UriBuilder("https", host, binding.Port).Uri;
         _previewOrigin = previewOrigin.IsEnabled ? new UriBuilder("https", host, previewOrigin.PreviewPort).Uri : null;
         _previewRegistry = previewRegistry;
-        _auth = auth;
+        _session = session;
         _peer = peer;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _sender = new ConnectFrameSender(send, _lifetime.Token);
         _sendBulk = sendBulk;
         _bulkOpen = bulkOpen;
+        _onSignedIn = onSignedIn;
         _http = http;
     }
 
@@ -106,7 +108,6 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         {
             _peer.AcceptProof(message);
             _binaryFrames = message.BinaryFrames == true;
-            _cookie = _auth.CreateSessionToken();
             await SendEnvelopeAsync(new ConnectEnvelope
             {
                 Type = "authOk",
@@ -157,8 +158,27 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         {
             await _requestSlots.WaitAsync(requestCts.Token);
             entered = true;
-            if (message.Type == "http") streamStarted = await ForwardHttpAsync(message, rawPayload, requestCts.Token);
-            else await OpenSocketAsync(message, requestCts.Token);
+            // Authorize after queueing, before resolving a preview, opening a
+            // socket or forwarding any protected request to the local listener.
+            var token = _session.GetToken();
+            if (token is not null) Interlocked.Exchange(ref _onSignedIn, null)?.Invoke();
+            if (token is null && !ConnectRequestPolicy.IsLoginRequest(message))
+            {
+                await SendEnvelopeAsync(message.Type == "http"
+                    ? new ConnectEnvelope
+                    {
+                        Type = "http-result", Id = message.Id, Status = 401,
+                        Headers = new(StringComparer.OrdinalIgnoreCase)
+                        {
+                            [AuthService.AuthRequiredHeaderName] = "true", ["Cache-Control"] = "no-store"
+                        }
+                    }
+                    : new ConnectEnvelope { Type = "ws-close", Id = message.Id, Code = 4401, Reason = "Authentication required." },
+                    requestCts.Token);
+                return;
+            }
+            if (message.Type == "http") streamStarted = await ForwardHttpAsync(message, rawPayload, token, requestCts.Token);
+            else await OpenSocketAsync(message, token!, requestCts.Token);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested || requestCts.IsCancellationRequested) { }
         catch (Exception ex) when (ex is HttpRequestException or WebSocketException or InvalidDataException or FormatException
@@ -208,12 +228,16 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         }
         : new ConnectEnvelope { Type = "ws-close", Id = message.Id, Code = 1008, Reason = "Too many pending requests." }, _lifetime.Token);
 
-    private async Task<bool> ForwardHttpAsync(ConnectEnvelope message, ReadOnlyMemory<byte>? rawPayload, CancellationToken ct)
+    private async Task<bool> ForwardHttpAsync(ConnectEnvelope message, ReadOnlyMemory<byte>? rawPayload, string? token, CancellationToken ct)
     {
         var (destination, preview) = ResolveDestination(message);
         var method = message.Method?.ToUpperInvariant() ?? "GET";
         if (method is not ("GET" or "HEAD" or "POST" or "PUT" or "PATCH" or "DELETE" or "OPTIONS"))
             throw new InvalidDataException("Unsupported HTTP method.");
+        // The workspace bridge registers the original frame URL. Serve the
+        // normal login document in place so the first navigation stays bound.
+        if (token is null && destination.AbsolutePath is "/" or "/index.html")
+            destination = new Uri(_origin, "/login.html");
         using var request = new HttpRequestMessage(new HttpMethod(method), destination);
         if (rawPayload is { Length: > 0 } binaryBody)
         {
@@ -239,13 +263,18 @@ internal sealed class ConnectTunnel : IAsyncDisposable
                     request.Content.Headers.TryAddWithoutValidation(name, value);
             }
         }
-        if (preview is null) request.Headers.Add("Cookie", ConnectRequestPolicy.BuildNativeCookie(_cookie, _browserClientId, destination, message.Headers));
+        if (preview is null)
+        {
+            request.Headers.Add("Cookie", ConnectRequestPolicy.BuildNativeCookie(token, _browserClientId, destination, message.Headers));
+            request.Headers.Add(AuthService.ExplicitSessionRefreshHeaderName, "1");
+        }
         else
         {
             request.Headers.Add("Origin", _previewOrigin!.GetLeftPart(UriPartial.Authority));
             request.Headers.Referrer = new Uri(_previewOrigin, "/webpreview/" + message.PreviewRouteKey + "/");
         }
         using var response = await (preview?.Http ?? _http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (preview is null) _session.ObserveResponse(method, destination.AbsolutePath, token, response);
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var header in response.Headers.Concat(response.Content.Headers))
         {
@@ -255,6 +284,11 @@ internal sealed class ConnectTunnel : IAsyncDisposable
                 || !ConnectRequestPolicy.AllowHeader(header.Key)) continue;
             headers[header.Key] = string.Join(", ", header.Value);
         }
+        // An older host that grants access on pairing cannot offer a
+        // meaningful sign-out. Mark only password-backed peer responses.
+        if (token is not null && preview is null && response.IsSuccessStatusCode
+            && message.Path is "/api/sessions?localOnly=true" or "/api/computer/snapshot")
+            headers[AuthService.AuthRequiredHeaderName] = "false";
         if (response.Headers.Location is { IsAbsoluteUri: true } location && location.Authority == destination.Authority)
             headers["Location"] = location.PathAndQuery;
         await using var source = await response.Content.ReadAsStreamAsync(ct);
@@ -280,26 +314,33 @@ internal sealed class ConnectTunnel : IAsyncDisposable
                 Type = "http-head", Id = message.Id, Status = (int)response.StatusCode, Headers = headers
             }, ct);
 
+            using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var lease = token is null ? null : _session.TrackLifetime(token, () =>
+            {
+                try { streamCts.Cancel(); }
+                catch (ObjectDisposedException) { }
+            });
+            var streamToken = streamCts.Token;
             var buffer = ArrayPool<byte>.Shared.Rent(StreamChunkSize);
             try
             {
                 int read;
-                while ((read = await source.ReadAsync(buffer.AsMemory(0, StreamChunkSize), ct)) > 0)
+                while ((read = await source.ReadAsync(buffer.AsMemory(0, StreamChunkSize), streamToken)) > 0)
                 {
-                    ct.ThrowIfCancellationRequested();
+                    streamToken.ThrowIfCancellationRequested();
                     if (_binaryFrames)
                     {
                         await SendBinaryEnvelopeAsync(new ConnectEnvelope
                         {
                             Type = "http-chunk", Id = message.Id
-                        }, buffer.AsMemory(0, read), ct);
+                        }, buffer.AsMemory(0, read), streamToken);
                     }
                     else
                     {
                         await SendEnvelopeAsync(new ConnectEnvelope
                         {
                             Type = "http-chunk", Id = message.Id, Body = Convert.ToBase64String(buffer, 0, read)
-                        }, ct);
+                        }, streamToken);
                     }
                 }
             }
@@ -353,7 +394,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         return false;
     }
 
-    private async Task OpenSocketAsync(ConnectEnvelope message, CancellationToken ct)
+    private async Task OpenSocketAsync(ConnectEnvelope message, string token, CancellationToken ct)
     {
         var (destination, preview) = ResolveDestination(message);
         if (preview is not null && destination.AbsolutePath == "/ws/browser")
@@ -371,7 +412,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         try
         {
             socket.Options.RemoteCertificateValidationCallback = static (_, cert, _, _) => IsOwnCertificate(cert);
-            if (preview is null) socket.Options.SetRequestHeader("Cookie", ConnectRequestPolicy.BuildNativeCookie(_cookie, _browserClientId, destination, message.Headers));
+            if (preview is null) socket.Options.SetRequestHeader("Cookie", ConnectRequestPolicy.BuildNativeCookie(token, _browserClientId, destination, message.Headers));
             else
             {
                 var cookie = preview.Cookies.GetCookieHeader(destination);
@@ -394,7 +435,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
             await socket.ConnectAsync(builder.Uri, timeout.Token);
             await SendEnvelopeAsync(new ConnectEnvelope { Type = "ws-opened", Id = message.Id, Protocol = socket.SubProtocol }, ct);
-            owner.ReceiveTask = ReceiveSocketAsync(message.Id, owner, ct);
+            owner.ReceiveTask = ReceiveSocketAsync(message.Id, owner, token);
             started = true;
         }
         finally
@@ -407,11 +448,14 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         }
     }
 
-    private async Task ReceiveSocketAsync(string id, ConnectWebSocketRelay owner, CancellationToken ct)
+    private async Task ReceiveSocketAsync(string id, ConnectWebSocketRelay owner, string token)
     {
         try
         {
-            await owner.ReceiveAsync(ct);
+            // The preview listener uses its own capability. Also enforce UI
+            // logout, password changes and expiry on every live Link socket.
+            using var lease = _session.TrackLifetime(token, owner.ExpireAuthentication);
+            await owner.ReceiveAsync(_lifetime.Token);
         }
         finally
         {
@@ -506,7 +550,6 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         await Task.WhenAll(_requests.Values);
         foreach (var owner in sockets) await owner.DisposeAsync();
         foreach (var preview in _previews.Values) preview.Dispose();
-        if (_cookie is not null) _auth.RevokeSessionToken(_cookie);
         _sender.Dispose();
         _requestSlots.Dispose();
         _lifetime.Dispose();

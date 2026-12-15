@@ -11,7 +11,6 @@ using System.Text.Json.Serialization.Metadata;
 using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Server.Services.Browser;
 using Ai.Tlbx.Ade.Server.Services.Hosting;
-using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.Connect;
@@ -30,7 +29,7 @@ public sealed class ConnectV3Service : BackgroundService
     private readonly ServerBindingInfo _binding;
     private readonly BrowserPreviewOriginService _previewOrigin;
     private readonly BrowserPreviewRegistry _previewRegistry;
-    private readonly TtyHostSessionManager _sessions;
+    private readonly Dictionary<string, ConnectPeerSession> _peerSessions = new(StringComparer.Ordinal);
     private readonly HttpClientHandler _registrationHandler = new() { AllowAutoRedirect = false };
     private readonly HttpClientHandler _loopbackHandler = ConnectTunnel.CreateLoopbackHandler();
     private readonly HttpClient _registrationHttp;
@@ -59,15 +58,13 @@ public sealed class ConnectV3Service : BackgroundService
         AuthService auth,
         ServerBindingInfo binding,
         BrowserPreviewOriginService previewOrigin,
-        BrowserPreviewRegistry previewRegistry,
-        TtyHostSessionManager sessions)
+        BrowserPreviewRegistry previewRegistry)
     {
         _settings = settings;
         _auth = auth;
         _binding = binding;
         _previewOrigin = previewOrigin;
         _previewRegistry = previewRegistry;
-        _sessions = sessions;
         _registrationHttp = new HttpClient(_registrationHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(20) };
         _loopbackHttp = new HttpClient(_loopbackHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(60) };
         LoadStoredConfiguration();
@@ -358,6 +355,7 @@ public sealed class ConnectV3Service : BackgroundService
         lock (_gate)
         {
             previous = _config;
+            ClearPeerSessionsLocked();
             _config = null;
             _signalingConnected = false;
             _signalingConnectedAt = null;
@@ -368,6 +366,7 @@ public sealed class ConnectV3Service : BackgroundService
         }
         _peers.Clear();
         await CloseAllIncomingAsync();
+        await CloseAllOutgoingAsync();
 
         if (previous is not null)
         {
@@ -388,9 +387,34 @@ public sealed class ConnectV3Service : BackgroundService
 
     private void SaveConfigurationLocked(ConnectV3ScopeConfiguration cfg)
     {
+        if (_config?.NodeId != cfg.NodeId || _config.ScopeId != cfg.ScopeId) ClearPeerSessionsLocked();
+        foreach (var id in cfg.RevokedNodeIds)
+        {
+            if (_peerSessions.Remove(id, out var session)) session.Revoke();
+        }
         _config = cfg;
         var json = JsonSerializer.Serialize(cfg, ConnectV3JsonContext.Default.ConnectV3ScopeConfiguration);
         _settings.SecretStorage.SetSecret(SecretKey, json);
+    }
+
+    private void ClearPeerSessionsLocked()
+    {
+        foreach (var session in _peerSessions.Values) session.Revoke();
+        _peerSessions.Clear();
+    }
+
+    private ConnectPeerSession GetPeerSession(ConnectV3ScopeConfiguration cfg, string peerNodeId)
+    {
+        lock (_gate)
+        {
+            if (_config?.ScopeId != cfg.ScopeId || _config.NodeId != cfg.NodeId
+                || IsNodeRevoked(peerNodeId) || IsNodeRevoked(cfg.NodeId))
+                throw new InvalidOperationException("Link membership changed.");
+            // Node IDs are derived from the scope, origin and peer public key.
+            if (!_peerSessions.TryGetValue(peerNodeId, out var session))
+                _peerSessions.Add(peerNodeId, session = new ConnectPeerSession(_auth));
+            return session;
+        }
     }
 
     private void RestartSignalingLoop()
@@ -475,12 +499,11 @@ public sealed class ConnectV3Service : BackgroundService
             _reconnectAttempts = 0;
         }
 
-        using var presenceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var presenceTask = RunPresenceLoopAsync(ws, cfg, presenceCts.Token);
-
+        await using var standby = new ConnectResponderStandby(_settings.SettingsDirectory, ct);
         var buffer = new byte[64 * 1024];
         try
         {
+            await PublishPresenceAsync(ws, cfg, ct);
             while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
             {
                 var length = 0;
@@ -498,7 +521,7 @@ public sealed class ConnectV3Service : BackgroundService
                     length += result.Count;
                 } while (!result.EndOfMessage);
 
-                await HandleSignalingMessageAsync(ws, cfg, buffer.AsMemory(0, length), ct);
+                await HandleSignalingMessageAsync(ws, cfg, buffer.AsMemory(0, length), standby, ct);
             }
         }
         finally
@@ -507,57 +530,25 @@ public sealed class ConnectV3Service : BackgroundService
             {
                 if (ReferenceEquals(_sendActiveSignal, sendSignal)) _sendActiveSignal = null;
             }
-            presenceCts.Cancel();
-            try { await presenceTask; } catch (OperationCanceledException) { }
         }
     }
 
-    private async Task RunPresenceLoopAsync(ClientWebSocket ws, ConnectV3ScopeConfiguration cfg, CancellationToken ct)
+    private async Task PublishPresenceAsync(ClientWebSocket ws, ConnectV3ScopeConfiguration cfg, CancellationToken ct)
     {
+        // Every scope member can read presence before signing into this host.
+        // Session metadata belongs exclusively on the password-protected API.
         var metaKey = ConnectLinkCrypto.Decode(cfg.MetaKey, 64);
         try
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
-            string? lastPayloadHash = null;
-            while (!ct.IsCancellationRequested)
-            {
-                try
-                {
-                    var sessions = _sessions.GetAllSessions()
-                        .Select(s => new ConnectV3PresenceSession(
-                            s.Id,
-                            s.Name ?? s.Id,
-                            s.CurrentDirectory,
-                            s.IsRunning ? "running" : "exited",
-                            false,
-                            false))
-                        .Take(64)
-                        .ToArray();
-                    var summary = new ConnectV3PresenceSummary(sessions, GetAppVersion(), OsLabel, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                    var json = JsonSerializer.SerializeToUtf8Bytes(summary, ConnectV3JsonContext.Default.ConnectV3PresenceSummary);
-                    var hash = Convert.ToHexStringLower(SHA256.HashData(json[..Math.Max(0, json.Length - 20)]));
-                    if (hash != lastPayloadHash)
-                    {
-                        lastPayloadHash = hash;
-                        var encrypted = ConnectV3Crypto.EncryptOpaque(metaKey, $"tlbx-link/v3/presence|{cfg.ServerUrl}|{cfg.ScopeId}|{cfg.NodeId}", json);
-                        await SendSocketJsonAsync(ws, new ConnectV3WsPresenceMessage("presence", encrypted), ConnectV3JsonContext.Default.ConnectV3WsPresenceMessage, ct);
-                    }
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    Log.Warn(() => $"Link v3 presence publish skipped: {ex.Message}");
-                }
-
-                if (!await timer.WaitForNextTickAsync(ct)) break;
-            }
+            var summary = new ConnectV3PresenceSummary([], GetAppVersion(), OsLabel, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            var json = JsonSerializer.SerializeToUtf8Bytes(summary, ConnectV3JsonContext.Default.ConnectV3PresenceSummary);
+            var encrypted = ConnectV3Crypto.EncryptOpaque(metaKey, $"tlbx-link/v3/presence|{cfg.ServerUrl}|{cfg.ScopeId}|{cfg.NodeId}", json);
+            await SendSocketJsonAsync(ws, new ConnectV3WsPresenceMessage("presence", encrypted), ConnectV3JsonContext.Default.ConnectV3WsPresenceMessage, ct);
         }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(metaKey);
-        }
+        finally { CryptographicOperations.ZeroMemory(metaKey); }
     }
 
-    private async Task HandleSignalingMessageAsync(ClientWebSocket ws, ConnectV3ScopeConfiguration cfg, ReadOnlyMemory<byte> raw, CancellationToken ct)
+    private async Task HandleSignalingMessageAsync(ClientWebSocket ws, ConnectV3ScopeConfiguration cfg, ReadOnlyMemory<byte> raw, ConnectResponderStandby standby, CancellationToken ct)
     {
         using var doc = JsonDocument.Parse(raw);
         var root = doc.RootElement;
@@ -568,11 +559,24 @@ public sealed class ConnectV3Service : BackgroundService
         {
             case "error":
                 var err = root.TryGetProperty("error", out var ep) ? ep.GetString() : "unknown_error";
-                lock (_gate) _lastError = err == "unauthorized" ? "This box was revoked or its Link token is invalid." : $"Link error: {err}";
+                lock (_gate)
+                {
+                    if (_config?.ScopeId != cfg.ScopeId || _config.NodeId != cfg.NodeId) return;
+                    _lastError = err == "unauthorized" ? "This box was revoked or its Link token is invalid." : $"Link error: {err}";
+                    if (err == "unauthorized") ClearPeerSessionsLocked();
+                }
+                if (err == "unauthorized")
+                {
+                    // A host revoked while offline may be refused a new snapshot.
+                    _peers.Clear();
+                    await CloseAllIncomingAsync();
+                    await CloseAllOutgoingAsync();
+                    NotifyScopePeersChanged();
+                }
                 return;
 
             case "ready":
-                ApplyReadySnapshot(cfg, root);
+                await ApplyReadySnapshotAsync(cfg, root);
                 return;
 
             case "peer_joined":
@@ -597,7 +601,7 @@ public sealed class ConnectV3Service : BackgroundService
                 return;
 
             case "peer_connect":
-                await HandlePeerConnectAsync(ws, cfg, root, ct);
+                await HandlePeerConnectAsync(ws, cfg, root, standby, ct);
                 return;
 
             case "connect_error":
@@ -614,24 +618,14 @@ public sealed class ConnectV3Service : BackgroundService
         }
     }
 
-    private void ApplyReadySnapshot(ConnectV3ScopeConfiguration cfg, JsonElement root)
+    private async Task ApplyReadySnapshotAsync(ConnectV3ScopeConfiguration cfg, JsonElement root)
     {
         var scopePub = ConnectLinkCrypto.Decode(cfg.ScopePub, 128);
         if (root.TryGetProperty("revocationState", out var rs) && rs.ValueKind == JsonValueKind.String
             && root.TryGetProperty("revocationSig", out var rsig) && rsig.ValueKind == JsonValueKind.String)
         {
             var verified = ConnectV3Crypto.VerifyRevocationState(cfg.ServerUrl, cfg.ScopeId, scopePub, rs.GetString()!, rsig.GetString()!);
-            if (verified is not null && verified.Epoch > cfg.Epoch)
-            {
-                lock (_gate)
-                {
-                    if (_config is not null && _config.ScopeId == cfg.ScopeId)
-                    {
-                        _config = _config with { Epoch = verified.Epoch, RevokedNodeIds = verified.RevokedNodeIds };
-                        SaveConfigurationLocked(_config);
-                    }
-                }
-            }
+            if (verified is not null) await ApplyRevocationsAsync(cfg, verified);
         }
 
         _peers.Clear();
@@ -755,15 +749,15 @@ public sealed class ConnectV3Service : BackgroundService
             return;
         var scopePub = ConnectLinkCrypto.Decode(cfg.ScopePub, 128);
         var verified = ConnectV3Crypto.VerifyRevocationState(cfg.ServerUrl, cfg.ScopeId, scopePub, stEl.GetString()!, sigEl.GetString()!);
-        if (verified is null) return;
+        if (verified is not null) await ApplyRevocationsAsync(cfg, verified);
+    }
 
+    private async Task ApplyRevocationsAsync(ConnectV3ScopeConfiguration cfg, ConnectV3RevocationState verified)
+    {
         lock (_gate)
         {
-            if (_config is not null && _config.ScopeId == cfg.ScopeId && verified.Epoch > _config.Epoch)
-            {
-                _config = _config with { Epoch = verified.Epoch, RevokedNodeIds = verified.RevokedNodeIds };
-                SaveConfigurationLocked(_config);
-            }
+            if (_config?.ScopeId != cfg.ScopeId || _config.NodeId != cfg.NodeId || verified.Epoch <= _config.Epoch) return;
+            SaveConfigurationLocked(_config with { Epoch = verified.Epoch, RevokedNodeIds = verified.RevokedNodeIds });
         }
 
         var revokedSet = new HashSet<string>(verified.RevokedNodeIds, StringComparer.Ordinal);
@@ -776,7 +770,19 @@ public sealed class ConnectV3Service : BackgroundService
             }
         }
 
-        // Immediately tear down any active incoming tunnel belonging to a revoked peer.
+        // A revocation missed during signaling downtime must also close a
+        // surviving WebRTC connection when the signed snapshot arrives.
+        if (revokedSet.Contains(cfg.NodeId))
+        {
+            lock (_gate) ClearPeerSessionsLocked();
+            await CloseAllIncomingAsync();
+            await CloseAllOutgoingAsync();
+            return;
+        }
+        foreach (var kv in _outgoingByConnId.ToArray())
+        {
+            if (revokedSet.Contains(kv.Value.PeerNodeId)) await RemoveOutgoingAsync(kv.Key);
+        }
         foreach (var kv in _incoming.ToArray())
         {
             if (revokedSet.Contains(kv.Value.PeerNodeId) && _incoming.TryRemove(kv.Key, out var owner))
@@ -786,7 +792,7 @@ public sealed class ConnectV3Service : BackgroundService
 
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Ownership transfers to IncomingTunnelOwner or is disposed in catch.")]
     [SuppressMessage("IDisposableAnalyzers.Correctness", "IDISP001:Dispose created", Justification = "Ownership transfers to IncomingTunnelOwner or is disposed in catch.")]
-    private async Task HandlePeerConnectAsync(ClientWebSocket ws, ConnectV3ScopeConfiguration cfg, JsonElement root, CancellationToken ct)
+    private async Task HandlePeerConnectAsync(ClientWebSocket ws, ConnectV3ScopeConfiguration cfg, JsonElement root, ConnectResponderStandby standby, CancellationToken ct)
     {
         var role = root.TryGetProperty("role", out var rEl) ? rEl.GetString() : null;
         if (role == "initiator")
@@ -804,7 +810,7 @@ public sealed class ConnectV3Service : BackgroundService
             || !_peers.TryGetValue(peerNodeId, out var peer)
             || !peer.CertVerified
             || peer.Revoked
-            || IsNodeRevoked(peerNodeId))
+            || IsNodeRevoked(peerNodeId) || IsNodeRevoked(cfg.NodeId))
         {
             await SendSocketJsonAsync(ws, new ConnectV3WsCloseMessage("close", connId), ConnectV3JsonContext.Default.ConnectV3WsCloseMessage, ct);
             return;
@@ -850,19 +856,20 @@ public sealed class ConnectV3Service : BackgroundService
                 onFrame: frame => tunnel is not null ? tunnel.ReceiveFrameAsync(auth.OpenIncoming(frame)) : Task.CompletedTask,
                 onOpen: () => tunnel is not null ? tunnel.BeginAuthenticationAsync() : Task.CompletedTask,
                 onFailure: () => { _ = RemoveIncomingAsync(connId); },
-                ct);
+                ct, peer.Kind == "browser" ? standby : null);
 
             tunnel = new ConnectTunnel(
                 _binding,
                 _previewOrigin,
                 _previewRegistry,
-                _auth,
+                GetPeerSession(cfg, peerNodeId),
                 _loopbackHttp,
                 send: (frame, token) => transport.SendAsync(auth.SealOutgoing(frame), token),
                 peer: auth,
                 ct: ct,
                 sendBulk: (frame, token) => transport.SendBulkAsync(auth.SealBulk(frame), token),
-                bulkOpen: () => transport.BulkOpen);
+                bulkOpen: () => transport.BulkOpen,
+                onSignedIn: peer.Kind == "browser" ? standby.Prepare : null);
 
             var owner = new IncomingTunnelOwner(peerNodeId, transport, tunnel, auth, identity);
             if (!_incoming.TryAdd(connId, owner))
@@ -972,7 +979,7 @@ public sealed class ConnectV3Service : BackgroundService
                 p.SessionCount,
                 p.NeedsAttention,
                 _outgoingByPeer.TryGetValue(p.NodeId, out var t) && t.Tunnel.IsAuthenticated,
-                $"{serverBase}/{Uri.EscapeDataString(p.Name)}"))
+                $"{serverBase}/{Uri.EscapeDataString(p.Name)}", p.RequiresLogin))
             .ToArray();
 
         return new ConnectV3PeersResponse(true, cfg.ScopeName, cfg.ServerUrl, peers, cfg.BoxName, OsLabel);
@@ -1025,6 +1032,7 @@ public sealed class ConnectV3Service : BackgroundService
             try
             {
                 var res = await owner.Tunnel.SendHttpAsync(method, path, effectiveContentType, bodyBytes, ct, extraHeaders).ConfigureAwait(false);
+                peer.ObserveAuthentication(path, res.Status, res.Headers);
                 return (res, peer.NodeId, peer.Name, peer.Os);
             }
             catch (Exception) when (attempt == 0 && !ct.IsCancellationRequested)
@@ -1072,6 +1080,7 @@ public sealed class ConnectV3Service : BackgroundService
                     async (status, headers) =>
                     {
                         headStarted = true;
+                        peer.ObserveAuthentication(path, status, headers);
                         await onHead(status, headers).ConfigureAwait(false);
                     },
                     onChunk,
@@ -1118,12 +1127,15 @@ public sealed class ConnectV3Service : BackgroundService
     private PeerState ResolveBoxPeer(string peerNameOrId)
     {
         var query = peerNameOrId.Trim();
-        var match = _peers.Values.FirstOrDefault(p =>
-            string.Equals(p.Kind, "box", StringComparison.Ordinal) &&
-            (string.Equals(p.NodeId, query, StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(p.Name, query, StringComparison.OrdinalIgnoreCase)));
+        // An explicit ID (in particular the target of a login) can never
+        // fall back to a different machine with a matching display name.
+        var id = query.ToLowerInvariant();
+        var match = ConnectLinkCrypto.IsDeviceId(id)
+            ? _peers.GetValueOrDefault(id)
+            : _peers.Values.FirstOrDefault(p => p.Kind == "box"
+                && string.Equals(p.Name, query, StringComparison.OrdinalIgnoreCase));
 
-        if (match is null)
+        if (match is null || match.Kind != "box")
             throw new ArgumentException($"Peer box '{peerNameOrId}' was not found in the current Link v3 scope.");
         if (!match.CertVerified || match.Revoked || IsNodeRevoked(match.NodeId))
             throw new InvalidOperationException($"Peer box '{match.Name}' is not certificate-verified or has been revoked.");
@@ -1399,6 +1411,21 @@ public sealed class ConnectV3Service : BackgroundService
         public bool Online { get; set; } = online;
         public string? Os { get; set; } = os;
         public string? Version { get; set; } = version;
+        // Null means unknown or an older host with pairing-only access.
+        public bool? RequiresLogin { get; private set; }
+
+        public void ObserveAuthentication(string path, int status, Dictionary<string, string> headers)
+        {
+            headers.TryGetValue(AuthService.AuthRequiredHeaderName, out var required);
+            if (status == 401 && required == "true")
+                RequiresLogin = true;
+            else if (status is >= 200 and < 300)
+            {
+                if (path == "/api/auth/logout") RequiresLogin = true;
+                else if (path == "/api/auth/login" || required == "false") RequiresLogin = false;
+            }
+        }
+
         public int SessionCount { get; set; }
         public bool NeedsAttention { get; set; }
         public long? LastSeenAt { get; set; } = online ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : null;
@@ -1407,6 +1434,7 @@ public sealed class ConnectV3Service : BackgroundService
     public override void Dispose()
     {
         base.Dispose();
+        lock (_gate) ClearPeerSessionsLocked();
         _registrationHttp.Dispose();
         _loopbackHttp.Dispose();
         _registrationHandler.Dispose();

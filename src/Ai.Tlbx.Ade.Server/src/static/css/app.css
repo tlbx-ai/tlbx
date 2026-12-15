@@ -29036,6 +29036,52 @@ button.tree-expand {
   line-height: 1.2;
 }
 
+.sidebar-peer-logout {
+  margin: 2px 8px 4px 20px;
+  padding: 2px 0;
+  color: var(--sidebar-readable-muted-text-color);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.sidebar-peer-logout:hover {
+  color: var(--sidebar-readable-text-color);
+  text-decoration: underline;
+}
+
+.sidebar-peer-login {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.sidebar-peer-login input,
+.sidebar-peer-login button {
+  min-width: 0;
+  padding: 5px 7px;
+  color: var(--sidebar-readable-text-color);
+  background: var(--bg-sidebar-opaque, var(--bg-sidebar));
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  font-size: 0.8rem;
+}
+
+.sidebar-peer-login button {
+  cursor: pointer;
+}
+
+.sidebar-peer-login [role="alert"] {
+  grid-column: 1 / -1;
+}
+
+.sidebar-peer-login [role="alert"]:empty {
+  display: none;
+}
+
 .computer-use-kill-btn {
   border-color: color-mix(in srgb, #ef4444 65%, transparent);
   background: #dc2626;

@@ -8,61 +8,45 @@ namespace Ai.Tlbx.Ade.Server.UnitTests;
 
 public sealed class ConnectV3ProtocolTests
 {
-    internal static ConnectV3PeerAuthentication CreateUnauthenticatedPeer(out Func<ConnectEnvelope, ConnectEnvelope> prove)
+    internal sealed class PeerPair : IDisposable
     {
-        const string origin = "https://lnk.tlbx.ai";
-        var (_, scopePub) = ConnectV3Crypto.GenerateP256KeyPair();
-        var scopeId = ConnectV3Crypto.ComputeScopeId(origin, scopePub);
-        var (initPriv, initPub) = ConnectV3Crypto.GenerateP256KeyPair();
-        var (respPriv, respPub) = ConnectV3Crypto.GenerateP256KeyPair();
-        var initId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, initPub);
-        var respId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, respPub);
-        var initKey = ConnectV3Crypto.ImportP256Private(initPriv, initPub);
-        var respKey = ConnectV3Crypto.ImportP256Private(respPriv, respPub);
-        var offerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("AA", 32)) + "\r\n";
-        var answerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("BB", 32)) + "\r\n";
-        var metaKey = RandomNumberGenerator.GetBytes(32);
-        var scopePqPsk = ConnectV3Crypto.DeriveScopePqPsk(metaKey, origin, scopeId);
-        var responder = new ConnectV3PeerAuthentication(scopeId, "conn-test", respId, initId, initPub, scopePqPsk, respKey, isInitiator: false);
-        var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-test", initId, respId, respPub, scopePqPsk, initKey, isInitiator: true);
-        responder.SetOffer(offerSdp);
-        responder.SetAnswer(answerSdp);
-        initiator.SetOffer(offerSdp);
-        initiator.SetAnswer(answerSdp);
-        prove = challenge =>
-        {
-            using (initiator)
-            using (initKey)
-                return initiator.VerifyChallengeAndCreateProof(challenge);
-        };
-        return responder;
-    }
+        private readonly ECDsa _initiatorKey;
+        private readonly ECDsa _responderKey;
+        public ConnectV3PeerAuthentication Initiator { get; }
+        public ConnectV3PeerAuthentication Responder { get; }
 
-    internal static ConnectV3PeerAuthentication CreateAuthenticatedPeer()
-    {
-        const string origin = "https://lnk.tlbx.ai";
-        var (_, scopePub) = ConnectV3Crypto.GenerateP256KeyPair();
-        var scopeId = ConnectV3Crypto.ComputeScopeId(origin, scopePub);
-        var (initPriv, initPub) = ConnectV3Crypto.GenerateP256KeyPair();
-        var (respPriv, respPub) = ConnectV3Crypto.GenerateP256KeyPair();
-        var initId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, initPub);
-        var respId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, respPub);
-        using var initKey = ConnectV3Crypto.ImportP256Private(initPriv, initPub);
-        using var respKey = ConnectV3Crypto.ImportP256Private(respPriv, respPub);
-        var offerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("AA", 32)) + "\r\n";
-        var answerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("BB", 32)) + "\r\n";
-        var metaKey = RandomNumberGenerator.GetBytes(32);
-        var scopePqPsk = ConnectV3Crypto.DeriveScopePqPsk(metaKey, origin, scopeId);
-        var responder = new ConnectV3PeerAuthentication(scopeId, "conn-test", respId, initId, initPub, scopePqPsk, respKey, isInitiator: false);
-        using var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-test", initId, respId, respPub, scopePqPsk, initKey, isInitiator: true);
-        responder.SetOffer(offerSdp);
-        responder.SetAnswer(answerSdp);
-        initiator.SetOffer(offerSdp);
-        initiator.SetAnswer(answerSdp);
-        var challenge = responder.CreateChallenge();
-        var proof = initiator.VerifyChallengeAndCreateProof(challenge);
-        responder.AcceptProof(proof);
-        return responder;
+        public PeerPair(bool authenticated)
+        {
+            const string origin = "https://lnk.tlbx.ai";
+            var (_, scopePub) = ConnectV3Crypto.GenerateP256KeyPair();
+            var scopeId = ConnectV3Crypto.ComputeScopeId(origin, scopePub);
+            var (initPriv, initPub) = ConnectV3Crypto.GenerateP256KeyPair();
+            var (respPriv, respPub) = ConnectV3Crypto.GenerateP256KeyPair();
+            var initId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, initPub);
+            var respId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, respPub);
+            _initiatorKey = ConnectV3Crypto.ImportP256Private(initPriv, initPub);
+            _responderKey = ConnectV3Crypto.ImportP256Private(respPriv, respPub);
+            var offerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("AA", 32)) + "\r\n";
+            var answerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("BB", 32)) + "\r\n";
+            var metaKey = RandomNumberGenerator.GetBytes(32);
+            var scopePqPsk = ConnectV3Crypto.DeriveScopePqPsk(metaKey, origin, scopeId);
+            Responder = new ConnectV3PeerAuthentication(scopeId, "conn-test", respId, initId, initPub, scopePqPsk, _responderKey, isInitiator: false);
+            Initiator = new ConnectV3PeerAuthentication(scopeId, "conn-test", initId, respId, respPub, scopePqPsk, _initiatorKey, isInitiator: true);
+            Responder.SetOffer(offerSdp);
+            Responder.SetAnswer(answerSdp);
+            Initiator.SetOffer(offerSdp);
+            Initiator.SetAnswer(answerSdp);
+            if (authenticated)
+                Responder.AcceptProof(Initiator.VerifyChallengeAndCreateProof(Responder.CreateChallenge()));
+        }
+
+        public void Dispose()
+        {
+            Initiator.Dispose();
+            Responder.Dispose();
+            _initiatorKey.Dispose();
+            _responderKey.Dispose();
+        }
     }
 
     [Fact]

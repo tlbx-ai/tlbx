@@ -199,9 +199,10 @@ function Resolve-TtyHostPath {
 
 function Invoke-FrontendBuild {
     if ($NoBuild) {
-        $jsFile = Join-Path $WebProjectDir "wwwroot/js/terminal.min.js"
-        if (-not (Test-Path $jsFile)) {
-            throw "wwwroot/js/terminal.min.js not found. Run without -NoBuild first."
+        foreach ($entry in @("terminal.min.js", "login.min.js")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $WebProjectDir "wwwroot/js/$entry"))) {
+                throw "wwwroot/js/$entry not found. Run without -NoBuild first."
+            }
         }
 
         Write-Host "[1/4] Skipping frontend build (-NoBuild)" -ForegroundColor DarkGray
@@ -285,14 +286,13 @@ function Build-WebServer {
 
 function Start-EsbuildWatch {
     Write-Host "[2/4] Starting esbuild watch..." -ForegroundColor Cyan
-    $mainTs = Join-Path $WebProjectDir "src/ts/main.ts"
-    $outFile = Join-Path $WebProjectDir "wwwroot/js/terminal.min.js"
     $esbuildBin = Join-Path $WebProjectDir $(if ($IsWindows) { "node_modules/.bin/esbuild.cmd" } else { "node_modules/.bin/esbuild" })
     $esbuildArgs = @(
-        $mainTs,
+        "terminal.min=src/ts/main.ts",
+        "login.min=src/ts/login.ts",
         "--bundle",
         "--sourcemap=linked",
-        "--outfile=$outFile",
+        "--outdir=wwwroot/js",
         "--target=es2020",
         "--watch=forever"
     )

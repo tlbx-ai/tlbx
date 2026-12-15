@@ -6,6 +6,7 @@ export interface SidebarRemotePeer {
   online: boolean;
   sessionCount: number;
   needsAttention: boolean;
+  requiresLogin?: boolean | null;
 }
 
 interface ScopePeersApiResponse {
@@ -62,6 +63,27 @@ async function notifyServerFederation(nodeId: string, enabled: boolean): Promise
   }
 }
 
+export async function updateRemotePeerLogin(
+  nodeId: string,
+  password: string | null,
+): Promise<boolean> {
+  const action = password === null ? 'logout' : 'login';
+  const response = await fetch(
+    '/api/connect/v3/peer-proxy/' + encodeURIComponent(nodeId) + '/api/auth/' + action,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: password === null ? null : JSON.stringify({ password }),
+      cache: 'no-store',
+      redirect: 'error',
+    },
+  );
+  if (!response.ok && !(password === null && response.status === 401)) return false;
+  if (password === null) await notifyServerFederation(nodeId, false);
+  await refreshScopePeers();
+  return true;
+}
+
 async function refreshScopePeers(): Promise<void> {
   try {
     const response = await fetch('/api/connect/v3/peers', { cache: 'no-store' });
@@ -72,7 +94,7 @@ async function refreshScopePeers(): Promise<void> {
     cachedPeers = nextPeers;
 
     for (const peer of nextPeers) {
-      if (peer.online && expandedPeers.has(peer.nodeId)) {
+      if (peer.online && !peer.requiresLogin && expandedPeers.has(peer.nodeId)) {
         void notifyServerFederation(peer.nodeId, true);
       }
     }
@@ -138,6 +160,7 @@ export function toggleSidebarRemotePeer(nodeId: string): void {
     window.setTimeout(() => {
       if (loadingPeers.delete(nodeId)) {
         onChangeCallback?.();
+        if (nextExpanded && expandedPeers.has(nodeId)) void refreshScopePeers();
       }
     }, 3000);
   });

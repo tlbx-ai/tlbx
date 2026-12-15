@@ -6,7 +6,7 @@
  * elements and a t(key) lookup function for TypeScript usage.
  */
 
-import { getCookie, setCookie } from '../../utils';
+import { getCookie, setCookie } from '../../utils/cookies';
 import { ASSET_VERSION } from '../../constants';
 
 const SUPPORTED_LOCALES = ['en', 'zh', 'es', 'hi', 'fr', 'bn', 'pt', 'ru', 'ja', 'de'];

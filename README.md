@@ -132,8 +132,9 @@ On a host with **Link v3**, use a separate invitation for each computer or devic
 1. In a trusted browser, open [Link](https://lnk.tlbx.ai) and create a scope. Store its recovery key securely.
 2. Choose **+ Add Machine**. On the host, open tlbx on localhost, unlock **Settings → Link** with the local password, paste the invitation and select **Connect to Scope**.
 3. To connect another browser or the [iPhone and iPad app](docs/IOS_SUPPORT.md), choose **+ Add Browser** in the trusted browser. Paste the new invitation on the device. For a QR code, use **Link → Add Mobile Device** on the host.
+4. Open the computer in Link and enter **that computer’s tlbx password**. Each paired browser or computer signs in separately. Reconnecting with a valid session skips this prompt.
 
-Invitations grant access, work once and expire after 15 minutes. Keep them private. Clearing browser data removes saved access from that browser.
+Invitations pair one device and expire after 15 minutes. Keep them private. Update every linked host to enforce password sign-in. Logging out, session expiry, a host restart or a password change can require signing in again. Revoke a lost device in Link.
 
 Link currently buffers HTTP request/response bodies up to 20 MiB; streaming HTTP responses such as server-sent events are not supported through the tunnel. Direct HTTPS remains available for those workflows.
 

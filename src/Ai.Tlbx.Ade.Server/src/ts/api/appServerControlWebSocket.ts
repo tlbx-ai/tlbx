@@ -16,7 +16,8 @@ import {
 } from './types';
 import { NativeHistoryDecoder } from './nativeHistoryDecoder';
 import { AppServerControlHttpError } from './errors';
-import { ReconnectController, createWsUrl } from '../utils';
+import { ReconnectController } from '../utils/reconnect';
+import { createWsUrl } from '../utils/websocket';
 import { handleAuthenticatedWebSocketClose } from '../modules/auth/sessionLifetime';
 
 type AppServerControlWsRequestAction =
