@@ -1,3 +1,5 @@
+import type { FilePathInfo } from '../../types';
+import type { FileViewLoad } from './loadState';
 import type { Schemas } from '../../api/types';
 import { t } from '../i18n';
 
@@ -36,3 +38,24 @@ export async function readFileNavigation(
   }
   return (await response.json()) as FileNavigation;
 }
+
+export async function checkFilePath(load: FileViewLoad): Promise<FilePathInfo | null> {
+  try {
+    const sessionId = load.sessionId;
+    const url = sessionId
+      ? `/api/files/check?sessionId=${encodeURIComponent(sessionId)}`
+      : '/api/files/check';
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: [load.path] }),
+      signal: load.signal,
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { results: Record<string, FilePathInfo> };
+    return load.isActive() ? data.results[load.path] || null : null;
+  } catch {
+    return null;
+  }
+}
+

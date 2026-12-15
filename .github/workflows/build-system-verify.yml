@@ -319,3 +319,8 @@ jobs:
       - name: Compile and execute with both SDKs and runtimes
         shell: pwsh
         run: ./scripts/verify-dotnet-sdks.ps1 -Architecture '${{ matrix.architecture }}'
+      - name: Exercise native filesystem navigation
+        if: matrix.architecture == 'x64'
+        run: >-
+          dotnet test --project src/Ai.Tlbx.Ade.Server.UnitTests/Ai.Tlbx.Ade.Server.UnitTests.csproj
+          -p:SkipFrontendBuild=true --filter-class Ai.Tlbx.Ade.Server.UnitTests.FileExplorerTests

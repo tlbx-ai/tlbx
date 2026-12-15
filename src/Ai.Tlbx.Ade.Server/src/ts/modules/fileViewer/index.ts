@@ -1,3 +1,4 @@
+import { checkFilePath } from './navigationApi';
 import { createAudioView, createOfficeView } from '../fileViewer/mediaView';
 import { createPdfView } from '../fileViewer/pdfView';
 /**
@@ -809,28 +810,6 @@ async function navigateHistory(action: 'back' | 'forward' | 'up'): Promise<void>
         : parentPath;
   if (!path) return;
   await openFile(path, null, beginFileOpen(currentSessionId), action === 'up' ? 'push' : action);
-}
-
-async function checkFilePath(load: FileViewLoad): Promise<FilePathInfo | null> {
-  try {
-    const sessionId = load.sessionId;
-    const url = sessionId
-      ? `/api/files/check?sessionId=${encodeURIComponent(sessionId)}`
-      : '/api/files/check';
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths: [load.path] }),
-      signal: load.signal,
-    });
-    if (!resp.ok) return null;
-    const data = (await resp.json()) as { results: Record<string, FilePathInfo> };
-    return load.isActive() ? data.results[load.path] || null : null;
-  } catch (e) {
-    if (!load.isActive()) return null;
-    log.error(() => `Failed to check file path: ${String(e)}`);
-    return null;
-  }
 }
 
 async function renderDirectory(load: FileViewLoad): Promise<void> {

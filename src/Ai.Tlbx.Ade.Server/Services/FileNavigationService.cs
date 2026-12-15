@@ -7,7 +7,7 @@ public static class FileNavigationService
 {
     public static FileNavigationResponse Describe(string path, Func<string, bool> isAccessible)
     {
-        var fullPath = Path.GetFullPath(path);
+        var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         if (!isAccessible(fullPath) || !isAccessible(FileDocumentService.ResolvePath(fullPath)))
             throw new UnauthorizedAccessException();
         var parent = Directory.GetParent(fullPath)?.FullName;
@@ -15,7 +15,8 @@ public static class FileNavigationService
             !isAccessible(FileDocumentService.ResolvePath(parent))))
             parent = null;
         var breadcrumbs = new List<FileNavigationLocation>();
-        var current = Directory.Exists(fullPath) ? fullPath : parent;
+        var directory = Directory.Exists(fullPath);
+        var current = directory ? fullPath : parent;
         while (current is not null && Directory.Exists(current) && isAccessible(current) &&
             isAccessible(FileDocumentService.ResolvePath(current)))
         {
@@ -34,8 +35,8 @@ public static class FileNavigationService
         {
             Path = fullPath,
             ParentPath = parent,
-            Exists = File.Exists(fullPath) || Directory.Exists(fullPath),
-            IsDirectory = Directory.Exists(fullPath),
+            Exists = file is not null || directory,
+            IsDirectory = directory,
             Breadcrumbs = breadcrumbs.ToArray(),
             File = file
         };
