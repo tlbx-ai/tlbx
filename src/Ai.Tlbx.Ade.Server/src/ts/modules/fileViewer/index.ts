@@ -740,13 +740,13 @@ export async function openCommitDiff(
   }
 
   if (pathEl && resolved.repoRoot) pathEl.textContent = resolved.repoRoot;
-  if (titleEl) titleEl.textContent = `${details.shortHash} Â· ${details.subject}`;
+  if (titleEl) titleEl.textContent = `${details.shortHash} · ${details.subject}`;
   const metaHtml = `<div class="preview-git-diff-summary">
     <div class="git-inspector-title-row">
       <span class="git-inspector-title">${escapeHtml(details.subject)}</span>
       <span class="git-file-loc"><span class="git-loc-add">+${details.totalAdditions}</span> <span class="git-loc-del">-${details.totalDeletions}</span></span>
     </div>
-    <div class="git-inspector-subtitle">${escapeHtml(details.author)} Â· ${escapeHtml(details.authoredDate.slice(0, 10))}</div>
+    <div class="git-inspector-subtitle">${escapeHtml(details.author)} · ${escapeHtml(details.authoredDate.slice(0, 10))}</div>
     ${details.body ? `<pre class="git-commit-body">${escapeHtml(details.body)}</pre>` : ''}
   </div>`;
   const patchesHtml = details.files
