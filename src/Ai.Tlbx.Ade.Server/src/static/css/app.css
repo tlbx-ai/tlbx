@@ -25911,7 +25911,10 @@ button.tree-expand {
 
 @media (pointer: coarse) {
   .tree-node,
-  .file-list-item {
+  .file-list-item,
+  .file-listing-details .sl-folder-row,
+  .file-locations-list .sl-place-btn,
+  .sl-folder-row .sl-quick-launch-btn {
     min-height: 44px;
   }
   button.tree-expand {
@@ -26262,6 +26265,9 @@ button.tree-expand {
   display: none;
 }
 .file-browser-navigation-actions > .file-browser-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: auto;
   min-width: 28px;
   gap: 5px;
@@ -26307,6 +26313,23 @@ button.tree-expand {
 
 .file-browser-navigation summary:hover {
   background: var(--bg-hover);
+}
+
+.file-locations-list .sl-places-group {
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.file-locations-list .sl-places-heading {
+  display: block;
+}
+
+.file-locations-list .sl-place-item {
+  min-width: 0;
+  border: 0;
+  border-radius: 6px;
 }
 
 .file-browser-navigation .file-locations-list {
@@ -26483,7 +26506,6 @@ button.tree-expand {
 .file-browser-tree .sl-folder-row,
 .file-list-item.sl-folder-row {
   font-size: 13px;
-  min-height: 30px;
 }
 
 .file-browser-tree .sl-folder-row.selected,

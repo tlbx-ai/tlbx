@@ -107,7 +107,10 @@ try {
       path: '/Home',
       startPath: '/Home',
     });
-    explorer.setCachedTargetRoots('local', [{ name: '/', fullPath: '/' }]);
+    explorer.setCachedTargetRoots('local', [
+      { name: '/', fullPath: '/' },
+      ...Array.from({ length: 18 }, (_, i) => ({ name: 'Volume ' + i, fullPath: '/mnt/volume-' + i })),
+    ]);
     pane.mount(main);
     document.querySelector('main').addEventListener('paste', (event) => pane.pasteAddress(event));
     await pane.navigate('/Home/A');
@@ -237,6 +240,13 @@ try {
     .click({ modifiers: ['Control'] });
   assert.equal(await nav.locator('.tree-node.selected').count(), 2);
   await page.mouse.move(10, 10);
+  assert.ok(
+    await nav.locator('.file-browser-upload-btn').evaluate((button) => {
+      const icon = button.querySelector('svg').getBoundingClientRect();
+      const text = button.querySelector('.file-toolbar-label').getBoundingClientRect();
+      return icon.right <= text.left && icon.bottom >= text.top;
+    }),
+  );
   await page.screenshot({ path: 'TestResults/file-picker.png' });
   assert.ok(
     await nav
@@ -249,6 +259,10 @@ try {
   assert.ok(await nav.locator('.sl-toolbar').evaluate((el) => el.scrollWidth <= el.clientWidth));
   await nav.locator('.file-locations-menu summary').click();
   await nav.locator('.file-locations-list [data-place-path="/"]').waitFor();
+  const locations = nav.locator('.file-locations-list');
+  assert.ok(
+    await locations.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight),
+  );
   await page.screenshot({ path: 'TestResults/file-picker-mobile.png' });
   await nav.locator('.file-locations-list [data-place-path="/"]').click();
   await page.waitForFunction(() => document.querySelector('main .sl-path-input').value === '/');
