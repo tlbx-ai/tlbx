@@ -24,17 +24,20 @@ public sealed class ConnectWorkerIsolationTests
         await using var standby = new ConnectResponderStandby(directory, deadline.Token);
         standby.Prepare();
         standby.Prepare();
-        Process? ready;
-        do
+        async Task<Process> TakeWhenStartedAsync()
         {
-            await Task.Delay(20, deadline.Token);
-            ready = standby.TryTake();
-        } while (ready is null);
+            while (true)
+            {
+                if (standby.TryTake() is { } child) return child;
+                await Task.Delay(20, deadline.Token);
+            }
+        }
 
-        using var worker = ready;
+        using var worker = await TakeWhenStartedAsync();
         try
         {
-            Assert.Null(standby.TryTake());
+            using var duplicate = standby.TryTake();
+            Assert.Null(duplicate);
             await standby.DisposeAsync();
             Assert.False(worker.HasExited);
             var init = new ConnectWorkerInitialization(directory, new ConnectSignal { IceServers = [] });
