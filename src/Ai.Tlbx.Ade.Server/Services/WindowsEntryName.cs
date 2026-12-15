@@ -20,14 +20,20 @@ internal static partial class WindowsEntryName
     internal static unsafe string Read(string path, string fallback)
     {
         if (fallback.AsSpan().ContainsAny('*', '?')) return fallback;
-        var handle = FindFirstFileW(path, out var data);
+        FindData data = default;
+        var handle = FindFirstFileW(path, &data);
         if (handle == -1) return fallback;
-        try { return new string(data.Name); }
+        try
+        {
+            var name = new ReadOnlySpan<char>(data.Name, 260);
+            var length = name.IndexOf('\0');
+            return length > 0 ? new string(name[..length]) : fallback;
+        }
         finally { _ = FindClose(handle); }
     }
 
     [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial nint FindFirstFileW(string path, out FindData data);
+    private static unsafe partial nint FindFirstFileW(string path, FindData* data);
 
     [LibraryImport("kernel32.dll")]
     private static partial int FindClose(nint handle);
