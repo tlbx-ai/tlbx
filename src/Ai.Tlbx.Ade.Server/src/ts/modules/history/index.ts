@@ -14,7 +14,15 @@ export {
   type LaunchEntry,
 } from './historyDropdown';
 
-export { fetchHistory, toggleStar, removeHistoryEntry, createHistoryEntry } from './historyApi';
+export {
+  fetchHistory,
+  fetchPeerHistory,
+  toggleStar,
+  removeHistoryEntry,
+  createHistoryEntry,
+  createPeerHistoryEntry,
+  patchPeerHistoryEntry,
+} from './historyApi';
 export { animateBookmarkSaveSuccess, getBookmarkSurfaceType } from './bookmarkSession';
 export {
   closeSessionInputHistoryMenu,

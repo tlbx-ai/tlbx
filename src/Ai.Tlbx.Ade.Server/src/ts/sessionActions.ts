@@ -43,9 +43,12 @@ import {
 } from './modules/hub';
 import {
   fetchHistory,
+  fetchPeerHistory,
   refreshHistory,
   type LaunchEntry,
   createHistoryEntry,
+  createPeerHistoryEntry,
+  patchPeerHistoryEntry,
 } from './modules/history';
 import {
   buildPlainShellBookmarkDedupeKey,
@@ -335,8 +338,9 @@ async function resolvePinnedBookmarkLabel(
   }
 
   if (!machineId) {
+    const peerNodeId = session.originPeerNodeId?.trim() || null;
     try {
-      const entries = await fetchHistory();
+      const entries = peerNodeId ? await fetchPeerHistory(peerNodeId) : await fetchHistory();
       const existing = findEquivalentStarredBookmark(entries, {
         bookmarkId: session.bookmarkId,
         launchMode: target.historyMode.launchMode,
@@ -688,14 +692,20 @@ export function createSessionActionHandlers({
     const bookmarkId = currentSession?.bookmarkId;
     if (!bookmarkId) return;
 
+    const peerNodeId = currentSession.originPeerNodeId?.trim() || null;
+    const patchLabel = () =>
+      peerNodeId
+        ? patchPeerHistoryEntry(peerNodeId, bookmarkId, { label: nameToSend || '' })
+        : patchHistoryEntry(bookmarkId, { label: nameToSend || '' });
+
     if (currentSession.appServerControlOnly) {
-      patchHistoryEntry(bookmarkId, { label: nameToSend || '' }).catch(() => {});
+      patchLabel().catch(() => {});
       return;
     }
 
     let entries: LaunchEntry[];
     try {
-      entries = await fetchHistory();
+      entries = peerNodeId ? await fetchPeerHistory(peerNodeId) : await fetchHistory();
     } catch {
       return;
     }
@@ -709,7 +719,7 @@ export function createSessionActionHandlers({
       return;
     }
 
-    patchHistoryEntry(bookmarkId, { label: nameToSend || '' }).catch(() => {});
+    patchLabel().catch(() => {});
   }
 
   function renameSession(sessionId: string, newName: string | null): void {
@@ -944,11 +954,14 @@ export function createSessionActionHandlers({
     const target = resolved.target;
 
     try {
+      const peerNodeId = session.originPeerNodeId?.trim() || null;
       const label = await resolvePinnedBookmarkLabel(session, machineId, target);
       const input = buildPinnedHistoryEntryInput(session, label, target);
       const id = machineId
         ? (await createRemoteHistoryEntry(machineId, input)).id
-        : await createHistoryEntry(input);
+        : peerNodeId
+          ? await createPeerHistoryEntry(peerNodeId, input)
+          : await createHistoryEntry(input);
 
       if (!id) {
         throw new Error('The bookmark service did not return an id.');
@@ -957,7 +970,7 @@ export function createSessionActionHandlers({
       await ensurePinnedSessionBookmark(sessionRef, id);
       if (machineId) {
         await refreshHubState();
-      } else {
+      } else if (!peerNodeId) {
         refreshHistory();
       }
       animateBookmarkSaveSuccess(sessionId);
