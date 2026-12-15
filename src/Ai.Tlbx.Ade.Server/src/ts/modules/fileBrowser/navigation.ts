@@ -54,6 +54,7 @@ export class BrowserNavigation {
   private readonly uploadInput = document.createElement('input');
   private readonly uploadButton = document.createElement('button');
   private readonly error = document.createElement('div');
+  private readonly errorText = document.createElement('span');
   private readonly eventsController = new AbortController();
   private releaseBackLayer: (() => void) | null = null;
   private readonly history = new FileNavigationHistory();
@@ -103,6 +104,7 @@ export class BrowserNavigation {
     };
     this.address = bindAddressBar(location, navigate);
     this.places = new BrowserPlaces(
+      this.sessionId,
       pickerPart(this.root, '.sl-places'),
       this.locationsList,
       this.locationsMenu,
@@ -156,6 +158,16 @@ export class BrowserNavigation {
     this.error.className = 'file-browser-navigation-error';
     this.error.setAttribute('role', 'alert');
     this.error.hidden = true;
+    this.errorText.className = 'file-browser-navigation-error-text';
+    const dismissError = document.createElement('button');
+    dismissError.type = 'button';
+    dismissError.className = 'file-browser-navigation-error-dismiss';
+    dismissError.setAttribute('aria-label', t('common.close'));
+    dismissError.textContent = '×';
+    dismissError.addEventListener('click', () => {
+      this.error.hidden = true;
+    });
+    this.error.append(this.errorText, dismissError);
     actionsRow.prepend(this.locationsMenu);
     actionsRow.insertBefore(this.sessionHere, this.buttons.get('refresh') ?? null);
     actionsRow.insertBefore(this.uploadButton, this.buttons.get('refresh') ?? null);
@@ -338,7 +350,7 @@ export class BrowserNavigation {
       return await this.openDirectoryLocation(next, action, generation, this.controller.signal);
     } catch (reason: unknown) {
       if (!this.current(generation)) return false;
-      this.error.textContent =
+      this.errorText.textContent =
         reason instanceof Error ? reason.message : t('fileBrowser.unableToLoad');
       this.error.hidden = false;
       return false;
@@ -426,7 +438,7 @@ export class BrowserNavigation {
       getFileVisibility() === preferences
     ) {
       if (!data) {
-        this.error.textContent = t('fileBrowser.unableToLoad');
+        this.errorText.textContent = t('fileBrowser.unableToLoad');
         this.error.hidden = false;
         return;
       }
@@ -464,7 +476,7 @@ export class BrowserNavigation {
         },
       });
       if (result.errors.length > 0) {
-        this.error.textContent = result.errors.join(' · ');
+        this.errorText.textContent = result.errors.join(' · ');
         this.error.hidden = false;
       }
       if (result.uploaded.length > 0) {
@@ -472,7 +484,7 @@ export class BrowserNavigation {
       }
     } catch (reason: unknown) {
       if (!this.eventsController.signal.aborted) {
-        this.error.textContent =
+        this.errorText.textContent =
           reason instanceof Error ? reason.message : t('fileBrowser.uploadFailed');
         this.error.hidden = false;
       }
