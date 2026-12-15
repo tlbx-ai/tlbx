@@ -115,17 +115,30 @@ jobs:
               report('FAIL: App Store Connect returned an unexpected response format; provider data was not printed.')
               sys.exit(1)
 
-          providers = data.get('providers')
-          if not isinstance(providers, list):
-              report('FAIL: No provider list in the App Store Connect response. Top-level fields: ' + ', '.join(sorted(data)))
+          # altool on macOS 26 returns JSON:API resources, including related teams.
+          resources = data.get('data') if isinstance(data, dict) else None
+          included = data.get('included', []) if isinstance(data, dict) else []
+          if isinstance(resources, dict):
+              resources = [resources]
+          if not isinstance(resources, list) or not resources or not isinstance(included, list):
+              report('FAIL: Missing provider resources in the App Store Connect response.')
               sys.exit(1)
 
           report('PASS: App Store Connect accepted the CI Apple ID and app-specific password.')
-          matches = [provider for provider in providers if provider.get('WWDRTeamID') == os.environ['APPLE_TEAM_ID']]
-          if not matches:
-              report('FAIL: The CI Apple account does not list the configured team among its App Store Connect providers. Provider count: ' + str(len(providers)) + '.')
+          team_id = os.environ['APPLE_TEAM_ID']
+          fields = set()
+          for resource in resources + included:
+              attributes = resource.get('attributes') if isinstance(resource, dict) else None
+              if not isinstance(attributes, dict):
+                  continue
+              fields.update(attributes)
+              if any(key.lower() in ('wwdrteamid', 'teamid', 'developerteamid', 'teamidentifier')
+                     and value == team_id for key, value in attributes.items()):
+                  report('PASS: App Store Connect confirms membership in the configured team.')
+                  break
+          else:
+              report('FAIL: Configured team not found. Provider attribute names only: ' + ', '.join(sorted(fields)))
               sys.exit(1)
-          report('PASS: App Store Connect confirms the CI account belongs to the configured team. Provider count: ' + str(len(providers)) + '. Provider identifiers and account details were not printed.')
           PY
 
       - name: Check whether App Store Connect application access is also blocked
