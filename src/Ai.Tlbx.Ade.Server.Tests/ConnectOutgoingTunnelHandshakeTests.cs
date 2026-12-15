@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Ai.Tlbx.Ade.Server.Services;
 using Ai.Tlbx.Ade.Server.Services.Connect;
 using Xunit;
 
@@ -33,6 +34,7 @@ public sealed class ConnectOutgoingTunnelHandshakeTests
 
         var respFrames = new ConnectFrames();
         ConnectOutgoingTunnel? outgoing = null;
+        var responseHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Content-Type"] = "application/json" };
 
         async Task DeliverToResponderAsync(ReadOnlyMemory<byte> wireFrame, CancellationToken ct)
         {
@@ -59,7 +61,7 @@ public sealed class ConnectOutgoingTunnelHandshakeTests
                     Type = "http-result",
                     Id = env.Id,
                     Status = 200,
-                    Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Content-Type"] = "application/json" },
+                    Headers = responseHeaders,
                     Body = body
                 }, ConnectJsonContext.Default.ConnectEnvelope);
                 using var resSender = new ConnectFrameSender(
@@ -88,6 +90,13 @@ public sealed class ConnectOutgoingTunnelHandshakeTests
         Assert.True(tunnel.IsAuthenticated);
 
         var httpRes = await tunnel.SendHttpAsync("GET", "/api/sessions?localOnly=true", null, null, CancellationToken.None);
+        Assert.Null(tunnel.RequiresLogin);
+        responseHeaders[AuthService.AuthRequiredHeaderName] = "true";
+        await tunnel.SendHttpAsync("POST", "/api/auth/login", null, null, CancellationToken.None);
+        Assert.True(tunnel.RequiresLogin);
+        responseHeaders[AuthService.AuthRequiredHeaderName] = "false";
+        await tunnel.SendHttpAsync("GET", "/api/sessions?localOnly=true", null, null, CancellationToken.None);
+        Assert.False(tunnel.RequiresLogin);
         Assert.Equal(200, httpRes.Status);
         Assert.Equal("{\"ok\":true}", Encoding.UTF8.GetString(httpRes.Body));
     }

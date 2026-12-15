@@ -979,7 +979,7 @@ public sealed class ConnectV3Service : BackgroundService
                 p.SessionCount,
                 p.NeedsAttention,
                 _outgoingByPeer.TryGetValue(p.NodeId, out var t) && t.Tunnel.IsAuthenticated,
-                $"{serverBase}/{Uri.EscapeDataString(p.Name)}", p.RequiresLogin))
+                $"{serverBase}/{Uri.EscapeDataString(p.Name)}", t?.Tunnel.RequiresLogin))
             .ToArray();
 
         return new ConnectV3PeersResponse(true, cfg.ScopeName, cfg.ServerUrl, peers, cfg.BoxName, OsLabel);
@@ -1032,7 +1032,6 @@ public sealed class ConnectV3Service : BackgroundService
             try
             {
                 var res = await owner.Tunnel.SendHttpAsync(method, path, effectiveContentType, bodyBytes, ct, extraHeaders).ConfigureAwait(false);
-                peer.UpdateLoginIndicator(res.Status, res.Headers);
                 return (res, peer.NodeId, peer.Name, peer.Os);
             }
             catch (Exception) when (attempt == 0 && !ct.IsCancellationRequested)
@@ -1080,7 +1079,6 @@ public sealed class ConnectV3Service : BackgroundService
                     async (status, headers) =>
                     {
                         headStarted = true;
-                        peer.UpdateLoginIndicator(status, headers);
                         await onHead(status, headers).ConfigureAwait(false);
                     },
                     onChunk,
@@ -1411,18 +1409,6 @@ public sealed class ConnectV3Service : BackgroundService
         public bool Online { get; set; } = online;
         public string? Os { get; set; } = os;
         public string? Version { get; set; } = version;
-        // Null means unknown or an older host with pairing-only access.
-        public bool? RequiresLogin { get; private set; }
-
-        // Display only. The destination host owns the session and reports its
-        // actual state. The requested URL and a 2xx alone say nothing about it.
-        public void UpdateLoginIndicator(int status, Dictionary<string, string> headers)
-        {
-            if (!headers.TryGetValue(AuthService.AuthRequiredHeaderName, out var required)) return;
-            if (status == 401 && required == "true") RequiresLogin = true;
-            else if (status is >= 200 and < 300 && bool.TryParse(required, out var value)) RequiresLogin = value;
-        }
-
         public int SessionCount { get; set; }
         public bool NeedsAttention { get; set; }
         public long? LastSeenAt { get; set; } = online ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : null;
