@@ -83,40 +83,103 @@ export function pickerPart(root: HTMLElement, selector: string): HTMLElement {
   return element;
 }
 
+export type PickerPathStyle = 'windows' | 'posix';
+
+export function detectPickerPathStyle(path: string | null | undefined): PickerPathStyle | null {
+  const trimmed = path?.trim() ?? '';
+  if (!trimmed) return null;
+  if (/^[a-zA-Z]:([\\/]|$)/.test(trimmed) || trimmed.startsWith('\\\\')) return 'windows';
+  if (trimmed.startsWith('/')) return 'posix';
+  return null;
+}
+
+function matchesPickerPathStyle(path: string, style: PickerPathStyle | null): boolean {
+  if (!style) return true;
+  const detected = detectPickerPathStyle(path);
+  return detected === null || detected === style;
+}
+
+export interface CollectPickerPlacesOptions {
+  peerNodeId?: string | null;
+  pathStyle?: PickerPathStyle | null;
+}
+
+interface PickerRecentCandidate {
+  path: string;
+  label?: string | null;
+  providerHint?: string | null;
+}
+
+function collectPeerSessionRecentPaths(
+  peerNodeId: string,
+  pathStyle: PickerPathStyle | null,
+): PickerRecentCandidate[] {
+  const recentItems: PickerRecentCandidate[] = [];
+  for (const session of $sessionList.get()) {
+    const dir = session.currentDirectory?.trim();
+    if (session.originPeerNodeId === peerNodeId && dir && matchesPickerPathStyle(dir, pathStyle)) {
+      recentItems.push({ path: dir, providerHint: session.profileHint });
+    }
+  }
+  return recentItems;
+}
+
+function collectLocalSessionRecentPaths(
+  pathStyle: PickerPathStyle | null,
+): PickerRecentCandidate[] {
+  const recentItems: PickerRecentCandidate[] = [];
+  for (const session of $sessionList.get()) {
+    const dir = session.currentDirectory?.trim();
+    if (!session.originPeerNodeId && dir && matchesPickerPathStyle(dir, pathStyle)) {
+      recentItems.push({ path: dir, providerHint: session.profileHint });
+    }
+  }
+  return recentItems;
+}
+
 export function collectPickerPlaces(
   historyEntries = getCachedHistoryEntries() ?? [],
   conversationDirs = getCachedConversationDirs() ?? [],
+  options: CollectPickerPlacesOptions = {},
 ) {
+  const peerNodeId = options.peerNodeId?.trim() || null;
+  const pathStyle = options.pathStyle ?? null;
+
+  if (peerNodeId) {
+    return buildLauncherPlaces({
+      bookmarks: [],
+      recentPaths: collectPeerSessionRecentPaths(peerNodeId, pathStyle),
+    });
+  }
+
   const bookmarkItems = historyEntries
-    .filter((entry) => entry.isStarred && entry.workingDirectory.trim().length > 0)
+    .filter(
+      (entry) =>
+        entry.isStarred &&
+        entry.workingDirectory.trim().length > 0 &&
+        matchesPickerPathStyle(entry.workingDirectory, pathStyle),
+    )
     .sort((a, b) => a.order - b.order)
     .map((entry) => ({
       label: entry.label?.trim() || '',
       path: entry.workingDirectory.trim(),
     }));
 
-  const recentItems: Array<{ path: string; label?: string | null; providerHint?: string | null }> =
-    [];
-
-  for (const path of getRememberedLauncherRecentPaths()) {
-    recentItems.push({ path });
-  }
-  for (const session of $sessionList.get()) {
-    if (session.currentDirectory?.trim()) {
-      recentItems.push({
-        path: session.currentDirectory.trim(),
-        providerHint: session.profileHint,
-      });
-    }
-  }
-  for (const dir of conversationDirs) {
-    recentItems.push(dir);
-  }
-  for (const entry of historyEntries) {
-    if (!entry.isStarred && entry.workingDirectory.trim().length > 0) {
-      recentItems.push({ path: entry.workingDirectory.trim() });
-    }
-  }
+  const recentItems: PickerRecentCandidate[] = [
+    ...getRememberedLauncherRecentPaths()
+      .filter((path) => matchesPickerPathStyle(path, pathStyle))
+      .map((path) => ({ path })),
+    ...collectLocalSessionRecentPaths(pathStyle),
+    ...conversationDirs.filter((dir) => matchesPickerPathStyle(dir.path, pathStyle)),
+    ...historyEntries
+      .filter(
+        (entry) =>
+          !entry.isStarred &&
+          entry.workingDirectory.trim().length > 0 &&
+          matchesPickerPathStyle(entry.workingDirectory, pathStyle),
+      )
+      .map((entry) => ({ path: entry.workingDirectory.trim() })),
+  ];
 
   return buildLauncherPlaces({ bookmarks: bookmarkItems, recentPaths: recentItems });
 }
