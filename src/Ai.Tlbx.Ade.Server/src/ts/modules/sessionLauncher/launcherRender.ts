@@ -1,4 +1,4 @@
-import { addressBarHtml } from '../fileAddress';
+import { pickerHtml } from '../filePicker';
 import { escapeHtml } from '../../utils/dom';
 import { t } from '../i18n';
 import type { LaunchEntry } from '../history/historyDropdown';
@@ -8,7 +8,6 @@ import {
   normalizeHistoryAppServerControlProfile,
 } from '../history/launchMode';
 import type { LauncherSurfaceMode } from './launcherCache';
-import { normalizeLauncherPathKey, type LauncherPlaceItem } from './launcherInit';
 
 export interface LauncherRenderProviderDef {
   provider: string;
@@ -19,24 +18,8 @@ export interface LauncherRenderProviderDef {
   tuiCommand?: string | null;
 }
 
-export interface LauncherRenderEntry {
-  name: string;
-  fullPath: string;
-  isRoot: boolean;
-}
-
-const FOLDER_SVG =
-  '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.4l1.6 1.8H16A1.5 1.5 0 0 1 17.5 7.3v7.2A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5V5.5Z"/></svg>';
 const STAR_SVG =
   '<svg viewBox="0 0 20 20" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M10 2.5l2.2 4.5 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L2.8 7.7l5-.7L10 2.5Z"/></svg>';
-const CLOCK_SVG =
-  '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 6.2V10l2.6 1.6"/></svg>';
-const HOME_SVG =
-  '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5 10 3.5l7 6V16a1 1 0 0 1-1 1h-4v-4.5H8V17H4a1 1 0 0 1-1-1V9.5Z"/></svg>';
-const DRIVE_SVG =
-  '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="14" height="10" rx="2"/><circle cx="13.8" cy="10" r="1" fill="currentColor" stroke="none"/></svg>';
-const PLAY_SVG =
-  '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M4.5 3.2 12.6 8l-8.1 4.8V3.2Z"/></svg>';
 const TERMINAL_SVG =
   '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 6.5 4 3.5-4 3.5M10.5 13.5h5"/></svg>';
 const AGENT_SVG =
@@ -165,35 +148,7 @@ export function buildLauncherModalShellHtml(): string {
           <div class="sl-new-session-pane">
             <div class="sl-provider-bar" data-role="providers"></div>
             <div class="sl-provider-hint" data-role="provider-hint" hidden></div>
-            <div class="sl-picker">
-              <div class="sl-toolbar">
-                <div class="sl-nav-group">
-                  <button type="button" class="sl-icon-btn" data-action="back" title="${escapeHtml(t('sessionLauncher.back'))}" aria-label="${escapeHtml(t('sessionLauncher.back'))}" disabled>
-                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5"/></svg>
-                  </button>
-                  <button type="button" class="sl-icon-btn" data-action="up" title="${escapeHtml(t('sessionLauncher.up'))}" aria-label="${escapeHtml(t('sessionLauncher.up'))}" disabled>
-                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15V5m0 0-4 4m4-4 4 4"/></svg>
-                  </button>
-                </div>
-                ${addressBarHtml()}
-                <div class="sl-toolbar-actions">
-                  <input type="search" class="sl-filter-input" data-role="filter" placeholder="${escapeHtml(t('sessionLauncher.filterFolders'))}" aria-label="${escapeHtml(t('sessionLauncher.filterFolders'))}" spellcheck="false" autocomplete="off" />
-                  <button type="button" class="sl-icon-btn" data-action="new-folder" title="${escapeHtml(t('sessionLauncher.newFolder'))}" aria-label="${escapeHtml(t('sessionLauncher.newFolder'))}">
-                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.4l1.6 1.8H16A1.5 1.5 0 0 1 17.5 7.3v7.2A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5V5.5Z"/><path d="M10 8.5v4.5M7.75 10.75h4.5"/></svg>
-                  </button>
-                  <button type="button" class="sl-icon-btn" data-action="clone-repo" title="${escapeHtml(t('sessionLauncher.cloneRepo'))}" aria-label="${escapeHtml(t('sessionLauncher.cloneRepo'))}">
-                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5.5" r="1.8"/><circle cx="14" cy="5.5" r="1.8"/><circle cx="10" cy="14.5" r="1.8"/><path d="M6 7.3v1.5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V7.3M10 10.8v1.9"/></svg>
-                  </button>
-                </div>
-              </div>
-              <div class="sl-panes">
-                <aside class="sl-places" data-role="places" aria-label="${escapeHtml(t('sessionLauncher.places'))}"></aside>
-                <div class="sl-main">
-                  <div class="sl-status" data-role="status" hidden></div>
-                  <div class="sl-folder-list" data-role="list" role="listbox"></div>
-                </div>
-              </div>
-            </div>
+            ${pickerHtml('folders')}
             <div class="sl-footer">
               <div class="sl-footer-path" data-role="footer-path"></div>
               <div class="sl-footer-actions">
@@ -272,115 +227,6 @@ export function buildBookmarksPaneHtml(
     .join('');
 
   return `${heading}<div class="sl-bookmarks-list">${rows}</div>`;
-}
-
-export function buildPlacesSidebarHtml(args: {
-  bookmarks: ReadonlyArray<LauncherPlaceItem>;
-  recent: ReadonlyArray<LauncherPlaceItem>;
-  homePath: string;
-  roots: ReadonlyArray<LauncherRenderEntry>;
-  currentPath: string;
-  isLocal: boolean;
-}): string {
-  const { recent, homePath, roots, currentPath, isLocal } = args;
-  const activeKey = normalizeLauncherPathKey(currentPath);
-
-  const renderPlaceRow = (
-    item: { label: string; path: string; subtitle?: string },
-    iconSvg: string,
-    allowQuickLaunch: boolean,
-  ): string => {
-    const active = Boolean(activeKey) && normalizeLauncherPathKey(item.path) === activeKey;
-    const quickBtn = allowQuickLaunch
-      ? `<button type="button" class="sl-quick-launch-btn" data-quick-launch-path="${escapeHtml(item.path)}" title="${escapeHtml(t('sessionLauncher.quickLaunchHere'))}" aria-label="${escapeHtml(t('sessionLauncher.quickLaunchHere'))}">${PLAY_SVG}</button>`
-      : '';
-    return `
-      <div class="sl-place-item${active ? ' active' : ''}">
-        <button
-          type="button"
-          class="sl-place-btn"
-          data-place-path="${escapeHtml(item.path)}"
-          title="${escapeHtml(item.path)}"
-        >
-          <span class="sl-place-icon">${iconSvg}</span>
-          <span class="sl-place-label">${escapeHtml(item.label)}</span>
-        </button>
-        ${quickBtn}
-      </div>
-    `;
-  };
-
-  const sections: string[] = [];
-
-  if (isLocal && recent.length > 0) {
-    sections.push(`
-      <div class="sl-places-group">
-        <div class="sl-places-heading">${escapeHtml(t('sessionLauncher.recent'))}</div>
-        ${recent.map((item) => renderPlaceRow(item, CLOCK_SVG, true)).join('')}
-      </div>
-    `);
-  }
-
-  const locationRows: string[] = [];
-  if (homePath) {
-    locationRows.push(
-      renderPlaceRow({ label: t('sessionLauncher.home'), path: homePath }, HOME_SVG, false),
-    );
-  }
-  for (const root of roots) {
-    locationRows.push(renderPlaceRow({ label: root.name, path: root.fullPath }, DRIVE_SVG, false));
-  }
-
-  if (locationRows.length > 0) {
-    sections.push(`
-      <div class="sl-places-group">
-        <div class="sl-places-heading">${escapeHtml(t('sessionLauncher.locations'))}</div>
-        ${locationRows.join('')}
-      </div>
-    `);
-  }
-
-  return sections.join('');
-}
-
-export function buildFolderListHtml(args: {
-  entries: ReadonlyArray<LauncherRenderEntry>;
-  highlightedIndex: number;
-  filterQuery: string;
-}): string {
-  const { entries, highlightedIndex, filterQuery } = args;
-  if (entries.length === 0) {
-    const emptyText = filterQuery.trim()
-      ? t('sessionLauncher.noFilterMatches')
-      : t('sessionLauncher.empty');
-    return `<div class="sl-empty">${escapeHtml(emptyText)}</div>`;
-  }
-
-  return entries
-    .map((entry, idx) => {
-      const highlighted = idx === highlightedIndex ? ' highlighted' : '';
-      return `
-        <div class="sl-folder-row${highlighted}" data-row-index="${idx}" data-folder-path="${escapeHtml(entry.fullPath)}">
-          <button
-            type="button"
-            class="sl-folder-open"
-            data-open-path="${escapeHtml(entry.fullPath)}"
-            title="${escapeHtml(entry.fullPath)}"
-          >
-            <span class="sl-folder-icon">${FOLDER_SVG}</span>
-            <span class="sl-folder-name">${escapeHtml(entry.name)}</span>
-          </button>
-          <button
-            type="button"
-            class="sl-quick-launch-btn"
-            data-quick-launch-path="${escapeHtml(entry.fullPath)}"
-            title="${escapeHtml(t('sessionLauncher.quickLaunchHere'))}"
-            aria-label="${escapeHtml(t('sessionLauncher.quickLaunchHere'))}"
-          >${PLAY_SVG}</button>
-        </div>
-      `;
-    })
-    .join('');
 }
 
 export function formatPrimaryLaunchLabel(

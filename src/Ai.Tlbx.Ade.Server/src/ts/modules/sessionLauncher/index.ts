@@ -1,3 +1,5 @@
+import { bindPickerActions, collectPickerPlaces, renderPickerPlaces } from '../filePicker';
+import { renderPickerFolders } from '../filePickerRows';
 import { bindAddressBar } from '../fileAddress';
 import { escapeHtml } from '../../utils/dom';
 import type { AgentControllerInstallation } from '../../api/types';
@@ -13,11 +15,9 @@ import { removeHistoryEntry } from '../history/historyApi';
 import { openProviderResumePicker } from '../providerResume';
 import {
   applyLauncherBrowserDefaults,
-  buildLauncherPlaces,
   commitLauncherPathForAction,
   filterLauncherDirectoryEntries,
   resolveTuiCommandForProfile,
-  type LauncherPlaceItem,
 } from './launcherInit';
 import {
   getCachedConversationDirs,
@@ -58,9 +58,7 @@ import {
 } from './launcherApi';
 import {
   buildBookmarksPaneHtml,
-  buildFolderListHtml,
   buildLauncherModalShellHtml,
-  buildPlacesSidebarHtml,
   buildProviderBarHtml,
   formatPrimaryLaunchLabel,
   type LauncherBookmarkItem,
@@ -238,44 +236,6 @@ function resolveOpeningPresetPath(): string | null {
   }
   const recent = getRememberedLauncherRecentPaths();
   return recent[0] ?? null;
-}
-
-function collectLauncherPlaces(state: LauncherState): {
-  bookmarks: LauncherPlaceItem[];
-  recent: LauncherPlaceItem[];
-} {
-  const bookmarkItems = state.historyEntries
-    .filter((entry) => entry.isStarred && entry.workingDirectory.trim().length > 0)
-    .sort((a, b) => a.order - b.order)
-    .map((entry) => ({
-      label: entry.label?.trim() || '',
-      path: entry.workingDirectory.trim(),
-    }));
-
-  const recentItems: Array<{ path: string; label?: string | null; providerHint?: string | null }> =
-    [];
-
-  for (const path of getRememberedLauncherRecentPaths()) {
-    recentItems.push({ path });
-  }
-  for (const session of $sessionList.get()) {
-    if (session.currentDirectory?.trim()) {
-      recentItems.push({
-        path: session.currentDirectory.trim(),
-        providerHint: session.profileHint,
-      });
-    }
-  }
-  for (const dir of state.conversationDirs) {
-    recentItems.push(dir);
-  }
-  for (const entry of state.historyEntries) {
-    if (!entry.isStarred && entry.workingDirectory.trim().length > 0) {
-      recentItems.push({ path: entry.workingDirectory.trim() });
-    }
-  }
-
-  return buildLauncherPlaces({ bookmarks: bookmarkItems, recentPaths: recentItems });
 }
 
 function getLauncherTargetWarning(target: SessionLauncherTarget): string | null {
@@ -520,9 +480,8 @@ async function openSessionLauncherInternal(
         state.selectedTargetId,
       );
       const target = getSelectedTarget();
-      const { bookmarks, recent } = collectLauncherPlaces(state);
-      placesEl.innerHTML = buildPlacesSidebarHtml({
-        bookmarks,
+      const { recent } = collectPickerPlaces(state.historyEntries, state.conversationDirs);
+      renderPickerPlaces(placesEl, {
         recent,
         homePath: state.homePath,
         roots: state.roots,
@@ -545,7 +504,7 @@ async function openSessionLauncherInternal(
       if (state.highlightedIndex >= visible.length) {
         state.highlightedIndex = visible.length - 1;
       }
-      listEl.innerHTML = buildFolderListHtml({
+      renderPickerFolders(listEl, {
         entries: visible,
         highlightedIndex: state.highlightedIndex,
         filterQuery: state.filterQuery,
@@ -1092,46 +1051,18 @@ async function openSessionLauncherInternal(
       }
     });
 
-    placesEl.addEventListener('click', (event) => {
-      const target = event.target as HTMLElement | null;
-      const quickLaunch = target?.closest<HTMLElement>('[data-quick-launch-path]')?.dataset
-        .quickLaunchPath;
-      if (quickLaunch) {
-        event.stopPropagation();
-        void launch({ overridePath: quickLaunch });
-        return;
-      }
-      const placePath = target?.closest<HTMLElement>('[data-place-path]')?.dataset.placePath;
-      if (placePath) {
-        clearPendingPathFollow();
-        void loadDirectory(placePath);
-      }
-    });
-
-    placesEl.addEventListener('dblclick', (event) => {
-      const placePath = (event.target as HTMLElement | null)?.closest<HTMLElement>(
-        '[data-place-path]',
-      )?.dataset.placePath;
-      if (placePath) {
-        void launch({ overridePath: placePath });
-      }
-    });
-
-    listEl.addEventListener('click', (event) => {
-      const target = event.target as HTMLElement | null;
-      const quickLaunch = target?.closest<HTMLElement>('[data-quick-launch-path]')?.dataset
-        .quickLaunchPath;
-      if (quickLaunch) {
-        event.stopPropagation();
-        void launch({ overridePath: quickLaunch });
-        return;
-      }
-      const openPath = target?.closest<HTMLElement>('[data-open-path]')?.dataset.openPath;
-      if (openPath) {
-        clearPendingPathFollow();
-        void loadDirectory(openPath);
-      }
-    });
+    for (const host of [placesEl, listEl]) {
+      bindPickerActions(
+        host,
+        (path) => {
+          clearPendingPathFollow();
+          void loadDirectory(path);
+        },
+        (path) => {
+          void launch({ overridePath: path });
+        },
+      );
+    }
 
     bookmarksPaneEl.addEventListener('click', (event) => {
       const target = event.target as HTMLElement | null;

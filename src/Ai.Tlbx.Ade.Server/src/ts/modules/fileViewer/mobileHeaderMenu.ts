@@ -1,10 +1,10 @@
+import { historyActions, historyButton } from '../filePicker';
 import { t } from '../i18n';
 
-export type ViewerNavAction = 'back' | 'forward' | 'up';
+type ViewerNavAction = (typeof historyActions)[number];
 
 export interface MobileOverflowMenuOptions {
   viewer: HTMLElement;
-  navIcons: ReadonlyArray<readonly [ViewerNavAction, string]>;
   getNavigationBar: () => HTMLElement | null;
   onNavigate: (action: ViewerNavAction) => Promise<void>;
 }
@@ -15,7 +15,6 @@ export interface MobileOverflowMenuOptions {
  */
 export function initMobileOverflowMenu({
   viewer,
-  navIcons,
   getNavigationBar,
   onNavigate,
 }: MobileOverflowMenuOptions): void {
@@ -38,14 +37,9 @@ export function initMobileOverflowMenu({
   const navRow = document.createElement('div');
   navRow.className = 'file-viewer-mobile-menu-nav';
   const navSyncs: Array<() => void> = [];
-  for (const [action, iconPath] of navIcons) {
-    const button = document.createElement('button');
-    const label = t(`fileViewer.${action}`);
-    button.type = 'button';
-    button.className = 'btn-icon';
-    button.title = label;
-    button.setAttribute('aria-label', label);
-    button.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPath}</svg>`;
+  for (const action of historyActions) {
+    const button = historyButton(action);
+    button.classList.add('btn-icon');
     button.addEventListener('click', () => {
       menu.open = false;
       void onNavigate(action);

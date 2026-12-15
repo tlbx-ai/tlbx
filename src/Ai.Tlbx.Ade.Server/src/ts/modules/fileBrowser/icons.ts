@@ -2,7 +2,18 @@
  * Crisp unified stroke icons for the File Browser toolbar, dropdown menus, and actions.
  */
 
-const ICON_PATHS: Record<string, string> = {
+const ICON_PATHS = {
+  document: '<path d="M6 3h8l5 5v13H6zM14 3v6h5"/>',
+  pdf: '<path d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h4"/>',
+  image:
+    '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="2"/><path d="m3 18 5-5 3 3 5-6 5 6"/>',
+  video: '<rect x="2" y="5" width="14" height="14" rx="2"/><path d="m16 10 6-4v12l-6-4"/>',
+  audio:
+    '<path d="M9 18V5l12-2v13"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/>',
+  code: '<path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/>',
+  settings:
+    '<path d="M4 8h5m5 0h6M4 16h10m5 0h1"/><circle cx="11" cy="8" r="2.5"/><circle cx="16" cy="16" r="2.5"/>',
+  archive: '<path d="M3 4h18v5H3zM5 9v11h14V9M10 13h4"/>',
   sessionHere:
     '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6-3h5m-2.5-2.5v5"/>',
   back: '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>',
@@ -60,6 +71,6 @@ const ICON_PATHS: Record<string, string> = {
 export type FileBrowserIconName = keyof typeof ICON_PATHS;
 
 export function fileBrowserIcon(name: FileBrowserIconName, size = 14): string {
-  const body = ICON_PATHS[name] ?? '';
+  const body = ICON_PATHS[name];
   return `<svg class="fb-icon" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
