@@ -208,7 +208,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"os":"macos-15-intel","rid":"osx-x64","ext":""}]' || '[{"os":"macos-15","rid":"osx-arm64","ext":""},{"os":"ubuntu-24.04","rid":"linux-x64","ext":""},{"os":"ubuntu-24.04-arm","rid":"linux-arm64","ext":""}]') }}
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"os":"macos-26-intel","rid":"osx-x64","ext":""}]' || '[{"os":"macos-26","rid":"osx-arm64","ext":""},{"os":"ubuntu-24.04","rid":"linux-x64","ext":""},{"os":"ubuntu-24.04-arm","rid":"linux-arm64","ext":""}]') }}
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -456,7 +456,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             rid: osx-arm64
             ext: ''
           - os: ubuntu-24.04

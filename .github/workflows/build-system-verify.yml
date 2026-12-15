@@ -247,7 +247,7 @@ jobs:
           PY
   native-url-stdlib:
     name: Native URL parser (libc++)
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     needs: native-linux
     timeout-minutes: 5
     steps:
@@ -265,7 +265,7 @@ jobs:
   macos-context:
     if: inputs.suite == 'all' || inputs.suite == 'native'
     name: macOS CLI and MCP process identity
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -311,10 +311,10 @@ jobs:
           - os: ubuntu-24.04-arm
             rid: linux-arm64
             architecture: arm64
-          - os: macos-15-intel
+          - os: macos-26-intel
             rid: osx-x64
             architecture: x64
-          - os: macos-15
+          - os: macos-26
             rid: osx-arm64
             architecture: arm64
     runs-on: ${{ matrix.os }}
