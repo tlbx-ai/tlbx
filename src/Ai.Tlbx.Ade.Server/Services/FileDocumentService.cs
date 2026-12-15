@@ -18,15 +18,22 @@ public sealed class FileDocumentService
 
     public static string ResolvePath(string path) => ResolvePath(path, 0);
 
-    private static string ResolvePath(string path, int depth)
+    internal static string ResolveHierarchy(string path, List<(string Logical, string Physical)> hierarchy) =>
+        ResolvePath(path, 0, hierarchy);
+
+    private static string ResolvePath(string path, int depth, List<(string Logical, string Physical)>? hierarchy = null)
     {
         if (depth > 40) throw new IOException("Too many symbolic link targets while resolving the path.");
         var full = Path.GetFullPath(path);
         var root = Path.GetPathRoot(full)!;
         var current = root;
+        var logical = root;
+        hierarchy?.Add((root, root));
         foreach (var part in full[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
         {
             current = Path.Combine(current, part);
+            if (hierarchy is not null)
+                logical = Path.Combine(logical, OperatingSystem.IsWindows() ? WindowsEntryName.Read(current, part) : part);
             FileSystemInfo entry = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
             if (entry.LinkTarget is not null)
             {
@@ -35,6 +42,7 @@ public sealed class FileDocumentService
                 // Link targets may themselves use aliases in a parent component (/var on macOS).
                 current = ResolvePath(target, depth + 1);
             }
+            hierarchy?.Add((logical, current));
         }
         return current;
     }

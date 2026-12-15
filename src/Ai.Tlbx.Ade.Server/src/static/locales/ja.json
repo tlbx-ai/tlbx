@@ -626,6 +626,7 @@
   "error.passwordsNoMatch": "パスワードが一致しません",
   "fileBrowser.accessDenied": "このフォルダーへのアクセスが拒否されました。",
   "fileBrowser.actions": "操作",
+  "fileBrowser.sessionHere": "ここでセッションを開始",
   "fileBrowser.address": "Folder or file path",
   "fileBrowser.allFiltered": "All entries are hidden by the visibility filters.",
   "fileBrowser.apply": "適用",

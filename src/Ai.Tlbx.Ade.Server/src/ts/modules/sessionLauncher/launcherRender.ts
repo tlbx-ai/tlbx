@@ -1,3 +1,4 @@
+import { addressBarHtml } from '../fileAddress';
 import { escapeHtml } from '../../utils/dom';
 import { t } from '../i18n';
 import type { LaunchEntry } from '../history/historyDropdown';
@@ -7,11 +8,7 @@ import {
   normalizeHistoryAppServerControlProfile,
 } from '../history/launchMode';
 import type { LauncherSurfaceMode } from './launcherCache';
-import {
-  normalizeLauncherPathKey,
-  parsePathBreadcrumbs,
-  type LauncherPlaceItem,
-} from './launcherInit';
+import { normalizeLauncherPathKey, type LauncherPlaceItem } from './launcherInit';
 
 export interface LauncherRenderProviderDef {
   provider: string;
@@ -178,10 +175,7 @@ export function buildLauncherModalShellHtml(): string {
                     <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15V5m0 0-4 4m4-4 4 4"/></svg>
                   </button>
                 </div>
-                <div class="sl-address-bar" data-role="address-bar">
-                  <div class="sl-breadcrumbs" data-role="breadcrumbs"></div>
-                  <input type="text" class="sl-path-input" data-role="path" spellcheck="false" autocomplete="off" hidden />
-                </div>
+                ${addressBarHtml()}
                 <div class="sl-toolbar-actions">
                   <input type="search" class="sl-filter-input" data-role="filter" placeholder="${escapeHtml(t('sessionLauncher.filterFolders'))}" aria-label="${escapeHtml(t('sessionLauncher.filterFolders'))}" spellcheck="false" autocomplete="off" />
                   <button type="button" class="sl-icon-btn" data-action="new-folder" title="${escapeHtml(t('sessionLauncher.newFolder'))}" aria-label="${escapeHtml(t('sessionLauncher.newFolder'))}">
@@ -347,21 +341,6 @@ export function buildPlacesSidebarHtml(args: {
   }
 
   return sections.join('');
-}
-
-export function buildBreadcrumbsHtml(currentPath: string): string {
-  const segments = parsePathBreadcrumbs(currentPath);
-  if (segments.length === 0) {
-    return `<span class="sl-crumb-placeholder">${escapeHtml(t('sessionLauncher.loading'))}</span>`;
-  }
-
-  return segments
-    .map((segment, index) => {
-      const isLast = index === segments.length - 1;
-      const sep = index > 0 ? '<span class="sl-crumb-sep" aria-hidden="true">/</span>' : '';
-      return `${sep}<button type="button" class="sl-crumb${isLast ? ' current' : ''}" data-crumb-path="${escapeHtml(segment.fullPath)}" title="${escapeHtml(segment.fullPath)}">${escapeHtml(segment.label)}</button>`;
-    })
-    .join('');
 }
 
 export function buildFolderListHtml(args: {

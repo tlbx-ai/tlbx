@@ -26,6 +26,7 @@ import {
 } from '../fileViewer/shared';
 import { createImageView } from '../fileViewer/imageView';
 import { FileEditState, releaseFileEdits, trackFileEdits } from '../fileViewer/editState';
+import { checkFilePath } from '../fileViewer/navigationApi';
 import { FileViewLoad } from '../fileViewer/loadState';
 import { readFileDocument, writeFileDocument, type FileDocument } from '../fileViewer/documentApi';
 import { createFileSaveStatus } from '../fileViewer/saveStatus';
@@ -260,6 +261,27 @@ export function renderPreview(
     return;
   }
 
+  if (entry.isText == null) {
+    container.textContent = t('fileViewer.loading');
+    void checkFilePath(load).then((info) => {
+      if (!load.isActive()) return;
+      if (!info?.exists || info.isDirectory) {
+        container.textContent = t('fileViewer.fileNotFound');
+        return;
+      }
+      showPreview(container, { ...entry, ...info }, sessionId, load);
+    });
+    return;
+  }
+  showPreview(container, entry, sessionId, load);
+}
+
+function showPreview(
+  container: HTMLElement,
+  entry: FileTreeEntry,
+  sessionId: string,
+  load: FileViewLoad,
+): void {
   const mime = entry.mimeType ?? '';
   const viewUrl = buildViewUrl(entry.fullPath, sessionId);
   const previewKind = resolveFilePreviewKind(entry.fullPath, mime, entry.isText);

@@ -871,22 +871,29 @@ function handoffSessionContext(sessionId: string): void {
   });
 }
 
-async function createSession(): Promise<void> {
-  await runCreateSessionFlow({
-    resolveNewSessionDimensions,
-    waitForApiReachability,
-    resolveLauncherShell,
-    toHubCompositeId,
-    newlyCreatedSessions,
-    selectSession,
-    activateNewAppServerControlSession,
-    launchFromBookmark: (entry) => {
-      void spawnFromHistory(entry);
+document.addEventListener('tlbx-session-here', (event) => {
+  void createSession((event as CustomEvent<string>).detail);
+});
+
+async function createSession(preset?: string): Promise<void> {
+  await runCreateSessionFlow(
+    {
+      resolveNewSessionDimensions,
+      waitForApiReachability,
+      resolveLauncherShell,
+      toHubCompositeId,
+      newlyCreatedSessions,
+      selectSession,
+      activateNewAppServerControlSession,
+      launchFromBookmark: (entry) => {
+        void spawnFromHistory(entry);
+      },
+      logError: (msg) => {
+        log.error(msg);
+      },
     },
-    logError: (msg) => {
-      log.error(msg);
-    },
-  });
+    preset,
+  );
 }
 
 // eslint-disable-next-line complexity -- bookmark launch owns local, remote, and Agent Controller reconciliation in one guarded lifecycle.

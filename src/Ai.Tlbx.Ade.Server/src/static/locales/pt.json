@@ -626,6 +626,7 @@
   "error.passwordsNoMatch": "As senhas não coincidem",
   "fileBrowser.accessDenied": "Acesso negado a esta pasta.",
   "fileBrowser.actions": "Ações",
+  "fileBrowser.sessionHere": "Iniciar sessão aqui",
   "fileBrowser.address": "Folder or file path",
   "fileBrowser.allFiltered": "All entries are hidden by the visibility filters.",
   "fileBrowser.apply": "Aplicar",

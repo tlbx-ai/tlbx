@@ -626,6 +626,7 @@
   "error.passwordsNoMatch": "Les mots de passe ne correspondent pas",
   "fileBrowser.accessDenied": "Accès refusé à ce dossier.",
   "fileBrowser.actions": "Actions",
+  "fileBrowser.sessionHere": "Démarrer une session ici",
   "fileBrowser.address": "Folder or file path",
   "fileBrowser.allFiltered": "All entries are hidden by the visibility filters.",
   "fileBrowser.apply": "Appliquer",
