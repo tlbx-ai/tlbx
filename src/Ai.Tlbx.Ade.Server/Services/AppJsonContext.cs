@@ -16,7 +16,6 @@ using Ai.Tlbx.Ade.Server.Models.Browser;
 using Ai.Tlbx.Ade.Server.Models.Share;
 using Ai.Tlbx.Ade.Server.Models.Security;
 using Ai.Tlbx.Ade.Server.Models.WebPreview;
-using Ai.Tlbx.Ade.Server.Models.Spaces;
 using Ai.Tlbx.Ade.Server.Models.Git;
 using Ai.Tlbx.Ade.Server.Models.InputHistory;
 using Ai.Tlbx.Ade.Server.Models.ActionGraphs;
@@ -330,20 +329,6 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(CreateHistoryRequest))]
 [JsonSerializable(typeof(CreateHistoryResponse))]
 [JsonSerializable(typeof(SetBookmarkRequest))]
-[JsonSerializable(typeof(SpaceSummaryDto))]
-[JsonSerializable(typeof(List<SpaceSummaryDto>))]
-[JsonSerializable(typeof(SpaceWorkspaceDto))]
-[JsonSerializable(typeof(List<SpaceWorkspaceDto>))]
-[JsonSerializable(typeof(SpaceWorkspaceSessionDto))]
-[JsonSerializable(typeof(List<SpaceWorkspaceSessionDto>))]
-[JsonSerializable(typeof(SpaceWorktreeRecord))]
-[JsonSerializable(typeof(List<SpaceWorktreeRecord>))]
-[JsonSerializable(typeof(SpaceImportRequest))]
-[JsonSerializable(typeof(SpaceUpdateRequest))]
-[JsonSerializable(typeof(SpaceCreateWorktreeRequest))]
-[JsonSerializable(typeof(SpaceUpdateWorkspaceRequest))]
-[JsonSerializable(typeof(SpaceDeleteWorktreeRequest))]
-[JsonSerializable(typeof(SpaceLaunchRequest))]
 
 // --- Commands ---
 [JsonSerializable(typeof(ScriptDefinition))]

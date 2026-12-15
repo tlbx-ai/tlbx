@@ -19,10 +19,10 @@ public sealed class TlbxMcpFileCallProtocolTests
         var expected = new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = "existing conflict" }] };
         var calls = 0;
         var result = await TlbxMcpFileCallTool.InvokeLocalAsync(Request(new JsonObject
-            { ["toolName"] = "board_item_write", ["argumentsFile"] = path }), (tool, arguments, _) =>
+            { ["toolName"] = "work_update", ["argumentsFile"] = path }), (tool, arguments, _) =>
         {
             calls++;
-            Assert.Equal("board_item_write", tool);
+            Assert.Equal("work_update", tool);
             Assert.Equal(42, arguments["expectedRevision"].GetInt32());
             Assert.True(JsonNode.DeepEquals(payload["item"], JsonNode.Parse(arguments["item"].GetRawText())));
             return ValueTask.FromResult(expected);
@@ -67,7 +67,7 @@ public sealed class TlbxMcpFileCallProtocolTests
     public async Task InvalidJsonFileNeverDispatches(string text)
     {
         using var fixture = new PayloadFixture();
-        await AssertNotDispatched(new JsonObject { ["toolName"] = "board_create", ["argumentsFile"] = fixture.Write("invalid.json", text) });
+        await AssertNotDispatched(new JsonObject { ["toolName"] = "work_create", ["argumentsFile"] = fixture.Write("invalid.json", text) });
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public sealed class TlbxMcpFileCallProtocolTests
     {
         await AssertNotDispatched(new JsonObject { ["toolName"] = "tool_call_from_file", ["argumentsFile"] = "missing" });
         await AssertNotDispatched(new JsonObject { ["toolName"] = "workflow_run", ["argumentsFile"] = "missing" });
-        await AssertNotDispatched(new JsonObject { ["toolName"] = "board_create", ["argumentsFile"] = "missing", ["textFile"] = "missing", ["textArgument"] = "text" });
+        await AssertNotDispatched(new JsonObject { ["toolName"] = "work_create", ["argumentsFile"] = "missing", ["textFile"] = "missing", ["textArgument"] = "text" });
         await AssertNotDispatched(new JsonObject { ["toolName"] = "terminal_paste", ["textFile"] = "missing", ["textArgument"] = "text", ["arguments"] = new JsonObject { ["text"] = "do not overwrite" } });
     }
 
@@ -95,7 +95,7 @@ public sealed class TlbxMcpFileCallProtocolTests
     public async Task CancellationBeforeDispatchIsDistinctFromUncertainCancellationAfterDispatch()
     {
         using var fixture = new PayloadFixture();
-        var request = Request(new JsonObject { ["toolName"] = "board_create", ["argumentsFile"] = fixture.Write("payload.json", "{}") });
+        var request = Request(new JsonObject { ["toolName"] = "work_create", ["argumentsFile"] = fixture.Write("payload.json", "{}") });
         using var before = new CancellationTokenSource();
         await before.CancelAsync();
         var calls = 0;
@@ -116,7 +116,7 @@ public sealed class TlbxMcpFileCallProtocolTests
         using var fixture = new PayloadFixture();
         var calls = 0;
         var result = await TlbxMcpFileCallTool.InvokeLocalAsync(Request(new JsonObject
-            { ["toolName"] = "board_create", ["argumentsFile"] = fixture.Write("payload.json", "{}") }), (_, _, _) =>
+            { ["toolName"] = "work_create", ["argumentsFile"] = fixture.Write("payload.json", "{}") }), (_, _, _) =>
         { calls++; throw new HttpRequestException("lost upstream result"); }, TestContext.Current.CancellationToken);
         Assert.Equal(1, calls);
         AssertOutcome(result, dispatched: true);

@@ -1,21 +1,19 @@
-import type { Session, SpaceSummaryDto, SpaceWorkspaceDto } from '../../api/types';
+import type { Session } from '../../api/types';
 
-export function isAdHocSession(session: Pick<Session, 'isAdHoc' | 'spaceId'>): boolean {
+export function isAdHocSession(session: Pick<Session, 'isAdHoc'>): boolean {
   if (typeof session.isAdHoc === 'boolean') {
     return session.isAdHoc;
   }
 
-  return !session.spaceId?.trim();
+  return true;
 }
 
-export function resolveSessionLaunchOrigin(
-  session: Pick<Session, 'isAdHoc' | 'spaceId'>,
-): 'adhoc' | 'space' {
-  return isAdHocSession(session) ? 'adhoc' : 'space';
+export function resolveSessionLaunchOrigin(_session: Pick<Session, 'isAdHoc'>): 'adhoc' {
+  return 'adhoc';
 }
 
 export function shouldShowAdHocBookmarkAction(
-  session: Pick<Session, 'isAdHoc' | 'spaceId' | 'bookmarkId' | 'appServerControlOnly'>,
+  session: Pick<Session, 'isAdHoc' | 'bookmarkId' | 'appServerControlOnly'>,
   machineId: string | null,
   showBookmarks: boolean,
   allowAdHocSessionBookmarks: boolean,
@@ -33,39 +31,4 @@ export function shouldShowAdHocBookmarkAction(
   }
 
   return allowAdHocSessionBookmarks || !!session.bookmarkId?.trim();
-}
-
-export function getRootWorkspace(
-  space: Pick<SpaceSummaryDto, 'rootPath' | 'workspaces'>,
-): SpaceWorkspaceDto | null {
-  return (
-    space.workspaces.find((workspace) => workspace.isMain) ??
-    space.workspaces.find(
-      (workspace) =>
-        normalizeOptionalPath(workspace.path) === normalizeOptionalPath(space.rootPath),
-    ) ??
-    space.workspaces[0] ??
-    null
-  );
-}
-
-export function getChildWorkspaces(
-  space: Pick<SpaceSummaryDto, 'rootPath' | 'workspaces'>,
-): SpaceWorkspaceDto[] {
-  const rootWorkspace = getRootWorkspace(space);
-  if (!rootWorkspace) {
-    return [];
-  }
-
-  const rootPath = normalizeOptionalPath(rootWorkspace.path);
-  return space.workspaces.filter((workspace) => normalizeOptionalPath(workspace.path) !== rootPath);
-}
-
-function normalizeOptionalPath(value: string | null | undefined): string | null {
-  const trimmed = value?.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  return trimmed.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 }

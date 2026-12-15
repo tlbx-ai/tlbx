@@ -15,7 +15,6 @@ public sealed class SessionControlStateService
     private Dictionary<string, string> _profileHints = new(StringComparer.Ordinal);
     private Dictionary<string, string> _appServerControlResumeThreadIds = new(StringComparer.Ordinal);
     private Dictionary<string, AppServerControlResumePermission> _appServerControlResumePermissions = new(StringComparer.Ordinal);
-    private Dictionary<string, string> _spaceIds = new(StringComparer.Ordinal);
     private Dictionary<string, string> _workspacePaths = new(StringComparer.Ordinal);
     private Dictionary<string, string> _surfaces = new(StringComparer.Ordinal);
     private Dictionary<string, Dictionary<string, SessionPreviewState>> _previews = new(StringComparer.Ordinal);
@@ -112,19 +111,6 @@ public sealed class SessionControlStateService
             if (permission is null) _appServerControlResumePermissions.Remove(sessionId);
             else _appServerControlResumePermissions[sessionId] = permission;
             PersistLocked();
-        }
-    }
-
-    public string? GetSpaceId(string sessionId)
-    {
-        if (string.IsNullOrWhiteSpace(sessionId))
-        {
-            return null;
-        }
-
-        lock (_lock)
-        {
-            return _spaceIds.TryGetValue(sessionId, out var spaceId) ? spaceId : null;
         }
     }
 
@@ -291,35 +277,6 @@ public sealed class SessionControlStateService
             }
 
             PersistLocked();
-        }
-    }
-
-    public void SetSpaceId(string sessionId, string? spaceId)
-    {
-        if (string.IsNullOrWhiteSpace(sessionId))
-        {
-            return;
-        }
-
-        lock (_lock)
-        {
-            var normalized = spaceId?.Trim();
-            var changed = false;
-            if (string.IsNullOrWhiteSpace(normalized))
-            {
-                changed = _spaceIds.Remove(sessionId);
-            }
-            else if (!_spaceIds.TryGetValue(sessionId, out var existing) ||
-                     !string.Equals(existing, normalized, StringComparison.Ordinal))
-            {
-                _spaceIds[sessionId] = normalized;
-                changed = true;
-            }
-
-            if (changed)
-            {
-                PersistLocked();
-            }
         }
     }
 
@@ -506,7 +463,6 @@ public sealed class SessionControlStateService
             changed |= _profileHints.Remove(sessionId);
             changed |= _appServerControlResumeThreadIds.Remove(sessionId);
             changed |= _appServerControlResumePermissions.Remove(sessionId);
-            changed |= _spaceIds.Remove(sessionId);
             changed |= _workspacePaths.Remove(sessionId);
             changed |= _surfaces.Remove(sessionId);
             changed |= _previews.Remove(sessionId);
@@ -553,9 +509,6 @@ public sealed class SessionControlStateService
                 _appServerControlResumePermissions = (state.AppServerControlResumePermissions ?? new(StringComparer.Ordinal))
                     .Where(kvp => !string.IsNullOrWhiteSpace(kvp.Key) && kvp.Value is not null)
                     .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.Ordinal);
-                _spaceIds = state.SpaceIds
-                    .Where(kvp => !string.IsNullOrWhiteSpace(kvp.Key) && !string.IsNullOrWhiteSpace(kvp.Value))
-                    .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.Ordinal);
                 _workspacePaths = state.WorkspacePaths
                     .Where(kvp => !string.IsNullOrWhiteSpace(kvp.Key) && !string.IsNullOrWhiteSpace(kvp.Value))
                     .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.Ordinal);
@@ -580,7 +533,6 @@ public sealed class SessionControlStateService
                 _profileHints = new Dictionary<string, string>(StringComparer.Ordinal);
                 _appServerControlResumeThreadIds = new Dictionary<string, string>(StringComparer.Ordinal);
                 _appServerControlResumePermissions = new(StringComparer.Ordinal);
-                _spaceIds = new Dictionary<string, string>(StringComparer.Ordinal);
                 _workspacePaths = new Dictionary<string, string>(StringComparer.Ordinal);
                 _surfaces = new Dictionary<string, string>(StringComparer.Ordinal);
                 _previews = new Dictionary<string, Dictionary<string, SessionPreviewState>>(StringComparer.Ordinal);
@@ -616,9 +568,6 @@ public sealed class SessionControlStateService
                     .OrderBy(kvp => kvp.Key, StringComparer.Ordinal)
                     .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.Ordinal),
                 AppServerControlResumePermissions = new(_appServerControlResumePermissions, StringComparer.Ordinal),
-                SpaceIds = _spaceIds
-                    .OrderBy(kvp => kvp.Key, StringComparer.Ordinal)
-                    .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.Ordinal),
                 WorkspacePaths = _workspacePaths
                     .OrderBy(kvp => kvp.Key, StringComparer.Ordinal)
                     .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.Ordinal),

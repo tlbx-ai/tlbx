@@ -5281,12 +5281,6 @@
               "string"
             ]
           },
-          "spaceId": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
           "workspacePath": {
             "type": [
               "null",
@@ -6833,8 +6827,6 @@
           "inputMode",
           "fileRadar",
           "showBookmarks",
-          "showSpaces",
-          "showBoards",
           "allowAdHocSessionBookmarks",
           "showSidebarSessionFilter",
           "worktreeRootDirectory",
@@ -7118,12 +7110,6 @@
             "type": "boolean"
           },
           "showBookmarks": {
-            "type": "boolean"
-          },
-          "showSpaces": {
-            "type": "boolean"
-          },
-          "showBoards": {
             "type": "boolean"
           },
           "allowAdHocSessionBookmarks": {
@@ -7601,7 +7587,6 @@
           "order",
           "parentSessionId",
           "bookmarkId",
-          "spaceId",
           "workspacePath",
           "surface",
           "isAdHoc",
@@ -7739,12 +7724,6 @@
             ]
           },
           "bookmarkId": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "spaceId": {
             "type": [
               "null",
               "string"
@@ -9599,12 +9578,6 @@
             "type": "boolean"
           },
           "launchCommand": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "spaceId": {
             "type": [
               "null",
               "string"

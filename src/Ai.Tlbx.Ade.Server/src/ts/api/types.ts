@@ -39,7 +39,6 @@ export type SessionInfoDto = Omit<Schemas['SessionInfoDto'], 'notes' | 'topic'> 
   appServerControlResumeThreadId?: string | null;
   topic?: string | null;
   notes?: string | null;
-  spaceId?: string | null;
   workspacePath?: string | null;
   surface?: string | null;
   isAdHoc?: boolean;
@@ -724,80 +723,6 @@ export type CreateHistoryRequest = Schemas['CreateHistoryRequest'] & {
   foregroundProcessIdentity?: string | null;
 };
 export type HistoryPatchRequest = Schemas['HistoryPatchRequest'];
-
-// Spaces
-export interface SpaceWorkspaceSessionDto {
-  sessionId: string;
-  title: string;
-  surface: 'terminal' | 'codex' | 'claude' | 'grok';
-  appServerControlOnly: boolean;
-  profileHint?: string | null;
-}
-
-export interface SpaceWorkspaceDto {
-  key: string;
-  displayName: string;
-  path: string;
-  kind: 'plain' | 'worktree';
-  branch?: string | null;
-  head?: string | null;
-  isMain: boolean;
-  isDetached: boolean;
-  locked: boolean;
-  prunable: boolean;
-  changeCount: number;
-  hasChanges: boolean;
-  hasActiveAiSession: boolean;
-  activeSessions: SpaceWorkspaceSessionDto[];
-}
-
-export interface SpaceSummaryDto {
-  id: string;
-  displayName: string;
-  label: string;
-  kind: 'plain' | 'git';
-  rootPath: string;
-  importedPath: string;
-  commonRepoId?: string | null;
-  isPinned: boolean;
-  canInitGit: boolean;
-  canCreateWorktree: boolean;
-  primaryWorkspaceKey?: string | null;
-  createdAtUtc: string;
-  updatedAtUtc: string;
-  workspaces: SpaceWorkspaceDto[];
-}
-
-export interface SpaceImportRequest {
-  path: string;
-  label?: string | null;
-}
-
-export interface SpaceUpdateRequest {
-  label?: string | null;
-  isPinned?: boolean | null;
-}
-
-export interface SpaceCreateWorktreeRequest {
-  path: string;
-  branchName: string;
-  name?: string | null;
-}
-
-export interface SpaceUpdateWorkspaceRequest {
-  label?: string | null;
-}
-
-export interface SpaceDeleteWorktreeRequest {
-  force?: boolean;
-}
-
-export interface SpaceLaunchRequest {
-  surface: 'terminal' | 'codex' | 'claude' | 'grok';
-  cols?: number;
-  rows?: number;
-  shell?: string | null;
-}
 
 // Shells & Users
 export type ShellInfoDto = Schemas['ShellInfoDto'];

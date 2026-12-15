@@ -60,7 +60,6 @@ export function createPendingSession(
     order: Date.now(),
     parentSessionId: null,
     bookmarkId: details.bookmarkId ?? null,
-    spaceId: null,
     workspacePath: null,
     surface: null,
     isAdHoc: true,

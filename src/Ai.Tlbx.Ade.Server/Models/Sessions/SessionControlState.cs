@@ -10,7 +10,6 @@ public sealed class SessionControlState
     public Dictionary<string, string> ProfileHints { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> AppServerControlResumeThreadIds { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, AppServerControlResumePermission> AppServerControlResumePermissions { get; set; } = new(StringComparer.Ordinal);
-    public Dictionary<string, string> SpaceIds { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> WorkspacePaths { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> Surfaces { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, Dictionary<string, SessionPreviewState>> Previews { get; set; } = new(StringComparer.Ordinal);

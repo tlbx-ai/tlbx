@@ -26,7 +26,6 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     order: 0,
     parentSessionId: null,
     bookmarkId: null,
-    spaceId: null,
     workspacePath: null,
     surface: null,
     isAdHoc: true,

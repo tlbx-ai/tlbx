@@ -22,7 +22,6 @@ using Ai.Tlbx.Ade.Server.Services.Hosting;
 using Ai.Tlbx.Ade.Server.Services.Share;
 using Ai.Tlbx.Ade.Server.Services.Security;
 using Ai.Tlbx.Ade.Server.Services.Power;
-using Ai.Tlbx.Ade.Server.Services.Spaces;
 using Microsoft.AspNetCore.ResponseCompression;
 
 namespace Ai.Tlbx.Ade.Server.Startup;
@@ -115,7 +114,6 @@ public static class ServerSetup
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default);
-            options.SerializerOptions.TypeInfoResolverChain.Insert(0, Services.Boards.BoardJsonContext.Default);
         });
 
         builder.Services.AddSingleton(settingsService);
@@ -208,8 +206,6 @@ public static class ServerSetup
         builder.Services.AddSingleton<InputHistoryService>();
         builder.Services.AddSingleton<ControlPlaneService>();
         builder.Services.AddSingleton<ActionGraphService>();
-        builder.Services.AddSingleton<Services.Boards.BoardService>();
-        builder.Services.AddSingleton<SpaceService>();
         builder.Services.AddSingleton<SessionPathAllowlistService>();
         builder.Services.AddSingleton<GitWatcherService>();
         builder.Services.AddSingleton<SessionGitMetadataService>();

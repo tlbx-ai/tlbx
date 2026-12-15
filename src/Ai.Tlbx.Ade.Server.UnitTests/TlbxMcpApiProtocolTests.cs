@@ -176,9 +176,9 @@ public sealed class TlbxMcpApiProtocolTests
     [Fact]
     public void OmittedBodyFieldsRemainOmittedAndFixedPromptModeCannotBeOverridden()
     {
-        var operation = Operation("board_update");
-        var omitted = operation.Bind(Args("{\"boardId\":\"board\"}"), "self");
-        var cleared = operation.Bind(Args("{\"boardId\":\"board\",\"title\":null}"), "self");
+        var operation = Operation("work_update");
+        var omitted = operation.Bind(Args("{\"workId\":\"work-1\"}"), "self");
+        var cleared = operation.Bind(Args("{\"workId\":\"work-1\",\"title\":null}"), "self");
         Assert.False(JsonNode.Parse(omitted.Body!)!.AsObject().ContainsKey("title"));
         Assert.True(JsonNode.Parse(cleared.Body!)!.AsObject().ContainsKey("title"));
         Assert.Throws<McpApiArgumentException>(() => Operation("terminal_prompt_now").Bind(Args("{\"text\":\"hello\",\"interruptFirst\":false}"), "self"));

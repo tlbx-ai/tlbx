@@ -4691,7 +4691,6 @@ export interface components {
       rows: number;
       shell?: null | string;
       workingDirectory?: null | string;
-      spaceId?: null | string;
       workspacePath?: null | string;
       surface?: null | string;
       name?: null | string;
@@ -5134,8 +5133,6 @@ export interface components {
       inputMode: string;
       fileRadar: boolean;
       showBookmarks: boolean;
-      showSpaces: boolean;
-      showBoards: boolean;
       allowAdHocSessionBookmarks: boolean;
       showSidebarSessionFilter: boolean;
       worktreeRootDirectory: string;
@@ -5296,7 +5293,6 @@ export interface components {
       order: number;
       parentSessionId: null | string;
       bookmarkId: null | string;
-      spaceId: null | string;
       workspacePath: null | string;
       surface: null | string;
       isAdHoc: boolean;
@@ -5736,7 +5732,6 @@ export interface components {
       profile?: null | string;
       appServerControlOnly: boolean;
       launchCommand?: null | string;
-      spaceId?: null | string;
       workspacePath?: null | string;
       surface?: null | string;
       /** Format: int32 */

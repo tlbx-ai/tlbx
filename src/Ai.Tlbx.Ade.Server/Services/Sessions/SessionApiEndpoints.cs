@@ -20,7 +20,6 @@ using Ai.Tlbx.Ade.Server.Services.Tmux;
 using Ai.Tlbx.Ade.Server.Services.Updates;
 using Ai.Tlbx.Ade.Server.Services.WebPreview;
 using Ai.Tlbx.Ade.Server.Services.Browser;
-using Ai.Tlbx.Ade.Server.Services.Boards;
 using Microsoft.AspNetCore.Mvc;
 namespace Ai.Tlbx.Ade.Server.Services.Sessions;
 
@@ -363,7 +362,6 @@ public static partial class SessionApiEndpoints
                 rows,
                 shellType?.ToString(),
                 request?.WorkingDirectory,
-                request?.SpaceId,
                 request?.WorkspacePath,
                 request?.Surface,
                 launchCommand,
@@ -387,15 +385,12 @@ public static partial class SessionApiEndpoints
                     }
 
                     var launchedSession = result.Session!;
-                    ApplySessionSpaceMetadata(
+                    ApplySessionWorkspaceMetadata(
                         sessionManager,
                         launchedSession.Id,
-                        request?.SpaceId,
                         request?.WorkspacePath,
                         request?.Surface,
-                        string.IsNullOrWhiteSpace(request?.SpaceId)
-                            ? SessionLaunchOrigins.AdHoc
-                            : SessionLaunchOrigins.Space);
+                        SessionLaunchOrigins.AdHoc);
                     if (!string.IsNullOrWhiteSpace(request?.Name))
                     {
                         await sessionManager.SetSessionNameAsync(
@@ -457,7 +452,6 @@ public static partial class SessionApiEndpoints
                     return Results.Conflict("The source working directory is unavailable.");
 
                 request.WorkingDirectory = handoffSource.CurrentDirectory;
-                request.SpaceId = handoffSource.SpaceId;
                 request.WorkspacePath = handoffSource.WorkspacePath;
                 request.ResumeThreadId = null;
             }
@@ -496,15 +490,12 @@ public static partial class SessionApiEndpoints
                 }
             }
 
-            ApplySessionSpaceMetadata(
+            ApplySessionWorkspaceMetadata(
                 sessionManager,
                 sessionId,
-                request.SpaceId,
                 request.WorkspacePath,
                 request.Surface,
-                string.IsNullOrWhiteSpace(request.SpaceId)
-                    ? SessionLaunchOrigins.AdHoc
-                    : SessionLaunchOrigins.Space);
+                SessionLaunchOrigins.AdHoc);
 
             if (request.AgentControlled)
             {
@@ -638,7 +629,6 @@ public static partial class SessionApiEndpoints
             }, AppJsonContext.Default.WorkerBootstrapResponse);
         }
         app.MapPost("/api/workers/bootstrap", (WorkerBootstrapRequest request, CancellationToken ct) => BootstrapWorker(request, ct));
-        BoardSessionEndpoints.Map(app, BootstrapWorker, SubmitPrompt);
         ConversationHistoryEndpoints.Map(app, BootstrapWorker);
 
         app.MapGet("/api/providers/{provider}/resume-candidates", async Task<IResult> (
@@ -2942,16 +2932,14 @@ public static partial class SessionApiEndpoints
         return response;
     }
 
-    private static void ApplySessionSpaceMetadata(
+    private static void ApplySessionWorkspaceMetadata(
         TtyHostSessionManager sessionManager,
         string sessionId,
-        string? spaceId,
         string? workspacePath,
         string? surface,
         string? launchOrigin)
     {
         sessionManager.SetLaunchOrigin(sessionId, launchOrigin);
-        sessionManager.SetSpaceId(sessionId, spaceId);
         sessionManager.SetWorkspacePath(sessionId, workspacePath);
         sessionManager.SetSurface(sessionId, surface);
     }
@@ -3443,7 +3431,6 @@ public static partial class SessionApiEndpoints
         int rows,
         string? shell,
         string? workingDirectory,
-        string? spaceId,
         string? workspacePath,
         string? surface,
         string? launchCommand,
@@ -3456,7 +3443,6 @@ public static partial class SessionApiEndpoints
             rows.ToString(CultureInfo.InvariantCulture),
             shell ?? string.Empty,
             workingDirectory ?? string.Empty,
-            spaceId ?? string.Empty,
             workspacePath ?? string.Empty,
             surface ?? string.Empty,
             launchCommand ?? string.Empty,
