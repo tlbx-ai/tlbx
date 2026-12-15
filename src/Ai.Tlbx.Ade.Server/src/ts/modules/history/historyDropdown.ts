@@ -16,7 +16,6 @@ import { icon } from '../../constants';
 import { t } from '../i18n';
 import { createLogger } from '../logging';
 import { formatRuntimeDisplay } from '../sidebar/processDisplay';
-import { closeSpacesDropdown } from '../spaces';
 import { formatHistoryDirectoryDisplay } from './historyPathDisplay';
 import { getHistoryModeBadgeText, getHistoryModeDisplayText } from './launchMode';
 
@@ -54,7 +53,6 @@ export function initHistoryDropdown(
   onRenameEntry = renameCallback ?? null;
   createDropdownElement();
   document.getElementById('btn-bookmarks')?.addEventListener('click', () => {
-    closeSpacesDropdown();
     toggleHistoryDropdown();
   });
   void loadHistory();

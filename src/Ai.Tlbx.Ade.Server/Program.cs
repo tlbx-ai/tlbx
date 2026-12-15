@@ -19,7 +19,6 @@ using Ai.Tlbx.Ade.Server.Services.Share;
 using Ai.Tlbx.Ade.Server.Services.Security;
 using Ai.Tlbx.Ade.Server.Services.Power;
 using Ai.Tlbx.Ade.Server.Services.Hosting;
-using Ai.Tlbx.Ade.Server.Services.Spaces;
 namespace Ai.Tlbx.Ade.Server;
 
 public class Program
@@ -80,7 +79,7 @@ public class Program
     public static async Task Main(string[] args)
     {
         var isPreflightStartup = args.Any(static a => string.Equals(a, "--preflight-startup", StringComparison.OrdinalIgnoreCase));
-        var isCliSubcommand = args.Length > 0 && args[0] is "mcp" or "mcp-process-worker" or "connect-worker" or "computer-use-helper" or "computer-use-worker" or "board" or "boards";
+        var isCliSubcommand = args.Length > 0 && args[0] is "mcp" or "mcp-process-worker" or "connect-worker" or "computer-use-helper" or "computer-use-worker";
         var skipEventLog = isPreflightStartup || isCliSubcommand;
         try
         {
@@ -289,7 +288,6 @@ public class Program
         var inputHistoryService = app.Services.GetRequiredService<InputHistoryService>();
         var controlPlaneService = app.Services.GetRequiredService<ControlPlaneService>();
         var actionGraphService = app.Services.GetRequiredService<ActionGraphService>();
-        var spaceService = app.Services.GetRequiredService<SpaceService>();
         var sessionPathAllowlistService = app.Services.GetRequiredService<SessionPathAllowlistService>();
         var gitWatcher = app.Services.GetRequiredService<GitWatcherService>();
         gitWatcher.ConfigureSessionValidator(sessionId => sessionManager.GetSession(sessionId) is not null);
@@ -493,15 +491,6 @@ public class Program
             muxManager,
             inputHistoryService,
             terminalSizeControlService);
-        SpaceEndpoints.MapSpaceEndpoints(
-            app,
-            spaceService,
-            sessionManager,
-            agentFeed,
-            sessionSupervisor,
-            appServerControlRuntime,
-            workerSessionRegistry,
-            terminalSizeControlService);
         SessionLayoutEndpoints.MapSessionLayoutEndpoints(app, sessionManager, layoutStateService);
         SessionWorkspaceEndpoints.MapSessionWorkspaceEndpoints(app, sessionManager, gitWatcher, settingsService);
         if (tmuxDispatcher is not null && tmuxLayoutBridge is not null)
@@ -530,7 +519,6 @@ public class Program
             inputHistoryService);
         ActionGraphEndpoints.MapActionGraphEndpoints(app, actionGraphService);
         Services.Mods.ModEndpoints.MapModEndpoints(app, app.Services.GetRequiredService<Services.Mods.ModStorageService>());
-        Services.Boards.BoardEndpoints.MapBoardEndpoints(app, app.Services.GetRequiredService<Services.Boards.BoardService>());
         FileEndpoints.MapFileEndpoints(app, sessionManager, sessionPathAllowlistService, settingsService, gitWatcher);
         GitEndpoints.MapGitEndpoints(app, gitWatcher, sessionManager, sessionGitMetadata);
         CommandEndpoints.MapCommandEndpoints(app, commandService, sessionManager);
@@ -654,7 +642,6 @@ public class Program
         await sessionUpdateStateService.RestoreAsync(sessionManager, gitWatcher, layoutStateService, shutdownService.Token);
         app.Services.GetRequiredService<SessionControlStateService>()
             .PrunePreviewsToValidSessions(sessionManager.GetAllSessions().Select(session => session.Id));
-        await spaceService.ReconcileSessionBindingsAsync(sessionManager, shutdownService.Token);
         managerBarQueueService.PruneToValidSessions(sessionManager.GetAllSessions().Select(s => s.Id));
         managerBarQueueService.Start();
         var layoutSnapshot = layoutStateService.PruneToValidSessions(sessionManager.GetAllSessions().Select(s => s.Id));

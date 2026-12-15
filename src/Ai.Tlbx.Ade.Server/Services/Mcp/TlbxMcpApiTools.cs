@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
-using Ai.Tlbx.Ade.Server.Services.Boards;
 using ModelContextProtocol.Server;
 
 namespace Ai.Tlbx.Ade.Server.Services.Mcp;
@@ -202,20 +201,6 @@ internal static partial class TlbxMcpApiTools
         yield return D("repo_remove", "DELETE", "/api/git/repos", "Remove an explicit watched repository binding from the target session.").With(SessionQuery(), Q("repoRoot", required: true));
         yield return ScopedBody("repo_refresh", "POST", "/api/git/repos/refresh", "Refresh repository state for the target session; optionally select one repoRoot. Returns Git counts by default; details:true includes full file lists and commit history.", AppJsonContext.Default.GitRepoRefreshRequest).With(Q("details", "boolean", "false"));
 
-        yield return D("boards_list", "GET", "/api/boards", "List boards and current revision tokens.");
-        yield return Board("board_get", "GET", "/api/boards/{id}", "Read a board and its current revision.");
-        yield return Body("board_create", "POST", "/api/boards", "Create a board with the full existing BoardPatch schema.", BoardJsonContext.Default.BoardPatch);
-        yield return Board("board_update", "PATCH", "/api/boards/{id}", "Update a board with expectedRevision conflict protection.", BoardJsonContext.Default.BoardPatch);
-        yield return Board("board_set_viewport", "PATCH", "/api/boards/{id}/viewport", "Set board canvas viewport using its native viewport schema.", BoardJsonContext.Default.BoardViewport);
-        yield return Board("board_delete", "DELETE", "/api/boards/{id}", "Delete a board using the current expectedRevision; read the board before deleting.").With(Q("expectedRevision", "integer", required: true));
-        yield return Board("board_item_add", "POST", "/api/boards/{id}/items", "Add an item with the full structured item and revision contract.", BoardJsonContext.Default.BoardItemWrite);
-        yield return BoardItem("board_item_get", "GET", "/api/boards/{id}/items/{itemId}", "Read an exact board item and revision.");
-        yield return BoardItem("board_item_write", "PUT", "/api/boards/{id}/items/{itemId}", "Write a board item using expectedRevision and the complete structured item payload.", BoardJsonContext.Default.BoardItemWrite);
-        yield return BoardItem("board_item_remove", "DELETE", "/api/boards/{id}/items/{itemId}", "Remove an exact board item with expectedRevision conflict protection.").With(Q("expectedRevision", "integer", required: true));
-        yield return BoardItem("board_browser_command", "POST", "/api/boards/{id}/items/{itemId}/browser-command", "Execute the existing typed board-browser command, retaining board scope and browser ownership.", AppJsonContext.Default.BrowserCommandRequest);
-        yield return BoardItem("board_launch", "POST", "/api/boards/{id}/items/{itemId}/launch", "Launch the item using exact requestId, expectedRevision, entry, workingDirectory, launchCommand and profile.", BoardJsonContext.Default.BoardLaunchRequest);
-        yield return Board("board_launches", "GET", "/api/boards/{id}/launches", "List board launches with itemId, limit and offset filters.").With(Q("itemId"), Q("limit", "integer"), Q("offset", "integer"));
-
         yield return D("update_status", "GET", "/api/update/check", "Check the existing update channel without applying an update.");
         yield return D("update_apply", "POST", "/api/update/apply", "Start the existing update workflow. The connection may restart; never replay an unobserved apply automatically. Inspect update_status after reconnection.")
             .With(Q("source"), Q("detached", "boolean", "true"), Q("forceFull", "boolean", "false"));
@@ -257,10 +242,6 @@ internal static partial class TlbxMcpApiTools
         new(name, method, path, description) { SessionBody = "sessionId", BodyType = type };
     private static McpApiOperation Remote(string name, string path, string remote, string description) =>
         new(name, "GET", path, description) { RemotePattern = remote };
-    private static McpApiOperation Board(string name, string method, string path, string description, JsonTypeInfo? type = null) =>
-        new McpApiOperation(name, method, path, description) { BodyType = type }.Path("id", "boardId");
-    private static McpApiOperation BoardItem(string name, string method, string path, string description, JsonTypeInfo? type = null) =>
-        Board(name, method, path, description, type).Path("itemId", "itemId");
     private static McpApiParameter Q(string name, string type = "string", string? defaultValue = null, bool required = false) =>
         new(name, name, new JsonObject { ["type"] = type }, required, defaultValue);
     private static McpApiParameter P(string name, string? query, JsonObject schema) => new(name, query, schema);

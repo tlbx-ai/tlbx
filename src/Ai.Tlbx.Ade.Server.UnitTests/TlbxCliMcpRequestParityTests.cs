@@ -159,39 +159,6 @@ public sealed partial class TlbxCliScriptWriterTests
         ("agent_session_create", """{"name":"Grüße 東京","workingDirectory":"/repo mit 空","profile":"codex"}""", "Mt-AcpNew -Name 'Grüße 東京' -Cwd '/repo mit 空' -Profile codex", "mt_acp_new 'Grüße 東京' '/repo mit 空' codex"),
         ("agent_compact", """{"targetSessionId":"1234abcd"}""", "Mt-AcpCompact -SessionId 1234abcd", "mt_acp_compact 1234abcd"),
         .. new[] { ("Enter", "enter"), ("C-c", "ctrlc"), ("Escape", "escape"), ("Up", "up"), ("Down", "down"), ("Left", "left"), ("Right", "right") }
-            .Select(key => ("terminal_send_keys", "{\"targetSessionId\":\"1234abcd\",\"keys\":[\"" + key.Item1 + "\"]}", "mt_" + key.Item2 + " 1234abcd", "mt_" + key.Item2 + " 1234abcd")),
-        .. BoardRequestParityCases()
+            .Select(key => ("terminal_send_keys", "{\"targetSessionId\":\"1234abcd\",\"keys\":[\"" + key.Item1 + "\"]}", "mt_" + key.Item2 + " 1234abcd", "mt_" + key.Item2 + " 1234abcd"))
     ];
-
-    private static (string Tool, string Arguments, string PowerShell, string Bash)[] BoardRequestParityCases()
-    {
-        const string board = "11111111111111111111111111111111";
-        const string item = "22222222222222222222222222222222";
-        (string, string, string, string) Case(string tool, string action, string? body = null, bool itemScope = false, bool revision = false)
-        {
-            var arguments = body is null ? new JsonObject() : JsonNode.Parse(body)!.AsObject();
-            var command = "mt_board " + action;
-            if (action is not ("list" or "create")) { arguments["boardId"] = board; command += " " + board; }
-            if (itemScope) { arguments["itemId"] = item; command += " " + item; }
-            if (revision) { arguments["expectedRevision"] = 7; command += " 7"; }
-            if (body is not null) command += " '" + body + "'";
-            return (tool, arguments.ToJsonString(), command, command);
-        }
-        return
-        [
-            Case("boards_list", "list"),
-            Case("board_get", "get"),
-            Case("board_item_get", "item", itemScope: true),
-            Case("board_create", "create", """{"title":"Grüße 東京","workingDirectory":"/repo mit 空","sessionProfile":"codex"}"""),
-            Case("board_update", "update", """{"expectedRevision":7,"title":"Grüße 東京","launchCommand":"echo Grüße"}"""),
-            Case("board_set_viewport", "viewport", """{"panX":1.25,"panY":-2.5,"zoom":0.75}"""),
-            Case("board_delete", "delete", revision: true),
-            Case("board_item_add", "add", """{"expectedRevision":7,"item":{"kind":"note","title":"Grüße 東京","text":"note","x":1.25,"y":-2.5}}"""),
-            Case("board_item_write", "write", """{"expectedRevision":7,"item":{"kind":"note","title":"Grüße 東京","text":"note","x":1.25,"y":-2.5}}""", itemScope: true),
-            Case("board_item_remove", "remove", itemScope: true, revision: true),
-            Case("board_browser_command", "browser", """{"command":"fill","selector":"input","value":"Grüße 東京","previewName":"named"}""", itemScope: true),
-            Case("board_launch", "launch", """{"requestId":"request-1","expectedRevision":7,"entryId":"entry-1","workingDirectory":"/repo mit 空","launchCommand":"echo Grüße","profile":"codex","appServerControlOnly":false}""", itemScope: true),
-            Case("board_launches", "launches")
-        ];
-    }
 }

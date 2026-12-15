@@ -143,7 +143,7 @@ describe('bookmark title and dedupe consistency', () => {
   it('hides bookmark action for remote ACP sessions while allowing local ACP and remote terminals', () => {
     expect(
       shouldShowAdHocBookmarkAction(
-        { isAdHoc: true, spaceId: null, bookmarkId: null, appServerControlOnly: true },
+        { isAdHoc: true, bookmarkId: null, appServerControlOnly: true },
         'machine-1',
         true,
         true,
@@ -152,7 +152,7 @@ describe('bookmark title and dedupe consistency', () => {
 
     expect(
       shouldShowAdHocBookmarkAction(
-        { isAdHoc: true, spaceId: null, bookmarkId: null, appServerControlOnly: true },
+        { isAdHoc: true, bookmarkId: null, appServerControlOnly: true },
         null,
         true,
         true,
@@ -161,7 +161,7 @@ describe('bookmark title and dedupe consistency', () => {
 
     expect(
       shouldShowAdHocBookmarkAction(
-        { isAdHoc: true, spaceId: null, bookmarkId: null, appServerControlOnly: false },
+        { isAdHoc: true, bookmarkId: null, appServerControlOnly: false },
         'machine-1',
         true,
         true,

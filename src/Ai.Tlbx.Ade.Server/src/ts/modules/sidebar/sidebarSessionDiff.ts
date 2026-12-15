@@ -50,7 +50,6 @@ function getSidebarStructuralSignature(session: Session): string {
     session.shellType,
     session.workspacePath,
     session.workspacePath ? '' : session.currentDirectory,
-    session.spaceId,
     session.isAdHoc,
     session.bookmarkId,
     session.parentSessionId,

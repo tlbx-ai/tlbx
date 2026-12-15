@@ -4,13 +4,7 @@ import type {
   GlobalHistoryEntryDto,
   SessionInfoDto,
 } from '../../api/types';
-import {
-  $actionGraphsOpen,
-  $boardsOpen,
-  $globalHistoryOpen,
-  $operatorOpen,
-  $settingsOpen,
-} from '../../stores';
+import { $actionGraphsOpen, $globalHistoryOpen, $operatorOpen, $settingsOpen } from '../../stores';
 import { getCurrentLocale, t } from '../i18n';
 import { formatRelativeAge } from '../history/inputHistoryPanel';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
@@ -152,7 +146,7 @@ class GlobalHistoryWorkspace {
       navBtn?.classList.toggle('active', open);
     });
 
-    for (const store of [$settingsOpen, $boardsOpen, $operatorOpen, $actionGraphsOpen]) {
+    for (const store of [$settingsOpen, $operatorOpen, $actionGraphsOpen]) {
       store.subscribe((open) => {
         if (open && $globalHistoryOpen.get()) {
           this.close();

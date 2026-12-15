@@ -26,7 +26,6 @@ export function getHubSidebarRenderSignature(): string {
           session.shellType,
           session.currentDirectory,
           session.workspacePath,
-          session.spaceId,
           session.isAdHoc,
           session.bookmarkId,
           session.parentSessionId,

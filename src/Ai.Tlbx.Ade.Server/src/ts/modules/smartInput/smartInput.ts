@@ -62,7 +62,6 @@ import {
   $actionGraphsOpen,
   $currentSettings,
   $activeSessionId,
-  $boardsOpen,
   $focusedSessionId,
   $globalHistoryOpen,
   $layout,
@@ -429,7 +428,6 @@ function isFooterSuppressed(): boolean {
   return (
     $settingsOpen.get() ||
     $actionGraphsOpen.get() ||
-    $boardsOpen.get() ||
     $globalHistoryOpen.get() ||
     Boolean($layout.get().root) ||
     (!!sessionId && getActiveTab(sessionId) === 'files')
@@ -1673,7 +1671,6 @@ export function initSmartInput(): void {
   $actionGraphsOpen.subscribe(() => {
     syncSmartInputVisibility();
   });
-  $boardsOpen.subscribe(syncSmartInputVisibility);
   $globalHistoryOpen.subscribe(syncSmartInputVisibility);
 
   $voiceAvailable.subscribe(() => {

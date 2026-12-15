@@ -396,11 +396,6 @@ public sealed class SettingsService
             settings.ShowBookmarks = true;
         }
 
-        if (!json.Contains("\"showSpaces\"", StringComparison.OrdinalIgnoreCase))
-        {
-            settings.ShowSpaces = true;
-        }
-
         if (!json.Contains("\"agentWarmPoolEnabled\"", StringComparison.OrdinalIgnoreCase))
         {
             settings.AgentWarmPoolEnabled = true;
@@ -625,8 +620,6 @@ public sealed class SettingsService
         current.InputMode = old.InputMode;
         current.FileRadar = old.FileRadar;
         current.ShowSidebarSessionFilter = old.ShowSidebarSessionFilter;
-        current.ShowSpaces = old.ShowSpaces;
-        current.ShowBoards = old.ShowBoards;
         current.ManagerBarEnabled = old.ManagerBarEnabled;
         current.ManagerBarButtons = ManagerBarButton.NormalizeList(old.ManagerBarButtons);
         current.TmuxCompatibility = old.TmuxCompatibility;

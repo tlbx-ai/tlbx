@@ -490,7 +490,6 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
             Order = 10_000 + remote.Order,
             ParentSessionId = parentAlias,
             BookmarkId = remote.BookmarkId,
-            SpaceId = null,
             WorkspacePath = null,
             Surface = remote.Surface,
             IsAdHoc = true,

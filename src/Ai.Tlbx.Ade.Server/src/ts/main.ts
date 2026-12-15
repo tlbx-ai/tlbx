@@ -1,5 +1,4 @@
 import { recoverSettingsAfterBrowserResume } from './modules/comms/settingsChannel';
-import { initBoards, initDetachedBoard } from './modules/boards';
 import { initGlobalHistoryView } from './modules/globalHistory';
 import { initMobileFullscreen } from './modules/fullscreen';
 /**
@@ -102,7 +101,6 @@ import {
 import { initDiagnosticsPanel } from './modules/diagnostics';
 import {
   animateBookmarkSaveSuccess,
-  closeHistoryDropdown,
   getBookmarkSurfaceType,
   initHistoryDropdown,
   initSessionInputHistoryMenus,
@@ -195,8 +193,6 @@ import {
   openContextHandoff,
 } from './modules/appServerControl/contextHandoff';
 import { openProviderResumePicker, type ResumeProvider } from './modules/providerResume';
-import { initSpacesDropdown, toggleSpacesDropdown } from './modules/spaces';
-import { initSpacesRuntime, type SpaceSurface } from './modules/spaces/runtime';
 import { initOperatorView } from './modules/operator';
 import { initActionGraphsView } from './modules/actionGraphs';
 import { createMidtermPerfDebugApi } from './modules/perf/midtermPerfDebug';
@@ -211,7 +207,6 @@ import {
 } from './state';
 import {
   $activeSessionId,
-  $boardsOpen,
   $globalHistoryOpen,
   $settingsOpen,
   $operatorOpen,
@@ -372,8 +367,6 @@ async function init(): Promise<void> {
   // still loading. Capture that one-shot event before the first await.
   initPwaInstall();
   await initI18n();
-  if (await initDetachedBoard()) return;
-  initBoards(selectSession);
   initGlobalHistoryView(selectSession, activateNewAppServerControlSession);
   initUpdateUi();
   initUpdateRuntime();
@@ -408,46 +401,6 @@ async function init(): Promise<void> {
   initSessionInputHistoryMenus();
   initOperatorView({ onSelectSession: selectSession });
   initActionGraphsView({ onSelectSession: selectSession });
-  const spacesRuntimeOptions = {
-    resolveLaunchDimensions: resolveNewSessionDimensions,
-    resolveShell: resolveLauncherShell,
-    onOpenLocalSession: (session: Session, surface: SpaceSurface) => {
-      setSession(session);
-      newlyCreatedSessions.add(session.id);
-      if (surface !== 'terminal') {
-        setSessionAppServerControlAvailability(session.id, true);
-      }
-
-      selectSession(session.id);
-      if (surface !== 'terminal') {
-        requestAnimationFrame(() => {
-          switchTab(session.id, 'agent');
-        });
-      }
-    },
-    onOpenRemoteSession: async (machineId: string, sessionId: string, surface: SpaceSurface) => {
-      await refreshHubState();
-      const compositeId = toHubCompositeId(machineId, sessionId);
-      newlyCreatedSessions.add(compositeId);
-      selectSession(compositeId);
-      if (surface !== 'terminal') {
-        requestAnimationFrame(() => {
-          switchTab(compositeId, 'agent');
-        });
-      }
-    },
-    onSelectLocalSession: (sessionId: string) => {
-      selectSession(sessionId);
-    },
-    onSelectRemoteSession: (machineId: string, sessionId: string) => {
-      selectSession(toHubCompositeId(machineId, sessionId));
-    },
-    onLaunchRecent: (machineId: string | null, entry: LaunchEntry) => {
-      void spawnFromHistory(entry, machineId);
-    },
-  };
-  initSpacesRuntime(spacesRuntimeOptions);
-  initSpacesDropdown(spacesRuntimeOptions);
   $currentSettings.subscribe((settings) => {
     syncSidebarNavButtons(settings);
   });
@@ -605,7 +558,7 @@ async function initShared(): Promise<void> {
 }
 
 function getVisibleTerminalSessionIds(): string[] {
-  if ($settingsOpen.get() || $operatorOpen.get() || $boardsOpen.get() || $globalHistoryOpen.get()) {
+  if ($settingsOpen.get() || $operatorOpen.get() || $globalHistoryOpen.get()) {
     return [];
   }
 
@@ -663,7 +616,6 @@ function bindTerminalVisibilitySync(): void {
 
   $settingsOpen.subscribe(syncMuxTerminalVisibility);
   $operatorOpen.subscribe(syncMuxTerminalVisibility);
-  $boardsOpen.subscribe(syncMuxTerminalVisibility);
   $globalHistoryOpen.subscribe(syncMuxTerminalVisibility);
 
   let lastResumeMode = $currentSettings.get()?.resumeMode ?? null;
@@ -1279,9 +1231,4 @@ function bindEvents(): void {
   if (changelogBackdrop) {
     changelogBackdrop.addEventListener('click', closeChangelog);
   }
-
-  bindClick('btn-spaces', () => {
-    closeHistoryDropdown();
-    toggleSpacesDropdown();
-  });
 }

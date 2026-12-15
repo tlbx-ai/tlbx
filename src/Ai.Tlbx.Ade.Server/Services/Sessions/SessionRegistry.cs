@@ -52,8 +52,6 @@ internal sealed class SessionRegistry
 
     public ConcurrentDictionary<string, string> AppServerControlResumeThreadIds { get; } = new(StringComparer.Ordinal);
 
-    public ConcurrentDictionary<string, string> SpaceIds { get; } = new(StringComparer.Ordinal);
-
     public ConcurrentDictionary<string, string> WorkspacePaths { get; } = new(StringComparer.Ordinal);
 
     public sealed class BackgroundSessionRecord
@@ -172,8 +170,7 @@ internal sealed class SessionRegistry
 
     private SessionInfoDto CreateSessionDto(SessionInfo s)
     {
-        var spaceId = GetSpaceId(s.Id);
-        var launchOrigin = ResolveLaunchOrigin(s.Id, spaceId);
+        var launchOrigin = ResolveLaunchOrigin(s.Id);
         return new SessionInfoDto
         {
             Id = s.Id,
@@ -204,7 +201,6 @@ internal sealed class SessionRegistry
             BackgroundSummary = bg?.Summary,
             BackgroundQuestion = bg?.Question,
             BookmarkId = BookmarkLinks.TryGetValue(s.Id, out var bookmarkId) ? bookmarkId : null,
-            SpaceId = spaceId,
             WorkspacePath = GetWorkspacePath(s.Id),
             Surface = GetSurface(s.Id),
             IsAdHoc = IsAdHoc(launchOrigin),
@@ -233,7 +229,6 @@ internal sealed class SessionRegistry
         LaunchOrigins.TryRemove(sessionId, out _);
         ProfileHints.TryRemove(sessionId, out _);
         AppServerControlResumeThreadIds.TryRemove(sessionId, out _);
-        SpaceIds.TryRemove(sessionId, out _);
         WorkspacePaths.TryRemove(sessionId, out _);
         Surfaces.TryRemove(sessionId, out _);
         BackgroundSessions.TryRemove(sessionId, out _);
@@ -441,8 +436,7 @@ internal sealed class SessionRegistry
 
     public string? GetLaunchOrigin(string sessionId)
     {
-        var spaceId = GetSpaceId(sessionId);
-        return ResolveLaunchOrigin(sessionId, spaceId);
+        return ResolveLaunchOrigin(sessionId);
     }
 
     public bool SetAppServerControlResumeThreadId(string sessionId, string? resumeThreadId)
@@ -462,27 +456,6 @@ internal sealed class SessionRegistry
         }
 
         _sessionControlStateService?.SetAppServerControlResumeThreadId(sessionId, resumeThreadId);
-        NotifyStateChange();
-        return true;
-    }
-
-    public bool SetSpaceId(string sessionId, string? spaceId)
-    {
-        if (!SessionCache.ContainsKey(sessionId))
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(spaceId))
-        {
-            SpaceIds.TryRemove(sessionId, out _);
-        }
-        else
-        {
-            SpaceIds[sessionId] = spaceId.Trim();
-        }
-
-        _sessionControlStateService?.SetSpaceId(sessionId, spaceId);
         NotifyStateChange();
         return true;
     }
@@ -619,7 +592,6 @@ internal sealed class SessionRegistry
         AgentControlledSessions.Clear();
         LaunchOrigins.Clear();
         AppServerControlResumeThreadIds.Clear();
-        SpaceIds.Clear();
         WorkspacePaths.Clear();
         Surfaces.Clear();
         _stateListeners.Clear();
@@ -653,13 +625,6 @@ internal sealed class SessionRegistry
             : _sessionControlStateService?.GetLaunchOrigin(sessionId);
     }
 
-    private string? GetSpaceId(string sessionId)
-    {
-        return SpaceIds.TryGetValue(sessionId, out var spaceId)
-            ? spaceId
-            : _sessionControlStateService?.GetSpaceId(sessionId);
-    }
-
     private string? GetWorkspacePath(string sessionId)
     {
         return WorkspacePaths.TryGetValue(sessionId, out var workspacePath)
@@ -674,12 +639,9 @@ internal sealed class SessionRegistry
             : _sessionControlStateService?.GetSurface(sessionId);
     }
 
-    private string? ResolveLaunchOrigin(string sessionId, string? spaceId)
+    private string? ResolveLaunchOrigin(string sessionId)
     {
-        return SessionLaunchOrigins.Normalize(GetStoredLaunchOrigin(sessionId)) ??
-               (string.IsNullOrWhiteSpace(spaceId)
-                   ? SessionLaunchOrigins.AdHoc
-                   : SessionLaunchOrigins.Space);
+        return SessionLaunchOrigins.Normalize(GetStoredLaunchOrigin(sessionId)) ?? SessionLaunchOrigins.AdHoc;
     }
 
     public bool SetBackgroundSession(string sessionId, string? parentSessionId, string? task)

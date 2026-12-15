@@ -95,7 +95,6 @@ import { sendActiveSessionHint, requestSizeControlForCurrentInput } from './modu
 import { t } from './modules/i18n';
 import { closeOperatorView } from './modules/operator';
 import { closeActionGraphsView } from './modules/actionGraphs';
-import { closeBoardsView } from './modules/boards';
 import { closeGlobalHistoryView } from './modules/globalHistory';
 import { repairTerminalDisplay } from './modules/terminal/displayRepair';
 import { hasDirtySessionFiles, confirmSessionFileNavigation } from './modules/fileViewer/editState';
@@ -147,7 +146,6 @@ interface BookmarkSessionRef {
 function closeOverlayViews(): void {
   closeOperatorView();
   closeActionGraphsView();
-  closeBoardsView();
   closeGlobalHistoryView();
 }
 

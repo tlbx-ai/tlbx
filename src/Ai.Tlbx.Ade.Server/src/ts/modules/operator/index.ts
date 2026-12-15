@@ -8,7 +8,6 @@ import { t } from '../i18n';
 import { createLogger } from '../logging';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
 import { closeSettings } from '../settings';
-import { closeSpacesDropdown } from '../spaces';
 import {
   fetchControlPlane,
   type ControlPlaneCheckpoint,
@@ -55,11 +54,10 @@ export function initOperatorView(nextOptions: OperatorViewOptions): void {
   });
   document.getElementById('operator-close')?.addEventListener('click', closeOperatorView);
   document.getElementById('btn-operator')?.addEventListener('click', () => {
-    closeSpacesDropdown();
     closeHistoryDropdown();
     toggleOperatorView();
   });
-  for (const id of ['btn-settings', 'btn-spaces', 'btn-bookmarks']) {
+  for (const id of ['btn-settings', 'btn-bookmarks']) {
     document.getElementById(id)?.addEventListener('click', closeOperatorView);
   }
   unsubscribeSessions ??= $sessionList.subscribe(() => {
