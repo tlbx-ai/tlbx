@@ -3,6 +3,8 @@
  */
 
 const ICON_PATHS: Record<string, string> = {
+  sessionHere:
+    '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6-3h5m-2.5-2.5v5"/>',
   back: '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>',
   forward: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   up: '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>',

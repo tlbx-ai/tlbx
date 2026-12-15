@@ -12,7 +12,7 @@ public sealed class FileExplorerTests : IDisposable
     [Fact]
     public void ClipboardPathsRoundTrip()
     {
-        var path = Path.Combine(root, "A..B # ü.txt");
+        var path = Path.Combine(root, "A..B # Ã¼.txt");
         File.WriteAllText(path, "hello");
         foreach (var address in new[] { path, $"\"{path}\"", $"'{path}'", new Uri(path).AbsoluteUri })
         {
@@ -53,7 +53,7 @@ public sealed class FileExplorerTests : IDisposable
     [Fact]
     public async Task ListingDefersContentAndResolvesOnlyLinks()
     {
-        for (var i = 0; i < 512; i++) File.WriteAllText(Path.Combine(root, $"file{i}"), "data");
+        for (var i = 0; i < 512; i++) File.WriteAllText(Path.Combine(root, "file" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)), "data");
         var listing = await FileDirectoryService.ReadAsync(FileDocumentService.ResolvePath(root), root, true, true,
             _ => throw new InvalidOperationException("Ordinary entries should use enumeration metadata"));
         Assert.Equal(512, listing.Entries.Length);
@@ -69,6 +69,7 @@ public sealed class FileExplorerTests : IDisposable
         if (OperatingSystem.IsWindows())
         {
             Assert.Equal(file, FileService.SearchTree(root, "README", 2));
+            Assert.Equal(file, FileNavigationService.Describe(Path.Combine(root, "README"), _ => true).Path);
             Assert.Equal(@"C:\", FileService.NormalizeRequestedPath("C:"));
             return;
         }

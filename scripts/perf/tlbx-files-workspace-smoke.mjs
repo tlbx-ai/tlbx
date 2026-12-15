@@ -45,7 +45,7 @@ try{
  let wrapper=await start(1440), root=wrapper.locator('.file-browser'), tree=root.locator('.file-browser-tree'), preview=root.locator('.file-browser-preview'), nav=root.locator('nav');
  const row=name=>tree.locator('.tree-node').filter({has:page.locator('.tree-name',{hasText:new RegExp('^'+name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$')})});
  const waitPath=target=>page.waitForFunction(({id,target})=>{const n=document.querySelector(`.session-wrapper[data-session-id="${id}"] .file-browser-navigation`);return n?.getAttribute('aria-busy')==='false'&&n.querySelector('input').value===target;},{id:session,target});
- const go=async target=>{if(await nav.locator('.file-browser-edit-address').isVisible())await nav.locator('.file-browser-edit-address').click();await nav.locator('.file-browser-address-form input').fill(target);await nav.locator('.file-browser-address-form input').press('Enter');await waitPath(target);};
+ const go=async target=>{if(await nav.locator('.file-browser-location .sl-edit-path').isVisible())await nav.locator('.file-browser-location .sl-edit-path').click();await nav.locator('.file-browser-location input').fill(target);await nav.locator('.file-browser-location input').press('Enter');await waitPath(target);};
  savedSettings=await api('GET','/api/settings');
  await api('PATCH','/api/settings',{inputMode:'both',managerBarEnabled:true});
  await page.waitForFunction(()=>window.mmDebug.settings.inputMode==='both');
@@ -75,13 +75,13 @@ try{
  assert.equal(await editor.inputValue(),'# Unsaved remote draft\n');
  assert.deepEqual(await editor.evaluate(e=>[e.selectionStart,e.selectionEnd]),[7,13]);
  result.cases.push('Escape hides the preview without discarding its draft or caret; reopening restores the same editor');
- await nav.locator('.file-browser-edit-address').click();await nav.locator('.file-browser-address-form input').fill(a);await nav.locator('.file-browser-address-form input').press('Enter');
+ await nav.locator('.file-browser-location .sl-edit-path').click();await nav.locator('.file-browser-location input').fill(a);await nav.locator('.file-browser-location input').press('Enter');
  const dialog=page.locator('.file-unsaved-overlay');await dialog.waitFor();await dialog.locator('[data-file-decision="cancel"]').click();
  assert.equal(await editor.inputValue(),'# Unsaved remote draft\n');await waitPath(fixture);
- await nav.locator('.file-browser-address-form input').fill(a);await nav.locator('.file-browser-address-form input').press('Enter');await dialog.locator('[data-file-decision="save"]').click();await waitPath(a);
+ await nav.locator('.file-browser-location input').fill(a);await nav.locator('.file-browser-location input').press('Enter');await dialog.locator('[data-file-decision="save"]').click();await waitPath(a);
  assert.equal(fs.readFileSync(readme,'utf8'),'# Unsaved remote draft\n');
  result.cases.push('Address navigation still protects dirty files; Cancel retains the draft and Save writes only the fixture');
- await row('nested').click();assert.equal(await nav.locator('.file-browser-address-form input').inputValue(),a);
+ await row('nested').click();assert.equal(await nav.locator('.file-browser-location input').inputValue(),a);
  await row('nested').dblclick();await waitPath(nested);
  await tree.locator('.tree-empty').waitFor();await page.screenshot({path:path.join(out,'empty-folder.png')});
  await nav.locator('[data-browser-navigation="up"]').click();await waitPath(a);
@@ -89,9 +89,9 @@ try{
  await page.keyboard.press('Alt+ArrowRight');await waitPath(a);
  await page.goBack();await waitPath(nested);
  result.cases.push('Folder double click, Up, Alt Back/Forward and browser Back use actual folder history');
- await page.keyboard.press('Control+l');await nav.locator('.file-browser-address-form input').waitFor();assert.equal(await nav.locator('.file-browser-address-form input').evaluate(e=>document.activeElement===e),true);
- await nav.locator('.file-browser-address-form input').fill('discard this address');await nav.locator('.file-browser-address-form input').press('Escape');
- assert.equal(await nav.locator('.file-browser-address-form input').inputValue(),nested);assert.equal(await nav.locator('.file-browser-address-form input').isVisible(),false);
+ await page.keyboard.press('Control+l');await nav.locator('.file-browser-location input').waitFor();assert.equal(await nav.locator('.file-browser-location input').evaluate(e=>document.activeElement===e),true);
+ await nav.locator('.file-browser-location input').fill('discard this address');await nav.locator('.file-browser-location input').press('Escape');
+ assert.equal(await nav.locator('.file-browser-location input').inputValue(),nested);assert.equal(await nav.locator('.file-browser-location input').isVisible(),false);
  await go(fixture);await row('source-00.ts').click();await row('source-01.ts').click({modifiers:['Control']});
  assert.equal(await tree.locator('.tree-node[aria-selected="true"]').count(),2);
  result.cases.push('Editable full paths cancel predictably and Ctrl selection remains available without clutter');

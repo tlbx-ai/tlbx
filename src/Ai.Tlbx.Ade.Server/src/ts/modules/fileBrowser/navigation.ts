@@ -1,3 +1,5 @@
+import { createAddressBar, sessionHereButton } from '../fileAddress';
+import { normalizeLauncherPathKey } from '../filePaths';
 import { t } from '../i18n';
 import { readFileNavigation, type FileNavigation } from '../fileViewer/navigationApi';
 import { FileNavigationHistory } from '../fileViewer/navigationHistory';
@@ -37,14 +39,15 @@ function isAddressShortcut(event: KeyboardEvent): boolean {
 /** Per-session address/history UI. The server defines hierarchy and authorized roots. */
 export class BrowserNavigation {
   public readonly root = document.createElement('nav');
-  private readonly address = document.createElement('input');
+  private readonly address = createAddressBar((path) => {
+    void this.navigate(path);
+  });
+  private readonly sessionHere = sessionHereButton(() => this.currentPath);
   private readonly locationsMenu = document.createElement('details');
   private readonly locationsList = document.createElement('div');
   private readonly uploadInput = document.createElement('input');
   private readonly uploadButton = document.createElement('button');
-  private readonly breadcrumbs = document.createElement('div');
   private readonly error = document.createElement('div');
-  private readonly addressForm = document.createElement('form');
   private readonly eventsController = new AbortController();
   private releaseBackLayer: (() => void) | null = null;
   private readonly history = new FileNavigationHistory();
@@ -113,6 +116,10 @@ export class BrowserNavigation {
     this.locationsList.className = 'file-locations-list';
     this.locationsList.setAttribute('role', 'menu');
     this.locationsMenu.append(locationsSummary, this.locationsList);
+    this.locationsMenu.addEventListener('toggle', () => {
+      if (this.locationsMenu.open && this.metadata)
+        void this.refreshLocation(this.cwd ?? this.metadata.path);
+    });
 
     this.uploadInput.type = 'file';
     this.uploadInput.multiple = true;
@@ -133,50 +140,14 @@ export class BrowserNavigation {
       this.uploadInput.click();
     });
 
-    const form = this.addressForm;
-    form.className = 'file-browser-address-form';
-    this.address.type = 'text';
-    this.address.spellcheck = false;
-    this.address.setAttribute('aria-label', t('fileBrowser.address'));
-    this.address.placeholder = t('fileBrowser.address');
-    this.address.addEventListener('keydown', (event) => {
-      event.stopPropagation();
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        this.restoreAddress();
-        this.stopEditingAddress();
-      }
-    });
-    this.address.addEventListener('blur', () => {
-      if (this.address.value === this.metadata?.path) this.stopEditingAddress();
-    });
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      void this.navigate(this.address.value.trim());
-    });
-    form.append(this.address);
-    this.breadcrumbs.className = 'file-browser-breadcrumbs';
+    const location = this.address.root;
+    location.classList.add('file-browser-location');
     this.error.className = 'file-browser-navigation-error';
     this.error.setAttribute('role', 'alert');
     this.error.hidden = true;
-    const location = document.createElement('div');
-    location.className = 'file-browser-location';
-    location.title = t('fileBrowser.editAddress');
-    const editAddress = document.createElement('button');
-    editAddress.type = 'button';
-    editAddress.className = 'file-browser-edit-address';
-    editAddress.innerHTML = fileBrowserIcon('editPath', 13);
-    editAddress.title = t('fileBrowser.editAddress');
-    editAddress.setAttribute('aria-label', editAddress.title);
-    editAddress.addEventListener('click', () => {
-      this.editAddress();
-    });
-    location.addEventListener('click', (event) => {
-      if (event.target === location || event.target === this.breadcrumbs) this.editAddress();
-    });
-    location.append(this.breadcrumbs, form, editAddress);
     actionsRow.insertBefore(this.locationsMenu, this.buttons.get('cwd') ?? null);
     actionsRow.insertBefore(location, this.buttons.get('refresh') ?? null);
+    actionsRow.insertBefore(this.sessionHere, this.buttons.get('refresh') ?? null);
     actionsRow.insertBefore(this.uploadButton, this.buttons.get('refresh') ?? null);
     const visibilityMenu = document.createElement('details');
     visibilityMenu.className = 'file-visibility-menu';
@@ -203,7 +174,7 @@ export class BrowserNavigation {
     this.cwd = path;
     this.syncControls();
     if (!this.metadata) void this.navigate(path);
-    else void this.refreshLocation(path);
+    else if (this.active && this.locationsMenu.open) void this.refreshLocation(path);
   }
 
   public dispose(): void {
@@ -244,8 +215,10 @@ export class BrowserNavigation {
     this.events.addEventListener('changed', () => {
       this.scheduleRefresh();
     });
+    let connected = false;
     this.events.addEventListener('ready', () => {
-      this.scheduleRefresh();
+      if (connected) this.scheduleRefresh();
+      connected = true;
     });
   }
 
@@ -302,7 +275,7 @@ export class BrowserNavigation {
         this.metadata?.path === path
       ) {
         this.metadata = next;
-        this.renderLocation(document.activeElement === this.address);
+        this.renderLocation(!this.address.input.hidden);
         this.syncControls();
       }
     } catch {
@@ -358,10 +331,11 @@ export class BrowserNavigation {
   }
 
   private async openFileLocation(next: FileNavigation): Promise<boolean> {
-    if (!next.file) return false;
+    if (!next.file) throw new Error(t('fileViewer.fileNotFound'));
     if (
       next.parentPath &&
-      next.parentPath !== this.metadata?.path &&
+      normalizeLauncherPathKey(next.parentPath) !==
+        normalizeLauncherPathKey(this.currentPath ?? '') &&
       !(await this.navigate(next.parentPath))
     )
       return false;
@@ -396,7 +370,7 @@ export class BrowserNavigation {
     this.startWatching();
     // Optional terminal-detected locations can involve slow/offline paths. Enrich
     // the location chooser after rendering, independently from folder navigation.
-    void this.refreshLocation(this.cwd ?? next.path);
+    if (this.locationsMenu.open) void this.refreshLocation(this.cwd ?? next.path);
     return true;
   }
 
@@ -474,19 +448,15 @@ export class BrowserNavigation {
   }
 
   private restoreAddress(): void {
-    this.address.value = this.metadata?.path ?? '';
-  }
-
-  private editAddress(): void {
-    this.root.dataset.editingAddress = 'true';
-    this.address.value = this.metadata?.path ?? '';
-    this.address.focus();
-    this.address.select();
-  }
-
-  private stopEditingAddress(): void {
-    this.root.dataset.editingAddress = 'false';
-    this.root.querySelector<HTMLButtonElement>('.file-browser-edit-address')?.focus();
+    const data = this.metadata;
+    if (data)
+      this.address.show(
+        data.path,
+        data.breadcrumbs.map((item, index) => ({
+          fullPath: item.path,
+          label: index === 0 ? item.path : item.name,
+        })),
+      );
   }
 
   private keydown(event: KeyboardEvent): void {
@@ -507,7 +477,7 @@ export class BrowserNavigation {
       void this.navigateAction(action);
     } else if (isAddressShortcut(event)) {
       event.preventDefault();
-      this.editAddress();
+      this.address.focus();
     } else if (key === 'f5' && this.root.parentElement?.contains(document.activeElement)) {
       event.preventDefault();
       void this.refresh();
@@ -517,7 +487,6 @@ export class BrowserNavigation {
   private renderLocation(preserveAddress = false): void {
     if (!this.metadata) return;
     if (!preserveAddress) this.restoreAddress();
-    if (!preserveAddress) this.root.dataset.editingAddress = 'false';
     this.locationsList.replaceChildren();
     const rootIcon = (kind: string): FileBrowserIconName => {
       if (kind === 'drive') return 'drive';
@@ -530,7 +499,8 @@ export class BrowserNavigation {
       item.type = 'button';
       item.className = 'file-locations-item';
       item.setAttribute('role', 'menuitem');
-      const isCurrent = root.path.toLowerCase() === this.metadata.path.toLowerCase();
+      const isCurrent =
+        normalizeLauncherPathKey(root.path) === normalizeLauncherPathKey(this.metadata.path);
       item.classList.toggle('active', isCurrent);
       item.title = root.path;
       const iconSpan = document.createElement('span');
@@ -553,23 +523,6 @@ export class BrowserNavigation {
       });
       this.locationsList.appendChild(item);
     }
-    this.breadcrumbs.replaceChildren();
-    for (const [index, location] of this.metadata.breadcrumbs.entries()) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = index === 0 ? location.path : location.name;
-      button.title = location.path;
-      button.dataset.breadcrumbPath = location.path;
-      button.addEventListener('click', () => {
-        void this.navigate(location.path);
-      });
-      if (location.path === this.metadata.path) button.setAttribute('aria-current', 'location');
-      this.breadcrumbs.appendChild(button);
-    }
-    this.breadcrumbs.title = this.metadata.path;
-    requestAnimationFrame(() => {
-      this.breadcrumbs.scrollLeft = this.breadcrumbs.scrollWidth;
-    });
   }
 
   private syncControls(): void {
@@ -577,11 +530,14 @@ export class BrowserNavigation {
       back: this.history.canBack,
       forward: this.history.canForward,
       up: !!this.metadata?.parentPath,
-      cwd: !!this.cwd && this.cwd !== this.metadata?.path,
+      cwd:
+        !!this.cwd &&
+        normalizeLauncherPathKey(this.cwd) !== normalizeLauncherPathKey(this.currentPath ?? ''),
       refresh: !!this.metadata && !this.refreshTask,
     };
     for (const [action, button] of this.buttons)
       button.disabled = !enabled[action as keyof typeof enabled];
+    this.sessionHere.disabled = !this.metadata;
     this.uploadButton.disabled = !this.metadata || this.uploading;
     this.uploadButton.classList.toggle('is-uploading', this.uploading);
     const cwdButton = this.buttons.get('cwd');

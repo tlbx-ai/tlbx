@@ -1,3 +1,4 @@
+import { addressBarHtml, bindAddressBar } from '../fileAddress';
 import type {
   SpaceCreateWorktreeRequest,
   SpaceImportRequest,
@@ -51,6 +52,7 @@ interface BrowserState {
 
 interface BrowserElements {
   pathInput: HTMLInputElement;
+  address?: ReturnType<typeof bindAddressBar>;
   rootsEl: HTMLElement;
   statusEl: HTMLElement;
   listEl: HTMLElement;
@@ -233,7 +235,7 @@ export async function showImportSpaceDialog(args: {
     });
     render();
     void loadInitial();
-    browser.pathInput.focus();
+    browser.address?.focus();
   });
 }
 
@@ -527,7 +529,7 @@ function renderBrowserMarkup(options: { includeClone: boolean }): string {
           <span>${escapeHtml(t('sessionLauncher.newFolder'))}</span>
         </button>
         ${cloneButton}
-        <input type="text" class="session-launcher-path" data-role="path" spellcheck="false" autocomplete="off" />
+        ${addressBarHtml()}
       </div>
       <div class="session-launcher-roots" data-role="roots"></div>
       <div class="session-launcher-status" data-role="status" hidden></div>
@@ -572,6 +574,8 @@ function renderBrowser(elements: BrowserElements, state: BrowserState): void {
     elements.pathInput.value = state.pathDraft;
   }
 
+  if (elements.pathInput.hidden || state.currentPath === state.pathDraft)
+    elements.address?.show(state.currentPath || state.pathDraft);
   elements.pathInput.title = state.pathDraft;
   elements.rootsEl.innerHTML = state.roots
     .map((entry) => {
@@ -626,13 +630,13 @@ function bindBrowserEvents(args: {
     state.pathDraft = browser.pathInput.value;
   });
 
-  browser.pathInput.addEventListener('keydown', (event) => {
-    event.stopPropagation();
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      void loadDirectory(browser.pathInput.value.trim());
-    }
+  const addressBar = browser.pathInput.parentElement;
+  if (!addressBar) return;
+  browser.address = bindAddressBar(addressBar, (path) => {
+    state.pathDraft = path;
+    void loadDirectory(path);
   });
+  browser.address.show(state.currentPath || state.pathDraft);
 
   overlay.addEventListener('click', (event) => {
     const target = event.target as HTMLElement | null;

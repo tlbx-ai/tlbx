@@ -61,7 +61,7 @@ public sealed class FileService
     public static string NormalizeRequestedPath(string path)
     {
         // Raw absolute Unix paths can end in significant whitespace or quotes.
-        var trimmed = path.StartsWith('/') && !OperatingSystem.IsWindows() ? path : path.Trim();
+        var trimmed = path.StartsWith("/", StringComparison.Ordinal) && !OperatingSystem.IsWindows() ? path : path.Trim();
         if (trimmed.Length >= 2 && trimmed[0] is '"' or '\'' && trimmed[^1] == trimmed[0])
             trimmed = trimmed[1..^1];
         if (trimmed.StartsWith("file://", StringComparison.OrdinalIgnoreCase) &&

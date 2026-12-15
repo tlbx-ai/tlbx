@@ -7,13 +7,13 @@ export type FileNavigation = Schemas['FileNavigationResponse'];
 
 export async function readFileNavigation(
   path: string,
-  sessionId: string,
+  sessionId: string | null,
   signal: AbortSignal,
   includeDetectedRoots = true,
 ): Promise<FileNavigation> {
   const params = new URLSearchParams({
     path,
-    sessionId,
+    ...(sessionId ? { sessionId } : {}),
     includeDetectedRoots: String(includeDetectedRoots),
   });
   const response = await fetch(`/api/files/navigation?${params}`, { signal });
@@ -58,4 +58,3 @@ export async function checkFilePath(load: FileViewLoad): Promise<FilePathInfo | 
     return null;
   }
 }
-

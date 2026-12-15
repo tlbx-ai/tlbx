@@ -1,4 +1,6 @@
-import { checkFilePath } from './navigationApi';
+import { createViewerAddress } from './viewerAddress';
+import { sessionHereButton } from '../fileAddress';
+import { checkFilePath, readFileNavigation } from './navigationApi';
 import { createAudioView, createOfficeView } from '../fileViewer/mediaView';
 import { createPdfView } from '../fileViewer/pdfView';
 /**
@@ -51,7 +53,6 @@ import { readFileDocument, writeFileDocument, type FileDocument } from './docume
 import { createFileSaveStatus } from './saveStatus';
 import { createDocumentNotice } from './documentNotice';
 import { FileNavigationHistory, type FileNavigationSnapshot } from './navigationHistory';
-import type { Schemas } from '../../api/types';
 import { createFileVisibilityControls, getFileVisibility } from './visibility';
 import { DirectoryListing } from './directoryListing';
 import { resizeFilePane } from './paneResize';
@@ -74,6 +75,8 @@ let currentSessionId: string | null = null;
 const navigationHistory = new FileNavigationHistory();
 let parentPath: string | null = null;
 let navigationBar: HTMLElement | null = null;
+let viewerAddress: ReturnType<typeof createViewerAddress> | undefined;
+let viewerDirectory: string | null = null;
 let releaseDirectoryVisibility: (() => void) | null = null;
 let directoryVisibilityGeneration = 0;
 let directoryListing: DirectoryListing | null = null;
@@ -266,7 +269,15 @@ function initViewerNavigation(viewer: HTMLElement): void {
     });
     navigationBar.appendChild(button);
   }
-  viewer.querySelector('.modal-header')?.prepend(navigationBar);
+  viewerAddress = createViewerAddress(
+    () => currentSessionId,
+    (path, request) => openFile(path, null, request),
+  );
+  navigationBar.append(
+    viewerAddress.root,
+    sessionHereButton(() => viewerDirectory),
+  );
+  viewer.querySelector('.modal-header')?.after(navigationBar);
   updateNavigationButtons();
 }
 
@@ -391,7 +402,7 @@ function dockViewer(): void {
   terminalPage?.classList.add('file-viewer-docked');
 
   updateDockHeader(currentPath);
-  if (navigationBar) dockPanel.querySelector('.file-viewer-dock-header')?.prepend(navigationBar);
+  if (navigationBar) dockPanel.querySelector('.file-viewer-dock-header')?.after(navigationBar);
   transferViewerBody(source, target);
   hideModal(false);
   registerDockBackLayer();
@@ -413,6 +424,7 @@ function stopMediaInElement(root: Element | null | undefined): void {
 }
 
 export function closeFileViewerDock(): void {
+  viewerAddress?.cancel();
   cancelViewerLoad();
   stopMediaInElement(document.getElementById('file-viewer-dock'));
   hideFileDock();
@@ -467,7 +479,7 @@ async function restoreFileViewerDock(path: string, state?: FileNavigationSnapsho
   const dockPanel = document.getElementById('file-viewer-dock');
   const terminalPage = document.getElementById('app');
   if (dockPanel) dockPanel.classList.remove('hidden');
-  if (navigationBar) dockPanel?.querySelector('.file-viewer-dock-header')?.prepend(navigationBar);
+  if (navigationBar) dockPanel?.querySelector('.file-viewer-dock-header')?.after(navigationBar);
   terminalPage?.classList.add('file-viewer-docked');
   hideModal(false);
 
@@ -586,7 +598,7 @@ function hideModal(restoreFocus = true): void {
 function showModal(): void {
   const opening = modal?.classList.contains('hidden');
   if (opening) modalFocus?.remember($fileViewerDocked.get());
-  if (navigationBar) modal?.querySelector('.modal-header')?.prepend(navigationBar);
+  if (navigationBar) modal?.querySelector('.modal-header')?.after(navigationBar);
   if (!releaseBackButtonLayer) {
     releaseBackButtonLayer = registerBackButtonLayer(() => {
       if (isViewerMaximized()) setViewerMaximized(false);
@@ -599,6 +611,7 @@ function showModal(): void {
 }
 
 function closeViewer(): void {
+  viewerAddress?.cancel();
   cancelViewerLoad();
   stopMediaInElement(modal);
   hideModal();
@@ -691,6 +704,10 @@ async function resolveCommitDetails(
   return { details: null };
 }
 
+function hideFileNavigation(): void {
+  navigationBar?.setAttribute('hidden', '');
+}
+
 /** Lazy-load and display a single Git commit diff in the File Viewer modal. */
 export async function openCommitDiff(
   sessionId: string,
@@ -710,6 +727,7 @@ export async function openCommitDiff(
   resetEditState();
 
   showModal();
+  hideFileNavigation();
   const titleEl = modal.querySelector('.file-viewer-title');
   const pathEl = modal.querySelector('.file-viewer-path');
   const bodyEl = modal.querySelector<HTMLElement>('.file-viewer-body');
@@ -728,13 +746,13 @@ export async function openCommitDiff(
   }
 
   if (pathEl && resolved.repoRoot) pathEl.textContent = resolved.repoRoot;
-  if (titleEl) titleEl.textContent = `${details.shortHash} · ${details.subject}`;
+  if (titleEl) titleEl.textContent = `${details.shortHash} Â· ${details.subject}`;
   const metaHtml = `<div class="preview-git-diff-summary">
     <div class="git-inspector-title-row">
       <span class="git-inspector-title">${escapeHtml(details.subject)}</span>
       <span class="git-file-loc"><span class="git-loc-add">+${details.totalAdditions}</span> <span class="git-loc-del">-${details.totalDeletions}</span></span>
     </div>
-    <div class="git-inspector-subtitle">${escapeHtml(details.author)} · ${escapeHtml(details.authoredDate.slice(0, 10))}</div>
+    <div class="git-inspector-subtitle">${escapeHtml(details.author)} Â· ${escapeHtml(details.authoredDate.slice(0, 10))}</div>
     ${details.body ? `<pre class="git-commit-body">${escapeHtml(details.body)}</pre>` : ''}
   </div>`;
   const patchesHtml = details.files
@@ -776,7 +794,9 @@ function captureCurrentVisit(): void {
 }
 
 function updateNavigationButtons(): void {
-  for (const button of navigationBar?.querySelectorAll<HTMLButtonElement>('button') ?? []) {
+  for (const button of navigationBar?.querySelectorAll<HTMLButtonElement>(
+    '[data-file-navigation]',
+  ) ?? []) {
     const action = button.dataset.fileNavigation;
     button.disabled =
       action === 'back'
@@ -788,13 +808,17 @@ function updateNavigationButtons(): void {
 }
 
 async function updateNavigation(load: FileViewLoad): Promise<void> {
-  const params = new URLSearchParams({ path: load.path });
-  if (load.sessionId) params.set('sessionId', load.sessionId);
+  viewerDirectory = null;
+  if (navigationBar) navigationBar.hidden = false;
+  const launch = navigationBar?.querySelector<HTMLButtonElement>('.file-session-here');
+  if (launch) launch.disabled = true;
+  viewerAddress?.show(load.path);
   try {
-    const response = await fetch(`/api/files/navigation?${params}`, { signal: load.signal });
-    if (!response.ok) return;
-    const result = (await response.json()) as Schemas['FileNavigationResponse'];
-    if (load.isActive()) parentPath = result.parentPath;
+    const result = await readFileNavigation(load.path, load.sessionId, load.signal, false);
+    if (!load.isActive()) return;
+    parentPath = result.parentPath;
+    viewerDirectory = result.exists ? (result.isDirectory ? result.path : parentPath) : null;
+    if (launch) launch.disabled = !viewerDirectory;
   } catch {
     /* Existing visit history remains usable if hierarchy lookup fails. */
   }

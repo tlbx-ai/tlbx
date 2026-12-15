@@ -276,7 +276,12 @@ export function renderPreview(
   showPreview(container, entry, sessionId, load);
 }
 
-function showPreview(container: HTMLElement, entry: FileTreeEntry, sessionId: string, load: FileViewLoad): void {
+function showPreview(
+  container: HTMLElement,
+  entry: FileTreeEntry,
+  sessionId: string,
+  load: FileViewLoad,
+): void {
   const mime = entry.mimeType ?? '';
   const viewUrl = buildViewUrl(entry.fullPath, sessionId);
   const previewKind = resolveFilePreviewKind(entry.fullPath, mime, entry.isText);

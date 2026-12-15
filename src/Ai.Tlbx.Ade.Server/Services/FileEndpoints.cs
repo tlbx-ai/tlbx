@@ -298,8 +298,9 @@ public static class FileEndpoints
         readers.MapGet("/navigation", async (string path, string? sessionId, bool includeDetectedRoots = true) =>
         {
             path = FileService.NormalizeRequestedPath(path);
-            var (_, error) = await ResolveFileAccessAsync(path, sessionId, fileService);
-            if (error is not null) return error;
+            if (!FileService.ValidatePath(path, out var error)) return error!;
+            if (!string.IsNullOrEmpty(sessionId) && !fileService.IsSessionValid(sessionId))
+                return DocumentError(new FileDocumentException(404, "session_closed", "The file's session is no longer available."), sessionId, fileService);
             var cwd = await fileService.GetSessionWorkingDirectoryAsync(sessionId);
             try
             {
@@ -923,9 +924,15 @@ public static class FileEndpoints
 
         try
         {
-            fullPath = Path.GetFullPath(path);
+            fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            if (OperatingSystem.IsWindows())
+            {
+                var hierarchy = new List<(string Logical, string Physical)>();
+                FileDocumentService.ResolveHierarchy(fullPath, hierarchy);
+                fullPath = hierarchy[^1].Logical;
+            }
         }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException)
         {
             errorResult = Results.BadRequest("Invalid path");
             return false;

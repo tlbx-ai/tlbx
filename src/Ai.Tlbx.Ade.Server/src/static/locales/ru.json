@@ -626,6 +626,7 @@
   "error.passwordsNoMatch": "Пароли не совпадают",
   "fileBrowser.accessDenied": "Доступ к этой папке запрещён.",
   "fileBrowser.actions": "Действия",
+  "fileBrowser.sessionHere": "Начать сеанс здесь",
   "fileBrowser.address": "Folder or file path",
   "fileBrowser.allFiltered": "All entries are hidden by the visibility filters.",
   "fileBrowser.apply": "Применить",
