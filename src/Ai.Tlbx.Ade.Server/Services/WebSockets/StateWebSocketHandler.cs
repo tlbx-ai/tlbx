@@ -989,7 +989,7 @@ public sealed class StateWebSocketHandler
                     break;
 
                 case "terminal.resize":
-                    await HandleTerminalResizeAsync(cmd, sendResponse, browserId, ct);
+                    await HandleTerminalResizeAsync(cmd, sendResponse, browserId, browserLabel, ct);
                     break;
 
                 default:
@@ -1051,7 +1051,10 @@ public sealed class StateWebSocketHandler
         CancellationToken ct)
     {
         var sessionId = cmd.Payload?.SessionId;
-        if (string.IsNullOrWhiteSpace(sessionId) || _sessionManager.GetSession(sessionId) is null)
+        var isRemote = !string.IsNullOrWhiteSpace(sessionId)
+            && _peerSessionService is not null
+            && _peerSessionService.TryResolveAlias(sessionId, out _);
+        if (string.IsNullOrWhiteSpace(sessionId) || (!isRemote && _sessionManager.GetSession(sessionId) is null))
         {
             await sendResponse(cmd.Id, false, null, "Unknown terminal session");
             return;
@@ -1071,6 +1074,7 @@ public sealed class StateWebSocketHandler
         WsCommand cmd,
         Func<string, bool, object?, string?, Task> sendResponse,
         string browserId,
+        string? browserLabel,
         CancellationToken ct)
     {
         var sessionId = cmd.Payload?.SessionId;
@@ -1087,17 +1091,45 @@ public sealed class StateWebSocketHandler
         if (_peerSessionService is not null && _connectV3Service is not null
             && _peerSessionService.TryResolveAlias(sessionId, out var resizeRoute))
         {
-            var body = System.Text.Encoding.UTF8.GetBytes(
-                string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{{\"cols\":{cols.Value},\"rows\":{rows.Value}}}"));
+            var peerHeaders = BuildRemoteBrowserIdentityHeaders(browserId, browserLabel);
             resizeCallback = async resizeCt =>
             {
+                long? remoteEpoch = null;
+                var (claimRes, _, _, _) = await _connectV3Service.SendPeerHttpRawAsync(
+                    resizeRoute.PeerNodeId,
+                    "POST",
+                    $"/api/sessions/{resizeRoute.RemoteSessionId}/size-control",
+                    "application/json",
+                    "{}"u8.ToArray(),
+                    resizeCt,
+                    peerHeaders).ConfigureAwait(false);
+                if (claimRes.Status is >= 200 and < 300 && claimRes.Body.Length > 0)
+                {
+                    var claimed = JsonSerializer.Deserialize(
+                        claimRes.Body,
+                        AppJsonContext.Default.TerminalSizeControlCommandResult);
+                    if (claimed?.Status.IsOwner == true)
+                    {
+                        remoteEpoch = claimed.Status.Epoch;
+                    }
+                }
+
+                var bodyJson = remoteEpoch is { } epoch
+                    ? string.Create(
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        $"{{\"cols\":{cols.Value},\"rows\":{rows.Value},\"expectedEpoch\":{epoch}}}")
+                    : string.Create(
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        $"{{\"cols\":{cols.Value},\"rows\":{rows.Value}}}");
+                var body = System.Text.Encoding.UTF8.GetBytes(bodyJson);
                 var (res, _, _, _) = await _connectV3Service.SendPeerHttpRawAsync(
                     resizeRoute.PeerNodeId,
                     "POST",
                     $"/api/sessions/{resizeRoute.RemoteSessionId}/resize",
                     "application/json",
                     body,
-                    resizeCt).ConfigureAwait(false);
+                    resizeCt,
+                    peerHeaders).ConfigureAwait(false);
                 return res.Status is >= 200 and < 300;
             };
         }
@@ -1127,6 +1159,31 @@ public sealed class StateWebSocketHandler
         }
 
         await sendResponse(cmd.Id, true, result, null);
+    }
+
+    private static Dictionary<string, string> BuildRemoteBrowserIdentityHeaders(string browserId, string? browserLabel)
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var separatorIndex = browserId.IndexOf(':', StringComparison.Ordinal);
+        var clientPart = separatorIndex >= 0 ? browserId[..separatorIndex] : browserId;
+        var tabPart = separatorIndex >= 0 && separatorIndex + 1 < browserId.Length
+            ? browserId[(separatorIndex + 1)..]
+            : browserId;
+
+        if (Guid.TryParse(clientPart, out var parsedClient))
+        {
+            headers["X-MidTerm-Client-Id"] = parsedClient.ToString("D");
+        }
+        if (!string.IsNullOrWhiteSpace(tabPart))
+        {
+            headers[BrowserIdentity.TabIdHeader] = tabPart;
+        }
+        if (!string.IsNullOrWhiteSpace(browserLabel))
+        {
+            headers[BrowserIdentity.DeviceLabelHeader] = Uri.EscapeDataString(browserLabel);
+        }
+
+        return headers;
     }
 
     private async Task HandleSessionCloseAsync(
