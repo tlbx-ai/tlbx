@@ -860,6 +860,11 @@ function patchSidebarSessionActions(actions: HTMLDivElement, entry: SidebarSessi
   });
   actions.appendChild(renameButton);
 
+  const divider = document.createElement('div');
+  divider.className = 'session-actions-divider';
+  divider.setAttribute('role', 'separator');
+  actions.appendChild(divider);
+
   const closeButton = document.createElement('button');
   closeButton.className = 'session-close';
   closeButton.setAttribute('role', 'menuitem');
