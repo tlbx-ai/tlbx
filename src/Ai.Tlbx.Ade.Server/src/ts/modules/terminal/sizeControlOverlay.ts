@@ -62,8 +62,11 @@ async function handleScalingOverlayClick(
 
   setActionState('claiming');
   try {
-    const expectedEpoch = getTerminalSizeControl(sessionId)?.epoch ?? 0;
-    const result = await requestTerminalSizeControl(sessionId, true, expectedEpoch);
+    const knownEpoch = getTerminalSizeControl(sessionId)?.epoch;
+    let result = await requestTerminalSizeControl(sessionId, true, knownEpoch);
+    if (!result.status.isOwner && knownEpoch !== undefined && result.status.epoch !== knownEpoch) {
+      result = await requestTerminalSizeControl(sessionId, true, result.status.epoch);
+    }
     if (result.status.isOwner) fitOwnedTerminal(sessionId, container);
   } catch (error: unknown) {
     log.warn(() => `Failed to claim terminal size control: ${String(error)}`);

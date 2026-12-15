@@ -282,7 +282,8 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
         string path,
         string? contentType,
         byte[]? body,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string>? extraHeaders = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         await WaitForAuthenticatedAsync(ct).ConfigureAwait(false);
@@ -302,6 +303,16 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
                 headers["Content-Type"] = contentType;
             }
             headers["Accept"] = "application/json, text/plain, */*";
+            if (extraHeaders is not null)
+            {
+                foreach (var (name, value) in extraHeaders)
+                {
+                    if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrEmpty(value))
+                    {
+                        headers[name] = value;
+                    }
+                }
+            }
 
             var envelope = new ConnectEnvelope
             {

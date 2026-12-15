@@ -682,6 +682,25 @@ public static partial class SessionApiEndpoints
             return Results.Ok();
         });
 
+        app.MapPost("/api/sessions/{id}/size-control", async (string id, HttpContext context, CancellationToken ct) =>
+        {
+            if (sessionManager.GetSession(id) is null) return Results.NotFound();
+            var browserId = BrowserIdentity.TryBuildFromBrowserRequest(context.Request);
+            if (string.IsNullOrWhiteSpace(browserId))
+            {
+                return Results.BadRequest("Browser client and tab identity headers are required.");
+            }
+
+            var result = await terminalSizeControlService.RequestControlAsync(
+                id,
+                browserId,
+                force: true,
+                BrowserIdentity.GetDeviceLabel(context.Request),
+                expectedEpoch: null,
+                ct);
+            return Results.Json(result, AppJsonContext.Default.TerminalSizeControlCommandResult);
+        });
+
         app.MapPost("/api/sessions/{id}/resize", async (string id, ResizeRequest request, HttpContext context, CancellationToken ct) =>
         {
             TerminalSizeLimits.ThrowIfInvalid(request.Cols, request.Rows);

@@ -1006,7 +1006,8 @@ public sealed class ConnectV3Service : BackgroundService
         string path,
         string? contentType,
         byte[]? bodyBytes,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string>? extraHeaders = null)
     {
         if (string.IsNullOrWhiteSpace(peerNameOrId))
             throw new ArgumentException("peer is required (box name such as 'jomacneo' or 32-hex nodeId).");
@@ -1023,7 +1024,7 @@ public sealed class ConnectV3Service : BackgroundService
             var owner = await GetOrConnectOutgoingAsync(peer, ct).ConfigureAwait(false);
             try
             {
-                var res = await owner.Tunnel.SendHttpAsync(method, path, effectiveContentType, bodyBytes, ct).ConfigureAwait(false);
+                var res = await owner.Tunnel.SendHttpAsync(method, path, effectiveContentType, bodyBytes, ct, extraHeaders).ConfigureAwait(false);
                 return (res, peer.NodeId, peer.Name, peer.Os);
             }
             catch (Exception) when (attempt == 0 && !ct.IsCancellationRequested)
