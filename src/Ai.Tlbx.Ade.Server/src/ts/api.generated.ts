@@ -5427,6 +5427,8 @@ export interface components {
     ShellType: 'Pwsh' | 'PowerShell' | 'Cmd' | 'Bash' | 'Zsh' | null;
     StateUpdate: {
       sessions: null | components['schemas']['SessionListDto'];
+      /** Format: int64 */
+      peerRevision: null | number;
       update: null | components['schemas']['UpdateInfo'];
       layout: null | components['schemas']['SessionLayoutState'];
       managerBarQueue: null | components['schemas']['ManagerBarQueueEntryDto'][];

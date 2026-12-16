@@ -29,18 +29,24 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
     private readonly ConcurrentDictionary<string, string> _aliasByPeerRemote = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IReadOnlyList<SessionInfoDto>> _sessionsByPeer = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IReadOnlyList<ComputerSessionStateItem>> _computerUseByPeer = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, bool> _enabledPeers = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, long> _peerBackoffUntilTick = new(StringComparer.Ordinal);
+    // Rotating the ticket invalidates in-flight polls on logout, a local
+    // create/close, or a federation toggle. No lock is held during I/O.
+    private readonly Lock _snapshotGate = new();
+    private readonly Dictionary<string, object> _enabledPeers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _computerUseBackoffUntilTick = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _refreshSignal = new(0, 1);
 
     private CancellationTokenSource? _cts;
     private Task? _loopTask;
+    private long _peerRevision;
+    private TaskCompletionSource _peerChange = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string _lastFingerprint = string.Empty;
     private string _lastComputerUseFingerprint = string.Empty;
     private bool _disposed;
 
     public event Action? SessionsChanged;
+    internal long PeerRevision => Volatile.Read(ref _peerRevision);
+    internal Task NextPeerChange => Volatile.Read(ref _peerChange).Task;
     public event Action? ComputerUseStatesChanged;
 
     public ConnectV3PeerSessionService(ConnectV3Service connectV3)
@@ -120,32 +126,35 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
         string? peerPlatform,
         SessionInfoDto remoteDto)
     {
-        _enabledPeers[peerNodeId] = true;
-        _peerBackoffUntilTick.TryRemove(peerNodeId, out _);
-        var rewritten = RewriteRemoteSession(peerNodeId, peerName, peerPlatform, remoteDto);
-        _sessionsByPeer.AddOrUpdate(
-            peerNodeId,
-            _ => [rewritten],
-            (_, existing) =>
-            {
-                var updated = existing.Where(s => !string.Equals(s.Id, rewritten.Id, StringComparison.Ordinal)).ToList();
-                updated.Add(rewritten);
-                return updated;
-            });
-        NotifySessionsChanged();
+        SessionInfoDto rewritten;
+        lock (_snapshotGate)
+        {
+            if (!CanPublish(peerNodeId)) throw new InvalidOperationException("Remote session access changed.");
+            _enabledPeers[peerNodeId] = new object();
+            rewritten = RegisterRoute(peerNodeId, peerName, peerPlatform, remoteDto);
+            var updated = _sessionsByPeer.GetValueOrDefault(peerNodeId, [])
+                .Where(s => s.Id != rewritten.Id).ToList();
+            updated.Add(rewritten);
+            _sessionsByPeer[peerNodeId] = updated;
+        }
+        NotifySnapshotChanges();
         TriggerRefresh();
         return rewritten;
     }
 
     public void RemoveRemoteSession(string aliasId)
     {
-        if (!_byAlias.TryGetValue(aliasId, out var route)) return;
-        if (_sessionsByPeer.TryGetValue(route.PeerNodeId, out var existing))
+        lock (_snapshotGate)
         {
-            var updated = existing.Where(s => !string.Equals(s.Id, aliasId, StringComparison.Ordinal)).ToList();
-            _sessionsByPeer[route.PeerNodeId] = updated;
+            if (!_byAlias.TryGetValue(aliasId, out var route)) return;
+            if (_sessionsByPeer.TryGetValue(route.PeerNodeId, out var existing))
+            {
+                _enabledPeers[route.PeerNodeId] = new object();
+                _sessionsByPeer[route.PeerNodeId] = existing.Where(s => s.Id != aliasId).ToArray();
+                ForgetUnusedRoutes(route.PeerNodeId);
+            }
         }
-        NotifySessionsChanged();
+        NotifySnapshotChanges();
         TriggerRefresh();
     }
 
@@ -154,25 +163,26 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
         var snapshot = _connectV3.GetScopeBoxPeers();
         var match = snapshot.Peers.FirstOrDefault(p =>
             string.Equals(p.NodeId, peerNameOrId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(p.Name, peerNameOrId, StringComparison.OrdinalIgnoreCase));
+            (!ConnectLinkCrypto.IsDeviceId(peerNameOrId) && string.Equals(p.Name, peerNameOrId, StringComparison.OrdinalIgnoreCase)));
         var nodeId = match?.NodeId ?? peerNameOrId;
         if (string.IsNullOrWhiteSpace(nodeId)) return false;
 
-        if (enabled)
+        lock (_snapshotGate)
         {
-            _enabledPeers[nodeId] = true;
-            _peerBackoffUntilTick.TryRemove(nodeId, out _);
-            TriggerRefresh();
-        }
-        else
-        {
-            _enabledPeers.TryRemove(nodeId, out _);
-            if (_sessionsByPeer.TryRemove(nodeId, out _))
+            if (enabled)
             {
-                _lastFingerprint = BuildFingerprint(GetFederatedSessions());
-                NotifySessionsChanged();
+                if (match is null) return false;
+                if (!_enabledPeers.TryAdd(nodeId, new object())) return true;
+            }
+            else
+            {
+                _enabledPeers.Remove(nodeId);
+                _sessionsByPeer.TryRemove(nodeId, out _);
+                ForgetUnusedRoutes(nodeId);
             }
         }
+        if (enabled) TriggerRefresh();
+        else NotifySnapshotChanges();
         return true;
     }
 
@@ -217,101 +227,99 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
         }
     }
 
-    private void OnScopePeersChanged() => TriggerRefresh();
+    private bool CanPublish(string nodeId) =>
+        _connectV3.GetScopeBoxPeers().Peers.Any(p => p.NodeId == nodeId && p.Online && p.RequiresLogin != true);
 
-    private async Task PollLoopAsync(CancellationToken ct)
+    private void OnScopePeersChanged()
     {
-        // Brief startup settle delay so Link v3 signaling connects first.
-        try { await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false); }
-        catch (OperationCanceledException) { return; }
-
-        while (!ct.IsCancellationRequested)
+        // Absence from the verified membership or an explicit authentication
+        // failure withdraws access immediately. Offline alone never means closed.
+        lock (_snapshotGate)
         {
-            try
+            var peers = _connectV3.GetScopeBoxPeers().Peers.ToDictionary(p => p.NodeId, StringComparer.Ordinal);
+            foreach (var id in _enabledPeers.Keys.ToArray())
             {
-                await PollOnceAsync(ct).ConfigureAwait(false);
+                if (peers.TryGetValue(id, out var peer) && peer.RequiresLogin != true) continue;
+                _enabledPeers.Remove(id);
+                _sessionsByPeer.TryRemove(id, out _);
+                ForgetUnusedRoutes(id);
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            foreach (var id in _computerUseByPeer.Keys)
             {
-                break;
+                if (peers.TryGetValue(id, out var peer) && peer.Online && peer.RequiresLogin != true) continue;
+                _computerUseByPeer.TryRemove(id, out _);
+                ForgetUnusedRoutes(id);
             }
-            catch (Exception ex)
-            {
-                Log.Verbose(() => $"[ConnectV3PeerSessions] Poll error: {ex.Message}");
-            }
+        }
+        Interlocked.Increment(ref _peerRevision);
+        Interlocked.Exchange(ref _peerChange, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+        NotifySnapshotChanges(peersChanged: true);
+        TriggerRefresh();
+    }
 
-            try
-            {
-                await _refreshSignal.WaitAsync(PollInterval, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                break;
-            }
+    // Computer control and session federation can each keep an alias alive.
+    private void ForgetUnusedRoutes(string nodeId)
+    {
+        var retained = _sessionsByPeer.GetValueOrDefault(nodeId, []).Select(s => s.Id)
+            .Concat(_computerUseByPeer.GetValueOrDefault(nodeId, []).Select(s => s.SessionId))
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var route in _byAlias.Values)
+        {
+            if (route.PeerNodeId != nodeId || retained.Contains(route.AliasId)) continue;
+            _byAlias.TryRemove(route.AliasId, out _);
+            _aliasByPeerRemote.TryRemove($"{nodeId}:{route.RemoteSessionId}", out _);
         }
     }
 
-    private async Task PollOnceAsync(CancellationToken ct)
+    private async Task PollLoopAsync(CancellationToken ct)
     {
-        var snapshot = _connectV3.GetScopeBoxPeers();
-        var nowTick = Environment.TickCount64;
-        var allOnlinePeers = snapshot.Enrolled
-            ? snapshot.Peers.Where(static p => p.Online).ToArray()
-            : [];
-        var activePeers = allOnlinePeers
-            .Where(p => _enabledPeers.ContainsKey(p.NodeId))
-            .ToArray();
-
-        var activeNodeIds = new HashSet<string>(activePeers.Select(static p => p.NodeId), StringComparer.Ordinal);
-        foreach (var staleNodeId in _sessionsByPeer.Keys.Where(id => !activeNodeIds.Contains(id)).ToArray())
+        // Independent, single-flight requests keep one sleeping box from
+        // delaying updates on the others, including a peer that just returned.
+        var polls = new Dictionary<(string NodeId, bool Computer), Task>();
+        try
         {
-            _sessionsByPeer.TryRemove(staleNodeId, out _);
+            while (!ct.IsCancellationRequested)
+            {
+                foreach (var key in polls.Where(p => p.Value.IsCompleted).Select(p => p.Key).ToArray())
+                    polls.Remove(key);
+
+                foreach (var peer in _connectV3.GetScopeBoxPeers().Peers)
+                {
+                    if (!peer.Online || peer.RequiresLogin == true) continue;
+                    object? ticket;
+                    lock (_snapshotGate) _enabledPeers.TryGetValue(peer.NodeId, out ticket);
+                    var id = peer.NodeId;
+                    if (ticket is not null && !polls.ContainsKey((id, false)))
+                        polls[(id, false)] = PollPeerAsync(peer, ticket, ct);
+                    if (!polls.ContainsKey((id, true)) &&
+                        (!_computerUseBackoffUntilTick.TryGetValue(id, out var until) || Environment.TickCount64 >= until))
+                        polls[(id, true)] = PollPeerComputerUseAsync(peer, ct);
+                }
+                await _refreshSignal.WaitAsync(PollInterval, ct).ConfigureAwait(false);
+            }
         }
-
-        var onlineNodeIds = new HashSet<string>(allOnlinePeers.Select(static p => p.NodeId), StringComparer.Ordinal);
-        foreach (var staleNodeId in _computerUseByPeer.Keys.Where(id => !onlineNodeIds.Contains(id)).ToArray())
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally
         {
-            _computerUseByPeer.TryRemove(staleNodeId, out _);
+            await Task.WhenAll(polls.Values).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
+    }
 
-        var duePeers = activePeers
-            .Where(p => !_peerBackoffUntilTick.TryGetValue(p.NodeId, out var until) || nowTick >= until)
-            .ToArray();
-
-        var dueComputerUsePeers = allOnlinePeers
-            .Where(p => !_computerUseBackoffUntilTick.TryGetValue(p.NodeId, out var until) || nowTick >= until)
-            .ToArray();
-
-        var pollTasks = new List<Task>(duePeers.Length + dueComputerUsePeers.Length);
-        foreach (var peer in duePeers)
+    private void NotifySnapshotChanges(bool peersChanged = false)
+    {
+        bool sessionsChanged;
+        bool computerChanged;
+        lock (_snapshotGate)
         {
-            pollTasks.Add(PollPeerAsync(peer, ct));
-        }
-        foreach (var peer in dueComputerUsePeers)
-        {
-            pollTasks.Add(PollPeerComputerUseAsync(peer, ct));
-        }
-
-        if (pollTasks.Count > 0)
-        {
-            await Task.WhenAll(pollTasks).ConfigureAwait(false);
-        }
-
-        var current = GetFederatedSessions();
-        var fp = BuildFingerprint(current);
-        if (!string.Equals(fp, _lastFingerprint, StringComparison.Ordinal))
-        {
+            var fp = BuildFingerprint(GetFederatedSessions());
+            var cuFp = BuildComputerUseFingerprint(GetRemoteComputerUseItems());
+            sessionsChanged = fp != _lastFingerprint;
+            computerChanged = cuFp != _lastComputerUseFingerprint;
             _lastFingerprint = fp;
-            NotifySessionsChanged();
-        }
-
-        var currentCu = GetRemoteComputerUseItems();
-        var cuFp = BuildComputerUseFingerprint(currentCu);
-        if (!string.Equals(cuFp, _lastComputerUseFingerprint, StringComparison.Ordinal))
-        {
             _lastComputerUseFingerprint = cuFp;
-            NotifyComputerUseStatesChanged();
         }
+        if (peersChanged || sessionsChanged) NotifySessionsChanged();
+        if (computerChanged) NotifyComputerUseStatesChanged();
     }
 
     private async Task PollPeerComputerUseAsync(ConnectV3PeerInfo peer, CancellationToken ct)
@@ -335,7 +343,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
                     // Older peer without /api/computer/snapshot; back off quietly.
                     _computerUseBackoffUntilTick[peer.NodeId] = Environment.TickCount64 + 60_000;
                 }
-                _computerUseByPeer.TryRemove(peer.NodeId, out _);
+                ClearComputerUse(peer.NodeId);
                 return;
             }
 
@@ -343,7 +351,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
             if (snap is null || !snap.GlobalEnabled || snap.Items.Count == 0)
             {
                 _computerUseBackoffUntilTick.TryRemove(peerNodeId, out _);
-                _computerUseByPeer.TryRemove(peerNodeId, out _);
+                ClearComputerUse(peerNodeId);
                 return;
             }
 
@@ -359,10 +367,6 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
                     continue;
                 }
                 var aliasId = ComputeAliasId(peerNodeId, item.SessionId);
-                var route = new PeerSessionRoute(aliasId, peerNodeId, peerName, peerOs ?? peer.Os, item.SessionId);
-                _byAlias[aliasId] = route;
-                _aliasByPeerRemote[$"{peerNodeId}:{item.SessionId}"] = aliasId;
-
                 active.Add(new ComputerSessionStateItem
                 {
                     SessionId = aliasId,
@@ -381,14 +385,19 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
             }
 
             _computerUseBackoffUntilTick.TryRemove(peerNodeId, out _);
-            if (active.Count == 0)
+            lock (_snapshotGate)
             {
-                _computerUseByPeer.TryRemove(peerNodeId, out _);
-            }
-            else
-            {
+                if (!CanPublish(peerNodeId)) return;
+                foreach (var item in active)
+                {
+                    var route = new PeerSessionRoute(item.SessionId, peerNodeId, peerName, peerOs ?? peer.Os, item.RemoteSessionId!);
+                    _byAlias[item.SessionId] = route;
+                    _aliasByPeerRemote[$"{peerNodeId}:{item.RemoteSessionId}"] = item.SessionId;
+                }
                 _computerUseByPeer[peerNodeId] = active;
+                ForgetUnusedRoutes(peerNodeId);
             }
+            NotifySnapshotChanges();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -400,10 +409,21 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
         }
     }
 
-    private async Task PollPeerAsync(ConnectV3PeerInfo peer, CancellationToken ct)
+    private void ClearComputerUse(string nodeId)
+    {
+        lock (_snapshotGate)
+        {
+            if (!_computerUseByPeer.TryRemove(nodeId, out _)) return;
+            ForgetUnusedRoutes(nodeId);
+        }
+        NotifySnapshotChanges();
+    }
+
+    private async Task PollPeerAsync(ConnectV3PeerInfo peer, object ticket, CancellationToken ct)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+        var started = Environment.TickCount64;
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
             var (res, peerNodeId, peerName, peerOs) = await _connectV3.SendPeerHttpRawAsync(
@@ -414,51 +434,71 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
                 null,
                 timeoutCts.Token).ConfigureAwait(false);
 
-            if (res.Status < 200 || res.Status >= 300 || res.Body.Length == 0)
+            var sessions = ReadSessionSnapshot(res);
+            lock (_snapshotGate)
             {
-                if (res.Status == 401) _sessionsByPeer.TryRemove(peerNodeId, out _);
-                return;
-            }
-
-            var list = JsonSerializer.Deserialize(res.Body, AppJsonContext.Default.SessionListDto);
-            if (list?.Sessions is null) return;
-
-            var rewritten = new List<SessionInfoDto>(list.Sessions.Count);
-            foreach (var remote in list.Sessions)
-            {
-                // Loop guard: never re-federate a session that already came from another peer.
-                if (!string.IsNullOrEmpty(remote.OriginPeerNodeId) || IsPeerAliasId(remote.Id))
+                if (!_enabledPeers.TryGetValue(peerNodeId, out var current) || current != ticket) return;
+                if (res.Status == 401)
                 {
-                    continue;
+                    _sessionsByPeer.TryRemove(peerNodeId, out _);
                 }
-                rewritten.Add(RewriteRemoteSession(peerNodeId, peerName, peerOs ?? peer.Os, remote));
+                else
+                {
+                    if (sessions is null || !CanPublish(peerNodeId)) return;
+                    _sessionsByPeer[peerNodeId] = sessions
+                        .Select(s => RegisterRoute(peerNodeId, peerName, peerOs ?? peer.Os, s))
+                        .ToArray();
+                }
+                ForgetUnusedRoutes(peerNodeId);
             }
-
-            _peerBackoffUntilTick.TryRemove(peerNodeId, out _);
-            _sessionsByPeer[peerNodeId] = rewritten;
+            NotifySnapshotChanges();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
+        {
+            await _connectV3.RecoverSilentPeerAsync(peer.NodeId, started).ConfigureAwait(false);
+            TriggerRefresh();
+        }
         catch (Exception ex)
         {
-            _peerBackoffUntilTick[peer.NodeId] = Environment.TickCount64 + 15_000;
-            Log.Warn(() => $"[ConnectV3PeerSessions] Failed to poll peer '{peer.Name}': {ex.Message}");
+            Log.Verbose(() => $"[ConnectV3PeerSessions] Failed to poll peer '{peer.Name}': {ex.Message}");
         }
     }
 
-    internal SessionInfoDto RewriteRemoteSession(
+    internal static List<SessionInfoDto>? ReadSessionSnapshot(ConnectOutgoingHttpResult response)
+    {
+        // SessionListDto defaults a missing "sessions" property to []. Only a
+        // complete response with an explicit array confirms session removal.
+        if (response.Status != 200 || response.Body.Length == 0) return null;
+        using var doc = JsonDocument.Parse(response.Body);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("sessions", out var items) || items.ValueKind != JsonValueKind.Array)
+            return null;
+        var list = doc.RootElement.Deserialize(AppJsonContext.Default.SessionListDto)?.Sessions;
+        // The localOnly endpoint must never return nested Link aliases.
+        return list is not null && list.All(s => !string.IsNullOrEmpty(s?.Id)
+            && string.IsNullOrEmpty(s.OriginPeerNodeId) && !IsPeerAliasId(s.Id)) ? list : null;
+    }
+
+    private SessionInfoDto RegisterRoute(string nodeId, string name, string? platform, SessionInfoDto remote)
+    {
+        var rewritten = RewriteRemoteSession(nodeId, name, platform, remote);
+        _byAlias[rewritten.Id] = new PeerSessionRoute(rewritten.Id, nodeId, name, platform, remote.Id);
+        _aliasByPeerRemote[$"{nodeId}:{remote.Id}"] = rewritten.Id;
+        return rewritten;
+    }
+
+    // A late response to an individual GET cannot resurrect a retired alias.
+    internal static SessionInfoDto RewriteRemoteSession(
         string peerNodeId,
         string peerName,
         string? peerPlatform,
         SessionInfoDto remote)
     {
-        var remoteId = remote.Id;
-        var aliasId = ComputeAliasId(peerNodeId, remoteId);
-        var route = new PeerSessionRoute(aliasId, peerNodeId, peerName, peerPlatform, remoteId);
-        _byAlias[aliasId] = route;
-        _aliasByPeerRemote[$"{peerNodeId}:{remoteId}"] = aliasId;
+        var aliasId = ComputeAliasId(peerNodeId, remote.Id);
 
         string? parentAlias = null;
         if (!string.IsNullOrEmpty(remote.ParentSessionId))

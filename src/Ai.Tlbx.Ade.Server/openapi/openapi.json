@@ -8325,6 +8325,7 @@
       "StateUpdate": {
         "required": [
           "sessions",
+          "peerRevision",
           "update",
           "layout",
           "managerBarQueue",
@@ -8341,6 +8342,13 @@
                 "$ref": "#/components/schemas/SessionListDto"
               }
             ]
+          },
+          "peerRevision": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
           },
           "update": {
             "oneOf": [

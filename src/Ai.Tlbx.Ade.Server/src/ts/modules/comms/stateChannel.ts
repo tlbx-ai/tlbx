@@ -1,5 +1,6 @@
 import { SocketReadiness, resumeProbeTimeoutMs } from './socketReadiness';
 import { getSessions } from '../../api/client';
+import { updateRemotePeerRevision } from '../sidebar/remotePeersState';
 import { recordTextActivity } from '../sidebar/heatIndicator';
 /**
  * State Channel Module
@@ -120,6 +121,7 @@ interface LayoutStateMessage {
 
 interface StateUpdateMessage {
   type?: undefined;
+  peerRevision?: number | null;
   sessions?: { sessions: Session[] } | null;
   update?: UpdateInfo | null;
   layout?: LayoutStateMessage | null;
@@ -372,10 +374,8 @@ function enqueueBrowserUiCommand(msg: BrowserUiMessage): void {
 }
 
 function handleMainBrowserStatus(data: MainBrowserStatusMessage): void {
-  if (data.revision !== undefined && data.revision < lastMainBrowserRevision) {
-    return;
-  }
   if (data.revision !== undefined) {
+    if (data.revision < lastMainBrowserRevision) return;
     lastMainBrowserRevision = data.revision;
   }
   $isMainBrowser.set(data.isMain);
@@ -414,11 +414,11 @@ function handleStateSocketMessage(data: StateWsMessage): void {
     return;
   }
 
-  if (data.terminalSizeControls !== undefined) {
-    setTerminalSizeControls(data.terminalSizeControls);
-  }
-  if (Array.isArray(data.sessions?.sessions))
+  if (data.terminalSizeControls !== undefined) setTerminalSizeControls(data.terminalSizeControls);
+  if (Array.isArray(data.sessions?.sessions)) {
     handleStateUpdate(data.sessions.sessions, data.layout);
+    updateRemotePeerRevision(data.peerRevision, data.sessions.sessions);
+  }
   if (data.managerBarQueue !== undefined) {
     setManagerBarQueue(data.managerBarQueue);
   }

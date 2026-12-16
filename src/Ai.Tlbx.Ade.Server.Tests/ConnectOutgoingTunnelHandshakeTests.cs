@@ -9,6 +9,29 @@ namespace Ai.Tlbx.Ade.Server.Tests;
 
 public sealed class ConnectOutgoingTunnelHandshakeTests
 {
+    [Theory]
+    [InlineData(503, "{\"sessions\":[]}")]
+    [InlineData(206, "{\"sessions\":[]}")]
+    [InlineData(200, "")]
+    [InlineData(200, "{}")]
+    [InlineData(200, "{\"sessions\":null}")]
+    [InlineData(200, "{\"sessions\":[{}]}")]
+    [InlineData(200, "{\"sessions\":[{\"id\":\"r0000000\"}]}")]
+    public void IncompletePeerResponseCannotConfirmSessionClosure(int status, string body)
+    {
+        var response = new ConnectOutgoingHttpResult(status, new(StringComparer.OrdinalIgnoreCase), Encoding.UTF8.GetBytes(body));
+        Assert.Null(ConnectV3PeerSessionService.ReadSessionSnapshot(response));
+    }
+
+    [Fact]
+    public void ExplicitEmptyPeerListConfirmsClosure()
+    {
+        var live = new ConnectOutgoingHttpResult(200, new(StringComparer.OrdinalIgnoreCase), "{\"sessions\":[{\"id\":\"1234abcd\"}]}"u8.ToArray());
+        var closed = live with { Body = "{\"sessions\":[]}"u8.ToArray() };
+        Assert.Equal("1234abcd", Assert.Single(ConnectV3PeerSessionService.ReadSessionSnapshot(live)!).Id);
+        Assert.Empty(ConnectV3PeerSessionService.ReadSessionSnapshot(closed)!);
+    }
+
     [Fact]
     public async Task OutgoingTunnel_SendsPlaintextAuthProof_AndCompletesEncryptedHttpRoundtrip()
     {
@@ -33,6 +56,8 @@ public sealed class ConnectOutgoingTunnelHandshakeTests
         respAuth.SetAnswer(answerSdp);
 
         var respFrames = new ConnectFrames();
+        var loginTransitions = new List<bool?>();
+        var closeCode = 1001;
         ConnectOutgoingTunnel? outgoing = null;
         var responseHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Content-Type"] = "application/json" };
 
@@ -51,6 +76,15 @@ public sealed class ConnectOutgoingTunnelHandshakeTests
                     async (f, _) => await outgoing!.ReceiveFrameAsync(initAuth.OpenIncoming(respAuth.SealOutgoing(f))),
                     ct);
                 await okSender.SendAsync(okBytes, ct);
+            }
+            else if (env.Type == "ws-open")
+            {
+                var response = JsonSerializer.SerializeToUtf8Bytes(
+                    new ConnectEnvelope { Type = "ws-close", Id = env.Id, Code = closeCode },
+                    ConnectJsonContext.Default.ConnectEnvelope);
+                using var sender = new ConnectFrameSender(
+                    async (f, _) => await outgoing!.ReceiveFrameAsync(initAuth.OpenIncoming(respAuth.SealOutgoing(f))), ct);
+                await sender.SendAsync(response, ct);
             }
             else if (env.Type == "http")
             {
@@ -75,7 +109,8 @@ public sealed class ConnectOutgoingTunnelHandshakeTests
             send: async (frame, ct) => await DeliverToResponderAsync(initAuth.SealOutgoing(frame), ct),
             sendPlaintext: async (frame, ct) => await DeliverToResponderAsync(frame, ct),
             peer: initAuth,
-            ct: CancellationToken.None);
+            ct: CancellationToken.None,
+            onLoginChanged: () => loginTransitions.Add(outgoing!.RequiresLogin));
         outgoing = tunnel;
 
         // Responder sends plaintext authChallenge
@@ -97,6 +132,12 @@ public sealed class ConnectOutgoingTunnelHandshakeTests
         responseHeaders[AuthService.AuthRequiredHeaderName] = "false";
         await tunnel.SendHttpAsync("GET", "/api/sessions?localOnly=true", null, null, CancellationToken.None);
         Assert.False(tunnel.RequiresLogin);
+        await Assert.ThrowsAsync<IOException>(() => tunnel.OpenWebSocketAsync("/ws/mux", null, CancellationToken.None));
+        Assert.False(tunnel.RequiresLogin);
+        closeCode = 4401;
+        await Assert.ThrowsAsync<IOException>(() => tunnel.OpenWebSocketAsync("/ws/mux", null, CancellationToken.None));
+        Assert.True(tunnel.RequiresLogin);
+        Assert.Equal(new bool?[] { true, false, true }, loginTransitions);
         Assert.Equal(200, httpRes.Status);
         Assert.Equal("{\"ok\":true}", Encoding.UTF8.GetString(httpRes.Body));
     }

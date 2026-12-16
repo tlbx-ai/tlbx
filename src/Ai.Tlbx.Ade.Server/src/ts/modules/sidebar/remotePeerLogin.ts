@@ -1,6 +1,10 @@
 import { showAlert } from '../../utils/dialog';
 import { t } from '../i18n';
-import { updateRemotePeerLogin, type SidebarRemotePeer } from './remotePeersState';
+import {
+  getSidebarRemotePeers,
+  updateRemotePeerLogin,
+  type SidebarRemotePeer,
+} from './remotePeersState';
 
 export function createPeerLogin(peer: SidebarRemotePeer): HTMLFormElement {
   const form = document.createElement('form');
@@ -39,33 +43,125 @@ export function createPeerLogin(peer: SidebarRemotePeer): HTMLFormElement {
   return form;
 }
 
-export function patchPeerLogout(
-  wrapper: HTMLElement,
-  peer: SidebarRemotePeer,
-  expanded: boolean,
-): void {
-  const logout = wrapper.querySelector('.sidebar-peer-logout');
-  if (expanded && peer.online && peer.requiresLogin === false) {
-    if (!logout) wrapper.appendChild(createPeerLogout(peer));
+function canLogOut(peer: SidebarRemotePeer): boolean {
+  return peer.online && peer.requiresLogin === false;
+}
+
+export function patchPeerMenu(header: HTMLButtonElement, peer: SidebarRemotePeer): void {
+  if (canLogOut(peer)) {
+    header.setAttribute('aria-haspopup', 'menu');
   } else {
-    logout?.remove();
+    header.removeAttribute('aria-haspopup');
+    header.parentElement
+      ?.querySelector<HTMLElement>('.sidebar-peer-menu:popover-open')
+      ?.hidePopover();
   }
 }
 
-function createPeerLogout(peer: SidebarRemotePeer): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'sidebar-peer-logout';
-  button.textContent = t('settings.security.logout');
-  button.setAttribute('aria-label', peer.name + ' · ' + button.textContent);
-  button.addEventListener('click', () => {
-    button.disabled = true;
-    void updateRemotePeerLogin(peer.nodeId, null)
-      .catch(() => false)
-      .then(async (ok) => {
-        button.disabled = false;
-        if (!ok) await showAlert(t('auth.connectionError'));
-      });
+export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
+  let hold: number | undefined;
+  let suppressClick = false;
+  let originX = 0;
+  let originY = 0;
+  const cancelHold = (): void => {
+    window.clearTimeout(hold);
+    hold = undefined;
+  };
+
+  const currentPeer = (): SidebarRemotePeer | undefined =>
+    getSidebarRemotePeers().find((p) => p.nodeId === nodeId && canLogOut(p));
+
+  const open = (x: number, y: number): void => {
+    cancelHold();
+    const peer = currentPeer();
+    if (
+      !peer ||
+      !header.isConnected ||
+      header.parentElement?.querySelector('.sidebar-peer-menu:popover-open')
+    )
+      return;
+
+    const menu = document.createElement('div');
+    menu.className = 'sidebar-peer-menu';
+    menu.popover = 'auto';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', peer.name);
+    const logout = document.createElement('button');
+    logout.type = 'button';
+    logout.setAttribute('role', 'menuitem');
+    logout.textContent = t('settings.security.logout');
+    logout.addEventListener('click', () => {
+      menu.hidePopover();
+      if (!currentPeer()) return;
+      void updateRemotePeerLogin(nodeId, null)
+        .catch(() => false)
+        .then(async (ok) => {
+          if (!ok) await showAlert(t('auth.connectionError'));
+        });
+    });
+    menu.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        menu.hidePopover();
+        header.focus({ preventScroll: true });
+      }
+    });
+    menu.addEventListener('focusout', () => {
+      if (menu.matches(':popover-open')) menu.hidePopover();
+    });
+    menu.addEventListener('toggle', () => {
+      if (!menu.matches(':popover-open')) menu.remove();
+    });
+    menu.append(logout);
+    header.after(menu);
+    menu.showPopover();
+    const rect = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(x, innerWidth - rect.width - 4))}px`;
+    menu.style.top = `${Math.max(4, Math.min(y, innerHeight - rect.height - 4))}px`;
+    logout.focus({ preventScroll: true });
+  };
+
+  header.addEventListener('contextmenu', (event) => {
+    if (!currentPeer()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (hold !== undefined) suppressClick = true;
+    open(event.clientX, event.clientY);
   });
-  return button;
+  header.addEventListener('keydown', (event) => {
+    if (!(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) || !currentPeer())
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = header.getBoundingClientRect();
+    open(rect.left + 8, rect.bottom);
+  });
+  header.addEventListener('pointerdown', (event) => {
+    cancelHold();
+    suppressClick = false;
+    if (event.pointerType !== 'touch' || !event.isPrimary || !currentPeer()) return;
+    originX = event.clientX;
+    originY = event.clientY;
+    hold = window.setTimeout(() => {
+      suppressClick = true;
+      open(originX, originY);
+    }, 500);
+  });
+  header.addEventListener('pointermove', (event) => {
+    if (Math.hypot(event.clientX - originX, event.clientY - originY) > 10) cancelHold();
+  });
+  header.addEventListener('pointerup', cancelHold);
+  header.addEventListener('pointercancel', cancelHold);
+  header.addEventListener(
+    'click',
+    (event) => {
+      if (suppressClick && event.detail > 0) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      suppressClick = false;
+    },
+    true,
+  );
 }

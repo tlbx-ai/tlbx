@@ -25520,6 +25520,7 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   list-style: none;
 }
 .file-actions-list,
+:where(.sidebar-peer-menu:popover-open),
 .file-context-menu {
   z-index: 1500;
   display: flex;
@@ -25543,6 +25544,7 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   position: fixed;
 }
 .file-actions-list button,
+:where(.sidebar-peer-menu:popover-open) button,
 .file-context-menu button {
   display: flex;
   align-items: center;
@@ -25561,6 +25563,7 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   white-space: nowrap;
 }
 .file-actions-list button:hover:not(:disabled),
+:where(.sidebar-peer-menu:popover-open) button:hover:not(:disabled),
 .file-context-menu button:hover:not(:disabled) {
   background: var(--bg-hover-opaque);
 }
@@ -29104,20 +29107,23 @@ button.tree-expand {
   line-height: 1.2;
 }
 
-.sidebar-peer-logout {
-  margin: 2px 8px 4px 20px;
-  padding: 2px 0;
-  color: var(--sidebar-readable-muted-text-color);
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  font: inherit;
-  font-size: 0.8rem;
+.sidebar-peer-menu:popover-open {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 128px;
+  max-width: calc(100vw - 8px);
 }
 
-.sidebar-peer-logout:hover {
-  color: var(--sidebar-readable-text-color);
-  text-decoration: underline;
+@media (pointer: coarse) {
+  .sidebar-peer-menu:popover-open button {
+    min-height: 44px;
+  }
+}
+
+.sidebar-peer-header[aria-haspopup] {
+  -webkit-touch-callout: none;
+  user-select: none;
 }
 
 .sidebar-peer-login {

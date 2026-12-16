@@ -187,6 +187,7 @@ public sealed class StateWebSocketHandler
             var state = new StateUpdate
             {
                 Sessions = isSizeControlOnly ? null : sessionList,
+                PeerRevision = shareAccess is null && !isSizeControlOnly ? _peerSessionService?.PeerRevision : null,
                 Update = shareAccess is null && !isSizeControlOnly ? lastUpdate : null,
                 Layout = shareAccess is null && !isSizeControlOnly
                     ? _sessionLayoutStateService.GetSnapshot(sessionList.Sessions.Select(s => s.Id))

@@ -37,12 +37,12 @@ public sealed class ConnectV3Service : BackgroundService
     private readonly Lock _gate = new();
     private readonly SemaphoreSlim _changed = new(0, 1);
     private readonly SemaphoreSlim _signalWriter = new(1, 1);
-    private readonly ConcurrentDictionary<string, PeerState> _peers = new(StringComparer.Ordinal);
+    private volatile ConcurrentDictionary<string, PeerState> _peers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IncomingTunnelOwner> _incoming = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, OutgoingTunnelOwner> _outgoingByConnId = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, OutgoingTunnelOwner> _outgoingByPeer = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<OutgoingTunnelOwner>> _pendingOutgoing = new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim _outgoingConnectGate = new(1, 1);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _outgoingConnectGates = new(StringComparer.Ordinal);
     private Func<ReadOnlyMemory<byte>, CancellationToken, Task>? _sendActiveSignal;
     private ConnectV3ScopeConfiguration? _config;
     private Action? _cancelGeneration;
@@ -365,6 +365,7 @@ public sealed class ConnectV3Service : BackgroundService
             _cancelGeneration?.Invoke();
         }
         _peers.Clear();
+        NotifyScopePeersChanged();
         await CloseAllIncomingAsync();
         await CloseAllOutgoingAsync();
 
@@ -382,7 +383,12 @@ public sealed class ConnectV3Service : BackgroundService
 
     private void SaveConfiguration(ConnectV3ScopeConfiguration cfg)
     {
-        lock (_gate) SaveConfigurationLocked(cfg);
+        lock (_gate)
+        {
+            _peers.Clear();
+            SaveConfigurationLocked(cfg);
+        }
+        NotifyScopePeersChanged();
     }
 
     private void SaveConfigurationLocked(ConnectV3ScopeConfiguration cfg)
@@ -473,7 +479,7 @@ public sealed class ConnectV3Service : BackgroundService
             {
                 int attempts;
                 lock (_gate) attempts = _reconnectAttempts;
-                var delay = TimeSpan.FromSeconds(Math.Min(30, Math.Pow(2, Math.Min(5, attempts))));
+                var delay = TimeSpan.FromMilliseconds(250 * (1 << Math.Clamp(attempts, 0, 4)));
                 try { await Task.Delay(delay, genCts.Token); }
                 catch (OperationCanceledException) { }
             }
@@ -485,7 +491,14 @@ public sealed class ConnectV3Service : BackgroundService
         using var ws = new ClientWebSocket();
         var wsUrl = cfg.ServerUrl.Replace("https://", "wss://", StringComparison.OrdinalIgnoreCase)
             .Replace("http://", "ws://", StringComparison.OrdinalIgnoreCase) + "/ws/v3/node";
-        await ws.ConnectAsync(new Uri(wsUrl), ct);
+        // A sleeping adapter can leave TCP apparently open long after the route has gone.
+        ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(10);
+        ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
+        using (var connect = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            connect.CancelAfter(TimeSpan.FromSeconds(15));
+            await ws.ConnectAsync(new Uri(wsUrl), connect.Token);
+        }
 
         await SendSocketJsonAsync(ws, new ConnectV3WsAuthMessage("auth", cfg.ScopeId, cfg.NodeId, cfg.NodeToken), ConnectV3JsonContext.Default.ConnectV3WsAuthMessage, ct);
 
@@ -569,9 +582,9 @@ public sealed class ConnectV3Service : BackgroundService
                 {
                     // A host revoked while offline may be refused a new snapshot.
                     _peers.Clear();
+                    NotifyScopePeersChanged();
                     await CloseAllIncomingAsync();
                     await CloseAllOutgoingAsync();
-                    NotifyScopePeersChanged();
                 }
                 return;
 
@@ -581,7 +594,10 @@ public sealed class ConnectV3Service : BackgroundService
 
             case "peer_joined":
                 if (root.TryGetProperty("peer", out var peerObj))
-                    UpsertVerifiedPeer(cfg, peerObj);
+                {
+                    UpsertVerifiedPeer(cfg, peerObj, _peers);
+                    NotifyScopePeersChanged();
+                }
                 return;
 
             case "peer_presence":
@@ -593,6 +609,7 @@ public sealed class ConnectV3Service : BackgroundService
                     && _peers.TryGetValue(offlineNodeId, out var offlinePeer))
                 {
                     offlinePeer.Online = false;
+                    NotifyScopePeersChanged();
                 }
                 return;
 
@@ -628,17 +645,21 @@ public sealed class ConnectV3Service : BackgroundService
             if (verified is not null) await ApplyRevocationsAsync(cfg, verified);
         }
 
-        _peers.Clear();
-        if (root.TryGetProperty("peers", out var peersEl) && peersEl.ValueKind == JsonValueKind.Array)
+        // Readers must see either the previous verified membership or its complete
+        // replacement. An intermediate empty set looks like mass revocation.
+        if (!root.TryGetProperty("peers", out var peersEl) || peersEl.ValueKind != JsonValueKind.Array) return;
+        var next = new ConcurrentDictionary<string, PeerState>(StringComparer.Ordinal);
+        using var enumerator = peersEl.EnumerateArray();
+        while (enumerator.MoveNext()) UpsertVerifiedPeer(cfg, enumerator.Current, next);
+        lock (_gate)
         {
-            using var enumerator = peersEl.EnumerateArray();
-            while (enumerator.MoveNext())
-                UpsertVerifiedPeer(cfg, enumerator.Current);
+            if (_config?.NodeId != cfg.NodeId || _config.ScopeId != cfg.ScopeId || IsNodeRevoked(cfg.NodeId)) return;
+            _peers = next;
         }
         NotifyScopePeersChanged();
     }
 
-    private void UpsertVerifiedPeer(ConnectV3ScopeConfiguration cfg, JsonElement p)
+    private void UpsertVerifiedPeer(ConnectV3ScopeConfiguration cfg, JsonElement p, ConcurrentDictionary<string, PeerState> peers)
     {
         var nodeId = p.TryGetProperty("nodeId", out var idEl) ? idEl.GetString() : null;
         if (string.IsNullOrEmpty(nodeId) || nodeId == cfg.NodeId) return;
@@ -661,7 +682,7 @@ public sealed class ConnectV3Service : BackgroundService
         if (p.TryGetProperty("record", out var recEl) && recEl.ValueKind == JsonValueKind.String)
             TryDecryptNodeRecord(cfg, nodeId, recEl.GetString()!, out name, out os, out version);
 
-        var state = _peers.AddOrUpdate(
+        var state = peers.AddOrUpdate(
             nodeId,
             _ => new PeerState(nodeId, kind, nodePub, name, certOk, revoked, online, os, version),
             (_, existing) =>
@@ -684,6 +705,7 @@ public sealed class ConnectV3Service : BackgroundService
     {
         var nodeId = root.TryGetProperty("nodeId", out var idEl) ? idEl.GetString() : null;
         if (string.IsNullOrEmpty(nodeId) || !_peers.TryGetValue(nodeId, out var peer)) return;
+        var wasOnline = peer.Online;
         peer.Online = !root.TryGetProperty("online", out var onEl) || onEl.ValueKind == JsonValueKind.True;
         peer.LastSeenAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
@@ -698,6 +720,7 @@ public sealed class ConnectV3Service : BackgroundService
         }
         if (root.TryGetProperty("payload", out var payEl) && payEl.ValueKind == JsonValueKind.String)
             TryApplyPresenceCipher(cfg, peer, payEl.GetString()!);
+        if (wasOnline != peer.Online) NotifyScopePeersChanged();
     }
 
     private bool TryDecryptNodeRecord(ConnectV3ScopeConfiguration cfg, string nodeId, string recordB64, out string name, out string? os, out string? version)
@@ -775,10 +798,13 @@ public sealed class ConnectV3Service : BackgroundService
         if (revokedSet.Contains(cfg.NodeId))
         {
             lock (_gate) ClearPeerSessionsLocked();
+            _peers.Clear();
+            NotifyScopePeersChanged();
             await CloseAllIncomingAsync();
             await CloseAllOutgoingAsync();
             return;
         }
+        NotifyScopePeersChanged();
         foreach (var kv in _outgoingByConnId.ToArray())
         {
             if (revokedSet.Contains(kv.Value.PeerNodeId)) await RemoveOutgoingAsync(kv.Key);
@@ -960,7 +986,7 @@ public sealed class ConnectV3Service : BackgroundService
     {
         ConnectV3ScopeConfiguration? cfg;
         lock (_gate) cfg = _config;
-        if (cfg is null)
+        if (cfg is null || IsNodeRevoked(cfg.NodeId))
         {
             return new ConnectV3PeersResponse(false, null, null, [], LocalOs: OsLabel);
         }
@@ -1034,7 +1060,9 @@ public sealed class ConnectV3Service : BackgroundService
                 var res = await owner.Tunnel.SendHttpAsync(method, path, effectiveContentType, bodyBytes, ct, extraHeaders).ConfigureAwait(false);
                 return (res, peer.NodeId, peer.Name, peer.Os);
             }
-            catch (Exception) when (attempt == 0 && !ct.IsCancellationRequested)
+            // Delivery of a write may already have succeeded before its response
+            // was lost. Never silently duplicate an input, prompt or login.
+            catch (Exception) when (attempt == 0 && method is "GET" or "HEAD" && !ct.IsCancellationRequested)
             {
                 await RemoveOutgoingAsync(owner.ConnectionId).ConfigureAwait(false);
             }
@@ -1085,7 +1113,7 @@ public sealed class ConnectV3Service : BackgroundService
                     ct).ConfigureAwait(false);
                 return;
             }
-            catch (Exception) when (attempt == 0 && !headStarted && !ct.IsCancellationRequested)
+            catch (Exception) when (attempt == 0 && method is "GET" or "HEAD" && !headStarted && !ct.IsCancellationRequested)
             {
                 await RemoveOutgoingAsync(owner.ConnectionId).ConfigureAwait(false);
             }
@@ -1113,7 +1141,7 @@ public sealed class ConnectV3Service : BackgroundService
             {
                 return await owner.Tunnel.OpenWebSocketAsync(path, protocols, ct).ConfigureAwait(false);
             }
-            catch (Exception) when (attempt == 0 && !ct.IsCancellationRequested)
+            catch (Exception) when (attempt == 0 && owner.Tunnel.RequiresLogin != true && !ct.IsCancellationRequested)
             {
                 await RemoveOutgoingAsync(owner.ConnectionId).ConfigureAwait(false);
             }
@@ -1149,7 +1177,8 @@ public sealed class ConnectV3Service : BackgroundService
             return existing;
         }
 
-        await _outgoingConnectGate.WaitAsync(ct).ConfigureAwait(false);
+        var connectGate = _outgoingConnectGates.GetOrAdd(peer.NodeId, static _ => new SemaphoreSlim(1, 1));
+        await connectGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (_outgoingByPeer.TryGetValue(peer.NodeId, out existing))
@@ -1186,7 +1215,7 @@ public sealed class ConnectV3Service : BackgroundService
         }
         finally
         {
-            _outgoingConnectGate.Release();
+            connectGate.Release();
         }
     }
 
@@ -1255,7 +1284,11 @@ public sealed class ConnectV3Service : BackgroundService
                         sig.State), ConnectV3JsonContext.Default.ConnectV3WsSignalMessage, ct);
                 },
                 onFrame: frame => tunnel is not null ? tunnel.ReceiveFrameAsync(auth.OpenIncoming(frame)) : Task.CompletedTask,
-                onOpen: () => Task.CompletedTask,
+                onOpen: () =>
+                {
+                    if (tunnel is not null) _ = WatchAuthenticationAsync(connId, tunnel, ct);
+                    return Task.CompletedTask;
+                },
                 onFailure: () => { _ = RemoveOutgoingAsync(connId); },
                 ct);
 
@@ -1263,15 +1296,24 @@ public sealed class ConnectV3Service : BackgroundService
                 send: (frame, token) => transport.SendAsync(auth.SealOutgoing(frame), token),
                 sendPlaintext: (frame, token) => transport.SendAsync(frame, token),
                 peer: auth,
-                ct: ct);
+                ct: ct,
+                onLoginChanged: NotifyScopePeersChanged);
 
             var owner = new OutgoingTunnelOwner(connId, peerNodeId, transport, tunnel, auth, identity);
             _outgoingByConnId[connId] = owner;
-            _outgoingByPeer[peerNodeId] = owner;
-            if (!string.IsNullOrEmpty(reqId) && _pendingOutgoing.TryRemove(reqId, out var tcs))
+            // Do not let a late response to an expired attempt replace a new transport.
+            if (string.IsNullOrEmpty(reqId) || !_pendingOutgoing.TryRemove(reqId, out var tcs))
             {
-                tcs.TrySetResult(owner);
+                await RemoveOutgoingAsync(connId);
+                return;
             }
+            if (!_outgoingByPeer.TryAdd(peerNodeId, owner))
+            {
+                tcs.TrySetException(new IOException("Peer connection superseded."));
+                await RemoveOutgoingAsync(connId);
+                return;
+            }
+            tcs.TrySetResult(owner);
         }
         catch (Exception ex)
         {
@@ -1286,14 +1328,36 @@ public sealed class ConnectV3Service : BackgroundService
         }
     }
 
+    private async Task WatchAuthenticationAsync(string connectionId, ConnectOutgoingTunnel tunnel, CancellationToken ct)
+    {
+        // Start after ICE/TURN has opened the channel. A lost challenge can
+        // otherwise strand all callers behind an unauthenticated transport.
+        try
+        {
+            await tunnel.WaitForAuthenticatedAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        catch (TimeoutException)
+        {
+            if (!tunnel.IsAuthenticated) await RemoveOutgoingAsync(connectionId).ConfigureAwait(false);
+        }
+    }
+
+    // A caller timeout alone says nothing about a multiplexed connection.
+    // Retire only a tunnel silent for the entire failed session-list probe.
+    internal Task RecoverSilentPeerAsync(string nodeId, long probeStarted)
+    {
+        if (!_outgoingByPeer.TryGetValue(nodeId, out var owner) || owner.Tunnel.LastFrameTick > probeStarted)
+            return Task.CompletedTask;
+        return RemoveOutgoingAsync(owner.ConnectionId);
+    }
+
     private async Task RemoveOutgoingAsync(string connId)
     {
         if (_outgoingByConnId.TryRemove(connId, out var owner))
         {
-            if (_outgoingByPeer.TryGetValue(owner.PeerNodeId, out var current) && ReferenceEquals(current, owner))
-            {
-                _outgoingByPeer.TryRemove(owner.PeerNodeId, out _);
-            }
+            if (_outgoingByPeer.TryRemove(new KeyValuePair<string, OutgoingTunnelOwner>(owner.PeerNodeId, owner)))
+                NotifyScopePeersChanged();
             Func<ReadOnlyMemory<byte>, CancellationToken, Task>? sendSignal;
             lock (_gate) sendSignal = _sendActiveSignal;
             if (sendSignal is not null)
@@ -1424,7 +1488,7 @@ public sealed class ConnectV3Service : BackgroundService
         _loopbackHandler.Dispose();
         _changed.Dispose();
         _signalWriter.Dispose();
-        _outgoingConnectGate.Dispose();
+        foreach (var gate in _outgoingConnectGates.Values) gate.Dispose();
     }
 
     private sealed class OutgoingTunnelOwner(

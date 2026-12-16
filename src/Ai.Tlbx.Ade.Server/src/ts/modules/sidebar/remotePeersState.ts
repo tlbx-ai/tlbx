@@ -1,3 +1,9 @@
+import {
+  isAgentSubscriptionRetrying,
+  retryPendingAgentSubscription,
+} from '../../api/appServerControlWebSocket';
+import type { Session } from '../../types';
+
 export interface SidebarRemotePeer {
   nodeId: string;
   name: string;
@@ -25,6 +31,8 @@ const expandedPeers = new Set<string>(loadExpandedPeers());
 const loadingPeers = new Set<string>();
 let pollTimer: number | null = null;
 let initialized = false;
+let refreshRevision = 0;
+let lastPeerRevision: number | null = null;
 let onChangeCallback: (() => void) | null = null;
 
 function loadExpandedPeers(): string[] {
@@ -84,11 +92,31 @@ export async function updateRemotePeerLogin(
   return true;
 }
 
+export function updateRemotePeerRevision(
+  revision: number | null | undefined,
+  sessions: readonly Session[],
+): void {
+  if (revision == null || revision === lastPeerRevision) return;
+  const initial = lastPeerRevision === null;
+  lastPeerRevision = revision;
+  if (initial) return;
+  void refreshScopePeers();
+  for (const session of sessions) {
+    if (session.originPeerNodeId && session.id) retryPendingAgentSubscription(session.id);
+  }
+}
+
 async function refreshScopePeers(): Promise<void> {
+  const revision = ++refreshRevision;
   try {
-    const response = await fetch('/api/connect/v3/peers', { cache: 'no-store' });
+    const response = await fetch('/api/connect/v3/peers', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
+    });
     if (!response.ok) return;
     const data = (await response.json()) as ScopePeersApiResponse;
+    // A poll started before a login or logout can arrive after it.
+    if (revision !== refreshRevision) return;
     const nextPeers = data.enrolled && Array.isArray(data.peers) ? data.peers : [];
     localServer = { name: data.localName ?? '', os: data.localOs ?? '' };
     cachedPeers = nextPeers;
@@ -108,6 +136,14 @@ export function initSidebarRemotePeers(onChange: () => void): void {
   onChangeCallback = onChange;
   if (initialized) return;
   initialized = true;
+  const refreshOnResume = (): void => {
+    if (document.visibilityState === 'visible') void refreshScopePeers();
+  };
+  window.addEventListener('online', refreshOnResume);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) refreshOnResume();
+  });
+  document.addEventListener('visibilitychange', refreshOnResume);
   void refreshScopePeers();
   if (pollTimer === null) {
     pollTimer = window.setInterval(() => {
@@ -124,6 +160,16 @@ export function getSidebarLocalServer(): Readonly<typeof localServer> {
 
 export function getSidebarRemotePeers(): ReadonlyArray<SidebarRemotePeer> {
   return cachedPeers;
+}
+
+export function isRemoteSessionUnavailable(session: Session | null | undefined): boolean {
+  if (!session?.originPeerNodeId) return false;
+  const peer = cachedPeers.find((p) => p.nodeId === session.originPeerNodeId);
+  return (
+    peer?.online === false ||
+    peer?.requiresLogin === true ||
+    (!!session.id && isAgentSubscriptionRetrying(session.id))
+  );
 }
 
 export function isSidebarRemotePeerExpanded(nodeId: string): boolean {
@@ -147,22 +193,20 @@ export function expandSidebarRemotePeer(nodeId: string): void {
 }
 
 export function toggleSidebarRemotePeer(nodeId: string): void {
-  const nextExpanded = !expandedPeers.has(nodeId);
-  if (nextExpanded) {
-    expandedPeers.add(nodeId);
-    loadingPeers.add(nodeId);
-  } else {
-    expandedPeers.delete(nodeId);
+  // Folding a group is local presentation. Disabling federation here also
+  // removes the active session from every other browser on this host.
+  if (expandedPeers.delete(nodeId)) {
     loadingPeers.delete(nodeId);
+    saveExpandedPeers();
+    onChangeCallback?.();
+    return;
   }
-  saveExpandedPeers();
-  void notifyServerFederation(nodeId, nextExpanded).finally(() => {
-    window.setTimeout(() => {
-      if (loadingPeers.delete(nodeId)) {
-        onChangeCallback?.();
-        if (nextExpanded && expandedPeers.has(nodeId)) void refreshScopePeers();
-      }
-    }, 3000);
-  });
-  onChangeCallback?.();
+  loadingPeers.add(nodeId);
+  expandSidebarRemotePeer(nodeId);
+  window.setTimeout(() => {
+    if (loadingPeers.delete(nodeId)) {
+      onChangeCallback?.();
+      if (expandedPeers.has(nodeId)) void refreshScopePeers();
+    }
+  }, 3000);
 }
