@@ -11,6 +11,16 @@ export function addressBarHtml(): string {
   </div>`;
 }
 
+function isWindowsBreadcrumbPath(
+  currentPath: string,
+  segments: LauncherBreadcrumbSegment[],
+): boolean {
+  const sample = currentPath || segments[0]?.fullPath || '';
+  if (sample.startsWith('/')) return false;
+  if (/^[a-z]:(?:[\\/]|$)/i.test(sample) || sample.startsWith('\\\\')) return true;
+  return sample.includes('\\');
+}
+
 export function buildBreadcrumbsHtml(
   currentPath: string,
   locations?: LauncherBreadcrumbSegment[],
@@ -20,6 +30,10 @@ export function buildBreadcrumbsHtml(
     return `<span class="sl-crumb-placeholder">${escapeHtml(t('sessionLauncher.loading'))}</span>`;
   }
 
+  const windows = isWindowsBreadcrumbPath(currentPath, segments);
+  const separator = windows ? '\\' : '/';
+  const hasPosixRoot = !windows && (segments[0]?.label === '/' || segments[0]?.fullPath === '/');
+
   return segments
     .map((segment, index) => {
       const label =
@@ -27,7 +41,10 @@ export function buildBreadcrumbsHtml(
           ? segment.fullPath.slice(0, 2).toUpperCase()
           : segment.label;
       const isLast = index === segments.length - 1;
-      const sep = index > 0 ? '<span class="sl-crumb-sep" aria-hidden="true">›</span>' : '';
+      const showSep = index > 0 && !(index === 1 && hasPosixRoot);
+      const sep = showSep
+        ? `<span class="sl-crumb-sep" aria-hidden="true">${separator}</span>`
+        : '';
       return `${sep}<button type="button" class="sl-crumb${isLast ? ' current' : ''}" ${isLast ? 'aria-current="location"' : ''} data-crumb-path="${escapeHtml(segment.fullPath)}" title="${escapeHtml(segment.fullPath)}">${escapeHtml(label)}</button>`;
     })
     .join('');
