@@ -46,11 +46,27 @@ public static class FileEndpoints
             try
             {
                 await context.Response.WriteAsync("event: ready\ndata: 1\n\n", ct); await context.Response.Body.FlushAsync(ct);
-                while (await changes.Reader.WaitToReadAsync(ct))
+                // Link closes idle streams after 30 seconds. SSE comments keep a
+                // quiet directory connected without triggering a file refresh.
+                var interval = TimeSpan.FromSeconds(15);
+                var keepAlive = Task.Delay(interval, ct);
+                var change = changes.Reader.WaitToReadAsync(ct).AsTask();
+                while (!ct.IsCancellationRequested)
                 {
-                    await Task.Delay(180, ct);
-                    while (changes.Reader.TryRead(out _)) { }
-                    await context.Response.WriteAsync("event: changed\ndata: 1\n\n", ct); await context.Response.Body.FlushAsync(ct);
+                    if (await Task.WhenAny(change, keepAlive) == keepAlive)
+                    {
+                        await context.Response.WriteAsync(": keep-alive\n\n", ct);
+                        keepAlive = Task.Delay(interval, ct);
+                    }
+                    else
+                    {
+                        if (!await change) break;
+                        await Task.Delay(180, ct);
+                        while (changes.Reader.TryRead(out _)) { }
+                        await context.Response.WriteAsync("event: changed\ndata: 1\n\n", ct);
+                        change = changes.Reader.WaitToReadAsync(ct).AsTask();
+                    }
+                    await context.Response.Body.FlushAsync(ct);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

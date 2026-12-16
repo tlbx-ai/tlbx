@@ -298,7 +298,18 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         await using var source = await response.Content.ReadAsStreamAsync(ct);
         var contentLength = response.Content.Headers.ContentLength;
         var mediaType = response.Content.Headers.ContentType?.MediaType;
-        var gzip = message.AcceptBodyEncoding == "gzip" && contentLength is not < 1024
+        // Whole-body gzip waits for EOF. EventSource responses stay open until
+        // the connection ends, so send each event under the session lease.
+        var eventStream = string.Equals(mediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase);
+        if (eventStream && method != "HEAD" && contentLength is null && message.AcceptStream != true)
+        {
+            await SendEnvelopeAsync(new ConnectEnvelope
+            {
+                Type = "http-result", Id = message.Id, Status = StatusCodes.Status406NotAcceptable
+            }, ct);
+            return false;
+        }
+        var gzip = !eventStream && message.AcceptBodyEncoding == "gzip" && contentLength is not < 1024
             && (mediaType?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true
                 || mediaType is "application/javascript" or "application/json" or "application/xml" or "application/wasm" or "image/svg+xml");
 
@@ -306,7 +317,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         var shouldStream = message.AcceptStream == true
             && !gzip
             && method != "HEAD"
-            && (contentLength is null || contentLength > StreamThreshold);
+            && (eventStream || contentLength is null || contentLength > StreamThreshold);
 
         if (shouldStream)
         {
@@ -362,7 +373,9 @@ internal sealed class ConnectTunnel : IAsyncDisposable
                         {
                             Type = "http-error",
                             Id = message.Id,
-                            Reason = PreviewProxyFailure.Describe(ex, message.Surface == "preview" && _previewOrigin is not null ? _previewOrigin : _origin, "Link tunnel stream to local tlbx listener")
+                            Reason = streamToken.IsCancellationRequested && !ct.IsCancellationRequested
+                                ? "Authentication required."
+                                : PreviewProxyFailure.Describe(ex, message.Surface == "preview" && _previewOrigin is not null ? _previewOrigin : _origin, "Link tunnel stream to local tlbx listener")
                         }, _lifetime.Token);
                     }
                     catch (Exception sendEx) when (sendEx is IOException or OperationCanceledException or ObjectDisposedException) { }
