@@ -370,7 +370,7 @@ public static class ConnectV3PeerProxyMiddleware
                 var dto = JsonSerializer.Deserialize(outBody, AppJsonContext.Default.SessionInfoDto);
                 if (dto is not null && !string.IsNullOrEmpty(dto.Id))
                 {
-                    var rewritten = peerSessions.RewriteRemoteSession(route.PeerNodeId, route.PeerName, route.PeerPlatform, dto);
+                    var rewritten = ConnectV3PeerSessionService.RewriteRemoteSession(route.PeerNodeId, route.PeerName, route.PeerPlatform, dto);
                     outBody = JsonSerializer.SerializeToUtf8Bytes(rewritten, AppJsonContext.Default.SessionInfoDto);
                 }
             }

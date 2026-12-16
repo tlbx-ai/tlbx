@@ -120,11 +120,23 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
     private bool _disposed;
 
     public bool IsAuthenticated => _authenticated.Task.IsCompletedSuccessfully;
+    private long _lastFrameTick = Environment.TickCount64;
+    internal long LastFrameTick => Volatile.Read(ref _lastFrameTick);
 
     // Sidebar display only. Keep the indication on the verified transport so
     // a late response from a replaced tunnel cannot change its successor.
     // Unknown also covers older hosts which did not require a separate login.
-    public bool? RequiresLogin { get; private set; }
+    private readonly Action? _onLoginChanged;
+    private int _loginState;
+    public bool? RequiresLogin
+    {
+        get => Volatile.Read(ref _loginState) switch { 1 => true, 2 => false, _ => null };
+        private set
+        {
+            var next = value switch { true => 1, false => 2, null => 0 };
+            if (Interlocked.Exchange(ref _loginState, next) != next) _onLoginChanged?.Invoke();
+        }
+    }
 
     private (int Status, Dictionary<string, string> Headers) ReadResponseHead(ConnectEnvelope response)
     {
@@ -142,8 +154,10 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
         Func<ReadOnlyMemory<byte>, CancellationToken, Task> send,
         Func<ReadOnlyMemory<byte>, CancellationToken, Task> sendPlaintext,
         ConnectV3PeerAuthentication peer,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action? onLoginChanged = null)
     {
+        _onLoginChanged = onLoginChanged;
         _peer = peer;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _sender = new ConnectFrameSender(send, _lifetime.Token);
@@ -155,6 +169,7 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
 
     public async Task ReceiveFrameAsync(ReadOnlyMemory<byte> frame)
     {
+        Volatile.Write(ref _lastFrameTick, Environment.TickCount64);
         var completed = _frames.ReceiveFrame(frame.Span);
         if (completed is null) return;
 

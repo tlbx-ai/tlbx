@@ -56,6 +56,7 @@ type AppServerControlWsPending =
 type AppServerControlSubscriptionCallbacks = {
   onPatch(patch: AppServerControlHistoryDelta): void;
   onHistoryWindow?(historyWindow: AppServerControlHistorySnapshot): unknown;
+  onResubscribe?(): void;
   onOpen?(): void;
   onError?(error: Event): void;
 };
@@ -247,6 +248,10 @@ function clearAllSubscribeRetries(resetAttempts = false): void {
   }
 }
 
+export function isAgentSubscriptionRetrying(sessionId: string): boolean {
+  return subscribeRetryAttempts.has(sessionId);
+}
+
 function scheduleSubscribeRetry(sessionId: string): void {
   if (browserBackgroundSuspended || ws?.readyState !== WebSocket.OPEN) {
     return;
@@ -257,39 +262,56 @@ function scheduleSubscribeRetry(sessionId: string): void {
 
   const attempts = subscribeRetryAttempts.get(sessionId) ?? 0;
   subscribeRetryAttempts.set(sessionId, attempts + 1);
+  // Link aliases share a live browser socket even when their upstream
+  // disappears. Bound the wait after a long outage without replaying commands.
+  const remote = /^r[0-9a-f]{7}$/.test(sessionId);
   const delayMs = Math.min(
-    SUBSCRIBE_RETRY_MAX_DELAY_MS,
-    SUBSCRIBE_RETRY_BASE_DELAY_MS * 2 ** Math.min(attempts, 6),
+    remote ? 4000 : SUBSCRIBE_RETRY_MAX_DELAY_MS,
+    (remote ? 250 : SUBSCRIBE_RETRY_BASE_DELAY_MS) * 2 ** Math.min(attempts, 6),
   );
   const timer = globalThis.setTimeout(() => {
-    subscribeRetryTimers.delete(sessionId);
-    if (browserBackgroundSuspended || ws?.readyState !== WebSocket.OPEN) {
-      return;
-    }
-    const current = subscriptions.get(sessionId);
-    if (!current) {
-      subscribeRetryAttempts.delete(sessionId);
-      return;
-    }
-    sendRaw({
-      type: 'subscribe',
-      sessionId,
-      afterSequence: current.afterSequence,
-      historyWindow: current.historyWindow,
-    });
+    retryPendingAgentSubscription(sessionId);
   }, delayMs);
   subscribeRetryTimers.set(sessionId, timer);
+}
+
+// A peer can return between two retries without the browser socket closing.
+// Only resend a pending read subscription, preserving the history cursor.
+export function retryPendingAgentSubscription(sessionId: string): void {
+  if (!subscribeRetryTimers.has(sessionId)) return;
+  clearSubscribeRetry(sessionId);
+  if (browserBackgroundSuspended || ws?.readyState !== WebSocket.OPEN) return;
+  const current = subscriptions.get(sessionId);
+  if (!current) {
+    subscribeRetryAttempts.delete(sessionId);
+    return;
+  }
+  resubscribe(sessionId, current);
+}
+
+function resubscribe(sessionId: string, current: AppServerControlSessionSubscription): void {
+  for (const listener of current.listeners) listener.onResubscribe?.();
+  sendRaw({
+    type: 'subscribe',
+    sessionId,
+    afterSequence: current.afterSequence,
+    historyWindow: current.historyWindow,
+  });
+}
+
+function markSubscriptionConnected(sessionId: string): void {
+  const recovering = subscribeRetryAttempts.has(sessionId);
+  clearSubscribeRetry(sessionId, true);
+  if (recovering) {
+    const current = subscriptions.get(sessionId);
+    if (current) for (const listener of current.listeners) listener.onOpen?.();
+  }
 }
 
 function resubscribeAll(): void {
   clearAllSubscribeRetries(true);
   for (const [sessionId, subscription] of subscriptions) {
-    sendRaw({
-      type: 'subscribe',
-      sessionId,
-      afterSequence: subscription.afterSequence,
-      historyWindow: subscription.historyWindow,
-    });
+    resubscribe(sessionId, subscription);
   }
 }
 
@@ -316,7 +338,7 @@ function handleHistoryWindowMessage(
       return;
     }
 
-    clearSubscribeRetry(message.sessionId, true);
+    markSubscriptionConnected(message.sessionId);
 
     if (
       subscription.historyWindow?.windowRevision &&
@@ -399,7 +421,7 @@ const pendingMessageHandlers: {
 } = {
   ack: (message) => {
     if (message.action === 'subscribe' && message.sessionId) {
-      clearSubscribeRetry(message.sessionId, true);
+      markSubscriptionConnected(message.sessionId);
     }
     resolvePendingRequest(message.id, 'ack')?.resolve();
   },
@@ -427,7 +449,7 @@ function handlePendingServerMessage(message: PendingAppServerControlServerMessag
 }
 
 function emitSubscriptionPatch(sessionId: string, patch: AppServerControlHistoryDelta): void {
-  clearSubscribeRetry(sessionId, true);
+  markSubscriptionConnected(sessionId);
   handleSubscriptionSequenceUpdate(sessionId, patch.latestSequence, (subscription) => {
     for (const listener of subscription.listeners) {
       listener.onPatch(patch);

@@ -987,6 +987,7 @@ export async function resolveAppServerControlUserInput(
 export interface AppServerControlHistoryStreamCallbacks {
   onPatch(patch: AppServerControlHistoryDelta): void;
   onHistoryWindow?(historyWindow: AppServerControlHistorySnapshot): void;
+  onResubscribe?(): void;
   onOpen?(): void;
   onError?(error: Event): void;
 }

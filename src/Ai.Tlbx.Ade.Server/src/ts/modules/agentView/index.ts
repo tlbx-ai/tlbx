@@ -1,4 +1,5 @@
 import { requireNativeAgentConsent } from '../appServerControl/nativeAiConsent';
+import { isRemoteSessionUnavailable } from '../sidebar/remotePeersState';
 import { retainHistoryWheelOverflow, resumeHistoryWheelMotion } from './historyWheel';
 import { syncAppServerControlGoal } from '../appServerControl/goals';
 /* eslint-disable max-lines -- AppServerControl activation/runtime orchestration remains consolidated here until the active path is split into smaller modules. */
@@ -997,20 +998,19 @@ async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean
     return;
   }
 
-  if (
-    state.snapshot &&
-    state.disconnectStream &&
-    state.streamConnected &&
-    !state.needsForegroundRefresh
-  ) {
-    renderCurrentAgentView(sessionId, { immediate: true });
-    if (
-      (state.historyAutoScrollPinned && state.snapshot.hasNewerHistory) ||
-      doesAgentViewLookBusy(state)
-    ) {
-      void refreshAppServerControlSnapshot(sessionId, { latestWindow: true });
+  if (state.snapshot && state.disconnectStream) {
+    // Keep the composer intact while the existing Link subscription resumes.
+    if (isRemoteSessionUnavailable(getSession(sessionId))) return;
+    if (state.streamConnected && !state.needsForegroundRefresh) {
+      renderCurrentAgentView(sessionId, { immediate: true });
+      if (
+        (state.historyAutoScrollPinned && state.snapshot.hasNewerHistory) ||
+        doesAgentViewLookBusy(state)
+      ) {
+        void refreshAppServerControlSnapshot(sessionId, { latestWindow: true });
+      }
+      return;
     }
-    return;
   }
   state.needsForegroundRefresh = false;
 
@@ -1232,6 +1232,7 @@ async function resumeAppServerControlFromHistory(
       return;
     }
 
+    if (state.disconnectStream && isRemoteSessionUnavailable(getSession(sessionId))) return;
     log.warn(() => `Failed to resume AppServerControl for ${sessionId}: ${String(error)}`);
     state.activationError = describeError(error);
     state.activationIssue = classifyAppServerControlActivationIssue(error, true);
@@ -2432,6 +2433,21 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
 
   closeAppServerControlStream(sessionId);
   state.disconnectStream = connectAppServerControlHistoryStream(sessionId, state, afterSequence, {
+    onResubscribe: () => {
+      if (!getSession(sessionId)?.originPeerNodeId) return;
+      // A pinned viewport follows the newest turns, including those received
+      // while offline. A reader looking back keeps their original window.
+      const pinned = state.historyAutoScrollPinned;
+      updateAppServerControlHistoryStreamWindow(
+        sessionId,
+        pinned ? undefined : state.historyWindowStart,
+        pinned
+          ? Math.max(APP_SERVER_CONTROL_HISTORY_WINDOW_SIZE, state.historyWindowTargetCount)
+          : state.historyWindowCount,
+        issueHistoryWindowRevision(sessionId, state),
+        state.historyWindowViewportWidth ?? undefined,
+      );
+    },
     onOpen: () => {
       const current = viewStates.get(sessionId);
       if (!current) {
@@ -2640,6 +2656,7 @@ async function compactHiddenAppServerControlSessionHistory(
 const BUSY_STREAM_STALE_WATCHDOG_MS = 20_000;
 
 function handleBusyStreamStale(sessionId: string): void {
+  if (isRemoteSessionUnavailable(getSession(sessionId))) return;
   const state = viewStates.get(sessionId);
   if (!state || state.refreshInFlight || (typeof document !== 'undefined' && document.hidden)) {
     return;
@@ -2678,12 +2695,14 @@ async function refreshAppServerControlSnapshot(
   sessionId: string,
   options: { latestWindow?: boolean } = {},
 ): Promise<void> {
+  if (isRemoteSessionUnavailable(getSession(sessionId))) return;
   const state = viewStates.get(sessionId);
   if (!state || state.refreshInFlight) {
     return;
   }
 
   state.refreshInFlight = true;
+  const windowRevision = issueHistoryWindowRevision(sessionId, state);
   try {
     const desiredLatestWindowCount = resolveAppServerControlHistoryWindowTargetCount(
       state.historyViewport,
@@ -2693,7 +2712,6 @@ async function refreshAppServerControlSnapshot(
     if (options.latestWindow) {
       state.historyWindowTargetCount = desiredLatestWindowCount;
     }
-    const windowRevision = issueHistoryWindowRevision(sessionId, state);
     const nextSnapshot = options.latestWindow
       ? await requestAppServerControlHistoryWindow(
           sessionId,
@@ -2730,6 +2748,7 @@ async function refreshAppServerControlSnapshot(
       renderCurrentAgentView(sessionId);
     }
   } catch (error) {
+    if (state.historyWindowRevision !== windowRevision) return;
     log.warn(
       () => `Failed to refresh AppServerControl history window for ${sessionId}: ${String(error)}`,
     );

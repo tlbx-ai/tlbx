@@ -15,7 +15,7 @@ import {
 } from '../../stores';
 import { getHubSidebarSections } from '../hub/runtime';
 import { t } from '../i18n';
-import { createPeerLogin, patchPeerLogout } from './remotePeerLogin';
+import { bindPeerMenu, createPeerLogin, patchPeerMenu } from './remotePeerLogin';
 import { addProcessStateListener, getForegroundInfo } from '../process';
 import { addGitRepoCacheListener } from '../git';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
@@ -88,6 +88,7 @@ type SidebarRootItem =
 
 let callbacks: SessionListCallbacks | null = null;
 let queuedRenderFrameId: number | null = null;
+let revealedRemoteSessionId: string | null = null;
 const queuedProcessInfoSessionIds = new Set<string>();
 const expandedNotesSessionIds = new Set<string>();
 const pendingNoteSaveTimers = new Map<string, number>();
@@ -241,11 +242,14 @@ function getSidebarRootItems(): SidebarRootItem[] {
 
   const remoteByPeer = new Map<string, SidebarSessionRef[]>();
   const activeId = $activeSessionId.get();
+  if (activeId !== revealedRemoteSessionId) revealedRemoteSessionId = null;
   for (const entry of visibleSessions) {
     const peerId = entry.session.originPeerNodeId;
     if (!peerId) continue;
     clearSidebarRemotePeerLoading(peerId);
-    if (entry.id === activeId && !isSidebarRemotePeerExpanded(peerId)) {
+    if (entry.id === activeId && revealedRemoteSessionId !== activeId) {
+      // Reveal a newly selected session once, then respect a manual collapse.
+      revealedRemoteSessionId = activeId;
       expandSidebarRemotePeer(peerId);
     }
     const list = remoteByPeer.get(peerId) ?? [];
@@ -300,6 +304,7 @@ function createRemotePeerCategorySection(nodeId: string): HTMLElement {
   wrapper.dataset.peerNodeId = nodeId;
 
   const header = createServerHeader();
+  bindPeerMenu(header, nodeId);
   header.addEventListener('click', () => {
     const id = wrapper.dataset.peerNodeId;
     if (id) toggleSidebarRemotePeer(id);
@@ -351,6 +356,7 @@ function patchRemotePeerHeader(
   const header = wrapper.querySelector<HTMLButtonElement>('.sidebar-peer-header');
   if (header) {
     header.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    patchPeerMenu(header, peer);
     const osSuffix = peer.os ? ` (${peer.os})` : '';
     const actionHint = expanded ? 'Click to collapse' : 'Click to show remote sessions';
     header.title = peer.online
@@ -376,7 +382,6 @@ function patchRemotePeerStatus(
   const statusEl = wrapper.querySelector<HTMLElement>('.sidebar-peer-status');
   if (!statusEl) return;
 
-  patchPeerLogout(wrapper, peer, expanded);
   if (expanded && peer.online && peer.requiresLogin) {
     statusEl.hidden = false;
     // Keep an in-progress password across background sidebar refreshes.

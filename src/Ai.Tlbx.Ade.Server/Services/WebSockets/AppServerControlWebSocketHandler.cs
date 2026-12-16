@@ -1,9 +1,11 @@
+using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Common.Protocol;
 using Ai.Tlbx.Ade.Server.Models.Sessions;
+using Ai.Tlbx.Ade.Server.Services.Connect;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Ai.Tlbx.Ade.Server.Settings;
 
@@ -61,12 +63,14 @@ public sealed class AppServerControlWebSocketHandler
         });
         using var authLease = _authService.TrackWebSocketAuthentication(authentication, ws);
         var sendLock = new SemaphoreSlim(1, 1);
-        var subscriptions = new Dictionary<string, AppServerControlSocketSubscription>(StringComparer.Ordinal);
-        var remotePeerSockets = new Dictionary<string, Services.Connect.ConnectOutgoingWebSocket>(StringComparer.Ordinal);
-        var remoteSubscribedAliases = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
-        var remotePeerGate = new SemaphoreSlim(1, 1);
+        var subscriptions = new ConcurrentDictionary<string, AppServerControlSocketSubscription>(StringComparer.Ordinal);
+        var remotePeerSockets = new ConcurrentDictionary<string, ConnectOutgoingWebSocket>(StringComparer.Ordinal);
+        var remoteSubscribedAliases = new ConcurrentDictionary<string, ConnectOutgoingWebSocket>(StringComparer.Ordinal);
+        var remotePeerGates = new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.Ordinal);
         var remoteReaderTasks = new List<Task>();
         var shutdownToken = _shutdownService.Token;
+        using var remoteLifetime = CancellationTokenSource.CreateLinkedTokenSource(shutdownToken, context.RequestAborted);
+        var remoteToken = remoteLifetime.Token;
         var pendingRequests = new List<Task>();
 
         async Task SendRawTextAsync(byte[] utf8Bytes)
@@ -86,9 +90,10 @@ public sealed class AppServerControlWebSocketHandler
             }
         }
 
-        async Task<Services.Connect.ConnectOutgoingWebSocket> GetOrOpenRemotePeerSocketAsync(string peerNodeId)
+        async Task<ConnectOutgoingWebSocket> GetOrOpenRemotePeerSocketAsync(string peerNodeId)
         {
-            await remotePeerGate.WaitAsync(shutdownToken).ConfigureAwait(false);
+            var remotePeerGate = remotePeerGates.GetOrAdd(peerNodeId, static _ => new SemaphoreSlim(1, 1));
+            await remotePeerGate.WaitAsync(remoteToken).ConfigureAwait(false);
             try
             {
                 if (remotePeerSockets.TryGetValue(peerNodeId, out var existing) && !existing.IsClosed)
@@ -100,18 +105,19 @@ public sealed class AppServerControlWebSocketHandler
                     peerNodeId,
                     "/ws/app-server-control",
                     null,
-                    shutdownToken).ConfigureAwait(false);
+                    remoteToken).ConfigureAwait(false);
                 remotePeerSockets[peerNodeId] = opened;
 
                 var readerTask = Task.Run(async () =>
                 {
                     try
                     {
-                        await foreach (var msg in opened.Incoming.ReadAllAsync(shutdownToken).ConfigureAwait(false))
+                        await foreach (var msg in opened.Incoming.ReadAllAsync(remoteToken).ConfigureAwait(false))
                         {
                             if (msg.IsBinary || msg.Payload.Length == 0) continue;
                             var text = System.Text.Encoding.UTF8.GetString(msg.Payload);
                             var rewritten = RewriteRemoteInboundAppControlJson(peerNodeId, text);
+                            if (rewritten is null) continue;
                             await SendRawTextAsync(System.Text.Encoding.UTF8.GetBytes(rewritten)).ConfigureAwait(false);
                         }
                     }
@@ -122,33 +128,18 @@ public sealed class AppServerControlWebSocketHandler
                     }
                     finally
                     {
-                        try
-                        {
-                            await remotePeerGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                            try
-                            {
-                                if (remotePeerSockets.TryGetValue(peerNodeId, out var current) && ReferenceEquals(current, opened))
-                                {
-                                    remotePeerSockets.Remove(peerNodeId);
-                                }
-                            }
-                            finally
-                            {
-                                remotePeerGate.Release();
-                            }
-                        }
-                        catch (ObjectDisposedException) { }
+                        remotePeerSockets.TryRemove(new KeyValuePair<string, ConnectOutgoingWebSocket>(peerNodeId, opened));
+                        await opened.DisposeAsync().ConfigureAwait(false);
 
-                        var affectedAliases = remoteSubscribedAliases
-                            .Where(kv => string.Equals(kv.Value, peerNodeId, StringComparison.Ordinal))
-                            .Select(static kv => kv.Key)
-                            .ToArray();
-                        foreach (var aliasId in affectedAliases)
+                        // A replacement may already be subscribed. Only retire
+                        // subscriptions that still belong to this exact socket.
+                        foreach (var entry in remoteSubscribedAliases)
                         {
-                            remoteSubscribedAliases.TryRemove(aliasId, out _);
+                            if (remoteToken.IsCancellationRequested || !ReferenceEquals(entry.Value, opened)
+                                || !remoteSubscribedAliases.TryRemove(entry)) continue;
                             try
                             {
-                                await SendErrorAsync(null, "subscribe", aliasId, "Remote peer stream closed; resubscribe required.").ConfigureAwait(false);
+                                await SendErrorAsync(null, "subscribe", entry.Key, "Remote peer stream closed; resubscribe required.").ConfigureAwait(false);
                             }
                             catch
                             {
@@ -157,7 +148,11 @@ public sealed class AppServerControlWebSocketHandler
                         }
                     }
                 }, CancellationToken.None);
-                remoteReaderTasks.Add(readerTask);
+                lock (remoteReaderTasks)
+                {
+                    remoteReaderTasks.RemoveAll(static task => task.IsCompletedSuccessfully);
+                    remoteReaderTasks.Add(readerTask);
+                }
                 return opened;
             }
             finally
@@ -212,7 +207,7 @@ public sealed class AppServerControlWebSocketHandler
 
         async Task RemoveSubscriptionAsync(string sessionId)
         {
-            if (subscriptions.Remove(sessionId, out var existing))
+            if (subscriptions.TryRemove(sessionId, out var existing))
             {
                 existing.Dispose();
             }
@@ -232,7 +227,7 @@ public sealed class AppServerControlWebSocketHandler
             long afterSequence,
             AppServerControlHistoryWindowRequest? historyWindow)
         {
-            if (subscriptions.Remove(sessionId, out var existing))
+            if (subscriptions.TryRemove(sessionId, out var existing))
             {
                 existing.Dispose();
             }
@@ -247,9 +242,15 @@ public sealed class AppServerControlWebSocketHandler
                     WindowRevision = historyWindow.WindowRevision
                 };
 
+            // Subscribe first so a turn arriving during the snapshot read
+            // cannot fall between history and live delivery. Drain only after
+            // the initial window is on the wire.
+            AppServerControlSocketSubscription state;
             AppServerControlHistoryWindowResponse? currentHistoryWindow;
             try
             {
+                state = AppServerControlSocketSubscription.Create(_appServerControlRuntime, sessionId, shutdownToken);
+                subscriptions[sessionId] = state;
                 currentHistoryWindow = await _appServerControlRuntime.GetHistoryWindowAsync(
                     sessionId,
                     requestedWindow?.StartIndex,
@@ -259,15 +260,27 @@ public sealed class AppServerControlWebSocketHandler
             }
             catch (InvalidOperationException ex)
             {
+                if (subscriptions.TryRemove(sessionId, out var failed)) failed.Dispose();
                 Log.Verbose(() => $"[AppServerControlWS] Subscription refused for {sessionId}: {ex.Message}");
                 await SendErrorAsync(null, "subscribe", sessionId, ex.Message).ConfigureAwait(false);
                 return;
             }
 
-            var state = AppServerControlSocketSubscription.Create(_appServerControlRuntime, sessionId, shutdownToken);
+            var snapshotSequence = currentHistoryWindow?.LatestSequence ?? 0;
+            if (currentHistoryWindow is not null && (afterSequence == 0 || snapshotSequence > afterSequence))
+            {
+                await SendJsonAsync(
+                    new AppServerControlWsHistoryWindowMessage
+                    {
+                        SessionId = sessionId,
+                        WindowRevision = requestedWindow?.WindowRevision,
+                        HistoryWindow = currentHistoryWindow
+                    },
+                    AppJsonContext.Default.AppServerControlWsHistoryWindowMessage).ConfigureAwait(false);
+            }
+
             var cancellation = state.Cancellation;
             var subscription = state.Subscription;
-            subscriptions[sessionId] = state;
             state.ReaderTask = Task.Run(async () =>
             {
                 const int coalesceWindowMs = 32;
@@ -276,7 +289,7 @@ public sealed class AppServerControlWebSocketHandler
                     var reader = subscription.Reader;
                     while (await reader.WaitToReadAsync(cancellation.Token).ConfigureAwait(false))
                     {
-                        if (!reader.TryRead(out var merged))
+                        if (!reader.TryRead(out var merged) || (snapshotSequence > 0 && merged.LatestSequence <= snapshotSequence))
                         {
                             continue;
                         }
@@ -342,13 +355,10 @@ public sealed class AppServerControlWebSocketHandler
                 {
                     if (!cancellation.Token.IsCancellationRequested &&
                         !shutdownToken.IsCancellationRequested &&
-                        ws.State == WebSocketState.Open)
+                        ws.State == WebSocketState.Open &&
+                        subscriptions.TryRemove(new KeyValuePair<string, AppServerControlSocketSubscription>(sessionId, state)))
                     {
-                        if (subscriptions.TryGetValue(sessionId, out var currentState) &&
-                            ReferenceEquals(currentState, state))
-                        {
-                            subscriptions.Remove(sessionId);
-                        }
+                        state.Dispose();
 
                         try
                         {
@@ -364,23 +374,6 @@ public sealed class AppServerControlWebSocketHandler
                     }
                 }
             }, CancellationToken.None);
-
-            if (currentHistoryWindow is not null)
-            {
-                var clientAlreadyUpToDate = afterSequence > 0 && currentHistoryWindow.LatestSequence <= afterSequence;
-                afterSequence = Math.Max(afterSequence, currentHistoryWindow.LatestSequence);
-                if (!clientAlreadyUpToDate)
-                {
-                    await SendJsonAsync(
-                        new AppServerControlWsHistoryWindowMessage
-                        {
-                            SessionId = sessionId,
-                            WindowRevision = requestedWindow?.WindowRevision,
-                            HistoryWindow = currentHistoryWindow
-                        },
-                        AppJsonContext.Default.AppServerControlWsHistoryWindowMessage).ConfigureAwait(false);
-                }
-            }
 
             await SendJsonAsync(
                 new AppServerControlWsAckMessage
@@ -447,28 +440,24 @@ public sealed class AppServerControlWebSocketHandler
                             .Replace($"\"{remoteRoute.AliasId}\"", $"\"{remoteRoute.RemoteSessionId}\"", StringComparison.Ordinal);
                         var outboundBytes = System.Text.Encoding.UTF8.GetBytes(outboundJson);
                         var reqId = root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String ? idProp.GetString() : null;
-                        if (string.Equals(type, "subscribe", StringComparison.Ordinal))
-                        {
-                            remoteSubscribedAliases[remoteRoute.AliasId] = remoteRoute.PeerNodeId;
-                        }
-                        else if (string.Equals(type, "unsubscribe", StringComparison.Ordinal))
-                        {
-                            remoteSubscribedAliases.TryRemove(remoteRoute.AliasId, out _);
-                        }
                         var reqAction = root.TryGetProperty("action", out var actProp) && actProp.ValueKind == JsonValueKind.String ? actProp.GetString() : type;
-                        var forwardTask = Task.Run(async () =>
+                        async Task ForwardRemoteAsync()
                         {
                             try
                             {
                                 var remoteWs = await GetOrOpenRemotePeerSocketAsync(remoteRoute.PeerNodeId).ConfigureAwait(false);
-                                await remoteWs.SendAsync(outboundBytes, isBinary: false, shutdownToken).ConfigureAwait(false);
+                                if (type == "subscribe") remoteSubscribedAliases[remoteRoute.AliasId] = remoteWs;
+                                else if (type == "unsubscribe") remoteSubscribedAliases.TryRemove(remoteRoute.AliasId, out _);
+                                await remoteWs.SendAsync(outboundBytes, isBinary: false, remoteToken).ConfigureAwait(false);
                             }
                             catch (Exception ex)
                             {
-                                await SendErrorAsync(reqId, reqAction, remoteRoute.AliasId, ex.Message).ConfigureAwait(false);
+                                if (!remoteToken.IsCancellationRequested)
+                                    await SendErrorAsync(reqId, reqAction, remoteRoute.AliasId, ex.Message).ConfigureAwait(false);
                             }
-                        }, CancellationToken.None);
-                        pendingRequests.Add(forwardTask);
+                        }
+                        pendingRequests.RemoveAll(static task => task.IsCompletedSuccessfully);
+                        pendingRequests.Add(ForwardRemoteAsync());
                         continue;
                     }
 
@@ -538,21 +527,17 @@ public sealed class AppServerControlWebSocketHandler
         }
         finally
         {
-            foreach (var subscription in subscriptions.Values)
+            foreach (var entry in subscriptions)
             {
-                subscription.Dispose();
+                if (subscriptions.TryRemove(entry)) entry.Value.Dispose();
             }
 
-            subscriptions.Clear();
-            foreach (var remoteWs in remotePeerSockets.Values)
-            {
-                await remoteWs.DisposeAsync().ConfigureAwait(false);
-            }
-            remotePeerSockets.Clear();
-            // Requests own their deserialized payloads and finish before their send lock is disposed.
+            // Stop new opens before draining readers. A request still connecting
+            // during browser sleep must not start a relay after the client left.
+            await remoteLifetime.CancelAsync().ConfigureAwait(false);
             await Task.WhenAll(pendingRequests).ConfigureAwait(false);
             await Task.WhenAll(remoteReaderTasks).ConfigureAwait(false);
-            remotePeerGate.Dispose();
+            foreach (var gate in remotePeerGates.Values) gate.Dispose();
             sendLock.Dispose();
 
             if (ws.State == WebSocketState.Open)
@@ -947,9 +932,9 @@ public sealed class AppServerControlWebSocketHandler
         await _codexHandoff.RestoreTerminalAsync(session, ct).ConfigureAwait(false);
     }
 
-    private string RewriteRemoteInboundAppControlJson(string peerNodeId, string json)
+    private string? RewriteRemoteInboundAppControlJson(string peerNodeId, string json)
     {
-        if (_peerSessions is null) return json;
+        if (_peerSessions is null) return null;
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -961,11 +946,14 @@ public sealed class AppServerControlWebSocketHandler
                 {
                     return json.Replace($"\"{remoteSid}\"", $"\"{aliasId}\"", StringComparison.Ordinal);
                 }
+                // A late frame after logout or closure cannot be delivered
+                // under its raw id, which may name a different local session.
+                return null;
             }
         }
         catch (JsonException)
         {
-            // Return original text on unexpected JSON.
+            return null;
         }
         return json;
     }
@@ -993,8 +981,16 @@ public sealed class AppServerControlWebSocketHandler
             CancellationToken shutdownToken)
         {
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(shutdownToken);
-            var subscription = appServerControlRuntime.SubscribeHistoryPatches(sessionId, cancellation.Token);
-            return new AppServerControlSocketSubscription(subscription, cancellation);
+            try
+            {
+                var subscription = appServerControlRuntime.SubscribeHistoryPatches(sessionId, cancellation.Token);
+                return new AppServerControlSocketSubscription(subscription, cancellation);
+            }
+            catch
+            {
+                cancellation.Dispose();
+                throw;
+            }
         }
 
         public AppServerControlHistoryPatchSubscription Subscription { get; }

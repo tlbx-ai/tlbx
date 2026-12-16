@@ -106,7 +106,12 @@ import { createTerminalReplayPrefix } from '../terminal/replayState';
 import { isSharedSessionRoute } from '../share';
 import { isHubSessionId } from '../hub/runtime';
 import { requestHubBufferRefresh, sendHubInput } from '../hub/channel';
-import { $currentSettings, getTerminalSizeControl, getTerminalSizeDimensions } from '../../stores';
+import {
+  $currentSettings,
+  getSession,
+  getTerminalSizeControl,
+  getTerminalSizeDimensions,
+} from '../../stores';
 import { requestSizeControlForCurrentInput, resizeTerminalWithControl } from './stateChannel';
 import {
   muxWs,
@@ -1784,6 +1789,9 @@ export function connectMuxWebSocket(): void {
     }
     sendVisibleSessionsHint(currentVisibleSessionIds);
     sendBackgroundSessionsHint(currentBackgroundSessionIds);
+    // The active Link relay opens with the mux. Other visible split panes
+    // may belong to a different peer and need their own resume request.
+    resumeRevealedRemoteTerminals(currentVisibleSessionIds, activeSessionId, []);
 
     const queuedRefreshes = [...pendingBufferRefreshes.entries()];
     pendingBufferRefreshes.clear();
@@ -2185,6 +2193,22 @@ function sendSessionIdsHint(type: number, sessionIds: readonly string[]): void {
   sendFrame(frame);
 }
 
+function resumeRevealedRemoteTerminals(
+  sessionIds: readonly string[],
+  previousActive: string | null,
+  previousVisible: readonly string[],
+): void {
+  for (const id of sessionIds) {
+    if (id === previousActive || previousVisible.includes(id)) continue;
+    const session = getSession(id);
+    if (session?.originPeerNodeId && !session.appServerControlOnly) {
+      // The peer may have reconnected while this pane was hidden. Its new
+      // mux has no record of paused output, but this xterm still has a cursor.
+      requestBufferRefresh(id, 'quickResume', 'remote_terminal_visible');
+    }
+  }
+}
+
 export function updateTerminalVisibility(
   activeSessionId: string | null,
   visibleSessionIds: readonly string[],
@@ -2195,6 +2219,8 @@ export function updateTerminalVisibility(
   const normalizedVisibleSessionIds = muxSessionRouting.normalizeSessionIds(visibleSessionIds);
   const normalizedBackgroundSessionIds =
     muxSessionRouting.normalizeSessionIds(backgroundSessionIds);
+  const previousActive = currentVisibilityActiveSessionId;
+  const previousVisible = currentVisibleSessionIds;
   const activeChanged =
     normalizedActiveSessionId !== null &&
     normalizedActiveSessionId !== currentVisibilityActiveSessionId;
@@ -2214,6 +2240,11 @@ export function updateTerminalVisibility(
     if (activeChanged) sendActiveSessionHint(normalizedActiveSessionId);
     if (visibleChanged) sendVisibleSessionsHint(normalizedVisibleSessionIds);
     if (backgroundChanged) sendBackgroundSessionsHint(normalizedBackgroundSessionIds);
+    if (activeChanged || visibleChanged) {
+      const shown = new Set(normalizedVisibleSessionIds);
+      if (normalizedActiveSessionId) shown.add(normalizedActiveSessionId);
+      resumeRevealedRemoteTerminals([...shown], previousActive, previousVisible);
+    }
   }
 }
 

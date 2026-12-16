@@ -8,6 +8,7 @@
  */
 
 import { requireNativeAgentConsent } from '../appServerControl/nativeAiConsent';
+import { isRemoteSessionUnavailable } from '../sidebar/remotePeersState';
 import {
   getQuestionAnswer,
   endQuestionAnswer,
@@ -3899,6 +3900,12 @@ function focusAfterComposerSend(sessionId: string, handledCommand: boolean): voi
 async function sendText(ta: HTMLTextAreaElement): Promise<void> {
   const sessionId = $activeSessionId.get();
   if (!sessionId) return;
+  // Do not clear the live document (including attachments and selection)
+  // or queue a command while its destination is known to be unavailable.
+  if (isRemoteSessionUnavailable(getSession(sessionId))) {
+    showDropToast(t('auth.connectionError'));
+    return;
+  }
   if (isAppServerControlActiveSession(sessionId)) {
     await sendRichComposerTurn(sessionId, ta);
     return;
