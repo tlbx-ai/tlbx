@@ -92,6 +92,10 @@ export function selectOpenAgentSession(
   return false;
 }
 
+export function hasNativeMidTurnSteer(sessionId: string): boolean {
+  return views.get(sessionId)?.snapshot.session.supportsNativeMidTurnSteer === true;
+}
+
 export function getAgentSessionResumeCapability(sessionId: string): {
   supported: boolean;
   agentName: string | null;

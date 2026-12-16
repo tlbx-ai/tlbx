@@ -12,6 +12,7 @@ export interface HarnessHealth {
   protocol: string;
   installed: boolean;
   executablePath?: string | null;
+  otherExecutablePaths?: string[];
   installedVersion?: string | null;
   latestVersion?: string | null;
   updateAvailable: boolean;
@@ -121,6 +122,7 @@ export function computeDeviceSeverity(device: FleetDeviceHealth): HealthSeverity
     return 'error';
   }
   if (
+    report.overallStatus === 'warning' ||
     report.tlbxUpdateAvailable ||
     report.harnesses.some((h) => h.installed && h.updateAvailable)
   ) {

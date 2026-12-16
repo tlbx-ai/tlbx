@@ -398,6 +398,7 @@ export interface AppServerControlSessionSummary {
   availableCommandsOmitted?: boolean;
   promptSuggestion?: string | null;
   supportsSessionList?: boolean | null;
+  supportsNativeMidTurnSteer?: boolean | null;
   supportsSessionResume?: boolean | null;
   usage?: AppServerControlUsageSummary | null;
   state: string;

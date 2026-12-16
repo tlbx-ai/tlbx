@@ -129,6 +129,7 @@ public sealed class AppServerControlSessionSummary
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? SupportsSessionList { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SupportsNativeMidTurnSteer { get; set; }
     public bool? SupportsSessionResume { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? SupportsSessionFork { get; set; }

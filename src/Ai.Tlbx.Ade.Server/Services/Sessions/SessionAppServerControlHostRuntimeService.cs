@@ -3193,6 +3193,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             AvailableCommandsOmitted = source.AvailableCommandsOmitted,
             PromptSuggestion = source.PromptSuggestion,
             SupportsSessionList = source.SupportsSessionList,
+            SupportsNativeMidTurnSteer = source.SupportsNativeMidTurnSteer,
             SupportsSessionResume = source.SupportsSessionResume,
             State = source.State,
             StateLabel = source.StateLabel,

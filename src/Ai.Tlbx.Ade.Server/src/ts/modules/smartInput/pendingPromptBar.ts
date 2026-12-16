@@ -1,7 +1,6 @@
 /**
  * Per-session Pending Prompt queue bar docked above the composer for harnesses
- * that do not support non-interrupting mid-turn steering (all ACP v1 harnesses
- * such as Antigravity/Gemini/Copilot and OpenCode).
+ * that do not support non-interrupting mid-turn steering in the active session.
  *
  * Prompts submitted while a turn is running stay safely queued as pending and
  * auto-dispatch once the current turn finishes, while offering an explicit

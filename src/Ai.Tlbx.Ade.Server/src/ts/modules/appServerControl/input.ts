@@ -31,15 +31,14 @@ export const APP_SERVER_CONTROL_TURN_STATE_CHANGED_EVENT =
 
 const NATIVE_MID_TURN_STEER_PROVIDERS = new Set(['codex', 'claude']);
 
-/**
- * True only for harnesses whose protocol natively injects mid-turn steering without
- * cancelling the active turn. ACP v1 harnesses (Antigravity, Gemini, Copilot, etc.)
- * and OpenCode emulate steering via cancel + reprompt, so prompts submitted mid-turn
- * must be queued as pending unless the user explicitly chooses to interrupt.
- */
-export function supportsNativeMidTurnSteer(provider: string | null | undefined): boolean {
-  if (!provider) return false;
-  return NATIVE_MID_TURN_STEER_PROVIDERS.has(provider.trim().toLowerCase());
+/** Older hosts and ACP agents without a negotiated capability keep the queue. */
+export function supportsNativeMidTurnSteer(
+  provider: string | null | undefined,
+  negotiated = false,
+): boolean {
+  const name = provider?.trim().toLowerCase();
+  if (!name) return false;
+  return NATIVE_MID_TURN_STEER_PROVIDERS.has(name) || (name === 'antigravity' && negotiated);
 }
 
 export interface AppServerControlTurnSubmittedEventDetail {
