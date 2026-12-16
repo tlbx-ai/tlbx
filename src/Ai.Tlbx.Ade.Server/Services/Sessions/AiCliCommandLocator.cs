@@ -184,7 +184,7 @@ internal static partial class AiCliCommandLocator
                 if (new FileInfo(config).Length is 0 or > 1048576) return null;
                 foreach (var line in File.ReadLines(config))
                 {
-                    var separator = line.IndexOf('=');
+                    var separator = line.IndexOf('=', StringComparison.Ordinal);
                     if (separator > 0 && line.AsSpan(0, separator).Trim().Equals("prefix", StringComparison.OrdinalIgnoreCase))
                     {
                         prefix = line[(separator + 1)..].Trim().Trim('"');
@@ -200,7 +200,7 @@ internal static partial class AiCliCommandLocator
         if (string.IsNullOrWhiteSpace(prefix)) return null;
         prefix = prefix.Replace("${HOME}", home, StringComparison.Ordinal);
         if (prefix.StartsWith("~/", StringComparison.Ordinal)) prefix = Path.Combine(home, prefix[2..]);
-        return Path.IsPathFullyQualified(prefix) && !prefix.Contains(Path.PathSeparator)
+        return Path.IsPathFullyQualified(prefix) && !prefix.Contains(Path.PathSeparator, StringComparison.Ordinal)
             ? Path.Combine(prefix, "bin")
             : null;
     }
