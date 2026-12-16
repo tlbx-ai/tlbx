@@ -184,6 +184,11 @@ public sealed class ConnectV3PeerProxyResponse
     public string Body { get; set; } = string.Empty;
 }
 
+internal sealed record ConnectV3PersistedPeerSessions(
+    string ScopeId,
+    string NodeId,
+    Dictionary<string, string> PeerTokens);
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(ConnectV3WsAuthMessage))]
 [JsonSerializable(typeof(ConnectV3WsPresenceMessage))]
@@ -195,6 +200,7 @@ public sealed class ConnectV3PeerProxyResponse
 [JsonSerializable(typeof(ConnectV3PeerProxyRequest))]
 [JsonSerializable(typeof(ConnectV3PeerProxyResponse))]
 [JsonSerializable(typeof(ConnectV3ScopeConfiguration))]
+[JsonSerializable(typeof(ConnectV3PersistedPeerSessions))]
 [JsonSerializable(typeof(ConnectV3InviteTokenPayload))]
 [JsonSerializable(typeof(ConnectV3RecoveryKeyPayload))]
 [JsonSerializable(typeof(ConnectV3CreateProof))]
