@@ -787,6 +787,27 @@ function patchSidebarSessionActions(actions: HTMLDivElement, entry: SidebarSessi
   actions.dataset.actionsSignature = signature;
   actions.replaceChildren();
 
+  const closeButton = document.createElement('button');
+  closeButton.className = 'session-close';
+  closeButton.setAttribute('role', 'menuitem');
+  closeButton.title = t('session.close');
+  closeButton.setAttribute('aria-label', t('session.close'));
+  closeButton.innerHTML = `
+    <span class="session-action-icon">${icon('close')}</span>
+    <span class="session-action-label">${escapeHtml(t('session.close'))}</span>
+  `;
+  closeButton.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    callbacks?.onDelete(entry.id);
+  });
+  actions.appendChild(closeButton);
+
+  const divider = document.createElement('div');
+  divider.className = 'session-actions-divider';
+  divider.setAttribute('role', 'separator');
+  actions.appendChild(divider);
+
   if (
     shouldShowAdHocBookmarkAction(
       entry.session,
@@ -811,32 +832,6 @@ function patchSidebarSessionActions(actions: HTMLDivElement, entry: SidebarSessi
       callbacks?.onPinToHistory(entry.id);
     });
     actions.appendChild(pinButton);
-  }
-
-  if (entry.machineId === null) {
-    const notesButton = document.createElement('button');
-    notesButton.className = `session-notes-toggle${normalizeSessionNotes(entry.session.notes) ? ' has-notes' : ''}`;
-    notesButton.setAttribute('role', 'menuitem');
-    notesButton.setAttribute('aria-expanded', isSessionNotesExpanded(entry.id) ? 'true' : 'false');
-    notesButton.title = t(
-      isSessionNotesExpanded(entry.id) ? 'session.collapseNotes' : 'session.expandNotes',
-    );
-    notesButton.setAttribute('aria-label', notesButton.title);
-    notesButton.innerHTML = `
-      <span class="session-action-icon">${icon('notes')}</span>
-      <span class="session-action-label">${escapeHtml(t('session.notes'))}</span>
-    `;
-    notesButton.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      callbacks?.onSelect(entry.id, {
-        closeSettingsPanel: false,
-        focusTerminal: false,
-        userInitiated: event.isTrusted,
-      });
-      toggleSessionNotes(entry.id);
-    });
-    actions.appendChild(notesButton);
   }
 
   if (entry.machineId === null && isSessionInLayout(entry.id)) {
@@ -874,28 +869,6 @@ function patchSidebarSessionActions(actions: HTMLDivElement, entry: SidebarSessi
     callbacks?.onRename(entry.id);
   });
   actions.appendChild(renameButton);
-
-  const divider = document.createElement('div');
-  divider.className = 'session-actions-divider';
-  divider.setAttribute('role', 'separator');
-  actions.appendChild(divider);
-
-  const closeButton = document.createElement('button');
-  closeButton.className = 'session-close';
-  closeButton.setAttribute('role', 'menuitem');
-  closeButton.title = t('session.close');
-  closeButton.setAttribute('aria-label', t('session.close'));
-  closeButton.innerHTML = `
-    <span class="session-action-icon">${icon('close')}</span>
-    <span class="session-action-label">${escapeHtml(t('session.close'))}</span>
-  `;
-  closeButton.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    callbacks?.onDelete(entry.id);
-  });
-
-  actions.appendChild(closeButton);
 }
 
 function appendContextHandoffAction(actions: HTMLElement, entry: SidebarSessionRef): void {
@@ -1133,47 +1106,6 @@ function syncSessionNotesPane(pane: HTMLDivElement, entry: SidebarSessionRef): v
 
 function isSessionNotesExpanded(sessionId: string): boolean {
   return expandedNotesSessionIds.has(sessionId);
-}
-
-function toggleSessionNotes(sessionId: string): void {
-  const nextExpanded = !isSessionNotesExpanded(sessionId);
-  if (nextExpanded) {
-    expandedNotesSessionIds.add(sessionId);
-  } else {
-    expandedNotesSessionIds.delete(sessionId);
-  }
-
-  const item = dom.sessionList?.querySelector<HTMLElement>(
-    `.session-item[data-session-id="${CSS.escape(sessionId)}"]`,
-  );
-  if (!item) {
-    renderSessionList();
-    return;
-  }
-
-  const entry = getAllSidebarSessions().find((candidate) => candidate.id === sessionId);
-  if (!entry) {
-    return;
-  }
-
-  const actions = item.querySelector<HTMLDivElement>('.session-actions');
-  if (actions) {
-    delete actions.dataset.actionsSignature;
-    patchSidebarSessionActions(actions, entry);
-  }
-
-  const pane = item.querySelector<HTMLDivElement>('.session-notes-pane');
-  if (pane) {
-    syncSessionNotesPane(pane, entry);
-  }
-
-  if (nextExpanded) {
-    const input = item.querySelector<HTMLTextAreaElement>('.session-notes-input');
-    requestAnimationFrame(() => {
-      input?.focus();
-      input?.setSelectionRange(input.value.length, input.value.length);
-    });
-  }
 }
 
 function updateSessionNotes(sessionId: string, notes: string | null): void {

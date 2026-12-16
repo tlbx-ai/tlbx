@@ -23,6 +23,7 @@ namespace Ai.Tlbx.Ade.Server.Services.Connect;
 public sealed class ConnectV3Service : BackgroundService
 {
     private const string SecretKey = "connect.scope.v3";
+    internal const string PeerSessionsSecretKey = "connect.scope.v3.peer-sessions";
     private const int MaximumIncomingTunnels = 16;
     private readonly SettingsService _settings;
     private readonly AuthService _auth;
@@ -81,10 +82,45 @@ public sealed class ConnectV3Service : BackgroundService
                 || !ConnectLinkCrypto.IsHostToken(cfg.NodeToken))
                 throw new InvalidDataException("Corrupt Link v3 configuration.");
             _config = cfg;
+            LoadStoredPeerSessionsLocked(cfg);
         }
         catch (Exception ex) when (ex is JsonException or InvalidDataException)
         {
             _lastError = "Saved Link v3 configuration is invalid. Re-enroll this box with a fresh invite.";
+        }
+    }
+
+    private void LoadStoredPeerSessionsLocked(ConnectV3ScopeConfiguration cfg)
+    {
+        var raw = _settings.SecretStorage.GetSecret(PeerSessionsSecretKey);
+        if (string.IsNullOrWhiteSpace(raw)) return;
+        try
+        {
+            var stored = JsonSerializer.Deserialize(raw, ConnectV3JsonContext.Default.ConnectV3PersistedPeerSessions);
+            if (stored is null || stored.ScopeId != cfg.ScopeId || stored.NodeId != cfg.NodeId
+                || IsNodeRevoked(cfg.NodeId) || stored.PeerTokens is null)
+            {
+                _settings.SecretStorage.DeleteSecret(PeerSessionsSecretKey);
+                return;
+            }
+
+            var pruned = false;
+            foreach (var (peerNodeId, token) in stored.PeerTokens)
+            {
+                if (string.IsNullOrWhiteSpace(peerNodeId) || IsNodeRevoked(peerNodeId)
+                    || !_auth.ValidateSessionToken(token))
+                {
+                    pruned = true;
+                    continue;
+                }
+                _peerSessions[peerNodeId] = new ConnectPeerSession(_auth, token, PersistPeerSessions);
+            }
+
+            if (pruned) PersistPeerSessionsLocked();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            _settings.SecretStorage.DeleteSecret(PeerSessionsSecretKey);
         }
     }
 
@@ -394,22 +430,60 @@ public sealed class ConnectV3Service : BackgroundService
     private void SaveConfigurationLocked(ConnectV3ScopeConfiguration cfg)
     {
         if (_config?.NodeId != cfg.NodeId || _config.ScopeId != cfg.ScopeId) ClearPeerSessionsLocked();
+        var revokedAny = false;
         foreach (var id in cfg.RevokedNodeIds)
         {
-            if (_peerSessions.Remove(id, out var session)) session.Revoke();
+            if (_peerSessions.Remove(id, out var session))
+            {
+                session.Revoke();
+                revokedAny = true;
+            }
         }
         _config = cfg;
         var json = JsonSerializer.Serialize(cfg, ConnectV3JsonContext.Default.ConnectV3ScopeConfiguration);
         _settings.SecretStorage.SetSecret(SecretKey, json);
+        if (revokedAny || IsNodeRevoked(cfg.NodeId)) PersistPeerSessionsLocked();
     }
 
     private void ClearPeerSessionsLocked()
     {
         foreach (var session in _peerSessions.Values) session.Revoke();
         _peerSessions.Clear();
+        _settings.SecretStorage.DeleteSecret(PeerSessionsSecretKey);
     }
 
-    private ConnectPeerSession GetPeerSession(ConnectV3ScopeConfiguration cfg, string peerNodeId)
+    private void PersistPeerSessions()
+    {
+        lock (_gate) PersistPeerSessionsLocked();
+    }
+
+    private void PersistPeerSessionsLocked()
+    {
+        if (_config is null || IsNodeRevoked(_config.NodeId))
+        {
+            _settings.SecretStorage.DeleteSecret(PeerSessionsSecretKey);
+            return;
+        }
+
+        var tokens = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (peerNodeId, session) in _peerSessions)
+        {
+            if (IsNodeRevoked(peerNodeId)) continue;
+            if (session.ReadValidTokenForPersistence() is { } token) tokens[peerNodeId] = token;
+        }
+
+        if (tokens.Count == 0)
+        {
+            _settings.SecretStorage.DeleteSecret(PeerSessionsSecretKey);
+            return;
+        }
+
+        var payload = new ConnectV3PersistedPeerSessions(_config.ScopeId, _config.NodeId, tokens);
+        var json = JsonSerializer.Serialize(payload, ConnectV3JsonContext.Default.ConnectV3PersistedPeerSessions);
+        _settings.SecretStorage.SetSecret(PeerSessionsSecretKey, json);
+    }
+
+    internal ConnectPeerSession GetPeerSession(ConnectV3ScopeConfiguration cfg, string peerNodeId)
     {
         lock (_gate)
         {
@@ -418,7 +492,7 @@ public sealed class ConnectV3Service : BackgroundService
                 throw new InvalidOperationException("Link membership changed.");
             // Node IDs are derived from the scope, origin and peer public key.
             if (!_peerSessions.TryGetValue(peerNodeId, out var session))
-                _peerSessions.Add(peerNodeId, session = new ConnectPeerSession(_auth));
+                _peerSessions.Add(peerNodeId, session = new ConnectPeerSession(_auth, onChanged: PersistPeerSessions));
             return session;
         }
     }
@@ -1481,7 +1555,7 @@ public sealed class ConnectV3Service : BackgroundService
     public override void Dispose()
     {
         base.Dispose();
-        lock (_gate) ClearPeerSessionsLocked();
+        lock (_gate) _peerSessions.Clear();
         _registrationHttp.Dispose();
         _loopbackHttp.Dispose();
         _registrationHandler.Dispose();
