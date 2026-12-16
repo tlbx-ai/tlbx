@@ -33,6 +33,7 @@ import {
   createAgentSessionInfoButton,
   getAgentSessionCommands,
   getPromptSuggestion,
+  hasNativeMidTurnSteer,
   dismissPromptSuggestion,
   onPromptSuggestionChanged,
   openAgentSessionDetails,
@@ -3832,7 +3833,7 @@ function shouldQueuePendingPrompt(sessionId: string): boolean {
   const provider =
     getAppServerControlActiveProvider(sessionId) ??
     getAppServerControlQuickSettingsProvider(sessionId);
-  return !supportsNativeMidTurnSteer(provider);
+  return !supportsNativeMidTurnSteer(provider, hasNativeMidTurnSteer(sessionId));
 }
 
 function dispatchPreparedRichComposerTurn(

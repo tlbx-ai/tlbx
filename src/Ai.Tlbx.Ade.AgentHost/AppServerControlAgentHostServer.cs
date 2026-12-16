@@ -741,6 +741,7 @@ internal sealed class AppServerControlAgentHostServer : IAsyncDisposable
                 PromptSuggestion = appServerControlEvent.AgentMetadataUpdated.PromptSuggestion,
                 AvailableCommands = appServerControlEvent.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(appServerControlEvent.AgentMetadataUpdated.AvailableCommands),
                 SupportsSessionList = appServerControlEvent.AgentMetadataUpdated.SupportsSessionList,
+                SupportsNativeMidTurnSteer = appServerControlEvent.AgentMetadataUpdated.SupportsNativeMidTurnSteer,
                 SupportsSessionResume = appServerControlEvent.AgentMetadataUpdated.SupportsSessionResume
             },
             SessionState = appServerControlEvent.SessionState is null ? null : new AppServerControlProviderSessionStatePayload

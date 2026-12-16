@@ -41,6 +41,7 @@ public static class AppServerControlProviderEventCompaction
                 PromptSuggestion = source.AgentMetadataUpdated.PromptSuggestion,
                 AvailableCommands = source.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(source.AgentMetadataUpdated.AvailableCommands),
                 SupportsSessionList = source.AgentMetadataUpdated.SupportsSessionList,
+                SupportsNativeMidTurnSteer = source.AgentMetadataUpdated.SupportsNativeMidTurnSteer,
                 SupportsSessionResume = source.AgentMetadataUpdated.SupportsSessionResume
             },
             SessionState = source.SessionState is null ? null : new AppServerControlProviderSessionStatePayload

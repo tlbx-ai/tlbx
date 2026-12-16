@@ -150,6 +150,7 @@ internal static partial class AiCliCommandLocator
 
         if (!OperatingSystem.IsWindows())
         {
+            AddDirectory(directories, seen, ResolveNpmBin(profileDirectory));
             AddDirectory(directories, seen, Path.Combine(profileDirectory, "bin"));
             return directories;
         }
@@ -165,6 +166,72 @@ internal static partial class AiCliCommandLocator
         }
 
         return directories;
+    }
+
+    // A user service does not inherit the login shell's npm PATH. Never source shell files.
+    private static string? ResolveNpmBin(string home)
+    {
+        var prefix = Environment.GetEnvironmentVariable("npm_config_prefix")
+            ?? Environment.GetEnvironmentVariable("NPM_CONFIG_PREFIX");
+        if (string.IsNullOrWhiteSpace(prefix))
+        {
+            var config = Environment.GetEnvironmentVariable("npm_config_userconfig")
+                ?? Environment.GetEnvironmentVariable("NPM_CONFIG_USERCONFIG")
+                ?? Path.Combine(home, ".npmrc");
+            try
+            {
+                if (!Path.IsPathFullyQualified(config) || !File.Exists(config)) return null;
+                if (new FileInfo(config).Length is 0 or > 1048576) return null;
+                foreach (var line in File.ReadLines(config))
+                {
+                    var separator = line.IndexOf('=');
+                    if (separator > 0 && line.AsSpan(0, separator).Trim().Equals("prefix", StringComparison.OrdinalIgnoreCase))
+                    {
+                        prefix = line[(separator + 1)..].Trim().Trim('"');
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(prefix)) return null;
+        prefix = prefix.Replace("${HOME}", home, StringComparison.Ordinal);
+        if (prefix.StartsWith("~/", StringComparison.Ordinal)) prefix = Path.Combine(home, prefix[2..]);
+        return Path.IsPathFullyQualified(prefix) && !prefix.Contains(Path.PathSeparator)
+            ? Path.Combine(prefix, "bin")
+            : null;
+    }
+
+    internal static string[] FindOtherUnixInstallations(string command, string active, string? profile)
+    {
+        if (OperatingSystem.IsWindows()) return [];
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var others = new List<string>();
+        foreach (var path in EnumerateSearchDirectories(profile).Select(dir => Path.Combine(dir, command)).Prepend(active))
+        {
+            try
+            {
+                if (!File.Exists(path)) continue;
+                var target = File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? Path.GetFullPath(path);
+                var directory = Path.GetDirectoryName(target);
+                if (directory is not null && Directory.ResolveLinkTarget(directory, returnFinalTarget: true) is { } resolved)
+                {
+                    target = Path.Combine(resolved.FullName, Path.GetFileName(target));
+                }
+
+                if (seen.Add(target) && path != active) others.Add(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // An inaccessible alternative must not break the active version probe.
+            }
+        }
+
+        return others.ToArray();
     }
 
     internal static IReadOnlyList<string> GetWellKnownUnixCommandDirectories()

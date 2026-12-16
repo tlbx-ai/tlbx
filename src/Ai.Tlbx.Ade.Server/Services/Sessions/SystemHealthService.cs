@@ -99,7 +99,7 @@ public sealed partial class SystemHealthService : IDisposable
         {
             overall = "error";
         }
-        else if (tlbxUpdateAvailable || harnesses.Any(h => h.Installed && h.UpdateAvailable))
+        else if (tlbxUpdateAvailable || harnesses.Any(h => h.Installed && (h.UpdateAvailable || h.OtherExecutablePaths.Length > 0)))
         {
             overall = "warning";
         }
@@ -295,6 +295,7 @@ public sealed partial class SystemHealthService : IDisposable
             Protocol = spec.Protocol,
             Installed = installed,
             ExecutablePath = exePath,
+            OtherExecutablePaths = exePath is null ? [] : AiCliCommandLocator.FindOtherUnixInstallations(spec.CommandName, exePath, userProfileDir),
             InstalledVersion = installedVersion,
             LatestVersion = latestVersion,
             UpdateAvailable = updateAvailable,
@@ -872,7 +873,7 @@ public sealed partial class SystemHealthService : IDisposable
                 Message = message,
                 BeforeVersion = beforeVersion,
                 AfterVersion = afterVersion,
-                ExecutablePath = exePath,
+                ExecutablePath = afterHarness?.ExecutablePath ?? exePath,
                 VersionUnchanged = versionUnchanged,
                 Report = report
             };

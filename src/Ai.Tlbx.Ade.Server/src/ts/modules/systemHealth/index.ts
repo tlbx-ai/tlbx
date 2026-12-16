@@ -127,7 +127,7 @@ function updateTriggerDot(status: HealthSeverity): void {
       : status === 'error'
         ? 'System Health: MCP or system problems detected'
         : status === 'warning'
-          ? 'System Health: harness updates available'
+          ? 'System Health: updates or multiple installations detected'
           : 'System Health: all systems healthy';
   triggerBtn.title = label;
   triggerBtn.setAttribute('aria-label', label);
@@ -689,6 +689,22 @@ function createHarnessActions(device: FleetDeviceHealth, harness: HarnessHealth)
   return actions;
 }
 
+function appendInstallationPaths(
+  main: HTMLElement,
+  verEl: HTMLElement,
+  harness: HarnessHealth,
+): void {
+  if (harness.executablePath) {
+    verEl.title = harness.executablePath;
+    if (harness.otherExecutablePaths?.length) {
+      const paths = document.createElement('div');
+      paths.className = 'system-health-row-detail';
+      paths.textContent = `Using ${harness.executablePath} · Also found ${harness.otherExecutablePaths.join(', ')}`;
+      main.append(paths);
+    }
+  }
+}
+
 function createHarnessRow(device: FleetDeviceHealth, harness: HarnessHealth): HTMLElement {
   const row = document.createElement('div');
   row.className = 'system-health-row';
@@ -744,6 +760,8 @@ function createHarnessRow(device: FleetDeviceHealth, harness: HarnessHealth): HT
   }
   main.append(detailEl);
 
+  appendInstallationPaths(main, verEl, harness);
+
   const feedback = rowFeedback.get(feedbackKey(device.deviceId, harness.profile));
   if (feedback) {
     const feedbackEl = document.createElement('div');
@@ -779,6 +797,8 @@ function createDeviceStatusBadge(device: FleetDeviceHealth): HTMLSpanElement {
   badge.classList.add(`is-${severity}`);
   if (severity === 'error') {
     badge.textContent = device.error ? 'Unreachable' : 'Problems';
+  } else if (device.report?.harnesses.some((h) => h.otherExecutablePaths?.length)) {
+    badge.textContent = 'Multiple installs';
   } else {
     badge.textContent = severity === 'warning' ? 'Updates' : 'Healthy';
   }

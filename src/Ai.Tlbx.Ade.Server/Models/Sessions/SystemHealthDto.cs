@@ -19,6 +19,7 @@ public sealed class HarnessHealthDto
     public string Protocol { get; set; } = string.Empty;
     public bool Installed { get; set; }
     public string? ExecutablePath { get; set; }
+    public string[] OtherExecutablePaths { get; set; } = [];
     public string? InstalledVersion { get; set; }
     public string? LatestVersion { get; set; }
     public bool UpdateAvailable { get; set; }

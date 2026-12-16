@@ -759,6 +759,7 @@ public sealed partial class SessionAppServerControlHistoryService
             if (metadata.Usage is not null) state.Session.Usage = metadata.Usage.Clone();
             if (metadata.AvailableCommands is not null) state.Session.AvailableCommands = AppServerControlCommand.CloneMany(metadata.AvailableCommands);
             if (metadata.SupportsSessionList is not null) state.Session.SupportsSessionList = metadata.SupportsSessionList;
+            if (metadata.SupportsNativeMidTurnSteer is not null) state.Session.SupportsNativeMidTurnSteer = metadata.SupportsNativeMidTurnSteer;
             if (metadata.SupportsSessionResume is not null) state.Session.SupportsSessionResume = metadata.SupportsSessionResume;
         }
         if (appServerControlEvent.GoalUpdated is { } goal &&
@@ -1961,6 +1962,7 @@ public sealed partial class SessionAppServerControlHistoryService
                 PromptSuggestion = source.AgentMetadataUpdated.PromptSuggestion,
                 AvailableCommands = source.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(source.AgentMetadataUpdated.AvailableCommands),
                 SupportsSessionList = source.AgentMetadataUpdated.SupportsSessionList,
+                SupportsNativeMidTurnSteer = source.AgentMetadataUpdated.SupportsNativeMidTurnSteer,
                 SupportsSessionResume = source.AgentMetadataUpdated.SupportsSessionResume
             },
             SessionState = source.SessionState is null ? null : new AppServerControlProviderSessionStatePayload
@@ -2153,6 +2155,7 @@ public sealed partial class SessionAppServerControlHistoryService
         AvailableCommandsOmitted = !includeCommands,
         PromptSuggestion = source.PromptSuggestion,
         SupportsSessionList = source.SupportsSessionList,
+        SupportsNativeMidTurnSteer = source.SupportsNativeMidTurnSteer,
         SupportsSessionResume = source.SupportsSessionResume,
         State = source.State,
         StateLabel = source.StateLabel,
@@ -2172,6 +2175,7 @@ public sealed partial class SessionAppServerControlHistoryService
             AvailableCommandsOmitted = source.AvailableCommandsOmitted,
             PromptSuggestion = includeSuggestion ? source.PromptSuggestion : null,
             SupportsSessionList = source.SupportsSessionList,
+            SupportsNativeMidTurnSteer = source.SupportsNativeMidTurnSteer,
             SupportsSessionResume = source.SupportsSessionResume,
             State = source.State,
             StateLabel = source.StateLabel,
@@ -2192,6 +2196,7 @@ public sealed partial class SessionAppServerControlHistoryService
             target.AvailableCommands = AppServerControlCommand.CloneMany(source.AvailableCommands);
         }
         target.SupportsSessionList = source.SupportsSessionList;
+        target.SupportsNativeMidTurnSteer = source.SupportsNativeMidTurnSteer;
         target.SupportsSessionResume = source.SupportsSessionResume;
         target.State = source.State;
         target.StateLabel = source.StateLabel;
