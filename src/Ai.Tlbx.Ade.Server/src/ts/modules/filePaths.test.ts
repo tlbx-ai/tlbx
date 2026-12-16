@@ -5,6 +5,7 @@ import {
   parsePathBreadcrumbs,
   pastedAddress,
 } from './filePaths';
+import { buildBreadcrumbsHtml } from './fileAddress';
 import { FileNavigationHistory } from './fileViewer/navigationHistory';
 
 describe('address input', () => {
@@ -54,5 +55,18 @@ describe('address input', () => {
     expect(restored.forwardPath).toBe('/dir/a');
     restored.push('/other');
     expect(restored.canForward).toBe(false);
+  });
+  it('renders OS-specific breadcrumb separators for Windows, UNC, and POSIX paths', () => {
+    const winHtml = buildBreadcrumbsHtml('Q:\\repos\\AgentHarness');
+    expect(winHtml).toContain('<span class="sl-crumb-sep" aria-hidden="true">\\</span>');
+    expect(winHtml).not.toContain('›');
+
+    const uncHtml = buildBreadcrumbsHtml('\\\\srv\\share\\dir');
+    expect(uncHtml).toContain('<span class="sl-crumb-sep" aria-hidden="true">\\</span>');
+
+    const posixHtml = buildBreadcrumbsHtml('/foo/bar');
+    const posixSeps = posixHtml.match(/<span class="sl-crumb-sep" aria-hidden="true">\/<\/span>/g);
+    expect(posixSeps).toHaveLength(1);
+    expect(posixHtml).not.toContain('›');
   });
 });
