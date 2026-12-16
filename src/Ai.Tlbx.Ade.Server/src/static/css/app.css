@@ -19650,18 +19650,18 @@ button.agent-history-attachment-image {
   background: transparent;
 }
 
-.preview-text-body > .file-viewer-editor-shell,
-.preview-text-body > .file-viewer-readonly-shell,
-.preview-text-body > .file-viewer-code-stack,
 .preview-text-shell.is-maximized {
   position: fixed;
   inset: 0;
   z-index: 1200;
   width: 100vw;
   height: 100dvh;
-  background: var(--workspace-pane-background);
+  background: var(--bg-dialog);
 }
 
+.preview-text-body > .file-viewer-editor-shell,
+.preview-text-body > .file-viewer-readonly-shell,
+.preview-text-body > .file-viewer-code-stack,
 .preview-text-body > .file-viewer-image-stage {
   flex: 1;
   min-height: 0;
