@@ -8,7 +8,6 @@ import { initMobileFullscreen } from './modules/fullscreen';
  * Main entry point - wires together all modules.
  */
 
-import { initLoginPage } from './modules/login';
 import { initShortcuts } from './modules/shortcuts';
 import { initSystemHealth } from './modules/systemHealth';
 import { initTrustPage } from './modules/trust';
@@ -344,9 +343,7 @@ clearPendingAppRefreshMarker();
 
 document.addEventListener('DOMContentLoaded', () => {
   const path = window.location.pathname;
-  if (path === '/login' || path === '/login.html') {
-    void initLoginPage();
-  } else if (path === '/trust' || path === '/trust.html') {
+  if (path === '/trust' || path === '/trust.html') {
     void initTrustPage();
   } else if (isSharedSessionRoute()) {
     void initShared();

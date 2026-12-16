@@ -121,6 +121,23 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
 
     public bool IsAuthenticated => _authenticated.Task.IsCompletedSuccessfully;
 
+    // Sidebar display only. Keep the indication on the verified transport so
+    // a late response from a replaced tunnel cannot change its successor.
+    // Unknown also covers older hosts which did not require a separate login.
+    public bool? RequiresLogin { get; private set; }
+
+    private (int Status, Dictionary<string, string> Headers) ReadResponseHead(ConnectEnvelope response)
+    {
+        var status = response.Status ?? 200;
+        var headers = response.Headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (IsAuthenticated && headers.TryGetValue(AuthService.AuthRequiredHeaderName, out var required))
+        {
+            if (status == 401 && required == "true") RequiresLogin = true;
+            else if (status is >= 200 and < 300 && bool.TryParse(required, out var value)) RequiresLogin = value;
+        }
+        return (status, headers);
+    }
+
     public ConnectOutgoingTunnel(
         Func<ReadOnlyMemory<byte>, CancellationToken, Task> send,
         Func<ReadOnlyMemory<byte>, CancellationToken, Task> sendPlaintext,
@@ -175,9 +192,7 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
 
         if (message.Type == "http-head" && !string.IsNullOrEmpty(message.Id) && _streams.TryGetValue(message.Id, out var headStream))
         {
-            headStream.Head.TrySetResult((
-                message.Status ?? 200,
-                message.Headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)));
+            headStream.Head.TrySetResult(ReadResponseHead(message));
             return;
         }
 
@@ -207,9 +222,7 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
             if (_streams.TryRemove(message.Id, out var singleStream))
             {
                 var bodyBytes = await ExtractPayloadAsync(rawPayload, message.Body, message.BodyEncoding, _lifetime.Token).ConfigureAwait(false);
-                singleStream.Head.TrySetResult((
-                    message.Status ?? 200,
-                    message.Headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)));
+                singleStream.Head.TrySetResult(ReadResponseHead(message));
                 if (bodyBytes.Length > 0) singleStream.Chunks.Writer.TryWrite(bodyBytes);
                 singleStream.Chunks.Writer.TryComplete();
                 return;
@@ -217,10 +230,8 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
             if (_pending.TryRemove(message.Id, out var tcs))
             {
                 var bodyBytes = await ExtractPayloadAsync(rawPayload, message.Body, message.BodyEncoding, _lifetime.Token).ConfigureAwait(false);
-                tcs.TrySetResult(new ConnectOutgoingHttpResult(
-                    message.Status ?? 200,
-                    message.Headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-                    bodyBytes));
+                var (status, headers) = ReadResponseHead(message);
+                tcs.TrySetResult(new ConnectOutgoingHttpResult(status, headers, bodyBytes));
                 return;
             }
         }
@@ -240,6 +251,7 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
 
         if (message.Type == "ws-close" && !string.IsNullOrEmpty(message.Id) && _sockets.TryRemove(message.Id, out var closedWs))
         {
+            if (IsAuthenticated && message.Code == 4401) RequiresLogin = true;
             closedWs.MarkClosed(message.Code ?? 1000, message.Reason);
             await closedWs.DisposeAsync().ConfigureAwait(false);
         }

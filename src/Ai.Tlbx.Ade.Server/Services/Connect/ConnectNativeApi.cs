@@ -11,6 +11,7 @@ namespace Ai.Tlbx.Ade.Server.Services.Connect;
 internal sealed unsafe class ConnectNativeApi
 {
     private const int SctpSendBufferSize = 64 * 1024;
+    private readonly delegate* unmanaged[Cdecl]<void> _preload;
     private readonly delegate* unmanaged[Cdecl]<Configuration*, int> _create;
     private readonly delegate* unmanaged[Cdecl]<int, int> _closePeer, _deletePeer, _deleteChannel, _buffered;
     private readonly delegate* unmanaged[Cdecl]<int, nint, void> _user;
@@ -25,6 +26,7 @@ internal sealed unsafe class ConnectNativeApi
 
     public ConnectNativeApi(nint library)
     {
+        _preload = (delegate* unmanaged[Cdecl]<void>)NativeLibrary.GetExport(library, "rtcPreload");
         _create = (delegate* unmanaged[Cdecl]<Configuration*, int>)NativeLibrary.GetExport(library, "rtcCreatePeerConnection");
         _closePeer = (delegate* unmanaged[Cdecl]<int, int>)NativeLibrary.GetExport(library, "rtcClosePeerConnection");
         _deletePeer = (delegate* unmanaged[Cdecl]<int, int>)NativeLibrary.GetExport(library, "rtcDeletePeerConnection");
@@ -96,6 +98,8 @@ internal sealed unsafe class ConnectNativeApi
         catch { }
     }
 #endif
+
+    public void Preload() => _preload();
 
     public int Create(string[] servers, string? proxy, bool relayOnly, nint token)
     {

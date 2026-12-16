@@ -45,6 +45,7 @@ export interface ScopeBoxPeerInfo {
   online: boolean;
   sessionCount: number;
   needsAttention: boolean;
+  requiresLogin?: boolean | null;
   connected: boolean;
   linkUrl: string;
 }
@@ -62,7 +63,7 @@ export async function fetchScopeBoxPeers(): Promise<ScopeBoxPeerInfo[]> {
     if (!response.ok) return [];
     const data = (await response.json()) as ScopeBoxPeersResponse;
     if (!data.enrolled || !Array.isArray(data.peers)) return [];
-    return data.peers.filter((peer) => peer.online);
+    return data.peers.filter((peer) => peer.online && !peer.requiresLogin);
   } catch {
     return [];
   }

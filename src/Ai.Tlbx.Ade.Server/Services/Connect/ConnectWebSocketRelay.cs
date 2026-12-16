@@ -15,6 +15,7 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
     private readonly int _maximumBody;
     private readonly bool _gzipOutbound;
     private int _closeNotified;
+    private int _authenticationExpired;
     private int _disposed;
     public Task ReceiveTask { get; set; } = Task.CompletedTask;
 
@@ -29,6 +30,12 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
         _sendBinary = sendBinary;
         _maximumBody = maximumBody;
         _gzipOutbound = gzipOutbound;
+    }
+
+    public void ExpireAuthentication()
+    {
+        Volatile.Write(ref _authenticationExpired, 1);
+        Abort();
     }
 
     public void Abort()
@@ -116,7 +123,7 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
             closeCode = 1009;
             closeReason = "Local message exceeded the transport limit.";
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested || Volatile.Read(ref _authenticationExpired) != 0)
         {
             closeCode = 1001;
             closeReason = "Connection closed.";
@@ -174,6 +181,11 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
     private async Task NotifyCloseAsync(int code, string reason, CancellationToken ct)
     {
         if (Interlocked.Exchange(ref _closeNotified, 1) != 0) return;
+        if (Volatile.Read(ref _authenticationExpired) != 0)
+        {
+            code = 4401;
+            reason = "Authentication required.";
+        }
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
         try

@@ -1,4 +1,5 @@
 using Ai.Tlbx.Ade.Server.Services;
+using Ai.Tlbx.Ade.Server.Services.Connect;
 using Ai.Tlbx.Ade.Server.Services.Security;
 using Ai.Tlbx.Ade.Server.Settings;
 using Microsoft.Extensions.Time.Testing;
@@ -58,6 +59,78 @@ public sealed class AuthServiceTests : IDisposable
         }
 
         GC.SuppressFinalize(this);
+    }
+
+    [Fact]
+    public void LinkRestoresOnlyTheSignedInDeviceAndHonorsExpiryAndPasswordRotation()
+    {
+        if (!IsWindows) return;
+        var session = ConnectProtocolTests.SignedInPeer(_authService);
+        var other = new ConnectPeerSession(_authService);
+        Assert.Null(other.GetToken());
+        var token = session.GetToken();
+        Assert.True(_authService.TryValidateSessionToken(token, out _, out var id));
+        _timeProvider.Advance(TimeSpan.FromDays(7));
+        using var refresh = ConnectProtocolTests.LoginResponse(_authService.RenewSessionToken(id));
+        session.ObserveResponse("POST", "/api/auth/refresh", token, refresh);
+        _timeProvider.Advance(TimeSpan.FromDays(2));
+        Assert.False(_authService.ValidateSessionToken(token));
+        Assert.NotNull(session.GetToken());
+        _timeProvider.Advance(AuthService.SessionTokenValidity);
+        Assert.Null(session.GetToken());
+
+        session = ConnectProtocolTests.SignedInPeer(_authService);
+        _authService.InvalidateAllSessions();
+        Assert.Null(session.GetToken());
+    }
+
+    [Fact]
+    public void LinkStreamsFollowSessionExpiryRevocationAndPasswordRotation()
+    {
+        if (!IsWindows) return;
+        var first = ConnectProtocolTests.SignedInPeer(_authService);
+        var second = ConnectProtocolTests.SignedInPeer(_authService);
+        var firstClosed = 0;
+        var secondClosed = 0;
+        using var a = first.TrackLifetime(first.GetToken()!, () => firstClosed++);
+        using var b = second.TrackLifetime(second.GetToken()!, () => secondClosed++);
+        first.Revoke();
+        Assert.Equal(1, firstClosed);
+        Assert.Equal(0, secondClosed);
+        _authService.InvalidateAllSessions();
+        Assert.Equal(1, firstClosed);
+        Assert.Equal(1, secondClosed);
+        var third = ConnectProtocolTests.SignedInPeer(_authService);
+        var expired = false;
+        using var c = third.TrackLifetime(third.GetToken()!, () => expired = true);
+        _timeProvider.Advance(AuthService.SessionTokenValidity + TimeSpan.FromSeconds(1));
+        Assert.True(expired);
+    }
+
+    [Fact]
+    public void LinkRejectsUnrelatedCookiesAndCannotRestoreAnInvalidatedLogin()
+    {
+        if (!IsWindows) return;
+        var session = new ConnectPeerSession(_authService);
+        using var response = ConnectProtocolTests.LoginResponse(_authService.CreateSessionToken());
+        session.ObserveResponse("POST", "/api/sessions", null, response);
+        session.ObserveResponse("POST", "/api/auth/refresh", null, response);
+        Assert.Null(session.GetToken());
+        response.StatusCode = System.Net.HttpStatusCode.Unauthorized;
+        session.ObserveResponse("POST", "/api/auth/login", null, response);
+        Assert.Null(session.GetToken());
+        response.StatusCode = System.Net.HttpStatusCode.OK;
+        session.ObserveResponse("POST", "/api/auth/login", null, response);
+        var current = session.GetToken();
+        Assert.True(_authService.TryValidateSessionToken(current, out _, out var id));
+        using var refresh = ConnectProtocolTests.LoginResponse(_authService.RenewSessionToken(id));
+        _authService.RevokeSessionToken(current);
+        session.ObserveResponse("POST", "/api/auth/refresh", current, refresh);
+        Assert.Null(session.GetToken());
+        session.Revoke();
+        using var lateLogin = ConnectProtocolTests.LoginResponse(_authService.CreateSessionToken());
+        session.ObserveResponse("POST", "/api/auth/login", null, lateLogin);
+        Assert.Null(session.GetToken());
     }
 
     [Fact]

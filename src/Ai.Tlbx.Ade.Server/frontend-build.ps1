@@ -30,7 +30,8 @@ $WwwRoot = Join-Path $PSScriptRoot "wwwroot"
 $TsSource = Join-Path $PSScriptRoot "src/ts"
 $StaticSource = Join-Path $PSScriptRoot "src/static"
 $MobileDeviceBridgeSource = Join-Path $PSScriptRoot "src/mobile-device-bridge"
-$OutFile = Join-Path $WwwRoot "js/terminal.min.js"
+$BundleDirectory = Join-Path $WwwRoot "js"
+$EntryBundles = @("terminal.min.js", "login.min.js")
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "../..")
 $NodeModulesRoot = Join-Path $PSScriptRoot "node_modules"
 # Resolve the locked project-local bundler independently of the caller's directory.
@@ -279,13 +280,14 @@ if (-not $StaticOnly) {
 Write-Host "Bundling with esbuild (version: $Version, assets: $AssetVersion)..." -ForegroundColor Cyan
 
 $mainTs = Join-Path $TsSource "main.ts"
+$loginTs = Join-Path $TsSource "login.ts"
 $includeSourceMap = -not $Publish
 $sourcemapArg = if ($includeSourceMap) { "--sourcemap=linked" } else { $null }
 # esbuild --define requires a valid JS expression. Use single quotes for the string
 # literal to avoid double-quote escaping issues across PowerShell + Windows cmd.exe.
 $defineVersionArg = "--define:BUILD_VERSION='$Version'"
 $defineAssetVersionArg = "--define:BUILD_ASSET_VERSION='$AssetVersion'"
-$esbuildArgs = @($mainTs, "--bundle", "--minify", "--outfile=$OutFile", "--target=es2020", $defineVersionArg, $defineAssetVersionArg)
+$esbuildArgs = @("terminal.min=$mainTs", "login.min=$loginTs", "--bundle", "--minify", "--outdir=$BundleDirectory", "--target=es2020", $defineVersionArg, $defineAssetVersionArg)
 if ($sourcemapArg) { $esbuildArgs += $sourcemapArg }
 & $esbuildCommand @esbuildArgs
 
@@ -294,8 +296,10 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-$jsSize = (Get-Item $OutFile).Length
-Write-Host "  terminal.min.js ($([math]::Round($jsSize/1KB, 1)) KB)" -ForegroundColor DarkGray
+foreach ($entry in $EntryBundles) {
+    $jsSize = (Get-Item -LiteralPath (Join-Path $BundleDirectory $entry)).Length
+    Write-Host "  $entry ($([math]::Round($jsSize/1KB, 1)) KB)" -ForegroundColor DarkGray
+}
 }
 
 # ===========================================
@@ -316,7 +320,7 @@ if ($StaticOnly) {
     $jsDir = Join-Path $WwwRoot 'js'
     if (Test-Path $jsDir) {
         Get-ChildItem -Path $jsDir -Filter '*.js' -File |
-            Where-Object { $_.Name -notin @('terminal.min.js', 'dom-capture.min.js') } |
+            Where-Object { $_.Name -notin $EntryBundles -and $_.Name -ne 'dom-capture.min.js' } |
             Remove-Item -Force
     }
 }
@@ -715,7 +719,12 @@ if ($Publish) {
     Write-Host "Compressing generated JavaScript..." -ForegroundColor Cyan
     Write-Host "::group::Compressing generated JavaScript"
 
-    @($OutFile, "$OutFile.map") | Where-Object { Test-Path $_ } | ForEach-Object {
+    $generatedFiles = foreach ($entry in $EntryBundles) {
+        $bundle = Join-Path $BundleDirectory $entry
+        $bundle
+        if (Test-Path -LiteralPath "$bundle.map") { "$bundle.map" }
+    }
+    $generatedFiles | ForEach-Object {
         $src = $_
         $dst = "$src.br"
         $srcStream = $null
@@ -748,8 +757,7 @@ if ($Publish) {
     }
 
     # Remove uncompressed JS files for publish (only .br embedded)
-    Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
-    Remove-Item "$OutFile.map" -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $generatedFiles -Force
     Write-Host "::endgroup::"
 
     Write-Host "  Total saved: $([math]::Round($totalSaved/1KB, 1)) KB" -ForegroundColor Green

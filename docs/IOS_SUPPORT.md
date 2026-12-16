@@ -18,7 +18,7 @@ Use a computer you control with **tlbx Link v3**. The [desktop downloads](https:
 2. Open [tlbx Link](https://lnk.tlbx.ai) in a trusted browser. Choose **Create Scope** or use an existing scope. Keep the recovery key in a safe place.
 3. Choose **+ Add Machine** and copy the invitation. In the local **Settings → Link** panel, unlock with your local password, paste the invitation and select **Connect to Scope**.
 4. In the same browser, choose **+ Add Browser** to create a separate invitation for the app. In the app, tap **Connect a computer** and paste this invitation. To use the camera instead, paste it into **Link → Add Mobile Device** on the computer and scan the resulting QR code.
-5. Select the online computer in the app. Commands run on that computer. Keep it awake and connected.
+5. Select the online computer in the app. When prompted, enter that computer’s tlbx password. Commands run on that computer. Keep it awake and connected.
 
 ## If something goes wrong
 

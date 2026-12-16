@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using Ai.Tlbx.Ade.Common.Logging;
+using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.Connect;
 
@@ -51,7 +52,7 @@ internal sealed class ConnectWebRtcTransport : IAsyncDisposable
     [SuppressMessage("Usage", "IDISP003:Dispose previous before re-assigning", Justification = "Null marks ownership transfer to the returned instance.")]
     public static async Task<ConnectWebRtcTransport> CreateAsync(string settingsDirectory, ConnectSignal configuration,
         Func<ConnectSignal, Task> onSignal, Func<ReadOnlyMemory<byte>, Task> onFrame, Func<Task> onOpen,
-        Action onFailure, CancellationToken ct)
+        Action onFailure, CancellationToken ct, ConnectResponderStandby? standby = null)
     {
         _ = NativeServerUrls(configuration.IceServers ?? []);
         var logs = Path.Combine(settingsDirectory, "logs", "link-workers");
@@ -62,7 +63,7 @@ internal sealed class ConnectWebRtcTransport : IAsyncDisposable
         try
         {
             ct.ThrowIfCancellationRequested();
-            process = Process.Start(StartInfo()) ?? throw new IOException("Could not start Link worker.");
+            process = standby?.TryTake() ?? Process.Start(StartInfo()) ?? throw new IOException("Could not start Link worker.");
             transport = new ConnectWebRtcTransport(process, logPath, onSignal, onFrame, onOpen, onFailure, ct);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(30));
@@ -98,6 +99,8 @@ internal sealed class ConnectWebRtcTransport : IAsyncDisposable
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
+        // Only a prepared child gets the explicit settings root before Initialize.
+        info.Environment.Remove(SettingsService.TlbxSettingsDirectoryEnvironmentVariable);
         if (!isOwnEntry) info.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "tlbx-server.dll"));
         else if (string.Equals(Path.GetFileNameWithoutExtension(host), "dotnet", StringComparison.OrdinalIgnoreCase))
             info.ArgumentList.Add(Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
@@ -214,19 +217,24 @@ internal sealed class ConnectWebRtcTransport : IAsyncDisposable
         lock (_disposeGate) return new ValueTask(_disposeTask ??= Task.Run(DisposeCoreAsync, CancellationToken.None));
     }
 
+    internal static async Task StopWorkerAsync(Process process)
+    {
+        try { process.StandardInput.Close(); } catch (Exception) { }
+        try { await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false); }
+        catch (TimeoutException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch (Exception) { }
+            try { await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false); }
+            catch (Exception) { /* Cleanup must not hold the control plane indefinitely. */ }
+        }
+        catch (Exception) { /* A peer cleanup failure cannot stop mt. */ }
+    }
+
     private async Task DisposeCoreAsync()
     {
         Interlocked.Exchange(ref _closed, 1);
         _lifetime.Cancel();
-        try { _process.StandardInput.Close(); } catch (Exception) { }
-        try { await _process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false); }
-        catch (TimeoutException)
-        {
-            try { _process.Kill(entireProcessTree: true); } catch (Exception) { }
-            try { await _process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false); }
-            catch (Exception) { /* Cleanup must not hold the control plane indefinitely. */ }
-        }
-        catch (Exception) { /* A peer cleanup failure cannot stop mt. */ }
+        await StopWorkerAsync(_process).ConfigureAwait(false);
         Log.Info(() => string.Create(CultureInfo.InvariantCulture, $"[Link] Worker {_process.Id} closed; main server remains running."));
         var workers = Task.WhenAll(_reader, _stderr);
         try { await workers.WaitAsync(TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false); }

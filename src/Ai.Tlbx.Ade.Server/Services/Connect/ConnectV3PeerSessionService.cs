@@ -416,6 +416,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
 
             if (res.Status < 200 || res.Status >= 300 || res.Body.Length == 0)
             {
+                if (res.Status == 401) _sessionsByPeer.TryRemove(peerNodeId, out _);
                 return;
             }
 

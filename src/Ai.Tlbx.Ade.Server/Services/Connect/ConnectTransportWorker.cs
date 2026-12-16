@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Threading.Channels;
+using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.Connect;
 
@@ -32,10 +33,18 @@ internal static class ConnectTransportWorker
         using var output = Console.OpenStandardOutput();
         Console.SetOut(Console.Error); // stdout is exclusively the binary IPC stream.
         using var writer = new SemaphoreSlim(1, 1);
+        // A spare can load and verify the signed executable's embedded runtime
+        // while it waits. Its first IPC message still supplies all peer and ICE
+        // configuration. Never create a peer or touch the network beforehand.
+        var root = Environment.GetEnvironmentVariable(SettingsService.TlbxSettingsDirectoryEnvironmentVariable);
+        if (root is not null && Path.IsPathFullyQualified(root)) ConnectNativeLoader.GetApi(root).Preload();
         var first = await ConnectWorkerProtocol.ReadAsync(input, lifetime.Token).ConfigureAwait(false);
+        if (first is null) return 0;
         if (first is not { Kind: ConnectWorkerMessage.Initialize }) throw new InvalidDataException("Missing Link worker initialization.");
         var init = JsonSerializer.Deserialize(first.Value.Payload, ConnectJsonContext.Default.ConnectWorkerInitialization)
             ?? throw new InvalidDataException("Empty Link worker initialization.");
+        if (root is not null && !string.Equals(root, init.SettingsDirectory, StringComparison.Ordinal))
+            throw new InvalidDataException("Inconsistent Link worker settings directory.");
 
         async Task SendAsync(ConnectWorkerMessage kind, ReadOnlyMemory<byte> payload)
         {
