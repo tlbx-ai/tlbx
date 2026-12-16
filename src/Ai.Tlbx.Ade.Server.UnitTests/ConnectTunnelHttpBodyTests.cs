@@ -140,6 +140,34 @@ public sealed class ConnectTunnelHttpBodyTests
         Assert.Null(result.BodyEncoding);
     }
 
+    [Theory]
+    [InlineData(false, "text/event-stream")]
+    [InlineData(true, "Text/Event-Stream")]
+    public async Task EventStreamStartsWithoutWaitingForWholeBodyCompression(bool knownLength, string mediaType)
+    {
+        using var handler = new CaptureHandler("event: ready\ndata: 1\n\n"u8.ToArray(), knownLength, mediaType);
+        var result = await RoundTripAsync(handler, new ConnectEnvelope
+        {
+            Type = "http", Id = "events", Method = "GET", Path = "/api/files/events",
+            AcceptStream = true, AcceptBodyEncoding = "gzip"
+        });
+        Assert.Equal("http-head", result.Type);
+        Assert.Equal(200, result.Status);
+        Assert.Null(result.BodyEncoding);
+    }
+
+    [Fact]
+    public async Task NonStreamingPeerCannotLeaveAnUnboundedEventReaderOpen()
+    {
+        using var handler = new CaptureHandler([], knownLength: false, mediaType: "text/event-stream");
+        var result = await RoundTripAsync(handler, new ConnectEnvelope
+        {
+            Type = "http", Id = "events", Method = "GET", Path = "/api/files/events", AcceptBodyEncoding = "gzip"
+        });
+        Assert.Equal("http-result", result.Type);
+        Assert.Equal(406, result.Status);
+    }
+
     [Fact]
     [SuppressMessage("Usage", "IDISP014:Use a single instance of HttpClient", Justification = "Each protocol fixture owns one isolated capturing handler and client.")]
     public async Task BinaryEnvelopeRoundTripSkipsBase64AndSupportsPingPong()
