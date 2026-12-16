@@ -18,10 +18,10 @@ let fallbackTranslations: Record<string, string> = {};
 
 /**
  * Translate a key to the current locale's string.
- * Falls back to English, then returns the key itself.
+ * Falls back to English, then the supplied text or the key itself.
  */
-export function t(key: string): string {
-  return translations[key] ?? fallbackTranslations[key] ?? key;
+export function t(key: string, fallback = key): string {
+  return translations[key] ?? fallbackTranslations[key] ?? fallback;
 }
 
 /**
@@ -61,8 +61,10 @@ export async function initI18n(settingsLanguage?: string): Promise<void> {
   currentLocale = detectLocale(settingsLanguage);
 
   if (currentLocale !== 'en') {
-    fallbackTranslations = await loadTranslations('en');
-    translations = await loadTranslations(currentLocale);
+    [fallbackTranslations, translations] = await Promise.all([
+      loadTranslations('en'),
+      loadTranslations(currentLocale),
+    ]);
   } else {
     translations = await loadTranslations('en');
     fallbackTranslations = translations;
@@ -113,7 +115,7 @@ export function applyTranslations(): void {
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     const key = (el as HTMLElement).dataset.i18n;
     if (key) {
-      el.textContent = t(key);
+      el.textContent = t(key, el.textContent || key);
     }
   });
 }

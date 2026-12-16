@@ -32,7 +32,9 @@ export async function initLoginPage(): Promise<void> {
     }
     // Never enable a password form when the workspace bridge failed.
     if (wrapConnectWorkspaceUrl('/') === '/') {
-      showError(errorDiv, t('auth.connectionError'));
+      errorDiv.dataset.i18n = 'auth.connectionError';
+      showError(errorDiv, t('auth.connectionError', 'Connection error. Please try again.'));
+      await initI18n();
       return;
     }
   } else {
@@ -74,12 +76,13 @@ async function handleLoginSubmit(
 
   const password = passwordInput.value;
   if (!password) {
-    showError(errorDiv, t('auth.passwordRequired'));
+    showError(errorDiv, t('auth.passwordRequired', 'Password required'));
     return;
   }
 
   loginBtn.disabled = true;
-  loginBtn.textContent = t('auth.loggingIn');
+  loginBtn.dataset.i18n = 'auth.loggingIn';
+  loginBtn.textContent = t('auth.loggingIn', 'Logging in...');
   errorDiv.classList.add('hidden');
 
   try {
@@ -89,16 +92,17 @@ async function handleLoginSubmit(
       passwordInput.value = '';
       window.location.replace(consumeAuthReturnUrl());
     } else {
-      showError(errorDiv, data?.error ?? t('auth.loginFailed'));
+      showError(errorDiv, data?.error ?? t('auth.loginFailed', 'Login failed'));
       passwordInput.value = '';
       passwordInput.focus();
     }
   } catch {
     passwordInput.value = '';
-    showError(errorDiv, t('auth.connectionError'));
+    showError(errorDiv, t('auth.connectionError', 'Connection error. Please try again.'));
   } finally {
     loginBtn.disabled = false;
-    loginBtn.textContent = t('auth.login');
+    loginBtn.dataset.i18n = 'auth.login';
+    loginBtn.textContent = t('auth.login', 'Login');
   }
 }
 
