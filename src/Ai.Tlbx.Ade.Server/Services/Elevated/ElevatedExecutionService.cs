@@ -305,12 +305,23 @@ public sealed class ElevatedExecutionService
                 (runnerExecutable, runnerArgs) = BuildScriptInvocation(request.Interpreter, snapshotPath, safeExt);
                 displayExecutable = runnerExecutable;
                 displayArgs = runnerArgs;
+                if (workingDirectory is not null)
+                {
+                    var cwdWrapperExt = OperatingSystem.IsWindows() ? ".ps1" : ".sh";
+                    var cwdWrapperPath = Path.Combine(snapshotDir, requestId + "-cwd" + cwdWrapperExt);
+                    var cwdWrapperContent = BuildCommandWrapperScript(runnerExecutable, runnerArgs, workingDirectory);
+                    await File.WriteAllBytesAsync(cwdWrapperPath, Utf8NoBom.GetBytes(cwdWrapperContent), ct).ConfigureAwait(false);
+                    (runnerExecutable, runnerArgs) = BuildScriptInvocation(
+                        OperatingSystem.IsWindows() ? "pwsh" : "sh",
+                        cwdWrapperPath,
+                        cwdWrapperExt);
+                }
             }
             else
             {
                 displayExecutable = request.Executable!.Trim();
                 displayArgs = request.Args ?? [];
-                var wrapperScript = BuildCommandWrapperScript(displayExecutable, displayArgs);
+                var wrapperScript = BuildCommandWrapperScript(displayExecutable, displayArgs, workingDirectory);
                 var wrapperBytes = Utf8NoBom.GetBytes(wrapperScript);
                 scriptSha256 = Convert.ToHexString(SHA256.HashData(wrapperBytes)).ToLowerInvariant();
                 var safeExt = OperatingSystem.IsWindows() ? ".ps1" : ".sh";
@@ -414,6 +425,7 @@ public sealed class ElevatedExecutionService
             var psi = new ProcessStartInfo
             {
                 FileName = runnerExecutable,
+                WorkingDirectory = snapshotDir,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 RedirectStandardInput = true,
@@ -422,10 +434,6 @@ public sealed class ElevatedExecutionService
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
-            if (workingDirectory is not null)
-            {
-                psi.WorkingDirectory = workingDirectory;
-            }
 
             foreach (var arg in runnerArgs)
             {
@@ -517,16 +525,9 @@ public sealed class ElevatedExecutionService
 
             if (snapshotPath is not null)
             {
-                try
-                {
-                    if (File.Exists(snapshotPath))
-                    {
-                        File.Delete(snapshotPath);
-                    }
-                }
-                catch
-                {
-                }
+                TryDeleteSnapshotFile(snapshotPath);
+                var cwdExt = OperatingSystem.IsWindows() ? ".ps1" : ".sh";
+                TryDeleteSnapshotFile(Path.Combine(_settingsService.SettingsDirectory, "elevated-snapshots", requestId + "-cwd" + cwdExt));
             }
         }
     }
@@ -705,7 +706,7 @@ public sealed class ElevatedExecutionService
         };
     }
 
-    internal static string BuildCommandWrapperScript(string executable, string[] args)
+    internal static string BuildCommandWrapperScript(string executable, string[] args, string? workingDirectory = null)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -715,7 +716,10 @@ public sealed class ElevatedExecutionService
             {
                 parts.Add(QuotePs(a));
             }
-            return $"& {string.Join(' ', parts)}\nexit $LASTEXITCODE\n";
+            var cdPrefix = string.IsNullOrWhiteSpace(workingDirectory)
+                ? string.Empty
+                : $"Set-Location -LiteralPath {QuotePs(workingDirectory)}\n";
+            return $"{cdPrefix}& {string.Join(' ', parts)}\nexit $LASTEXITCODE\n";
         }
         else
         {
@@ -725,7 +729,24 @@ public sealed class ElevatedExecutionService
             {
                 parts.Add(QuoteSh(a));
             }
-            return $"exec {string.Join(' ', parts)}\n";
+            var cdPrefix = string.IsNullOrWhiteSpace(workingDirectory)
+                ? string.Empty
+                : $"cd {QuoteSh(workingDirectory)} || exit 1\n";
+            return $"{cdPrefix}exec {string.Join(' ', parts)}\n";
+        }
+    }
+
+    private static void TryDeleteSnapshotFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
         }
     }
 
