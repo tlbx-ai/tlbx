@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../../types';
 import { getSessionDisplayInfo } from './sessionList';
+import { buildHierarchicalSessionEntries } from './sessionTree';
 
 function makeSession(overrides: Partial<Session> = {}): Session {
   return {
@@ -32,6 +33,7 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     agentControlled: false,
     appServerControlOnly: false,
     profileHint: null,
+    isBackground: false,
     ...overrides,
   };
 }
@@ -87,5 +89,46 @@ describe('getSessionDisplayInfo', () => {
         }),
       ),
     ).toEqual({ primary: 'Claude Code', secondary: null });
+  });
+});
+
+describe('buildHierarchicalSessionEntries', () => {
+  it('groups child background sessions under their parent and supports collapse/expand', () => {
+    const parent = { id: 'p1', session: makeSession({ id: 'p1', topic: 'Parent' }) };
+    const child = {
+      id: 'c1',
+      session: makeSession({
+        id: 'c1',
+        parentSessionId: 'p1',
+        isBackground: true,
+        topic: 'Worker',
+      }),
+    };
+    const other = { id: 'p2', session: makeSession({ id: 'p2', topic: 'Other' }) };
+
+    const expanded = buildHierarchicalSessionEntries([parent, other, child], new Set(), null);
+    expect(expanded.map((r) => [r.entry.id, r.depth, r.childCount, r.isCompactChild])).toEqual([
+      ['p1', 0, 1, false],
+      ['c1', 1, 0, true],
+      ['p2', 0, 0, false],
+    ]);
+
+    const collapsed = buildHierarchicalSessionEntries(
+      [parent, other, child],
+      new Set(['p1']),
+      null,
+    );
+    expect(collapsed.map((r) => [r.entry.id, r.isExpanded, r.childCount])).toEqual([
+      ['p1', false, 1],
+      ['p2', false, 0],
+    ]);
+
+    // Selecting the child keeps its ancestor expanded even if collapsed.
+    const activeChild = buildHierarchicalSessionEntries(
+      [parent, other, child],
+      new Set(['p1']),
+      'c1',
+    );
+    expect(activeChild.map((r) => r.entry.id)).toEqual(['p1', 'c1', 'p2']);
   });
 });

@@ -49,7 +49,8 @@ public static class LegacyMigration
         Action<string> log,
         IReadOnlyList<string>? explicitLegacySettingsDirs = null,
         IReadOnlyList<string>? explicitLegacyInstallDirs = null,
-        string? tempDirectory = null)
+        string? tempDirectory = null,
+        bool preserveOriginals = false)
     {
         var actions = new List<string>();
         var copiedFiles = 0;
@@ -131,13 +132,17 @@ public static class LegacyMigration
             }
 
             // Only delete the legacy settings directory after verification succeeded.
-            if (TryDeleteDirectory(legacyDir))
+            if (!preserveOriginals && TryDeleteDirectory(legacyDir))
             {
                 removedPaths++;
                 actions.Add($"removed legacy settings dir: {legacyDir}");
                 log(string.Create(CultureInfo.InvariantCulture, $"Cleaned up legacy settings directory '{legacyDir}' (migrated {copiedFromDir} files)."));
             }
         }
+
+        // Setup copies only selected files. Conflicting files, vault keys and unrecognized
+        // state must survive even if the new version fails to start.
+        if (preserveOriginals) return new MigrationReport(migratedSettings, copiedFiles, removedPaths, actions);
 
         // 3. Remove legacy binary directories (C:\Program Files\MidTerm, /opt/midterm, etc.).
         foreach (var legacyInstallDir in legacyInstallDirs)
@@ -171,6 +176,7 @@ public static class LegacyMigration
             if (isSystemMode)
             {
                 list.Add(TlbxProductIdentity.GetLegacyWindowsServiceSettingsDirectory());
+                return list;
             }
             list.Add(TlbxProductIdentity.GetLegacyUserSettingsDirectory());
             var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -186,6 +192,7 @@ public static class LegacyMigration
         {
             unix.Add(TlbxProductIdentity.LegacyUnixServiceSettingsDirectory);
             unix.Add("/var/lib/midterm");
+            return unix;
         }
         unix.Add(TlbxProductIdentity.GetLegacyUserSettingsDirectory());
         return unix;
@@ -292,7 +299,7 @@ public static class LegacyMigration
                         {
                             var path = proc.MainModule?.FileName;
                             if (!string.IsNullOrWhiteSpace(path) &&
-                                path.StartsWith(legacyInstallPrefix, StringComparison.OrdinalIgnoreCase))
+                                path.StartsWith(legacyInstallPrefix + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                             {
                                 log(string.Create(CultureInfo.InvariantCulture, $"Stopping lingering legacy process {procName} (PID {proc.Id})..."));
                                 proc.Kill(entireProcessTree: true);
