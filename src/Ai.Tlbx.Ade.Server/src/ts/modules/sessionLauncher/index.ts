@@ -251,11 +251,12 @@ function getLauncherTargetWarning(target: SessionLauncherTarget): string | null 
 
 export async function openSessionLauncher(
   preset?: string,
+  peerId?: string,
 ): Promise<SessionLauncherSelection | null> {
   if (activeLauncherPromise) {
     return null;
   }
-  activeLauncherPromise = openSessionLauncherInternal(preset);
+  activeLauncherPromise = openSessionLauncherInternal(preset, peerId);
   try {
     return await activeLauncherPromise;
   } finally {
@@ -266,21 +267,26 @@ export async function openSessionLauncher(
 /* eslint-disable complexity, max-lines-per-function -- modal controller coordinates keyboard navigation, async directory loading, and cached places in one closure. */
 async function openSessionLauncherInternal(
   preset?: string,
+  peerId?: string,
 ): Promise<SessionLauncherSelection | null> {
+  const initialPeers = peerId ? await fetchScopeBoxPeers() : [];
+  if (peerId && !initialPeers.some((peer) => peer.nodeId === peerId))
+    throw new Error(t('auth.connectionError'));
+  const initialId = peerId ? 'peer:' + peerId : LOCAL_TARGET_ID;
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay session-launcher-overlay';
     overlay.innerHTML = buildLauncherModalShellHtml();
 
-    const cachedInstallations = getCachedInstallations();
+    const cachedInstallations = peerId ? null : getCachedInstallations();
     const rememberedProvider = getRememberedSessionLauncherProvider() ?? 'terminal';
-    const openingPresetPath = preset ?? resolveOpeningPresetPath();
-    const cachedHome = getCachedHomeDefaults(LOCAL_TARGET_ID);
-    const cachedRoots = getCachedTargetRoots(LOCAL_TARGET_ID) ?? [];
+    const openingPresetPath = preset ?? (peerId ? undefined : resolveOpeningPresetPath());
+    const cachedHome = getCachedHomeDefaults(initialId);
+    const cachedRoots = getCachedTargetRoots(initialId) ?? [];
     const initialCandidatePath =
       openingPresetPath ?? cachedHome?.startPath ?? cachedHome?.homePath ?? '';
     const cachedInitialListing = initialCandidatePath
-      ? getCachedDirectoryListing(LOCAL_TARGET_ID, initialCandidatePath)
+      ? getCachedDirectoryListing(initialId, initialCandidatePath)
       : null;
 
     const state: LauncherState = {
@@ -303,8 +309,8 @@ async function openSessionLauncherInternal(
       loadingMessage: null,
       error: null,
       requestToken: 0,
-      targets: buildSessionLauncherTargets(getLaunchableHubMachines()),
-      selectedTargetId: LOCAL_TARGET_ID,
+      targets: buildSessionLauncherTargets(getLaunchableHubMachines(), initialPeers),
+      selectedTargetId: initialId,
       selectedProvider: rememberedProvider,
       surfaceMode: getRememberedSurfaceMode(rememberedProvider),
       agentControllerInstallations: cachedInstallations ?? [],
@@ -380,7 +386,7 @@ async function openSessionLauncherInternal(
       return filterLauncherDirectoryEntries(state.entries, state.filterQuery);
     }
 
-    let scopeBoxPeers: ScopeBoxPeerInfo[] = [];
+    let scopeBoxPeers: ScopeBoxPeerInfo[] = initialPeers;
     const remoteBookmarksByPeer = new Map<string, LaunchEntry[]>();
 
     function collectAllBookmarkItems(): LauncherBookmarkItem[] {
@@ -1172,7 +1178,7 @@ async function openSessionLauncherInternal(
     // Background revalidation (non-blocking)
     void loadSelectedTargetBrowser(getSelectedTarget(), openingPresetPath);
     void refreshHubState().catch(() => {});
-    void fetchScopeBoxPeers().then((peers) => {
+    void (peerId ? Promise.resolve(initialPeers) : fetchScopeBoxPeers()).then((peers) => {
       scopeBoxPeers = peers;
       renderTargets();
       for (const peer of peers) {

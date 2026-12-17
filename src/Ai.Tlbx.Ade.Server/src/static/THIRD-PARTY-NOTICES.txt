@@ -6,6 +6,22 @@ with tlbx.
 
 
 ================================================================================
+Remote desktop viewers
+================================================================================
+
+IronRDP, iron-remote-desktop and iron-remote-desktop-rdp (Devolutions)
+https://github.com/Devolutions/IronRDP
+Distributed under Apache-2.0. See APACHE-2.0.txt.
+The bundled WebAssembly is decoded locally for Content Security Policy support.
+
+noVNC 1.7.0 (C) The noVNC authors, MPL-2.0
+Unmodified library source and upstream license notices:
+https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz
+https://github.com/novnc/noVNC/tree/v1.7.0
+See js/novnc-LICENSE.txt for the license terms and bundled dependencies.
+
+
+================================================================================
 Swagger UI
 https://github.com/swagger-api/swagger-ui
 ================================================================================

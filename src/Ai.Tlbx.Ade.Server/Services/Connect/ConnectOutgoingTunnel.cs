@@ -451,7 +451,8 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
             id,
             SendWsDataAsync,
             SendWsCloseAsync,
-            boundedStream: path.StartsWith("/ws/device-stream?", StringComparison.Ordinal));
+            boundedStream: path.StartsWith("/ws/device-stream?", StringComparison.Ordinal)
+                || path.StartsWith("/ws/desktop?", StringComparison.Ordinal));
 
         if (!_sockets.TryAdd(id, socket))
         {

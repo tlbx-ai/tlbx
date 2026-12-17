@@ -641,6 +641,27 @@ foreach ($asset in $swaggerTextAssets) {
     }
 }
 
+# Load desktop clients on demand. IronRDP embeds WASM as a data URL. Decode
+# it locally instead of widening connect-src to allow data: fetches.
+foreach ($protocol in @('rdp', 'vnc')) {
+    $bundle = Join-Path $BundleDirectory "desktop-$protocol.js"
+    & $esbuildCommand (Join-Path $TsSource "modules/sidebar/$protocol.ts") --bundle --format=esm --minify --target=es2022 "--outfile=$bundle"
+    if ($LASTEXITCODE -ne 0) { throw "Desktop viewer bundle failed: $protocol" }
+    if ($protocol -eq 'rdp') {
+        $js = [IO.File]::ReadAllText($bundle)
+        $inline = [regex]::new('"data:application/wasm;base64,([A-Za-z0-9+/=]+)"')
+        if (!$inline.IsMatch($js)) { throw "Expected embedded IronRDP WASM" }
+        [IO.File]::WriteAllText($bundle, $inline.Replace($js, 'Uint8Array.from(atob("$1"),c=>c.charCodeAt(0))'))
+    }
+    if ($Publish) { $null = Process-TextFile -Source $bundle -Destination $bundle -Compress $true }
+}
+$vncLicense = Join-Path $BundleDirectory 'novnc-LICENSE.txt'
+$notices = foreach ($notice in @('LICENSE.txt', 'docs/LICENSE.MPL-2.0', 'docs/LICENSE.BSD-2-Clause', 'docs/LICENSE.BSD-3-Clause', 'vendor/pako/LICENSE')) {
+    Get-Content -Raw -LiteralPath (Join-Path $NodeModulesRoot "@novnc/novnc/$notice")
+}
+[IO.File]::WriteAllText($vncLicense, ($notices -join [Environment]::NewLine))
+if ($Publish) { $null = Process-TextFile -Source $vncLicense -Destination $vncLicense -Compress $true }
+
 # Each sandbox loads only the renderer for the requested file type.
 $officeOutput = Join-Path $WwwRoot 'js/office'
 New-Item -ItemType Directory -Path $officeOutput -Force | Out-Null
