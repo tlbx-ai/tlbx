@@ -83,7 +83,7 @@ public sealed class AndroidAdbWireProtocolTests
     [Fact]
     public void DeviceApproval_IsIsolatedAndClearedOnSessionClose()
     {
-        var svc = new AndroidDeviceService(sessionManager: null);
+        using var svc = new AndroidDeviceService(sessionManager: null);
 
         Assert.False(svc.IsApprovedForSession("sess-a", "emulator-5554"));
         svc.SetSessionApproval("sess-a", "emulator-5554", true);
@@ -113,7 +113,7 @@ public sealed class AndroidAdbWireProtocolTests
             File.WriteAllBytes(freshFile, [4, 5, 6]);
             File.SetLastWriteTimeUtc(staleFile, DateTime.UtcNow.AddHours(-30));
 
-            _ = new AndroidDeviceService(sessionManager: null, allowlistService: null, adb: null, artifactDir: tempDir);
+            using var service = new AndroidDeviceService(sessionManager: null, allowlistService: null, adb: null, artifactDir: tempDir);
 
             Assert.False(File.Exists(staleFile));
             Assert.True(File.Exists(freshFile));
@@ -235,7 +235,7 @@ public sealed class AndroidAdbWireProtocolTests
         var approvalFile = Path.Combine(tempDir, "approved-devices.json");
         try
         {
-            var first = new AndroidDeviceService(artifactDir: tempDir, approvedDevicesPath: approvalFile);
+            using var first = new AndroidDeviceService(artifactDir: tempDir, approvedDevicesPath: approvalFile);
             Assert.False(first.IsApprovedForSession("session-a", "18281JECB03533"));
 
             first.SetSessionApproval("session-a", "18281JECB03533", true);
@@ -244,7 +244,7 @@ public sealed class AndroidAdbWireProtocolTests
             Assert.True(File.Exists(approvalFile));
 
             // Restart and reconnect the same session.
-            var restarted = new AndroidDeviceService(artifactDir: tempDir, approvedDevicesPath: approvalFile);
+            using var restarted = new AndroidDeviceService(artifactDir: tempDir, approvedDevicesPath: approvalFile);
             Assert.False(restarted.IsApprovedForSession("session-c", "18281JECB03533"));
             Assert.True(restarted.IsApprovedForSession("session-a", "18281JECB03533"));
 
@@ -252,7 +252,7 @@ public sealed class AndroidAdbWireProtocolTests
             restarted.SetSessionApproval("session-a", "18281JECB03533", false);
             Assert.False(restarted.IsApprovedForSession("session-c", "18281JECB03533"));
 
-            var afterRevoke = new AndroidDeviceService(artifactDir: tempDir, approvedDevicesPath: approvalFile);
+            using var afterRevoke = new AndroidDeviceService(artifactDir: tempDir, approvedDevicesPath: approvalFile);
             Assert.False(afterRevoke.IsApprovedForSession("session-a", "18281JECB03533"));
         }
         finally

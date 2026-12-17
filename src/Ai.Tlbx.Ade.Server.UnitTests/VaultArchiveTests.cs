@@ -25,7 +25,7 @@ public sealed class VaultArchiveTests : IDisposable
     {
         var vault = Open();
         var archive = ReadFixture();
-        vault.Set(new VaultEntry { Name = "demo", Fields = new() { ["token"] = "original" } }, null);
+        vault.Set(new VaultEntry { Name = "demo", Fields = new(StringComparer.Ordinal) { ["token"] = "original" } }, null);
         Assert.Equal(new VaultImportResult(2, 0, 1), vault.Import(archive, "rename"));
 
         var reopened = Open();
@@ -67,7 +67,7 @@ public sealed class VaultArchiveTests : IDisposable
 
     private sealed class TestStorage : ISecretStorage
     {
-        private readonly Dictionary<string, string> _keys = new();
+        private readonly Dictionary<string, string> _keys = new(StringComparer.Ordinal);
         public bool LoadFailed => false;
         public string? LoadError => null;
         public string? GetSecret(string key) => _keys.GetValueOrDefault(key);
