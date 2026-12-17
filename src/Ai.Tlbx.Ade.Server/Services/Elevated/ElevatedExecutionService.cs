@@ -247,11 +247,16 @@ public sealed class ElevatedExecutionService
         string? scriptLanguage = null;
         var scriptLineCount = 0;
         var scriptByteLength = 0;
-        string executable;
-        string[] commandArgs;
+        string displayExecutable;
+        string[] displayArgs;
+        string runnerExecutable;
+        string[] runnerArgs;
 
         try
         {
+            var snapshotDir = Path.Combine(_settingsService.SettingsDirectory, "elevated-snapshots");
+            Directory.CreateDirectory(snapshotDir);
+
             if (hasScriptPath || hasScriptContent)
             {
                 byte[] scriptBytes;
@@ -293,23 +298,28 @@ public sealed class ElevatedExecutionService
                 scriptLineCount = CountLines(scriptContent);
                 scriptLanguage = InferLanguage(scriptFileName, request.Interpreter);
 
-                var snapshotDir = Path.Combine(_settingsService.SettingsDirectory, "elevated-snapshots");
-                Directory.CreateDirectory(snapshotDir);
-                var ext = Path.GetExtension(scriptFileName);
-                if (string.IsNullOrWhiteSpace(ext) || ext.Length > 12)
-                {
-                    ext = OperatingSystem.IsWindows() ? ".ps1" : ".sh";
-                }
-
-                snapshotPath = Path.Combine(snapshotDir, $"{requestId}{ext}");
+                var safeExt = NormalizeSnapshotExtension(Path.GetExtension(scriptFileName), request.Interpreter);
+                snapshotPath = Path.Combine(snapshotDir, requestId + safeExt);
                 await File.WriteAllBytesAsync(snapshotPath, scriptBytes, ct).ConfigureAwait(false);
 
-                (executable, commandArgs) = BuildScriptInvocation(request.Interpreter, snapshotPath, ext, request.Args);
+                (runnerExecutable, runnerArgs) = BuildScriptInvocation(request.Interpreter, snapshotPath, safeExt);
+                displayExecutable = runnerExecutable;
+                displayArgs = runnerArgs;
             }
             else
             {
-                executable = request.Executable!.Trim();
-                commandArgs = request.Args ?? [];
+                displayExecutable = request.Executable!.Trim();
+                displayArgs = request.Args ?? [];
+                var wrapperScript = BuildCommandWrapperScript(displayExecutable, displayArgs);
+                var wrapperBytes = Utf8NoBom.GetBytes(wrapperScript);
+                scriptSha256 = Convert.ToHexString(SHA256.HashData(wrapperBytes)).ToLowerInvariant();
+                var safeExt = OperatingSystem.IsWindows() ? ".ps1" : ".sh";
+                snapshotPath = Path.Combine(snapshotDir, requestId + safeExt);
+                await File.WriteAllBytesAsync(snapshotPath, wrapperBytes, ct).ConfigureAwait(false);
+                (runnerExecutable, runnerArgs) = BuildScriptInvocation(
+                    OperatingSystem.IsWindows() ? "pwsh" : "sh",
+                    snapshotPath,
+                    safeExt);
             }
 
             var item = new ElevatedRequestItem
@@ -321,10 +331,10 @@ public sealed class ElevatedExecutionService
                 State = "pending",
                 HostPrivilegeLabel = HostPrivilegeLabel,
                 Platform = CurrentPlatform,
-                Executable = executable,
-                Args = commandArgs,
+                Executable = displayExecutable,
+                Args = displayArgs,
                 WorkingDirectory = workingDirectory,
-                HasScript = snapshotPath is not null,
+                HasScript = hasScriptPath || hasScriptContent,
                 ScriptFileName = scriptFileName,
                 ScriptSha256 = scriptSha256,
                 ScriptLineCount = scriptLineCount,
@@ -336,7 +346,7 @@ public sealed class ElevatedExecutionService
             var pending = new PendingElevatedRequest
             {
                 Item = item,
-                CommandArgs = commandArgs,
+                CommandArgs = runnerArgs,
                 SnapshotFilePath = snapshotPath,
                 ScriptContent = scriptContent,
                 ScriptLanguage = scriptLanguage,
@@ -403,7 +413,7 @@ public sealed class ElevatedExecutionService
 
             var psi = new ProcessStartInfo
             {
-                FileName = executable,
+                FileName = runnerExecutable,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 RedirectStandardInput = true,
@@ -417,7 +427,7 @@ public sealed class ElevatedExecutionService
                 psi.WorkingDirectory = workingDirectory;
             }
 
-            foreach (var arg in commandArgs)
+            foreach (var arg in runnerArgs)
             {
                 psi.ArgumentList.Add(arg);
             }
@@ -668,22 +678,72 @@ public sealed class ElevatedExecutionService
         return (sb.ToString(), truncated);
     }
 
+    internal static string NormalizeSnapshotExtension(string? extension, string? interpreter)
+    {
+        var ext = (extension ?? string.Empty).Trim().ToLowerInvariant();
+        return ext switch
+        {
+            ".ps1" => ".ps1",
+            ".cmd" => ".cmd",
+            ".bat" => ".bat",
+            ".sh" => ".sh",
+            ".bash" => ".sh",
+            ".zsh" => ".zsh",
+            ".py" => ".py",
+            ".js" => ".js",
+            ".mjs" => ".mjs",
+            _ => (interpreter ?? string.Empty).Trim().ToLowerInvariant() switch
+            {
+                "pwsh" or "powershell" => ".ps1",
+                "cmd" => ".cmd",
+                "python" or "python3" => ".py",
+                "node" => ".mjs",
+                "zsh" => ".zsh",
+                "bash" or "sh" => ".sh",
+                _ => OperatingSystem.IsWindows() ? ".ps1" : ".sh",
+            },
+        };
+    }
+
+    internal static string BuildCommandWrapperScript(string executable, string[] args)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            static string QuotePs(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
+            var parts = new List<string>(args.Length + 1) { QuotePs(executable) };
+            foreach (var a in args)
+            {
+                parts.Add(QuotePs(a));
+            }
+            return $"& {string.Join(' ', parts)}\nexit $LASTEXITCODE\n";
+        }
+        else
+        {
+            static string QuoteSh(string value) => "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+            var parts = new List<string>(args.Length + 1) { QuoteSh(executable) };
+            foreach (var a in args)
+            {
+                parts.Add(QuoteSh(a));
+            }
+            return $"exec {string.Join(' ', parts)}\n";
+        }
+    }
+
     internal static (string Executable, string[] Args) BuildScriptInvocation(
         string? interpreter,
         string snapshotPath,
-        string extension,
-        string[]? extraArgs)
+        string safeExtension)
     {
-        var extra = extraArgs ?? [];
         var normalized = (interpreter ?? string.Empty).Trim().ToLowerInvariant();
         if (normalized.Length == 0)
         {
-            normalized = extension.ToLowerInvariant() switch
+            normalized = safeExtension switch
             {
-                ".ps1" => OperatingSystem.IsWindows() ? "pwsh" : "pwsh",
+                ".ps1" => "pwsh",
                 ".cmd" or ".bat" => "cmd",
                 ".py" => OperatingSystem.IsWindows() ? "python" : "python3",
                 ".js" or ".mjs" => "node",
+                ".zsh" => "zsh",
                 ".sh" => "bash",
                 _ => OperatingSystem.IsWindows() ? "pwsh" : "bash",
             };
@@ -691,15 +751,15 @@ public sealed class ElevatedExecutionService
 
         return normalized switch
         {
-            "pwsh" => ("pwsh", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", snapshotPath, .. extra]),
-            "powershell" => ("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", snapshotPath, .. extra]),
-            "cmd" => ("cmd.exe", ["/d", "/c", snapshotPath, .. extra]),
-            "bash" => ("bash", [snapshotPath, .. extra]),
-            "sh" => ("sh", [snapshotPath, .. extra]),
-            "zsh" => ("zsh", [snapshotPath, .. extra]),
-            "python" => ("python", [snapshotPath, .. extra]),
-            "python3" => ("python3", [snapshotPath, .. extra]),
-            "node" => ("node", [snapshotPath, .. extra]),
+            "pwsh" => ("pwsh", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", snapshotPath]),
+            "powershell" => ("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", snapshotPath]),
+            "cmd" => ("cmd.exe", ["/d", "/c", snapshotPath]),
+            "bash" => ("bash", [snapshotPath]),
+            "sh" => ("sh", [snapshotPath]),
+            "zsh" => ("zsh", [snapshotPath]),
+            "python" => ("python", [snapshotPath]),
+            "python3" => ("python3", [snapshotPath]),
+            "node" => ("node", [snapshotPath]),
             _ => throw new ArgumentException($"Unsupported script interpreter '{interpreter}'. Use pwsh, powershell, cmd, bash, sh, zsh, python, python3, or node."),
         };
     }

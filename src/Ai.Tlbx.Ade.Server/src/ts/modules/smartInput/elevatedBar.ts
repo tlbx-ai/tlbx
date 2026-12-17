@@ -201,8 +201,8 @@ async function postElevatedAction(
 function formatCommandLine(executable: string, args: string[]): string {
   const quoteArg = (arg: string): string => {
     if (arg.length === 0) return '""';
-    if (!/[\s"'`]/.test(arg)) return arg;
-    return `"${arg.replace(/"/g, '\\"')}"`;
+    if (!/[\s"'`\\]/.test(arg)) return arg;
+    return `"${arg.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   };
   return [executable, ...args.map(quoteArg)].filter(Boolean).join(' ');
 }
