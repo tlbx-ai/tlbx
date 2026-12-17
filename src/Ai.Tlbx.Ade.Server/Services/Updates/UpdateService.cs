@@ -46,6 +46,7 @@ public sealed partial class UpdateService : IDisposable
     private readonly SessionAppServerControlHostRuntimeService? _appServerControlHostRuntime;
     private readonly ConcurrentDictionary<string, Action<UpdateInfo>> _updateListeners = new(StringComparer.Ordinal);
     private readonly Timer _checkTimer;
+    private readonly Timer _pruneTimer;
     private readonly string _currentVersion;
     private readonly VersionManifest _installedManifest;
     private UpdateInfo? _latestUpdate;
@@ -91,6 +92,7 @@ public sealed partial class UpdateService : IDisposable
         _installedManifest = ReadInstalledManifest();
         var interval = (IsDevEnvironment || settingsService.Load().DevMode) ? DevCheckInterval : CheckInterval;
         _checkTimer = new Timer(OnCheckTimer, null, TimeSpan.FromSeconds(10), interval);
+        _pruneTimer = new Timer(OnPruneTimer, null, TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(30));
     }
 
     private static string GetCurrentVersion()
@@ -203,6 +205,39 @@ public sealed partial class UpdateService : IDisposable
     private void OnCheckTimer(object? state)
     {
         _ = CheckForUpdateAsync();
+    }
+
+    private void OnPruneTimer(object? state)
+    {
+        if (_disposed || Volatile.Read(ref _updateInProgress) != 0)
+        {
+            return;
+        }
+
+        TryPruneManagedOldVersions();
+    }
+
+    internal static void TryPruneManagedOldVersions()
+    {
+        try
+        {
+            if (!Ai.Tlbx.Ade.Common.Identity.TlbxRuntimeLayout.TryResolveManagedRoot(
+                    GetCurrentBinaryPath(),
+                    out var managedRoot,
+                    out var activeVersion))
+            {
+                return;
+            }
+
+            Ai.Tlbx.Ade.Common.Identity.TlbxRuntimeLayout.PruneOldVersions(
+                managedRoot,
+                activeVersion,
+                preserveVersion: null,
+                msg => Console.Error.WriteLine($"[UpdatePrune] {msg}"));
+        }
+        catch
+        {
+        }
     }
 
     public Task<UpdateInfo?> CheckForUpdateAsync(bool forceFull = false)
@@ -1805,6 +1840,7 @@ public sealed partial class UpdateService : IDisposable
 
         _disposed = true;
         _checkTimer.Dispose();
+        _pruneTimer.Dispose();
         _updateListeners.Clear();
     }
 }

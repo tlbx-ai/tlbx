@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace Ai.Tlbx.Ade.Common.Identity;
@@ -236,5 +237,136 @@ public static class TlbxRuntimeLayout
         catch
         {
         }
+    }
+
+    /// <summary>
+    /// Deletes old version directories under <c>versions/</c>, keeping only
+    /// <paramref name="activeVersion"/>, an optional <paramref name="preserveVersion"/>
+    /// (e.g. during the short post-update rollback window), and any currently staged
+    /// <c>pending.txt</c> version. When a detached host still locks one file inside an
+    /// old directory on Windows, unlocked files (such as <c>tlbx-server.exe</c>) are
+    /// still removed immediately.
+    /// </summary>
+    public static int PruneOldVersions(
+        string installRoot,
+        string? activeVersion,
+        string? preserveVersion,
+        Action<string>? log = null)
+    {
+        var versionsDir = GetVersionsDirectory(installRoot);
+        if (!Directory.Exists(versionsDir))
+        {
+            if (preserveVersion is null)
+            {
+                TryDeleteFile(GetPreviousPointerPath(installRoot));
+            }
+            return 0;
+        }
+
+        var pendingVersion = ReadVersionPointer(GetPendingPointerPath(installRoot));
+        var nowUtc = DateTime.UtcNow;
+        var prunedCount = 0;
+
+        foreach (var dir in Directory.GetDirectories(versionsDir))
+        {
+            var name = Path.GetFileName(dir);
+            if (string.Equals(name, activeVersion, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(preserveVersion) &&
+                 string.Equals(name, preserveVersion, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrWhiteSpace(pendingVersion) &&
+                 string.Equals(name, pendingVersion, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            // Do not race with an active staging directory created moments ago.
+            if (name.StartsWith(".staging-", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    if (nowUtc - Directory.GetLastWriteTimeUtc(dir) < TimeSpan.FromMinutes(10))
+                    {
+                        continue;
+                    }
+                }
+                catch
+                {
+                    continue;
+                }
+            }
+
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+                prunedCount++;
+                log?.Invoke($"Pruned old version directory '{name}'.");
+            }
+            catch
+            {
+                // A detached tlbx-pty / tlbx-agent host may still lock its binary on Windows.
+                // Remove all unlocked files (especially the large tlbx-server binary) immediately.
+                var removedFiles = TryDeleteUnlockedContents(dir);
+                if (!Directory.Exists(dir))
+                {
+                    prunedCount++;
+                    log?.Invoke($"Pruned old version directory '{name}'.");
+                }
+                else if (removedFiles > 0)
+                {
+                    log?.Invoke(string.Create(CultureInfo.InvariantCulture, $"Partially pruned old version directory '{name}' ({removedFiles} unlocked files removed; locked files will be cleaned up later)."));
+                }
+            }
+        }
+
+        if (preserveVersion is null)
+        {
+            TryDeleteFile(GetPreviousPointerPath(installRoot));
+        }
+
+        return prunedCount;
+    }
+
+    private static int TryDeleteUnlockedContents(string rootDir)
+    {
+        var removedFiles = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(rootDir, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    File.Delete(file);
+                    removedFiles++;
+                }
+                catch
+                {
+                }
+            }
+
+            foreach (var subDir in Directory.EnumerateDirectories(rootDir, "*", SearchOption.AllDirectories)
+                         .OrderByDescending(static d => d.Length))
+            {
+                try
+                {
+                    Directory.Delete(subDir, recursive: false);
+                }
+                catch
+                {
+                }
+            }
+
+            try
+            {
+                Directory.Delete(rootDir, recursive: false);
+            }
+            catch
+            {
+            }
+        }
+        catch
+        {
+        }
+
+        return removedFiles;
     }
 }
