@@ -2920,6 +2920,17 @@
                   </div>
 
                   <div class="settings-section">
+                    <h3>Elevated / Sudo Execution (MCP)</h3>
+                    <div class="setting-row">
+                      <label for="setting-allow-elevated-execution">Allow human-approved elevated/sudo execution</label>
+                      <input type="checkbox" id="setting-allow-elevated-execution" />
+                    </div>
+                    <p class="setting-hint">
+                      Disabled by default. Allows MCP agents (locally or from linked peers) to request elevated execution via <code>elevated_run</code>. Every single command or snapshotted script requires individual human confirmation in the tlbx UI and cannot be skipped or auto-approved.
+                    </p>
+                  </div>
+
+                  <div class="settings-section">
                     <h3 data-i18n="settings.security.authentication">Authentication</h3>
                     <div class="setting-row">
                       <label data-i18n="settings.security.password">Password</label>

@@ -541,6 +541,7 @@ public class Program
             browserUiBridge);
         Ai.Tlbx.Ade.Server.Services.Android.AndroidDeviceEndpoints.Map(app);
         Ai.Tlbx.Ade.Server.Services.ComputerUse.ComputerUseEndpoints.Map(app);
+Ai.Tlbx.Ade.Server.Services.Elevated.ElevatedExecutionEndpoints.Map(app);
         var mainBrowserService = app.Services.GetRequiredService<MainBrowserService>();
         EndpointSetup.MapWebSocketMiddleware(
             app,

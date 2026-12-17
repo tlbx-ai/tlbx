@@ -291,7 +291,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         // meaningful sign-out. Mark only password-backed peer responses.
         if (preview is null && response.IsSuccessStatusCode
             && ((method == "POST" && destination.AbsolutePath is "/api/auth/login" or "/api/auth/logout")
-                || message.Path is "/api/sessions?localOnly=true" or "/api/computer/snapshot"))
+                || message.Path is "/api/sessions?localOnly=true" or "/api/computer/snapshot" or "/api/elevated/snapshot"))
             headers[AuthService.AuthRequiredHeaderName] = _session.GetToken() is null ? "true" : "false";
         if (response.Headers.Location is { IsAbsoluteUri: true } location && location.Authority == destination.Authority)
             headers["Location"] = location.PathAndQuery;

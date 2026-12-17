@@ -627,6 +627,7 @@ public sealed class SettingsService
         current.ShowChangelogAfterUpdate = old.ShowChangelogAfterUpdate;
         current.ShowUpdateNotification = old.ShowUpdateNotification;
         current.ComputerUseEnabled = old.ComputerUseEnabled;
+        current.AllowElevatedExecution = old.AllowElevatedExecution;
         current.UpdateChannel = old.UpdateChannel;
         current.Language = old.Language;
 

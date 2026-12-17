@@ -5,6 +5,7 @@ using System.Text.Json;
 using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Server.Models.Sessions;
 using Ai.Tlbx.Ade.Server.Services.ComputerUse;
+using Ai.Tlbx.Ade.Server.Services.Elevated;
 
 namespace Ai.Tlbx.Ade.Server.Services.Connect;
 
@@ -29,11 +30,13 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
     private readonly ConcurrentDictionary<string, string> _aliasByPeerRemote = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IReadOnlyList<SessionInfoDto>> _sessionsByPeer = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IReadOnlyList<ComputerSessionStateItem>> _computerUseByPeer = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, IReadOnlyList<ElevatedRequestItem>> _elevatedByPeer = new(StringComparer.Ordinal);
     // Rotating the ticket invalidates in-flight polls on logout, a local
     // create/close, or a federation toggle. No lock is held during I/O.
     private readonly Lock _snapshotGate = new();
     private readonly Dictionary<string, object> _enabledPeers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _computerUseBackoffUntilTick = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> _elevatedBackoffUntilTick = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _refreshSignal = new(0, 1);
 
     private CancellationTokenSource? _cts;
@@ -42,12 +45,14 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
     private TaskCompletionSource _peerChange = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string _lastFingerprint = string.Empty;
     private string _lastComputerUseFingerprint = string.Empty;
+    private string _lastElevatedFingerprint = string.Empty;
     private bool _disposed;
 
     public event Action? SessionsChanged;
     internal long PeerRevision => Volatile.Read(ref _peerRevision);
     internal Task NextPeerChange => Volatile.Read(ref _peerChange).Task;
     public event Action? ComputerUseStatesChanged;
+    public event Action? ElevatedStatesChanged;
 
     public ConnectV3PeerSessionService(ConnectV3Service connectV3)
     {
@@ -97,6 +102,17 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
         if (_computerUseByPeer.IsEmpty) return [];
         var list = new List<ComputerSessionStateItem>();
         foreach (var items in _computerUseByPeer.Values)
+        {
+            list.AddRange(items);
+        }
+        return list;
+    }
+
+    public IReadOnlyList<ElevatedRequestItem> GetRemoteElevatedItems()
+    {
+        if (_elevatedByPeer.IsEmpty) return [];
+        var list = new List<ElevatedRequestItem>();
+        foreach (var items in _elevatedByPeer.Values)
         {
             list.AddRange(items);
         }
@@ -250,6 +266,11 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
                 _computerUseByPeer.TryRemove(id, out _);
                 ForgetUnusedRoutes(id);
             }
+            foreach (var id in _elevatedByPeer.Keys)
+            {
+                if (peers.TryGetValue(id, out var peer) && peer.Online && peer.RequiresLogin != true) continue;
+                _elevatedByPeer.TryRemove(id, out _);
+            }
         }
         Interlocked.Increment(ref _peerRevision);
         Interlocked.Exchange(ref _peerChange, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
@@ -293,7 +314,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
                         polls[(id, false)] = PollPeerAsync(peer, ticket, ct);
                     if (!polls.ContainsKey((id, true)) &&
                         (!_computerUseBackoffUntilTick.TryGetValue(id, out var until) || Environment.TickCount64 >= until))
-                        polls[(id, true)] = PollPeerComputerUseAsync(peer, ct);
+                        polls[(id, true)] = PollPeerAuxSnapshotsAsync(peer, ct);
                 }
                 await _refreshSignal.WaitAsync(PollInterval, ct).ConfigureAwait(false);
             }
@@ -309,17 +330,125 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
     {
         bool sessionsChanged;
         bool computerChanged;
+        bool elevatedChanged;
         lock (_snapshotGate)
         {
             var fp = BuildFingerprint(GetFederatedSessions());
             var cuFp = BuildComputerUseFingerprint(GetRemoteComputerUseItems());
+            var elFp = BuildElevatedFingerprint(GetRemoteElevatedItems());
             sessionsChanged = fp != _lastFingerprint;
             computerChanged = cuFp != _lastComputerUseFingerprint;
+            elevatedChanged = elFp != _lastElevatedFingerprint;
             _lastFingerprint = fp;
             _lastComputerUseFingerprint = cuFp;
+            _lastElevatedFingerprint = elFp;
         }
         if (peersChanged || sessionsChanged) NotifySessionsChanged();
         if (computerChanged) NotifyComputerUseStatesChanged();
+        if (elevatedChanged) NotifyElevatedStatesChanged();
+    }
+
+    private async Task PollPeerAuxSnapshotsAsync(ConnectV3PeerInfo peer, CancellationToken ct)
+    {
+        var cuTask = PollPeerComputerUseAsync(peer, ct);
+        if (!_elevatedBackoffUntilTick.TryGetValue(peer.NodeId, out var elUntil) || Environment.TickCount64 >= elUntil)
+        {
+            await Task.WhenAll(cuTask, PollPeerElevatedAsync(peer, ct)).ConfigureAwait(false);
+            return;
+        }
+        await cuTask.ConfigureAwait(false);
+    }
+
+    private async Task PollPeerElevatedAsync(ConnectV3PeerInfo peer, CancellationToken ct)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
+        try
+        {
+            var (res, peerNodeId, peerName, peerOs) = await _connectV3.SendPeerHttpRawAsync(
+                peer.NodeId,
+                "GET",
+                "/api/elevated/snapshot",
+                null,
+                null,
+                timeoutCts.Token).ConfigureAwait(false);
+
+            if (res.Status < 200 || res.Status >= 300 || res.Body.Length == 0)
+            {
+                if (res.Status == 404)
+                {
+                    _elevatedBackoffUntilTick[peer.NodeId] = Environment.TickCount64 + 60_000;
+                }
+                ClearElevated(peer.NodeId);
+                return;
+            }
+
+            var snap = JsonSerializer.Deserialize(res.Body, AppJsonContext.Default.ElevatedSnapshotMessage);
+            if (snap is null || !snap.GlobalEnabled || snap.Items.Count == 0)
+            {
+                _elevatedBackoffUntilTick.TryRemove(peerNodeId, out _);
+                ClearElevated(peerNodeId);
+                return;
+            }
+
+            var active = new List<ElevatedRequestItem>();
+            foreach (var item in snap.Items)
+            {
+                if (!string.IsNullOrEmpty(item.OriginPeerNodeId))
+                {
+                    continue;
+                }
+                active.Add(new ElevatedRequestItem
+                {
+                    RequestId = item.RequestId,
+                    SessionId = item.SessionId,
+                    SessionLabel = item.SessionLabel,
+                    Purpose = item.Purpose,
+                    State = item.State,
+                    HostPrivilegeLabel = item.HostPrivilegeLabel,
+                    Platform = item.Platform,
+                    Executable = item.Executable,
+                    Args = item.Args,
+                    WorkingDirectory = item.WorkingDirectory,
+                    HasScript = item.HasScript,
+                    ScriptFileName = item.ScriptFileName,
+                    ScriptSha256 = item.ScriptSha256,
+                    ScriptLineCount = item.ScriptLineCount,
+                    ScriptByteLength = item.ScriptByteLength,
+                    TimeoutSeconds = item.TimeoutSeconds,
+                    CreatedAt = item.CreatedAt,
+                    StartedAt = item.StartedAt,
+                    OriginPeerNodeId = peerNodeId,
+                    OriginPeerName = peerName,
+                    OriginPeerPlatform = peerOs ?? peer.Os,
+                });
+            }
+
+            _elevatedBackoffUntilTick.TryRemove(peerNodeId, out _);
+            lock (_snapshotGate)
+            {
+                if (!CanPublish(peerNodeId)) return;
+                _elevatedByPeer[peerNodeId] = active;
+            }
+            NotifySnapshotChanges();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            _elevatedBackoffUntilTick[peer.NodeId] = Environment.TickCount64 + 15_000;
+        }
+    }
+
+    private void ClearElevated(string nodeId)
+    {
+        lock (_snapshotGate)
+        {
+            if (!_elevatedByPeer.TryRemove(nodeId, out _)) return;
+        }
+        NotifySnapshotChanges();
     }
 
     private async Task PollPeerComputerUseAsync(ConnectV3PeerInfo peer, CancellationToken ct)
@@ -599,6 +728,32 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
         catch
         {
             // Keep polling loop resilient.
+        }
+    }
+
+    private static string BuildElevatedFingerprint(IReadOnlyList<ElevatedRequestItem> items)
+    {
+        if (items.Count == 0) return string.Empty;
+        var sb = new StringBuilder(items.Count * 80);
+        foreach (var item in items)
+        {
+            sb.Append(item.OriginPeerNodeId).Append('|')
+              .Append(item.RequestId).Append('|')
+              .Append(item.State).Append('|')
+              .Append(item.Purpose).Append('|')
+              .Append(item.ScriptSha256).Append(';');
+        }
+        return sb.ToString();
+    }
+
+    private void NotifyElevatedStatesChanged()
+    {
+        try
+        {
+            ElevatedStatesChanged?.Invoke();
+        }
+        catch
+        {
         }
     }
 
