@@ -22,8 +22,8 @@
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-prettier": "^5.5.7",
     "prettier": "^3.10.2",
-    "typescript": "7.0.2",
-    "typescript-eslint": "^8.75.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "^8.76.0",
     "typescript-compiler": "npm:typescript@7.0.2"
   }
 }
