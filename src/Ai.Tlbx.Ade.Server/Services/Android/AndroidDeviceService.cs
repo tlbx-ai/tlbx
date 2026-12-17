@@ -27,6 +27,8 @@ public sealed partial class AndroidDeviceService : IDisposable
     private readonly AdbWireClient _adb;
     private readonly TtyHostSessionManager? _sessionManager;
     private readonly IosMacDeviceService? _iosService;
+    internal IosMacDeviceService Ios => _iosService ?? throw new AdbProtocolException("iOS device provider is not available.");
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _phoneGestures = new(StringComparer.Ordinal);
     private readonly SessionPathAllowlistService? _allowlistService;
     private readonly string _artifactDir;
     private readonly string? _approvedDevicesPath;
@@ -75,6 +77,7 @@ public sealed partial class AndroidDeviceService : IDisposable
     {
         if (_sessionManager is not null) _sessionManager.OnSessionClosed -= ClearSessionApprovals;
         _androidPoseGate.Dispose();
+        foreach (var gate in _phoneGestures.Values) gate.Dispose();
     }
 
     public bool IsApprovedForSession(string? sessionId, string serial)
@@ -203,6 +206,7 @@ public sealed partial class AndroidDeviceService : IDisposable
     public async Task<AndroidDevicesResponse> ListDevicesAsync(string? sessionId, CancellationToken ct)
     {
         var list = new List<AndroidDeviceInfo>();
+        var ios = _iosService?.ListDevicesAsync(ct);
         var adbAvailable = false;
         string? adbError = null;
 
@@ -223,9 +227,9 @@ public sealed partial class AndroidDeviceService : IDisposable
             adbError = ex.Message;
         }
 
-        if (_iosService is not null)
+        if (ios is not null)
         {
-            var iosDevices = await _iosService.ListDevicesAsync(ct).ConfigureAwait(false);
+            var iosDevices = await ios.ConfigureAwait(false);
             foreach (var d in iosDevices)
             {
                 d.ApprovedForSession = IsApprovedForSession(sessionId, d.Serial);
@@ -245,6 +249,14 @@ public sealed partial class AndroidDeviceService : IDisposable
 
     public async Task<string> ResolveAuthorizedSerialAsync(string? sessionId, string? requestedSerial, bool requireSessionApproval, CancellationToken ct, bool allowShutdown = false)
     {
+        var exact = requestedSerial?.Trim();
+        if (exact is not null && IosMacDeviceService.IsPhone(exact))
+        {
+            if (requireSessionApproval && !IsApprovedForSession(sessionId, exact))
+                throw new AndroidApprovalRequiredException(exact, sessionId ?? "(none)");
+            return (await Ios.ResolvePhoneAsync(exact, ct).ConfigureAwait(false)).Serial;
+        }
+
         var devices = new List<AndroidDeviceInfo>();
         string? adbError = null;
         try
@@ -386,6 +398,10 @@ public sealed partial class AndroidDeviceService : IDisposable
     public Task ExecuteDirectStepAsync(string serial, AndroidBatchStep step, CancellationToken ct) =>
         ExecuteSingleStepAsync(serial, step, ct);
 
+    internal IphoneInput PhoneInput(string? sessionId, IosMacDeviceService.Iphone phone) =>
+        new(phone, _phoneGestures.GetOrAdd(phone.Serial, static _ => new SemaphoreSlim(1, 1)),
+            () => IsApprovedForSession(sessionId, phone.Serial));
+
     internal static string BuildScaledScreenrecordSizeArg(int width, int height)
     {
         if (width <= 0 || height <= 0) return string.Empty;
@@ -497,6 +513,10 @@ public sealed partial class AndroidDeviceService : IDisposable
         }
 
         var results = new List<AndroidBatchStepResult>(steps.Count);
+        var phone = IosMacDeviceService.IsPhone(serial) && steps.Count > 0;
+        if (phone && !IsApprovedForSession(sessionId, serial))
+            throw new AndroidApprovalRequiredException(serial, sessionId ?? "(none)");
+        await using var control = phone ? PhoneInput(sessionId, await Ios.ResolvePhoneAsync(serial, ct).ConfigureAwait(false)) : null;
         var allOk = true;
         string? firstError = null;
 
@@ -506,7 +526,9 @@ public sealed partial class AndroidDeviceService : IDisposable
             var sw = Stopwatch.StartNew();
             try
             {
-                var pose = await ExecuteSingleStepAsync(serial, step, ct).ConfigureAwait(false);
+                if (phone && !IsApprovedForSession(sessionId, serial))
+                    throw new AndroidApprovalRequiredException(serial, sessionId ?? "(none)");
+                var pose = await ExecuteSingleStepAsync(serial, step, ct, control).ConfigureAwait(false);
                 if (step.DelayMs is > 0)
                 {
                     var clamped = Math.Min(step.DelayMs.Value, MaxStepDelayMs);
@@ -542,7 +564,7 @@ public sealed partial class AndroidDeviceService : IDisposable
         AndroidScreenshotInfo? screenshot = null;
         if (request.CaptureScreenshot)
         {
-            screenshot = await CaptureScreenshotAsync(sessionId, serial, requireSessionApproval: false, ct).ConfigureAwait(false);
+            screenshot = await CaptureScreenshotAsync(sessionId, serial, requireSessionApproval: requireSessionApproval || phone, ct).ConfigureAwait(false);
         }
 
         List<AndroidUiNode>? uiNodes = null;
@@ -564,9 +586,14 @@ public sealed partial class AndroidDeviceService : IDisposable
         };
     }
 
-    private async Task<SimulatorPose?> ExecuteSingleStepAsync(string serial, AndroidBatchStep step, CancellationToken ct)
+    private async Task<SimulatorPose?> ExecuteSingleStepAsync(string serial, AndroidBatchStep step, CancellationToken ct, IphoneInput? control = null)
     {
         var action = (step.Action ?? string.Empty).Trim().ToLowerInvariant();
+        if (control is not null && action is "tap" or "swipe" or "key" or "text")
+        {
+            await control.SendAsync(step, ct).ConfigureAwait(false);
+            return null;
+        }
         if (action == "pose")
         {
             var pose = IosMacDeviceService.IsIosSerial(serial)

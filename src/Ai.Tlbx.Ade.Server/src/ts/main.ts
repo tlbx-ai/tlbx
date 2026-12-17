@@ -1194,6 +1194,9 @@ function bindEvents(): void {
       clickActiveSessionTabBarControl('[data-action="web"]');
     });
   });
+  bindClick('btn-mobile-device', () => {
+    clickActiveSessionTabBarControl('[data-action="device"]');
+  });
   bindClick('btn-mobile-commands', () => {
     clickActiveSessionTabBarControl('[data-action="commands"]');
   });

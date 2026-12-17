@@ -1,9 +1,8 @@
 /**
  * High-framerate live Device screen stream client (/ws/device-stream).
  *
- * Supports hardware-accelerated WebCodecs H.264 decoding (30-60 FPS on Android)
- * with automatic fallback to PNG/JPEG bitmap frames (Android emulators
- * & macOS iOS Simulators/iPhones).
+ * Android and USB iPhones use WebCodecs H.264 when available. JPEG and PNG
+ * frames remain usable on clients without an H.264 decoder.
  */
 
 import { createWsUrl } from '../../utils/websocket';
@@ -31,6 +30,18 @@ export interface DeviceStreamMeta {
   codec: string | null;
   targetFps?: number;
   pose?: SimulatorPose;
+  scaled?: boolean;
+}
+
+export interface DeviceControlState {
+  type: 'control';
+  supported: boolean;
+  message?: string;
+}
+
+interface VideoPermissionState {
+  type: 'videoPermission';
+  requestable: boolean;
 }
 
 interface DeviceStreamErrorMsg {
@@ -38,11 +49,15 @@ interface DeviceStreamErrorMsg {
   message: string;
 }
 
-type StreamServerMessage = DeviceStreamMeta | DeviceStreamErrorMsg;
+type StreamServerMessage =
+  DeviceStreamMeta | DeviceStreamErrorMsg | DeviceControlState | VideoPermissionState;
 
 export interface DeviceVideoStreamCallbacks {
   canvas: HTMLCanvasElement;
   onFirstFrame: () => void;
+  onInterrupted: (reconnecting: boolean) => void;
+  onControl: (state: DeviceControlState) => void;
+  onVideoPermission: (requestable: boolean) => void;
   onDimensions: (width: number, height: number) => void;
   onPose: (pose: SimulatorPose) => void;
   onBadge: (label: string) => void;
@@ -57,11 +72,42 @@ function supportsWebCodecs(): boolean {
 }
 
 const DEFAULT_TARGET_FPS = 10;
+const IPHONE_TARGET_FPS = 24;
+
+export function isPhysicalIphone(serial: string | null | undefined): boolean {
+  return serial?.startsWith('ios-dev:') === true;
+}
 
 function buildStreamUrl(serial: string, sessionId: string, forceFrames: boolean): string {
   const mode = forceFrames || !supportsWebCodecs() ? 'frames' : 'auto';
-  const params = new URLSearchParams({ sessionId, serial, mode, fps: String(DEFAULT_TARGET_FPS) });
+  const fps = isPhysicalIphone(serial) ? IPHONE_TARGET_FPS : DEFAULT_TARGET_FPS;
+  const params = new URLSearchParams({ sessionId, serial, mode, fps: String(fps) });
   return createWsUrl(`/ws/device-stream?${params.toString()}`);
+}
+
+/** Map the centered object-fit:contain video rectangle to native screenshot pixels. */
+export function mapDevicePoint(
+  target: HTMLCanvasElement | HTMLImageElement,
+  clientX: number,
+  clientY: number,
+  touch?: { width: number; height: number },
+): { x: number; y: number; height: number } | null {
+  const image = target instanceof HTMLImageElement;
+  const width = image ? target.naturalWidth : target.width;
+  const height = image ? target.naturalHeight : target.height;
+  const dims = image ? { width, height } : touch;
+  if (!dims?.width || !dims.height || !width || !height) return null;
+
+  const rect = target.getBoundingClientRect();
+  const scale = Math.min(target.clientWidth / width, target.clientHeight / height);
+  if (scale <= 0) return null;
+  const relX = 0.5 + (clientX - rect.left - rect.width / 2) / (width * scale);
+  const relY = 0.5 + (clientY - rect.top - rect.height / 2) / (height * scale);
+  return {
+    x: Math.max(0, Math.min(dims.width - 1, Math.floor(relX * dims.width))),
+    y: Math.max(0, Math.min(dims.height - 1, Math.floor(relY * dims.height))),
+    height: dims.height,
+  };
 }
 
 export class DeviceVideoStream {
@@ -69,17 +115,20 @@ export class DeviceVideoStream {
   private readonly ctx: CanvasRenderingContext2D | null;
   private ws: WebSocket | null = null;
   private decoder: VideoDecoder | null = null;
+  private codec: string | null = null;
   private sessionId = '';
   private activeSerial: string | null = null;
   private mode: 'h264' | 'frames' = 'frames';
   private touchWidth = 0;
   private touchHeight = 0;
+  private scaled = false;
   private forceFrames = false;
   private sawKeyframe = false;
   private hasRenderedFrame = false;
   private decodingBitmap = false;
-  private nextBitmap: { payload: Uint8Array; mime: string } | null = null;
-  private frameCounter = 0;
+  private bitmapRevision = 0;
+  private nextBitmap: { payload: Uint8Array<ArrayBuffer>; mime: string } | null = null;
+  private lastTimestamp = 0;
   private framesThisSecond = 0;
   private targetPaintIntervalMs = Math.round(1000 / DEFAULT_TARGET_FPS);
   private lastPaintAt = 0;
@@ -87,6 +136,8 @@ export class DeviceVideoStream {
   private paintTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
   private fpsTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  private firstFrameTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  private reconnectAttempts = 0;
   private stopped = true;
 
   public constructor(callbacks: DeviceVideoStreamCallbacks) {
@@ -98,24 +149,34 @@ export class DeviceVideoStream {
     return !this.stopped && this.ws !== null && this.ws.readyState === WebSocket.OPEN;
   }
 
+  public isReady(): boolean {
+    return this.hasRenderedFrame && this.isActive();
+  }
+
   public getTouchDimensions(): { width: number; height: number } {
+    if (!this.isReady()) return { width: 0, height: 0 };
     const cw = this.callbacks.canvas.width;
     const ch = this.callbacks.canvas.height;
+    const phone = isPhysicalIphone(this.activeSerial);
     if (this.touchWidth > 0 && this.touchHeight > 0) {
       // Full PNG frames have a 1:1 coordinate space. During a display
       // handoff the new metadata can arrive before the first matching image.
-      if (this.mode === 'frames' && (cw !== this.touchWidth || ch !== this.touchHeight)) {
+      if (
+        this.mode === 'frames' &&
+        !this.scaled &&
+        (cw !== this.touchWidth || ch !== this.touchHeight)
+      ) {
         return { width: 0, height: 0 };
       }
-      if (cw > 0 && ch > 0) {
-        const canvasLandscape = cw > ch;
-        const touchLandscape = this.touchWidth > this.touchHeight;
-        if (canvasLandscape !== touchLandscape) {
-          return { width: this.touchHeight, height: this.touchWidth };
-        }
+      const canvasLandscape = cw > ch;
+      const touchLandscape = this.touchWidth > this.touchHeight;
+      if (canvasLandscape !== touchLandscape) {
+        if (phone) return { width: 0, height: 0 };
+        return { width: this.touchHeight, height: this.touchWidth };
       }
       return { width: this.touchWidth, height: this.touchHeight };
     }
+    if (phone && (this.mode === 'h264' || this.scaled)) return { width: 0, height: 0 };
     return { width: cw, height: ch };
   }
 
@@ -130,38 +191,39 @@ export class DeviceVideoStream {
   }
 
   public start(serial: string, sessionId: string, forceFrames = false): void {
+    // Refreshing discovery must not restart a working video or keyboard session.
+    if (
+      this.activeSerial === serial &&
+      this.sessionId === sessionId &&
+      this.ws &&
+      this.ws.readyState <= WebSocket.OPEN
+    )
+      return;
     this.stop();
     this.stopped = false;
     this.activeSerial = serial;
     this.sessionId = sessionId;
     this.forceFrames = forceFrames;
-    this.hasRenderedFrame = false;
+    this.reconnectAttempts = 0;
     this.connect();
     this.startFpsTicker();
   }
 
   public stop(): void {
     this.stopped = true;
-    this.touchWidth = 0;
-    this.touchHeight = 0;
     this.clearTimers();
     this.closeSocket();
-    this.closeDecoder();
-    this.sawKeyframe = false;
-    this.framesThisSecond = 0;
     this.callbacks.onBadge('');
   }
 
   private connect(): void {
     if (this.stopped || !this.activeSerial) return;
-    this.closeSocket();
-    this.closeDecoder();
-    this.sawKeyframe = false;
 
     const url = buildStreamUrl(this.activeSerial, this.sessionId, this.forceFrames);
     const socket = new WebSocket(url);
     socket.binaryType = 'arraybuffer';
     this.ws = socket;
+    this.waitForFirstFrame();
 
     socket.onmessage = (event: MessageEvent) => {
       if (this.ws !== socket) return;
@@ -174,11 +236,7 @@ export class DeviceVideoStream {
 
     socket.onclose = () => {
       if (this.ws !== socket) return;
-      this.ws = null;
-      if (!this.stopped) {
-        this.callbacks.onBadge('Reconnecting…');
-        this.scheduleReconnect();
-      }
+      this.scheduleReconnect();
     };
 
     socket.onerror = () => {
@@ -194,20 +252,55 @@ export class DeviceVideoStream {
       return;
     }
 
-    if (msg.type === 'error') {
-      this.callbacks.onError(msg.message);
-      return;
+    switch (msg.type) {
+      case 'error':
+        this.callbacks.onError(msg.message);
+        break;
+      case 'control':
+        this.callbacks.onControl(msg);
+        break;
+      case 'videoPermission':
+        this.callbacks.onVideoPermission(msg.requestable);
+        break;
+      case 'meta':
+        this.updateMetadata(msg);
+        break;
     }
+  }
 
+  private startsNewStream(msg: DeviceStreamMeta): boolean {
+    // A replacement iPhone encoder can have the same size and codec. Its
+    // first keyframe starts a new timeline, including for pending gestures.
+    return (
+      (isPhysicalIphone(this.activeSerial) && msg.mode === 'h264' && this.hasRenderedFrame) ||
+      msg.mode !== this.mode ||
+      msg.width !== this.touchWidth ||
+      msg.height !== this.touchHeight
+    );
+  }
+
+  private updateMetadata(msg: DeviceStreamMeta): void {
+    if (this.startsNewStream(msg)) {
+      const hadPicture = this.hasRenderedFrame;
+      this.resetMedia();
+      if (hadPicture) {
+        this.callbacks.onInterrupted(false);
+        this.waitForFirstFrame();
+      }
+    }
     this.mode = msg.mode;
+    this.scaled = msg.scaled === true;
     if (msg.pose) this.callbacks.onPose(msg.pose);
     if (typeof msg.targetFps === 'number' && msg.targetFps > 0) {
-      this.targetPaintIntervalMs = Math.max(33, Math.round(1000 / msg.targetFps));
+      // The Mac already paces the encoder and drops before compression.
+      // A second timer would delay the newest phone frame, especially in a background tab.
+      this.targetPaintIntervalMs = isPhysicalIphone(this.activeSerial)
+        ? 0
+        : Math.max(33, Math.floor(1000 / msg.targetFps));
     }
     if (msg.width > 0 && msg.height > 0) {
       this.touchWidth = msg.width;
       this.touchHeight = msg.height;
-      this.callbacks.onDimensions(msg.width, msg.height);
     }
     if (msg.mode === 'h264' && msg.codec && supportsWebCodecs()) {
       this.configureH264Decoder(msg.codec);
@@ -215,31 +308,27 @@ export class DeviceVideoStream {
   }
 
   private configureH264Decoder(codec: string): void {
+    if (this.codec === codec && this.decoder?.state === 'configured') return;
     this.closeDecoder();
     this.sawKeyframe = false;
 
-    const decoder = new VideoDecoder({
-      output: (frame: VideoFrame) => {
-        if (this.decoder !== decoder) frame.close();
-        else this.drawVideoFrame(frame);
-      },
-      error: () => {
-        if (this.decoder === decoder) this.fallbackToFramesMode();
-      },
-    });
-
     try {
+      const decoder = new VideoDecoder({
+        output: (frame: VideoFrame) => {
+          if (this.decoder !== decoder) frame.close();
+          else this.drawVideoFrame(frame);
+        },
+        error: () => {
+          if (this.decoder === decoder) this.fallbackToFramesMode();
+        },
+      });
+      this.decoder = decoder;
       decoder.configure({
         codec,
         optimizeForLatency: true,
       });
-      this.decoder = decoder;
+      this.codec = codec;
     } catch {
-      try {
-        decoder.close();
-      } catch {
-        // ignore close error
-      }
       this.fallbackToFramesMode();
     }
   }
@@ -247,11 +336,12 @@ export class DeviceVideoStream {
   private fallbackToFramesMode(): void {
     if (this.stopped || this.forceFrames) return;
     this.forceFrames = true;
-    this.closeDecoder();
+    this.closeSocket();
+    this.callbacks.onInterrupted(true);
     this.connect();
   }
 
-  private handleBinaryFrame(bytes: Uint8Array): void {
+  private handleBinaryFrame(bytes: Uint8Array<ArrayBuffer>): void {
     if (bytes.length < 2) return;
     const frameType = bytes[0];
     const payload = bytes.subarray(1);
@@ -273,9 +363,10 @@ export class DeviceVideoStream {
     if (isKey) this.sawKeyframe = true;
 
     try {
+      this.lastTimestamp = Math.max(this.lastTimestamp + 1, Math.round(performance.now() * 1000));
       const chunk = new EncodedVideoChunk({
         type: isKey ? 'key' : 'delta',
-        timestamp: this.frameCounter++ * 33_333,
+        timestamp: this.lastTimestamp,
         data: payload,
       });
       this.decoder.decode(chunk);
@@ -285,6 +376,8 @@ export class DeviceVideoStream {
   }
 
   private drawVideoFrame(frame: VideoFrame): void {
+    // The full-resolution poster can still be decoding when video starts.
+    if (this.decodingBitmap) this.discardBitmaps();
     const now = performance.now();
     const elapsed = now - this.lastPaintAt;
     if (!this.hasRenderedFrame || elapsed >= this.targetPaintIntervalMs) {
@@ -298,8 +391,7 @@ export class DeviceVideoStream {
       return;
     }
 
-    // Coalesce high-rate H.264 frames to ~10 FPS canvas paints so hardware decoding stays
-    // in sync without burning browser CPU, while always painting the final resting frame.
+    // Always paint the last frame even if the device stops producing video when idle.
     if (this.pendingFrame) {
       this.pendingFrame.close();
     }
@@ -338,7 +430,7 @@ export class DeviceVideoStream {
     }
   }
 
-  private async decodeBitmapFrame(payload: Uint8Array, mime: string): Promise<void> {
+  private async decodeBitmapFrame(payload: Uint8Array<ArrayBuffer>, mime: string): Promise<void> {
     if (this.stopped) return;
     if (this.decodingBitmap) {
       // Identical frames are suppressed on the server. Keep the latest one,
@@ -346,15 +438,13 @@ export class DeviceVideoStream {
       this.nextBitmap = { payload, mime };
       return;
     }
-    const socket = this.ws;
+    const revision = this.bitmapRevision;
     this.decodingBitmap = true;
     try {
-      const copy = new Uint8Array(payload.byteLength);
-      copy.set(payload);
-      const blob = new Blob([copy], { type: mime });
+      const blob = new Blob([payload], { type: mime });
       const bitmap = await createImageBitmap(blob);
       try {
-        if (socket !== this.ws) return;
+        if (revision !== this.bitmapRevision) return;
         this.drawToCanvas(bitmap, bitmap.width, bitmap.height);
       } finally {
         bitmap.close();
@@ -362,7 +452,7 @@ export class DeviceVideoStream {
     } catch {
       // ignore transient corrupt frame
     } finally {
-      if (socket === this.ws) {
+      if (revision === this.bitmapRevision) {
         this.decodingBitmap = false;
         const next = this.nextBitmap;
         this.nextBitmap = null;
@@ -374,25 +464,32 @@ export class DeviceVideoStream {
   private drawToCanvas(source: CanvasImageSource, width: number, height: number): void {
     if (!this.ctx || width <= 0 || height <= 0) return;
     const canvas = this.callbacks.canvas;
-    if (canvas.width !== width || canvas.height !== height) {
+    const resized = canvas.width !== width || canvas.height !== height;
+    if (resized) {
       canvas.width = width;
       canvas.height = height;
-      this.callbacks.onDimensions(width, height);
-    } else if (!this.hasRenderedFrame) {
-      this.callbacks.onDimensions(width, height);
     }
     this.ctx.drawImage(source, 0, 0, width, height);
     this.framesThisSecond++;
+    if (resized || !this.hasRenderedFrame) {
+      this.callbacks.onDimensions(width, height);
+    }
     if (!this.hasRenderedFrame) {
+      this.clearFrameDeadline();
+      this.reconnectAttempts = 0;
       this.hasRenderedFrame = true;
       this.callbacks.onFirstFrame();
+      this.callbacks.onBadge(this.mode === 'h264' ? 'H.264' : 'Live');
     }
   }
 
   private startFpsTicker(): void {
+    let previous = performance.now();
     this.fpsTimer = globalThis.setInterval(() => {
       if (this.stopped) return;
-      const fps = this.framesThisSecond;
+      const now = performance.now();
+      const fps = Math.round((1000 * this.framesThisSecond) / Math.max(1, now - previous));
+      previous = now;
       this.framesThisSecond = 0;
       if (this.hasRenderedFrame && this.isActive()) {
         const prefix = this.mode === 'h264' ? 'H.264' : 'Live';
@@ -402,15 +499,37 @@ export class DeviceVideoStream {
   }
 
   private scheduleReconnect(): void {
-    if (this.reconnectTimer !== null) return;
+    if (this.stopped || this.reconnectTimer !== null) return;
+    this.closeSocket();
+    this.callbacks.onInterrupted(true);
+    const delay = isPhysicalIphone(this.activeSerial)
+      ? Math.min(3000, 150 * 2 ** this.reconnectAttempts++)
+      : 1500;
     this.reconnectTimer = globalThis.setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.stopped) this.connect();
-    }, 1500);
+    }, delay);
+  }
+
+  private waitForFirstFrame(): void {
+    if (!isPhysicalIphone(this.activeSerial)) return;
+    this.clearFrameDeadline();
+    const socket = this.ws;
+    this.firstFrameTimer = globalThis.setTimeout(() => {
+      if (this.ws !== socket || this.hasRenderedFrame) return;
+      if (this.mode === 'h264' && !this.forceFrames) this.fallbackToFramesMode();
+      else this.scheduleReconnect();
+    }, 12_000);
+  }
+
+  private clearFrameDeadline(): void {
+    if (this.firstFrameTimer !== null) {
+      globalThis.clearTimeout(this.firstFrameTimer);
+      this.firstFrameTimer = null;
+    }
   }
 
   private clearTimers(): void {
-    this.clearPendingFrame();
     if (this.fpsTimer !== null) {
       globalThis.clearInterval(this.fpsTimer);
       this.fpsTimer = null;
@@ -421,21 +540,41 @@ export class DeviceVideoStream {
     }
   }
 
-  private closeSocket(): void {
+  private discardBitmaps(): void {
+    this.bitmapRevision++;
     this.nextBitmap = null;
     this.decodingBitmap = false;
+  }
+
+  private resetMedia(): void {
+    this.discardBitmaps();
+    this.closeDecoder();
+    this.sawKeyframe = false;
+    this.hasRenderedFrame = false;
+    this.framesThisSecond = 0;
+    this.touchWidth = 0;
+    this.touchHeight = 0;
+    this.scaled = false;
+  }
+
+  private closeSocket(): void {
+    this.clearFrameDeadline();
+    this.resetMedia();
+    this.mode = 'frames';
     if (this.ws) {
+      const socket = this.ws;
+      this.ws = null;
       try {
-        this.ws.close();
+        socket.close();
       } catch {
         // ignore close error
       }
-      this.ws = null;
     }
   }
 
   private closeDecoder(): void {
     this.clearPendingFrame();
+    this.codec = null;
     if (this.decoder) {
       try {
         if (this.decoder.state !== 'closed') {

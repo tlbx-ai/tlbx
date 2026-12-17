@@ -52,6 +52,12 @@
     <StripSymbols Condition="!$(RuntimeIdentifier.StartsWith('win'))">true</StripSymbols>
   </PropertyGroup>
 
+  <!-- Compiled once by the Mac's selected Xcode, never downloaded at runtime. -->
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('osx'))">
+    <EmbeddedResource Include="Services/Android/IphoneDevice.m;Services/Android/IphoneCapture.h;Services/Android/IphoneVideo.swift;Services/Android/IphoneVideo.plist;Services/Android/IphoneVideo.entitlements"
+                      LogicalName="tlbx.iphone.%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <!-- Source files for up-to-date checking -->
   <ItemGroup>
     <UpToDateCheckInput Include="src\static\**\*" />

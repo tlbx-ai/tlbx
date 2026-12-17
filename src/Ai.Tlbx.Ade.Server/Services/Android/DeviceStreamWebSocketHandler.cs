@@ -11,13 +11,12 @@ namespace Ai.Tlbx.Ade.Server.Services.Android;
 
 /// <summary>
 /// High-framerate bidirectional live screen + control WebSocket handler (/ws/device-stream?serial=...&amp;mode=auto|h264|frames).
-/// Streams real-time H.264 Annex-B frames (30-60 FPS for WebCodecs) on Android with an instant initial frame
-/// and seamless fallback to PNG/JPEG frame streaming for emulators and macOS iOS.
+/// Streams H.264 Annex-B on Android and wired iPhones, with PNG/JPEG fallback.
 /// Incoming JSON text frames execute low-latency tap/swipe/key/text commands directly on the device without
 /// HTTP roundtrip or device re-enumeration overhead.
 /// Binary framing: [0x01=H264 Keyframe | 0x02=H264 Delta | 0x03=PNG | 0x04=JPEG] + payload.
 /// </summary>
-public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceService)
+public sealed partial class DeviceStreamWebSocketHandler(AndroidDeviceService deviceService)
 {
     private const byte FrameH264Key = 0x01;
     private const byte FrameH264Delta = 0x02;
@@ -90,6 +89,7 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
 
         var mode = context.Request.Query["mode"].ToString().Trim().ToLowerInvariant();
         var targetFps = ClampTargetFps(context.Request.Query["fps"].ToString());
+        IosMacDeviceService.Iphone? phone = null;
         // Local serial validation belongs on the machine that owns the device.
         if (route is null && IosMacDeviceService.IsSimulatorSerial(serial))
         {
@@ -103,7 +103,8 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         {
             try
             {
-                await deviceService.ResolveAuthorizedSerialAsync(null, serial, false, context.RequestAborted).ConfigureAwait(false);
+                var reconnect = deviceService.IsApprovedForSession(context.Request.Query["sessionId"].ToString(), serial);
+                phone = await deviceService.Ios.ResolvePhoneAsync(serial, context.RequestAborted, reconnect).ConfigureAwait(false);
             }
             catch (AdbProtocolException)
             {
@@ -122,6 +123,8 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         using var sendLock = new SemaphoreSlim(1, 1);
+        await using var iphone = phone is null ? null : new IphoneStream(deviceService, phone,
+            context.Request.Query["sessionId"].ToString(), ws, sendLock, cts);
 
         // Continue reading close frames while the current gesture or text command
         // runs. Switching sessions must cancel queued input on the old socket.
@@ -131,11 +134,15 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
             SingleWriter = true
         });
         var receiveTask = ReceiveClientCommandsAsync(ws, commands.Writer, cts);
-        var controlTask = RunCommandsAsync(ws, serial, sendLock, commands.Reader, cts.Token);
+        var controlTask = RunCommandsAsync(ws, serial, sendLock, commands.Reader, iphone, cts.Token);
 
         try
         {
-            if (IosMacDeviceService.IsIosSerial(serial) || mode == "frames")
+            if (iphone is not null)
+            {
+                await iphone.StreamAsync(mode != "frames", targetFps, cts.Token).ConfigureAwait(false);
+            }
+            else if (IosMacDeviceService.IsIosSerial(serial) || mode == "frames")
             {
                 await StreamDeviceFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
             }
@@ -171,7 +178,8 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
             {
                 try
                 {
-                    await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None).ConfigureAwait(false);
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                    await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", timeout.Token).ConfigureAwait(false);
                 }
                 catch { /* ignore */ }
             }
@@ -337,9 +345,7 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
     private async Task StreamDeviceFramesAsync(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
     {
         var ios = IosMacDeviceService.IsIosSerial(serial);
-        var simulator = IosMacDeviceService.IsSimulatorSerial(serial);
-        // An iOS capture starts an Xcode process and may transfer a full PNG over USB.
-        if (ios) targetFps = Math.Min(targetFps, simulator ? 6 : 2);
+        if (ios) targetFps = Math.Min(targetFps, 6);
         var frameIntervalMs = Math.Max(33, 1000 / Math.Max(1, targetFps));
         (int Width, int Height)? previousSize = null;
         ulong? lastHash = null;
@@ -386,12 +392,14 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         }
     }
 
-    private async Task RunCommandsAsync(WebSocket ws, string serial, SemaphoreSlim sendLock, ChannelReader<string> reader, CancellationToken ct)
+    private async Task RunCommandsAsync(WebSocket ws, string serial, SemaphoreSlim sendLock, ChannelReader<string> reader,
+        IphoneStream? iphone, CancellationToken ct)
     {
+        if (iphone is not null) await iphone.ConnectInputAsync(ct).ConfigureAwait(false);
         await foreach (var json in reader.ReadAllAsync(ct).ConfigureAwait(false))
         {
             ct.ThrowIfCancellationRequested();
-            await ExecuteControlCommandAsync(ws, serial, json, sendLock, ct).ConfigureAwait(false);
+            await ExecuteControlCommandAsync(ws, serial, json, sendLock, iphone, ct).ConfigureAwait(false);
         }
     }
 
@@ -430,7 +438,8 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
         }
     }
 
-    private async Task ExecuteControlCommandAsync(WebSocket ws, string serial, string json, SemaphoreSlim sendLock, CancellationToken ct)
+    private async Task ExecuteControlCommandAsync(WebSocket ws, string serial, string json, SemaphoreSlim sendLock,
+        IphoneStream? iphone, CancellationToken ct)
     {
         try
         {
@@ -450,7 +459,10 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
             if (root.TryGetProperty("key", out var key)) step.Key = key.GetString();
             if (root.TryGetProperty("text", out var text)) step.Text = text.GetString();
 
-            await deviceService.ExecuteDirectStepAsync(serial, step, ct).ConfigureAwait(false);
+            if (iphone is not null)
+                await iphone.CommandAsync(step, root, ct).ConfigureAwait(false);
+            else
+                await deviceService.ExecuteDirectStepAsync(serial, step, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -462,13 +474,14 @@ public sealed class DeviceStreamWebSocketHandler(AndroidDeviceService deviceServ
     }
 
     internal static string BuildMetaJson(string mode, string platform, int width, int height, string? codec, int targetFps,
-        SimulatorPose? pose = null)
+        SimulatorPose? pose = null, bool scaled = false)
     {
         var codecPart = codec is null ? "null" : $"\"{JsonEncodedText.Encode(codec)}\"";
+        var scaledPart = scaled ? ",\"scaled\":true" : "";
         var posePart = pose is null ? "" : $",\"pose\":{JsonSerializer.Serialize(pose, AppJsonContext.Default.SimulatorPose)}";
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"{{\"type\":\"meta\",\"mode\":\"{JsonEncodedText.Encode(mode)}\",\"platform\":\"{JsonEncodedText.Encode(platform)}\",\"width\":{width},\"height\":{height},\"codec\":{codecPart},\"targetFps\":{targetFps}{posePart}}}");
+            $"{{\"type\":\"meta\",\"mode\":\"{JsonEncodedText.Encode(mode)}\",\"platform\":\"{JsonEncodedText.Encode(platform)}\",\"width\":{width},\"height\":{height},\"codec\":{codecPart},\"targetFps\":{targetFps}{posePart}{scaledPart}}}");
     }
 
     internal static string BuildErrorJson(string? message)
