@@ -64,6 +64,7 @@ import {
   type LauncherBookmarkItem,
   type LauncherRenderProviderDef,
 } from './launcherRender';
+import { createAntigravityAgentPicker } from './antigravityAgentPicker';
 
 export type LauncherProvider = string;
 export type LauncherLaunchMode = 'new' | 'resume';
@@ -118,6 +119,7 @@ export interface SessionLauncherSelection {
   tuiCommand?: string | null;
   workingDirectory: string | null;
   resumeThreadId?: string | null;
+  agent?: string | null;
   target: SessionLauncherTarget;
   bookmarkEntry?: LaunchEntry | null;
   bookmarkPeerNodeId?: string | null;
@@ -325,6 +327,7 @@ async function openSessionLauncherInternal(
     const bookmarksPaneEl = requireEl('[data-role="bookmarks-pane"]');
     const targetsEl = requireEl('[data-role="targets"]');
     const providersEl = requireEl('[data-role="providers"]');
+    const agyAgentPicker = createAntigravityAgentPicker(providersEl);
     const providerHintEl = requireEl('[data-role="provider-hint"]');
     const addressBarEl = requireEl('[data-role="address-bar"]');
     const address = bindAddressBar(
@@ -445,6 +448,12 @@ async function openSessionLauncherInternal(
         surfaceMode: effectiveMode,
         isProviderSupported: (provider) => isProviderSupportedOnTarget(provider, target),
         providersLoading: !state.providersLoaded,
+      });
+      agyAgentPicker.sync({
+        provider: state.selectedProvider,
+        surfaceMode: effectiveMode,
+        workingDirectory: state.currentPath,
+        peerNodeId: target.kind === 'hub' ? target.id : null,
       });
 
       const warning = getLauncherTargetWarning(target);
@@ -754,6 +763,7 @@ async function openSessionLauncherInternal(
         tuiCommand: effectiveSurfaceMode === 'tui' ? (activeDef.tuiCommand ?? null) : null,
         workingDirectory,
         resumeThreadId: options?.resumeThreadId?.trim() || null,
+        agent: activeDef.provider === 'antigravity' ? agyAgentPicker.getSelectedAgent() : null,
         target,
       });
     }

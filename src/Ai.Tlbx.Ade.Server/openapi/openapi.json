@@ -9633,6 +9633,21 @@
               "string"
             ]
           },
+          "agent": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "additionalDirectories": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
           "backgroundTask": {
             "type": [
               "null",
