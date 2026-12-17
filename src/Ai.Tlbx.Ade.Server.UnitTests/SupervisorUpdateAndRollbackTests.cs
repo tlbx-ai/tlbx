@@ -149,6 +149,97 @@ public sealed class SupervisorUpdateAndRollbackTests : IDisposable
     }
 
     [Fact]
+    public void PruneOldVersions_DeletesAllOldVersionsAndPreviousPointer_WhilePreservingActiveAndPending()
+    {
+        CreateFakeVersion("12.0.0-dev");
+        CreateFakeVersion("12.0.1-dev");
+        CreateFakeVersion("12.0.2-dev");
+        CreateFakeVersion("12.0.3-dev");
+        TlbxRuntimeLayout.AtomicWriteVersionPointer(TlbxRuntimeLayout.GetPreviousPointerPath(_installRoot), "12.0.1-dev");
+        TlbxRuntimeLayout.AtomicWriteVersionPointer(TlbxRuntimeLayout.GetPendingPointerPath(_installRoot), "12.0.3-dev");
+
+        var logs = new List<string>();
+        SupervisorEngine.PruneOldVersions(_installRoot, "12.0.2-dev", previousVersion: null, logs.Add);
+
+        Assert.False(Directory.Exists(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.0-dev")));
+        Assert.False(Directory.Exists(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.1-dev")));
+        Assert.True(Directory.Exists(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.2-dev")));
+        Assert.True(Directory.Exists(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.3-dev")));
+        Assert.False(File.Exists(TlbxRuntimeLayout.GetPreviousPointerPath(_installRoot)));
+    }
+
+    [Fact]
+    public void PruneOldVersions_DeletesUnlockedServerBinary_WhenAnotherFileInOldVersionIsLocked()
+    {
+        var oldServerPath = CreateFakeVersion("12.0.0-dev");
+        var lockedPath = Path.Combine(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.0-dev"), TlbxRuntimeLayout.PtyHostBinaryName);
+        File.WriteAllText(lockedPath, "locked-pty");
+        CreateFakeVersion("12.0.1-dev");
+
+        using var lockStream = new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var logs = new List<string>();
+        SupervisorEngine.PruneOldVersions(_installRoot, "12.0.1-dev", previousVersion: null, logs.Add);
+
+        Assert.False(File.Exists(oldServerPath));
+        Assert.True(Directory.Exists(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.1-dev")));
+    }
+
+    [Fact]
+    public async Task RunAsync_PrunesOldVersionsOnNormalUpdateCycle_AfterRollbackWindow()
+    {
+        CreateFakeVersion("12.0.0-dev");
+        CreateFakeVersion("12.0.1-dev");
+        CreateFakeVersion("12.0.2-dev");
+        TlbxRuntimeLayout.AtomicWriteVersionPointer(TlbxRuntimeLayout.GetCurrentPointerPath(_installRoot), "12.0.1-dev");
+
+        var fakeTime = new FakeTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
+        var launches = new List<string>();
+        var logs = new List<string>();
+        using var cts = new CancellationTokenSource();
+
+        var options = new SupervisorOptions(
+            InstallRoot: _installRoot,
+            SettingsDirectory: _settingsDir,
+            ForwardedArgs: ["--port", "4000"],
+            RollbackWindow: TimeSpan.FromSeconds(15),
+            CrashBackoffInitial: TimeSpan.FromMilliseconds(1),
+            CrashBackoffMax: TimeSpan.FromMilliseconds(5));
+
+        var engine = new SupervisorEngine(
+            options,
+            logs.Add,
+            runChildAsync: (binaryPath, version, _, _) =>
+            {
+                launches.Add(version ?? Path.GetFileName(binaryPath));
+
+                if (launches.Count == 1)
+                {
+                    // Stage update to 12.0.2-dev and exit with 42 after running past rollback window.
+                    fakeTime.Advance(TimeSpan.FromSeconds(60));
+                    TlbxRuntimeLayout.AtomicWriteVersionPointer(
+                        TlbxRuntimeLayout.GetPendingPointerPath(_installRoot),
+                        "12.0.2-dev");
+                    return Task.FromResult(TlbxRuntimeLayout.RestartForUpdateExitCode);
+                }
+
+                // Launch 1 pruned 12.0.0-dev while preserving pending 12.0.2-dev!
+                Assert.False(Directory.Exists(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.0-dev")));
+
+                // Second launch is 12.0.2-dev; survives past rollback window and exits cleanly.
+                fakeTime.Advance(TimeSpan.FromSeconds(30));
+                return Task.FromResult(0);
+            },
+            timeProvider: fakeTime);
+
+        await engine.RunAsync(cts.Token);
+
+        Assert.Equal(["12.0.1-dev", "12.0.2-dev"], launches);
+        Assert.False(Directory.Exists(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.1-dev")));
+        Assert.True(Directory.Exists(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.2-dev")));
+        Assert.False(File.Exists(TlbxRuntimeLayout.GetPreviousPointerPath(_installRoot)));
+    }
+
+    [Fact]
     public void StageManagedVersionUpdate_StagesFilesAndWritesPendingPointer()
     {
         var extractedDir = Path.Combine(_tempRoot, "extracted");

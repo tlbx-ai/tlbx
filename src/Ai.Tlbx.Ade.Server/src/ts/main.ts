@@ -60,7 +60,6 @@ import {
   restoreSidebarState,
   setupSidebarResize,
   initShareAccessButton,
-  initBackgroundSessionsSection,
   initNetworkSection,
   initVoiceSection,
   initializeSessionList,
@@ -427,7 +426,6 @@ async function init(): Promise<void> {
   bindSearchEvents();
   setupGlobalFocusReclaim();
   initShareAccessButton();
-  initBackgroundSessionsSection(selectSession);
   initNetworkSection();
   initVoiceSection();
   bindVoiceEvents();
@@ -1129,6 +1127,7 @@ function bindEvents(): void {
   bindClick('btn-hamburger', toggleSidebar);
   bindClick('btn-collapse-sidebar', collapseSidebar);
   bindClick('btn-expand-sidebar', expandSidebar);
+  bindClick('btn-expand-sidebar-empty', expandSidebar);
   bindMobileActionsMenu();
 
   if (dom.sidebarOverlay) {

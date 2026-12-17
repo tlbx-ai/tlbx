@@ -30,7 +30,8 @@ It emits separate optical masters instead of shrinking one drawing everywhere:
 - the detailed toolbox with stroke 11 for login and the empty workspace
 - the same geometry with stroke 14 for the desktop sidebar
 - a compact toolbox for the mobile top bar and site navigation
-- a simplified 16 px favicon where the blue pupil remains one clear pixel
+- a transparent SVG favicon with dark contours in light mode and light contours in dark mode
+- a fixed dark tile for PNG and ICO exports, which cannot follow the viewer's color scheme
 
 Keep the wordmark lowercase. Use positive tracking rather than uppercase:
 approximately `0.09em` in product chrome and `0.055em` to `0.08em` on the

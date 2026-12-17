@@ -121,31 +121,7 @@ public sealed class SupervisorEngine
 
     public static void PruneOldVersions(string installRoot, string? activeVersion, string? previousVersion, Action<string> log)
     {
-        var versionsDir = TlbxRuntimeLayout.GetVersionsDirectory(installRoot);
-        if (!Directory.Exists(versionsDir))
-        {
-            return;
-        }
-
-        foreach (var dir in Directory.GetDirectories(versionsDir))
-        {
-            var name = Path.GetFileName(dir);
-            if (string.Equals(name, activeVersion, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, previousVersion, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            try
-            {
-                Directory.Delete(dir, recursive: true);
-                log($"Pruned old version directory '{name}'.");
-            }
-            catch
-            {
-                // Keep directory if a detached tlbx-pty / tlbx-agent host is still running from it.
-            }
-        }
+        TlbxRuntimeLayout.PruneOldVersions(installRoot, activeVersion, previousVersion, log);
     }
 
     public async Task<int> RunAsync(CancellationToken ct)
@@ -172,6 +148,29 @@ public sealed class SupervisorEngine
             var startedAt = _timeProvider.GetUtcNow();
             _log($"Starting server binary '{binaryPath}' (version={activeVersion ?? "flat"}).");
 
+            using var childCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            Task? rollbackPruneTask = null;
+            var prunedAfterRollbackWindow = 0;
+            if (switchedFromVersion is not null && activeVersion is not null)
+            {
+                var versionToKeep = activeVersion;
+                rollbackPruneTask = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(_options.RollbackWindow, _timeProvider, childCts.Token).ConfigureAwait(false);
+                        if (!childCts.IsCancellationRequested &&
+                            Interlocked.Exchange(ref prunedAfterRollbackWindow, 1) == 0)
+                        {
+                            PruneOldVersions(_options.InstallRoot, versionToKeep, previousVersion: null, _log);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                }, CancellationToken.None);
+            }
+
             int exitCode;
             try
             {
@@ -187,6 +186,19 @@ public sealed class SupervisorEngine
                 _log($"Failed to run server binary '{binaryPath}': {ex.Message}");
                 exitCode = -1;
             }
+            finally
+            {
+                childCts.Cancel();
+                if (rollbackPruneTask is not null)
+                {
+                    await rollbackPruneTask.ConfigureAwait(false);
+                }
+            }
+
+            if (Volatile.Read(ref prunedAfterRollbackWindow) != 0)
+            {
+                switchedFromVersion = null;
+            }
 
             if (ct.IsCancellationRequested)
             {
@@ -196,6 +208,15 @@ public sealed class SupervisorEngine
             var runtime = _timeProvider.GetUtcNow() - startedAt;
             _log(string.Create(CultureInfo.InvariantCulture,
                 $"Server exited with code {exitCode} after {runtime.TotalSeconds:F1}s (version={activeVersion ?? "flat"})."));
+
+            if (runtime >= _options.RollbackWindow && activeVersion is not null)
+            {
+                if (Interlocked.Exchange(ref prunedAfterRollbackWindow, 1) == 0)
+                {
+                    PruneOldVersions(_options.InstallRoot, activeVersion, previousVersion: null, _log);
+                }
+                switchedFromVersion = null;
+            }
 
             if (exitCode == TlbxRuntimeLayout.RestartForUpdateExitCode)
             {
@@ -237,13 +258,6 @@ public sealed class SupervisorEngine
 
             if (runtime >= _options.RollbackWindow)
             {
-                // The new version survived the rollback window; clear rollback marker and prune old versions.
-                if (switchedFromVersion is not null)
-                {
-                    var prev = TlbxRuntimeLayout.ReadVersionPointer(TlbxRuntimeLayout.GetPreviousPointerPath(_options.InstallRoot));
-                    PruneOldVersions(_options.InstallRoot, activeVersion, prev, _log);
-                    switchedFromVersion = null;
-                }
                 consecutiveCrashes = 0;
             }
 

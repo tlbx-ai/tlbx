@@ -5,6 +5,14 @@ import {
   didUpdateLeaveVersionUnchanged,
   resolveLastUsedAgentProfile,
 } from './selfHeal';
+import {
+  canUpdateTlbx,
+  deviceApiUrl,
+  summarizeDeviceActions,
+  summarizeDeviceHarnessActions,
+  summarizeFleetActions,
+  type FleetDeviceHealth,
+} from './fleet';
 
 function session(id: string, overrides: Partial<Session>): Session {
   return {
@@ -83,5 +91,49 @@ describe('System Health self-heal helpers', () => {
     expect(prompt).toContain('C:\\Users\\johan\\AppData\\Roaming\\npm\\codex.cmd');
     expect(prompt).toContain('npm i -g @openai/codex@latest');
     expect(prompt).toContain('changed 1 package in 2s');
+  });
+});
+
+describe('System Health fleet tlbx update helpers', () => {
+  it('counts remote tlbx updates in device and fleet action summaries', () => {
+    const remote: FleetDeviceHealth = {
+      deviceId: 'peer-mac',
+      isLocal: false,
+      name: 'jomacneo',
+      os: 'macOS 27.2',
+      online: true,
+      version: '12.20.14-dev',
+      error: null,
+      loading: false,
+      report: {
+        overallStatus: 'warning',
+        tlbxVersion: '12.20.14-dev',
+        tlbxLauncherPath: '/usr/local/lib/tlbx/tlbx',
+        tlbxUpdateAvailable: true,
+        tlbxLatestVersion: '12.21.6-dev',
+        checkedAtUtc: '2026-12-17T07:12:04Z',
+        harnesses: [],
+      },
+    };
+
+    expect(canUpdateTlbx(remote)).toBe(true);
+    expect(summarizeDeviceHarnessActions(remote)).toEqual({
+      repairCount: 0,
+      updateCount: 0,
+      total: 0,
+    });
+    expect(summarizeDeviceActions(remote)).toEqual({
+      repairCount: 0,
+      updateCount: 1,
+      total: 1,
+    });
+    expect(summarizeFleetActions([remote])).toEqual({
+      repairCount: 0,
+      updateCount: 1,
+      total: 1,
+    });
+    expect(deviceApiUrl(remote.deviceId, '/api/update/apply')).toBe(
+      '/api/connect/v3/peer-proxy/peer-mac/api/update/apply',
+    );
   });
 });

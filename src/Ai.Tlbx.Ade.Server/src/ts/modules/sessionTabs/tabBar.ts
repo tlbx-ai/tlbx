@@ -8,11 +8,19 @@
 
 import type { GitRepoBinding, GitStatusResponse } from '../git/types';
 import { t } from '../i18n';
+import { expandSidebar } from '../sidebar/collapse';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
 
 export type SessionTabId = 'terminal' | 'agent' | 'files';
 
 export type IdeBarActionId = 'git' | 'commands' | 'inputHistory' | 'web' | 'device' | 'share';
+
+const SIDEBAR_EXPAND_BUTTON_ICON =
+  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<rect x="3" y="4" width="18" height="16" rx="2"></rect>' +
+  '<line x1="9" y1="4" x2="9" y2="20"></line>' +
+  '<polyline points="13 9 16 12 13 15"></polyline>' +
+  '</svg>';
 
 const INPUT_HISTORY_BUTTON_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">' +
@@ -640,6 +648,17 @@ export function createTabBar(
   const bar = document.createElement('div');
   bar.className = 'session-tab-bar';
   bar.dataset.sessionId = sessionId;
+
+  const expandSidebarBtn = document.createElement('button');
+  expandSidebarBtn.type = 'button';
+  expandSidebarBtn.className = 'session-tab-sidebar-expand';
+  expandSidebarBtn.title = t('sidebar.show');
+  expandSidebarBtn.setAttribute('aria-label', t('sidebar.show'));
+  expandSidebarBtn.innerHTML = SIDEBAR_EXPAND_BUTTON_ICON;
+  expandSidebarBtn.addEventListener('click', () => {
+    expandSidebar();
+  });
+  bar.appendChild(expandSidebarBtn);
 
   const cwdSpan = document.createElement('span');
   cwdSpan.className = 'session-cwd';

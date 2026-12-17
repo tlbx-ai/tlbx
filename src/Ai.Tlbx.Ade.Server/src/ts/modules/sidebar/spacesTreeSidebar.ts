@@ -49,6 +49,12 @@ import {
 } from './spacesTreeSidebarProcessInfo';
 import { syncSidebarSessionStructuralClasses } from './spacesTreeSidebarDisplay';
 import {
+  buildHierarchicalSessionEntries,
+  filterSessionsWithAncestors,
+  syncSidebarSessionTreeChrome,
+  type HierarchicalSessionEntry,
+} from './sessionTree';
+import {
   clearSidebarRemotePeerLoading,
   expandSidebarRemotePeer,
   getSidebarLocalServer,
@@ -82,6 +88,8 @@ interface SidebarSessionNodeOptions {
   reorderScope?: string | null;
 }
 
+type SidebarTreeEntry = HierarchicalSessionEntry<SidebarSessionRef>;
+
 type SidebarRootItem =
   | { kind: 'adhoc'; sessions: SidebarSessionRef[] }
   | { kind: 'peer'; peer: SidebarRemotePeer; sessions: SidebarSessionRef[] };
@@ -91,6 +99,7 @@ let queuedRenderFrameId: number | null = null;
 let revealedRemoteSessionId: string | null = null;
 const queuedProcessInfoSessionIds = new Set<string>();
 const expandedNotesSessionIds = new Set<string>();
+const collapsedParentSessionIds = new Set<string>();
 const pendingNoteSaveTimers = new Map<string, number>();
 
 const SESSION_FILTER_STORAGE_KEY = 'midterm.sidebar.sessionFilter';
@@ -428,15 +437,27 @@ function getAllSidebarSessions(): SidebarSessionRef[] {
 }
 
 function getVisibleSessions(): SidebarSessionRef[] {
-  return getAllSidebarSessions()
-    .filter((entry) => !entry.session.isBackground)
-    .filter(matchesSidebarSessionSearch);
+  const all = getAllSidebarSessions();
+  if (getSearchValue() === '') {
+    return all;
+  }
+  return filterSessionsWithAncestors(all, matchesSidebarSessionSearch);
+}
+
+function toggleParentSessionChildren(parentSessionId: string): void {
+  if (collapsedParentSessionIds.has(parentSessionId)) {
+    collapsedParentSessionIds.delete(parentSessionId);
+  } else {
+    collapsedParentSessionIds.add(parentSessionId);
+  }
+  renderSessionList();
 }
 
 function createSidebarSessionNode(
-  entry: SidebarSessionRef,
+  tree: SidebarTreeEntry,
   options: SidebarSessionNodeOptions = {},
 ): HTMLElement {
+  const { entry } = tree;
   const reorderScope = normalizeSidebarReorderScope(options.reorderScope);
   const isReorderable = canReorderSidebarSession(entry, reorderScope);
   const item = document.createElement('div');
@@ -478,23 +499,27 @@ function createSidebarSessionNode(
 
   const processInfo = document.createElement('div');
   processInfo.className = 'session-process-info';
-  syncSpacesTreeSidebarSessionProcessInfoElement(processInfo, entry);
+  if (!tree.isCompactChild) {
+    syncSpacesTreeSidebarSessionProcessInfoElement(processInfo, entry);
+  }
   info.appendChild(processInfo);
 
   info.appendChild(createSessionNotesPane(entry));
 
   item.appendChild(info);
-  item.appendChild(createSidebarSessionActions(entry));
+  item.appendChild(createSidebarSessionActions(entry, tree.isCompactChild));
   item.appendChild(createSidebarSessionMenuButton(item, entry));
+  syncSidebarSessionTreeChrome(item, tree, toggleParentSessionChildren);
   syncFoldAction(item, entry);
   return item;
 }
 
 function patchSidebarSessionNode(
   item: HTMLElement,
-  entry: SidebarSessionRef,
+  tree: SidebarTreeEntry,
   options: SidebarSessionNodeOptions = {},
 ): void {
+  const { entry } = tree;
   const reorderScope = normalizeSidebarReorderScope(options.reorderScope);
   configureSidebarSessionNode(
     item,
@@ -510,7 +535,7 @@ function patchSidebarSessionNode(
   }
 
   const processInfo = item.querySelector<HTMLElement>('.session-process-info');
-  if (processInfo) {
+  if (processInfo && !tree.isCompactChild) {
     syncSpacesTreeSidebarSessionProcessInfoElement(processInfo, entry);
   }
 
@@ -526,8 +551,9 @@ function patchSidebarSessionNode(
 
   const actions = item.querySelector<HTMLDivElement>('.session-actions');
   if (actions) {
-    patchSidebarSessionActions(actions, entry);
+    patchSidebarSessionActions(actions, entry, tree.isCompactChild);
   }
+  syncSidebarSessionTreeChrome(item, tree, toggleParentSessionChildren);
   syncFoldAction(item, entry);
 }
 
@@ -589,11 +615,17 @@ function reconcileSidebarSessions(
   sessions: SidebarSessionRef[],
   options: SidebarSessionNodeOptions = {},
 ): void {
-  reconcileKeyedChildren(container, sessions, {
-    key: getSessionKey,
-    create: (entry) => createSidebarSessionNode(entry, options),
-    patch: (item, entry) => {
-      patchSidebarSessionNode(item, entry, options);
+  const treeEntries = buildHierarchicalSessionEntries(
+    sessions,
+    collapsedParentSessionIds,
+    $activeSessionId.get(),
+    getSearchValue() !== '',
+  );
+  reconcileKeyedChildren(container, treeEntries, {
+    key: (tree) => getSessionKey(tree.entry),
+    create: (tree) => createSidebarSessionNode(tree, options),
+    patch: (item, tree) => {
+      patchSidebarSessionNode(item, tree, options);
     },
     destroy: destroySidebarSessionNode,
   });
@@ -621,6 +653,8 @@ function destroySidebarTreeNode(element: HTMLElement): void {
 function getSidebarPrimaryTitle(session: Session): string {
   const topic = normalizeSessionTopic(session.topic);
   if (topic) return topic;
+  const bgTask = session.isBackground ? session.backgroundTask?.trim() : '';
+  if (bgTask) return bgTask;
   return getSessionDisplayInfo(session).primary;
 }
 
@@ -732,7 +766,7 @@ function canDockSidebarSession(entry: SidebarSessionRef): boolean {
   return entry.machineId === null && !entry.session.parentSessionId && getSearchValue() === '';
 }
 
-function createSidebarSessionActions(entry: SidebarSessionRef): HTMLDivElement {
+function createSidebarSessionActions(entry: SidebarSessionRef, closeOnly = false): HTMLDivElement {
   const actions = document.createElement('div');
   actions.className = 'session-actions';
   actions.setAttribute('role', 'menu');
@@ -747,11 +781,14 @@ function createSidebarSessionActions(entry: SidebarSessionRef): HTMLDivElement {
     },
     true,
   );
-  patchSidebarSessionActions(actions, entry);
+  patchSidebarSessionActions(actions, entry, closeOnly);
   return actions;
 }
 
-function getSidebarSessionActionsSignature(entry: SidebarSessionRef): string {
+function getSidebarSessionActionsSignature(entry: SidebarSessionRef, closeOnly = false): string {
+  if (closeOnly) {
+    return [entry.id, 'close-only', t('session.close')].join('\u001f');
+  }
   return [
     entry.id,
     entry.session.bookmarkId ?? '',
@@ -774,12 +811,16 @@ function getSidebarSessionActionsSignature(entry: SidebarSessionRef): string {
   ].join('\u001f');
 }
 
-function patchSidebarSessionActions(actions: HTMLDivElement, entry: SidebarSessionRef): void {
+function patchSidebarSessionActions(
+  actions: HTMLDivElement,
+  entry: SidebarSessionRef,
+  closeOnly = false,
+): void {
   actions.id = `session-actions-${entry.id}`;
   actions.className = 'session-actions';
   actions.setAttribute('role', 'menu');
 
-  const signature = getSidebarSessionActionsSignature(entry);
+  const signature = getSidebarSessionActionsSignature(entry, closeOnly);
   if (actions.dataset.actionsSignature === signature) {
     return;
   }
@@ -802,6 +843,10 @@ function patchSidebarSessionActions(actions: HTMLDivElement, entry: SidebarSessi
     callbacks?.onDelete(entry.id);
   });
   actions.appendChild(closeButton);
+
+  if (closeOnly) {
+    return;
+  }
 
   const divider = document.createElement('div');
   divider.className = 'session-actions-divider';
