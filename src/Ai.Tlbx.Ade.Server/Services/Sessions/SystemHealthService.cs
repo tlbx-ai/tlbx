@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Globalization;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -698,14 +697,13 @@ public sealed partial class SystemHealthService : IDisposable
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(ProcessProbeTimeout);
-            var psi = CreateProcessStartInfo(exePath, ["--version"], userProfileDir);
-
-            using var process = Process.Start(psi);
-            if (process is not null)
+            using var handle = StartHarnessProcess(exePath, ["--version"], userProfileDir);
+            if (handle is not null)
             {
-                process.StandardInput.Close();
-                var stdoutTask = process.StandardOutput.ReadToEndAsync(cts.Token);
-                var stderrTask = process.StandardError.ReadToEndAsync(cts.Token);
+                var process = handle.Process;
+                handle.Input.Close();
+                var stdoutTask = handle.Output.ReadToEndAsync(cts.Token);
+                var stderrTask = handle.Error.ReadToEndAsync(cts.Token);
                 try
                 {
                     await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
@@ -794,9 +792,8 @@ public sealed partial class SystemHealthService : IDisposable
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(UpdateProcessTimeout);
-            var psi = CreateProcessStartInfo(toolExe, updateSpec.Arguments, userProfileDir);
-            using var process = Process.Start(psi);
-            if (process is null)
+            using var handle = StartHarnessProcess(toolExe, updateSpec.Arguments, userProfileDir);
+            if (handle is null)
             {
                 return new SystemHealthUpdateResponseDto
                 {
@@ -806,9 +803,10 @@ public sealed partial class SystemHealthService : IDisposable
                 };
             }
 
-            process.StandardInput.Close();
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(cts.Token);
-            var stderrTask = process.StandardError.ReadToEndAsync(cts.Token);
+            var process = handle.Process;
+            handle.Input.Close();
+            var stdoutTask = handle.Output.ReadToEndAsync(cts.Token);
+            var stderrTask = handle.Error.ReadToEndAsync(cts.Token);
             try
             {
                 await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
@@ -891,47 +889,29 @@ public sealed partial class SystemHealthService : IDisposable
         }
     }
 
-    private static ProcessStartInfo CreateProcessStartInfo(string exePath, string[] arguments, string? userProfileDir)
+    private TtyHostSpawner.RedirectedProcessHandle? StartHarnessProcess(
+        string exePath, string[] arguments, string? userProfileDir)
     {
-        var psi = new ProcessStartInfo
+        var settings = _settingsService.Load();
+        var workingDirectory = !string.IsNullOrWhiteSpace(userProfileDir) && Directory.Exists(userProfileDir)
+            ? userProfileDir
+            : Environment.CurrentDirectory;
+        var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var paths = new List<string>();
+        if (OperatingSystem.IsWindows())
         {
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-
-        if (OperatingSystem.IsWindows() &&
-            (exePath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
-             exePath.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
-        {
-            psi.FileName = "cmd.exe";
-            psi.ArgumentList.Add("/d");
-            psi.ArgumentList.Add("/s");
-            psi.ArgumentList.Add("/c");
-            psi.ArgumentList.Add(exePath);
-            foreach (var arg in arguments) psi.ArgumentList.Add(arg);
-        }
-        else
-        {
-            psi.FileName = exePath;
-            foreach (var arg in arguments) psi.ArgumentList.Add(arg);
-        }
-
-        if (!string.IsNullOrWhiteSpace(userProfileDir) && Directory.Exists(userProfileDir))
-        {
-            psi.WorkingDirectory = userProfileDir;
-            if (OperatingSystem.IsWindows())
+            AppServerControlHostEnvironmentResolver.ApplyProfileEnvironment(environment, userProfileDir, paths);
+            if (exePath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
+                exePath.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
             {
-                psi.Environment["USERPROFILE"] = userProfileDir;
-                psi.Environment["HOME"] = userProfileDir;
-                psi.Environment["APPDATA"] = Path.Combine(userProfileDir, "AppData", "Roaming");
-                psi.Environment["LOCALAPPDATA"] = Path.Combine(userProfileDir, "AppData", "Local");
+                arguments = ["/d", "/s", "/c", exePath, .. arguments];
+                exePath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
             }
         }
 
-        return psi;
+        return TtyHostSpawner.TryStartRedirectedProcess(
+            exePath, arguments, workingDirectory, environment, paths,
+            settings.RunAsUser, settings.RunAsUserSid, out var handle, out _) ? handle : null;
     }
 
     private enum CredentialsFileCheck { Missing, Readable, OwnerProtected }

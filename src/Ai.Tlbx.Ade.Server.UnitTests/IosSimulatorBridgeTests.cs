@@ -52,7 +52,7 @@ public sealed class IosSimulatorBridgeTests
 
         Assert.Equal("ios-sim:AAA-111", parsed[1].Serial);
         Assert.Equal("shutdown", parsed[1].State);
-        Assert.Contains("off", parsed[1].Model, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("iPhone 16 Pro · iOS 18.2", parsed[1].Model);
     }
 
     [Fact]
