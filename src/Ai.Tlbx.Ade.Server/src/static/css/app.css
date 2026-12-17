@@ -30797,6 +30797,66 @@ html[data-tlbx-android][data-tlbx-prompt-only]
   display: none;
 }
 
+#iphone-keypad-toggle {
+  width: 34px;
+  font-variant-numeric: tabular-nums;
+}
+
+#iphone-keypad-toggle[aria-expanded='true'] {
+  color: var(--accent-blue);
+  border-color: currentColor;
+}
+
+.iphone-keypad:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 100px));
+  justify-content: center;
+  flex: none;
+  gap: 5px;
+  padding: 8px;
+  max-height: 45%;
+  overflow: auto;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-elevated-opaque, var(--bg-secondary));
+}
+
+.iphone-keypad .android-device-ctrl-btn {
+  height: clamp(32px, 5dvh, 46px);
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+}
+
+/* Keep the phone and all four number rows in reach in a short window. */
+@media (height <= 480px) {
+  .android-device-dock:not(.hidden):has(.iphone-keypad:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(50%, 210px);
+    grid-template-rows: auto auto minmax(0, 1fr);
+
+    .android-device-drawer,
+    .android-device-status {
+      grid-column: 1 / -1;
+    }
+
+    .android-device-stage,
+    .iphone-keypad {
+      grid-row: 3;
+    }
+
+    .iphone-keypad {
+      align-content: safe center;
+      max-height: none;
+      border-block-start: 0;
+      border-inline-start: 1px solid var(--border-color);
+    }
+
+    .iphone-keypad button {
+      height: clamp(32px, 11dvh, 46px);
+    }
+  }
+}
+
 .android-device-select {
   flex: 1 1 0;
   text-overflow: ellipsis;

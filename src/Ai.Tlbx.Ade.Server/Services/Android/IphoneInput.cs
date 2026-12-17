@@ -7,6 +7,7 @@ internal sealed class IphoneInput(IosMacDeviceService.Iphone phone, SemaphoreSli
 {
     private IphoneTool? _tool;
     internal (int Width, int Height) NativeSize { get; private set; }
+    internal bool TouchActive { get; private set; }
 
     internal async Task ConnectAsync(CancellationToken ct)
     {
@@ -46,15 +47,60 @@ internal sealed class IphoneInput(IosMacDeviceService.Iphone phone, SemaphoreSli
 
     internal async Task SendAsync(AndroidBatchStep step, CancellationToken ct, int width = 0, int height = 0)
     {
+        if (TouchActive) throw new ArgumentException("Finish the current iPhone gesture first.");
         var command = BuildCommand(step, width, height);
         await ConnectAsync(ct).ConfigureAwait(false);
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            ct.ThrowIfCancellationRequested();
-            if (!approved()) throw new AdbProtocolException("iPhone control is no longer approved for this session.");
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            limit.CancelAfter(TimeSpan.FromSeconds(25));
+            await ExchangeAsync(command, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    // The WebSocket has one ordered reader. Keep the device-wide gate from
+    // down through up so another viewer or batch cannot split a gesture.
+    internal async Task TouchAsync(AndroidBatchStep step, int width, int height, CancellationToken ct)
+    {
+        var phase = step.Action switch
+        {
+            "touchStart" => 0, "touchMove" => 1, "touchEnd" => 2, "touchCancel" => 3,
+            _ => throw new ArgumentException("Unsupported iPhone touch phase.")
+        };
+        if (phase != 3 && (step.X is null or < 0 || step.X >= width || step.Y is null or < 0 || step.Y >= height))
+            throw new ArgumentException("Invalid iPhone touch coordinates.");
+        if (phase == 0)
+        {
+            if (TouchActive || !await gate.WaitAsync(0, ct).ConfigureAwait(false))
+                throw new ArgumentException("iPhone input is busy. Try again.");
+            TouchActive = true;
+        }
+        else if (!TouchActive) return;
+
+        var command = phase == 3 ? "lift" :
+            string.Create(CultureInfo.InvariantCulture, $"contact {phase} {width} {height} {step.X} {step.Y}");
+        await ExchangeAsync(command, ct).ConfigureAwait(false);
+        if (phase >= 2) ReleaseTouch();
+    }
+
+    private void ReleaseTouch()
+    {
+        if (!TouchActive) return;
+        TouchActive = false;
+        gate.Release();
+    }
+
+    private async Task ExchangeAsync(string command, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!approved()) throw new AdbProtocolException("iPhone control is no longer approved for this session.");
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
             var response = await _tool!.ExchangeAsync(command, limit.Token).ConfigureAwait(false);
             if (response == "stale") throw new ArgumentException("iPhone display changed or coordinates out of bounds. Try again on the current screen.");
             if (response != "ok") throw new AdbProtocolException("iPhone input failed.");
@@ -62,10 +108,6 @@ internal sealed class IphoneInput(IosMacDeviceService.Iphone phone, SemaphoreSli
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             throw new AdbProtocolException("iPhone input timed out. Check the screen before retrying.");
-        }
-        finally
-        {
-            gate.Release();
         }
     }
 
@@ -134,5 +176,10 @@ internal sealed class IphoneInput(IosMacDeviceService.Iphone phone, SemaphoreSli
         return "keys " + string.Join(' ', keys);
     }
 
-    public ValueTask DisposeAsync() => _tool?.DisposeAsync() ?? ValueTask.CompletedTask;
+    public async ValueTask DisposeAsync()
+    {
+        // EOF lifts any contact on the helper before another stream takes over.
+        try { if (_tool is not null) await _tool.DisposeAsync().ConfigureAwait(false); }
+        finally { ReleaseTouch(); }
+    }
 }

@@ -239,7 +239,13 @@ static Screen currentScreen(Remote rc) {
     exit(1);
 }
 
-static void finger(Remote rc, Screen screen, double px, double py, int phase) {
+// Indigo identifies a system gesture by the edge at touch-down. Keep that
+// edge for the entire contact, even after the pointer has left the home bar.
+static int touchEdge(Screen screen, int y) {
+    return screen.height - y <= MIN(screen.width, screen.height) / 20 ? 3 : 0;
+}
+
+static void finger(Remote rc, Screen screen, double px, double py, int phase, int edge) {
     double x = (px + 0.5) / screen.width, y = (py + 0.5) / screen.height;
     double u = x, v = y;
     if (screen.rotation == 90) { u = y; v = 1 - x; }
@@ -250,9 +256,47 @@ static void finger(Remote rc, Screen screen, double px, double py, int phase) {
     xpc_dictionary_set_double(point, "y", v);
     xpc_dictionary_set_value(payload, "pointOne", point);
     xpc_dictionary_set_uint64(payload, "eventType", phase);
-    xpc_dictionary_set_uint64(payload, "edge", 0);
+    xpc_dictionary_set_uint64(payload, "edge", edge);
     xpc_dictionary_set_uint64(payload, "target", 0);
     sendEvent(rc, event(digitizer, "IndigoDigitizerEvent", payload));
+}
+
+typedef struct {
+    Screen screen;
+    int x, y, edge;
+    uint64_t started;
+} Contact;
+
+static void lift(Remote rc, Contact *touch) {
+    if (!touch->screen.width) return;
+    // A quick click can arrive in one network packet.
+    uint64_t elapsed = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - touch->started) / 1000;
+    if (elapsed < 25000) delayMicros(25000 - (int)elapsed);
+    finger(rc, touch->screen, touch->x, touch->y, 2, touch->edge);
+    *touch = (Contact){0};
+}
+
+static bool contact(Remote rc, Remote displayChannel, Contact *touch, const char *args) {
+    int phase, w, h, x, y;
+    require(sscanf(args, "%d %d %d %d %d", &phase, &w, &h, &x, &y) == 5);
+    require(phase >= 0 && phase <= 2);
+    Screen screen = phase == 0 ? currentScreen(displayChannel) : touch->screen;
+    if ((phase == 0 && touch->screen.width) || w != screen.width || h != screen.height ||
+        x < 0 || y < 0 || x >= w || y >= h) {
+        lift(rc, touch);
+        return false;
+    }
+    if (phase == 0) {
+        touch->screen = screen;
+        touch->edge = touchEdge(screen, y);
+        touch->started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    }
+    if (phase != 2 || x != touch->x || y != touch->y)
+        finger(rc, screen, x, y, phase == 0 ? 0 : 1, touch->edge);
+    touch->x = x;
+    touch->y = y;
+    if (phase == 2) lift(rc, touch);
+    return true;
 }
 
 static bool disconnected(void) {
@@ -268,12 +312,13 @@ static bool gesture(Remote rc, Screen screen, const char *args) {
     require(ms >= 20 && ms <= 5000);
     bool drag = x != endX || y != endY;
     int count = drag ? MAX(2, (ms + 8) * 60 / 1000) : (ms + 59) / 60;
-    finger(rc, screen, x, y, 0);
+    int edge = endY < y ? touchEdge(screen, y) : 0;
+    finger(rc, screen, x, y, 0, edge);
     for (int i = 1; i <= count; i++) {
         delayMicros(ms * 1000 / count);
         double t = (double)i / count;
         bool end = i == count || disconnected();
-        if (drag || end) finger(rc, screen, x + (endX - x) * t, y + (endY - y) * t, end ? 2 : 1);
+        if (drag || end) finger(rc, screen, x + (endX - x) * t, y + (endY - y) * t, end ? 2 : 1, edge);
         if (end) break;
     }
     return true;
@@ -357,6 +402,7 @@ int main(int argc, char **argv) {
         }
         alarm(0);
         char line[8192];
+        Contact touch = {0};
         while (fgets(line, sizeof(line), stdin)) {
             @autoreleasepool {
                 alarm(30);
@@ -365,12 +411,13 @@ int main(int argc, char **argv) {
                     require(!strcmp(line, "J\n") || !strcmp(line, "P\n"));
                     capture(primary, line[0] == 'J');
                 } else {
-                    if (!strncmp(line, "touch ", 6)) {
-                        if (!gesture(primary, currentScreen(screen), line + 6)) {
-                            puts("stale");
-                            alarm(0);
-                            continue;
-                        }
+                    bool ok = true;
+                    if (!strncmp(line, "contact ", 8)) {
+                        ok = contact(primary, screen, &touch, line + 8);
+                    } else if (!strcmp(line, "lift\n")) {
+                        lift(primary, &touch);
+                    } else if (!strncmp(line, "touch ", 6)) {
+                        ok = gesture(primary, currentScreen(screen), line + 6);
                     } else if (!strncmp(line, "keys ", 5)) {
                         if (!keyboard) keyboard = channel(universal);
                         keys(keyboard, line + 5);
@@ -379,11 +426,12 @@ int main(int argc, char **argv) {
                         if (!button) button = channel(buttons);
                         home(button);
                     }
-                    puts("ok");
+                    puts(ok ? "ok" : "stale");
                 }
                 alarm(0);
             }
         }
+        lift(primary, &touch);
         return 0;
     }
 }

@@ -57,7 +57,11 @@ For iOS Split View, start in Book or Flat, press and hold an app icon on the Hom
 
 Connect the unlocked iPhone to the Mac running tlbx, trust the Mac and pair in Xcode. Finish Xcode’s first launch and enable Developer Mode on the phone. Open **Device** (in the actions menu on a small screen) and select the iPhone to allow control and agent access for this session. A restored preview without approval offers **Allow control for this session**. Reconnecting keeps the selected phone and discards pending input.
 
-On Macs where Xcode exposes remote input, click to tap, hold to long-press, drag to swipe, scroll with the wheel or use **Home**. Click a text field and type. Input uses the US hardware keyboard layout and supports ASCII, German umlauts and ß. Paste up to 512 characters at once. **Escape** releases keyboard focus. The same gestures, text and keys work with `android_batch` on an approved `ios-dev:<udid>` using native screenshot pixels. Simulator power, rotation, UI tree and recording controls are unavailable on physical phones.
+On Macs where Xcode exposes remote input, click to tap, hold to long-press, drag to swipe, scroll with the wheel or use **Home**. The iPhone follows the pointer while you hold the mouse button. On an iPhone with Face ID, drag up from the bottom edge, pause halfway until the App Switcher appears, then release.
+
+Click a text field and type. Input uses the US hardware keyboard layout and supports ASCII, German umlauts and ß. Paste up to 512 characters at once. **Escape** releases keyboard focus. If a number pad is missing from the mirrored image, select **123** in the toolbar. Each digit or backspace goes directly to the iPhone as a hardware keystroke. If iOS ignores external input at a secure prompt, enter the code on the phone.
+
+Use `android_batch` for taps, swipes, text and keys on an approved `ios-dev:<udid>` using native screenshot pixels. Simulator power, rotation, UI tree and recording controls are unavailable on physical phones.
 
 The default stream uses the Xcode developer connection. The Mac scales the images to a maximum long edge of 1168 pixels and encodes H.264 at up to 12 fps with a target of 720 kbit/s. This works without Camera access. The frame rate depends on the phone and screen content. A smaller JPEG preview is available during the first build and on browsers without H.264 decoding. Explicit screenshots remain full-size PNGs.
 

@@ -4125,6 +4125,12 @@ Enable terminal key log to capture Enter and modifier events.</pre>
                     <rect x="1" y="4" width="14" height="8" rx="2"/><path d="M6 10h4"/>
                   </svg>
                 </button>
+                <button type="button" id="iphone-keypad-toggle" class="btn-icon hidden"
+                  aria-controls="iphone-keypad" aria-expanded="false" aria-labelledby="iphone-keypad-label"
+                  data-i18n-title="androidDevice.keypad" title="Number pad">
+                  <span aria-hidden="true">123</span>
+                  <span id="iphone-keypad-label" data-i18n="androidDevice.keypad" hidden>Number pad</span>
+                </button>
                 <button
                   type="button"
                   id="android-device-controls-toggle"
@@ -4223,6 +4229,20 @@ Enable terminal key log to capture Enter and modifier events.</pre>
               <img id="android-device-screen" class="android-device-screen hidden" alt="Device screen" />
               <div id="android-device-ripple" class="android-device-ripple hidden"></div>
             </div>
+          </div>
+          <div id="iphone-keypad" class="iphone-keypad" role="group" tabindex="-1" aria-labelledby="iphone-keypad-label" hidden>
+            <button type="button" class="android-device-ctrl-btn" value="1">1</button>
+            <button type="button" class="android-device-ctrl-btn" value="2">2</button>
+            <button type="button" class="android-device-ctrl-btn" value="3">3</button>
+            <button type="button" class="android-device-ctrl-btn" value="4">4</button>
+            <button type="button" class="android-device-ctrl-btn" value="5">5</button>
+            <button type="button" class="android-device-ctrl-btn" value="6">6</button>
+            <button type="button" class="android-device-ctrl-btn" value="7">7</button>
+            <button type="button" class="android-device-ctrl-btn" value="8">8</button>
+            <button type="button" class="android-device-ctrl-btn" value="9">9</button>
+            <button type="button" class="android-device-ctrl-btn" value="Escape" data-i18n-title="dialog.close" title="Close"><span aria-hidden="true">×</span></button>
+            <button type="button" class="android-device-ctrl-btn" value="0">0</button>
+            <button type="button" class="android-device-ctrl-btn" value="Backspace" data-i18n-title="commands.delete" title="Delete"><span aria-hidden="true">⌫</span></button>
           </div>
         </aside>
 

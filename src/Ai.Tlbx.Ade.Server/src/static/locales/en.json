@@ -189,6 +189,7 @@
   "androidDevice.flat": "Flat",
   "androidDevice.home": "Home",
   "androidDevice.inner": "Inner",
+  "androidDevice.keypad": "Number pad",
   "androidDevice.landscape": "Landscape",
   "androidDevice.laptop": "Laptop",
   "androidDevice.left": "Left",

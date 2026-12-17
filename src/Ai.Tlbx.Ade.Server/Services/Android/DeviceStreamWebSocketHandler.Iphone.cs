@@ -34,29 +34,38 @@ public sealed partial class DeviceStreamWebSocketHandler
             }
             var detail = message is null ? "" : $",\"message\":\"{JsonEncodedText.Encode(message)}\"";
             await SendTextJsonAsync(ws, sendLock,
-                $"{{\"type\":\"control\",\"supported\":{(_ready ? "true" : "false")}{detail}}}", ct).ConfigureAwait(false);
+                $"{{\"type\":\"control\",\"supported\":{(_ready ? "true" : "false")},\"liveTouch\":true{detail}}}", ct).ConfigureAwait(false);
         }
 
         internal async Task CommandAsync(AndroidBatchStep step, JsonElement root, CancellationToken ct)
         {
-            if (!Approved) throw new AndroidApprovalRequiredException(phone.Serial, session);
-            if (step.Action == "requestVideoPermission" && _offered)
-            {
-                _offered = false;
-                _request = RequestVideoAsync(ct);
-                return;
-            }
-
-            var display = Volatile.Read(ref _display);
-            if (!_ready || display == 0) throw new ArgumentException("iPhone control is not ready.");
-            if (!root.TryGetProperty("width", out var w) || !w.TryGetInt32(out var width) || width != display >> 16 ||
-                !root.TryGetProperty("height", out var h) || !h.TryGetInt32(out var height) || height != (display & 65535))
-                throw new ArgumentException("iPhone display changed. Try again on the current screen.");
             try
             {
+                if (!Approved) throw new AndroidApprovalRequiredException(phone.Serial, session);
+                if (step.Action == "requestVideoPermission" && _offered)
+                {
+                    _offered = false;
+                    _request = RequestVideoAsync(ct);
+                    return;
+                }
+
+                var display = Volatile.Read(ref _display);
+                if (!_ready || display == 0) throw new ArgumentException("iPhone control is not ready.");
+                if (!root.TryGetProperty("width", out var w) || !w.TryGetInt32(out var width) || width != display >> 16 ||
+                    !root.TryGetProperty("height", out var h) || !h.TryGetInt32(out var height) || height != (display & 65535))
+                    throw new ArgumentException("iPhone display changed. Try again on the current screen.");
+                if (step.Action is "touchStart" or "touchMove" or "touchEnd" or "touchCancel")
+                {
+                    // Bound an abandoned contact even when the browser disappears
+                    // without sending a close frame. Socket disposal lifts it.
+                    lifetime.CancelAfter(TimeSpan.FromSeconds(10));
+                    try { await _control.TouchAsync(step, width, height, ct).ConfigureAwait(false); }
+                    finally { if (!_control.TouchActive) lifetime.CancelAfter(Timeout.InfiniteTimeSpan); }
+                    return;
+                }
                 await _control.SendAsync(step, ct, width, height).ConfigureAwait(false);
             }
-            catch (Exception ex) when (IphoneTool.IsUnavailable(ex))
+            catch (Exception ex) when (IphoneTool.IsUnavailable(ex) || _control.TouchActive)
             {
                 // A failed send might already have reached the phone. Start a fresh
                 // stream, never repeat the command or carry the queue across sockets.
