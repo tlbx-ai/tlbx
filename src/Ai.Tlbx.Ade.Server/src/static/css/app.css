@@ -5067,7 +5067,7 @@ body::before {
    Small screens (phones in portrait)
    ============================================================================ */
 @media (max-width: 480px) {
-  .topbar-btn {
+  .topbar-btn:not(.mobile-actions-item) {
     min-width: 38px;
     min-height: 38px;
     width: 38px;
@@ -30659,6 +30659,17 @@ html[data-tlbx-android][data-tlbx-prompt-only]
   z-index: 2;
 }
 
+@media (width <= 600px) {
+  .android-device-dock {
+    min-width: 100%;
+    max-width: 100%;
+  }
+
+  .android-device-dock-resize-grip {
+    display: none;
+  }
+}
+
 .android-device-drawer {
   position: relative;
   z-index: 15;
@@ -30693,6 +30704,12 @@ html[data-tlbx-android][data-tlbx-prompt-only]
 @container (width < 420px) {
   .android-device-dock-brand {
     display: none;
+  }
+}
+
+@container (width >= 350px) {
+  .iphone-stream:not(.view-only) .android-device-dock-brand {
+    display: flex;
   }
 }
 
@@ -30799,6 +30816,7 @@ html[data-tlbx-android][data-tlbx-prompt-only]
   color: var(--text-secondary);
   border-bottom: 1px solid var(--border-color);
   background: color-mix(in srgb, var(--bg-secondary) 80%, transparent);
+  overflow-wrap: anywhere;
 }
 
 .android-device-status.is-error {
@@ -30807,6 +30825,31 @@ html[data-tlbx-android][data-tlbx-prompt-only]
 
 .android-device-status.hidden {
   display: none;
+}
+
+.iphone-access {
+  padding: 3px 8px 8px;
+  max-height: 40dvh;
+  overflow: auto;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.iphone-access .android-device-nav-row {
+  margin-top: 6px;
+}
+
+.iphone-access .android-device-ctrl-btn {
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+  white-space: normal;
+}
+
+#iphone-approve,
+#iphone-enable-video {
+  color: var(--accent-blue);
+  border-color: currentColor;
 }
 
 .android-device-stage {

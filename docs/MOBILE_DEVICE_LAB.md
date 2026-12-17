@@ -39,7 +39,7 @@ The extension has no broad host permission and no always-on content script. The 
 
 ## iOS in the Device tab
 
-The **Device** tab connects to devices on the Mac running the tlbx server. Install Xcode, finish its first launch, and install an iOS runtime. Open **Device** and choose a simulator from the toolbar. Running simulators appear first. Opening an online device or starting a simulator also enables agent access to that device for this session. The toolbar shows a green play button for a stopped simulator and a red stop button for a running simulator. Use the upright or horizontal phone button to set **Portrait** or **Landscape** with `idb`. The highlight follows the live image. The controls menu offers screenshots and short recordings. Closing the tab leaves the simulator running.
+The **Device** tab connects to devices on the Mac running the tlbx server. Install Xcode and finish its first launch. For a [physical iPhone](#physical-iphone), pair the phone in Xcode. For a simulator, install an iOS runtime, open **Device** and choose a simulator from the toolbar. Running simulators appear first. Opening an online device or starting a simulator also enables agent access to that device for this session. The toolbar shows a green play button for a stopped simulator and a red stop button for a running simulator. Use the upright or horizontal phone button to set **Portrait** or **Landscape** with `idb`. The highlight follows the live image. The controls menu offers screenshots and short recordings. Closing the tab leaves the simulator running.
 
 Xcode 27 uses Device Hub. Without a configured `idb` installation, the tab shows **View only**. Interact with the simulator in Device Hub and watch the live preview in tlbx. Earlier Xcode versions can use the standalone Simulator app with macOS Accessibility permission.
 
@@ -53,4 +53,14 @@ In MCP, check `supportsHinge` in `android_devices` and use a step in `android_ba
 
 For iOS Split View, start in Book or Flat, press and hold an app icon on the Home Screen, choose **Open in Split View**, then select the second app. In a batch, use a `tap` with `durationMs` of 800 for the hold. Use a fresh screenshot for taps after a transition.
 
-To preview an iPhone, pair it with the Mac in Xcode, unlock it, enable Developer Mode if required, and refresh the device list. Select the connected phone to view its screen or take a screenshot. Physical devices use `devicectl device capture screenshot` when available. They do not expose simulator power controls, touch injection, or recording in the tab. A paired phone without a connected developer tunnel is listed as offline.
+### Physical iPhone
+
+Connect the unlocked iPhone to the Mac running tlbx, trust the Mac and pair in Xcode. Finish Xcode’s first launch and enable Developer Mode on the phone. Open **Device** (in the actions menu on a small screen) and select the iPhone to allow control and agent access for this session. A restored preview without approval offers **Allow control for this session**. Reconnecting keeps the selected phone and discards pending input.
+
+On Macs where Xcode exposes remote input, click to tap, hold to long-press, drag to swipe, scroll with the wheel or use **Home**. Click a text field and type. Input uses the US hardware keyboard layout and supports ASCII, German umlauts and ß. Paste up to 512 characters at once. **Escape** releases keyboard focus. The same gestures, text and keys work with `android_batch` on an approved `ios-dev:<udid>` using native screenshot pixels. Simulator power, rotation, UI tree and recording controls are unavailable on physical phones.
+
+The default stream uses the Xcode developer connection. The Mac scales the images to a maximum long edge of 1168 pixels and encodes H.264 at up to 12 fps with a target of 720 kbit/s. This works without Camera access. The frame rate depends on the phone and screen content. A smaller JPEG preview is available during the first build and on browsers without H.264 decoding. Explicit screenshots remain full-size PNGs.
+
+For smoother scrolling, **Enable USB video** requests macOS Camera access for **tlbx iPhone Screen**. macOS classifies the wired screen as a camera source. The helper selects only the matching iPhone display and captures no camera or microphone input. Connect one iPhone at a time for this mode. It targets 24 fps and 1.2 Mbit/s and falls back to the developer connection when the USB display is unavailable.
+
+The Mac compiles bundled helper sources locally on first use. Input uses version-dependent Xcode CoreDevice services, tested with Xcode 27.3 and iOS 26.6. A phone without these services remains view-only. If a phone is offline, unlock it and check pairing and developer support in Xcode, then refresh **Device**. No companion app or signing team is required on the phone.

@@ -689,6 +689,18 @@
               </button>
               <button
                 class="mobile-actions-item topbar-btn topbar-action topbar-ide-action"
+                id="btn-mobile-device"
+                data-i18n-title="sessionTabs.device"
+                title="Device"
+              >
+                <svg class="mobile-actions-symbol" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round">
+                  <rect x="6" y="2.5" width="12" height="19" rx="2.2"></rect>
+                  <line x1="10" y1="18" x2="14" y2="18"></line>
+                </svg>
+                <span class="mobile-actions-label" data-i18n="sessionTabs.device">Device</span>
+              </button>
+              <button
+                class="mobile-actions-item topbar-btn topbar-action topbar-ide-action"
                 id="btn-mobile-commands"
                 data-i18n-title="sessionTabs.commands"
                 title="Commands"
@@ -4137,6 +4149,16 @@ Enable terminal key log to capture Enter and modifier events.</pre>
                   ↻
                 </button>
                 <button type="button" id="android-device-close" class="btn-icon" aria-label="Close" title="Close">×</button>
+              </div>
+            </div>
+            <div class="iphone-access" id="iphone-access" hidden>
+              <button type="button" class="android-device-ctrl-btn" id="iphone-approve" data-i18n="androidDevice.approve" hidden>Allow control for this session</button>
+              <div id="iphone-video-permission" hidden>
+                <span id="iphone-video-description" data-i18n="androidDevice.videoPermission">For smoother scrolling over USB, macOS requires Camera access. tlbx streams only the iPhone screen. The camera and microphone stay off.</span>
+                <div class="android-device-nav-row">
+                  <button type="button" class="android-device-ctrl-btn" id="iphone-enable-video" aria-describedby="iphone-video-description" data-i18n="androidDevice.enableVideo">Enable USB video</button>
+                  <button type="button" class="android-device-ctrl-btn" id="iphone-skip-video" data-i18n="androidDevice.notNow">Not now</button>
+                </div>
               </div>
             </div>
             <fieldset id="android-device-pose" class="android-device-controls-popover android-device-pose hidden" aria-labelledby="android-device-pose-label">
