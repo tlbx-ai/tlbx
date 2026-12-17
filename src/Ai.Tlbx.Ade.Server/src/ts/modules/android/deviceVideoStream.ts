@@ -36,6 +36,7 @@ export interface DeviceStreamMeta {
 export interface DeviceControlState {
   type: 'control';
   supported: boolean;
+  liveTouch?: boolean;
   message?: string;
 }
 

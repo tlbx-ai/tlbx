@@ -15,10 +15,10 @@ import { autoResizeAllTerminalsImmediate } from '../terminal/scaling';
 import { adjustInnerDockPositions, updateAllDockMargins } from '../web/webDock';
 import { createLogger } from '../logging';
 import { DeviceKeyboard } from './deviceKeyboard';
+import { DeviceSurface } from './deviceSurface';
 import {
   DeviceVideoStream,
   isPhysicalIphone,
-  mapDevicePoint,
   type DeviceControlState,
   type SimulatorPose,
 } from './deviceVideoStream';
@@ -27,7 +27,6 @@ const log = createLogger('androidDeviceDock');
 
 const DOCK_MIN_WIDTH = 280;
 const DOCK_DEFAULT_WIDTH = 380;
-const SWIPE_THRESHOLD_PX = 12;
 
 interface AndroidDeviceInfo {
   serial: string;
@@ -71,15 +70,6 @@ interface AndroidScreenrecordResponse {
   artifactUrl: string;
 }
 
-interface PointerStartState {
-  pointerId: number;
-  clientX: number;
-  clientY: number;
-  deviceX: number;
-  deviceY: number;
-  startedAt: number;
-}
-
 interface DeviceDockState {
   open: boolean;
   serial: string | null;
@@ -108,8 +98,26 @@ let offlineRetry: number | undefined;
 let offlineDelay = 500;
 let keyboard: DeviceKeyboard | undefined;
 let fallbackQueue = Promise.resolve();
-let pointerStart: PointerStartState | null = null;
-let lastWheelSwipeAt = 0;
+
+const surface = new DeviceSurface(
+  () => {
+    const dev = getSelectedDevice();
+    if (!isOpen || owner !== $activeSessionId.get() || !canControl(dev)) return null;
+    if (getEl('android-device-pose')?.hasAttribute('aria-busy')) return null;
+    const phone = isPhysicalIphone(dev?.serial);
+    return {
+      keyboard,
+      phone,
+      dimensions: videoStream?.getTouchDimensions(),
+      liveTouch: phone && iphoneControl?.liveTouch === true,
+      longPress: phone || !!dev?.supportsHinge,
+    };
+  },
+  sendControlOrBatch,
+  (message) => {
+    if (!videoStream?.sendControl(message)) setStatusMessage(t('connect.sidebar.closed'), true);
+  },
+);
 
 function getEl(id: string): HTMLElement | null {
   return document.getElementById(id);
@@ -199,7 +207,7 @@ function ensureVideoStream(): DeviceVideoStream | null {
     },
     onInterrupted: (reconnecting) => {
       keyboard?.reset();
-      pointerStart = null;
+      surface.cancel();
       if (reconnecting) {
         iphoneControl = undefined;
         canRequestVideo = false;
@@ -222,7 +230,7 @@ function ensureVideoStream(): DeviceVideoStream | null {
       updateIphonePanel(getSelectedDevice());
     },
     onDimensions: (w, h) => {
-      pointerStart = null;
+      surface.cancel();
       setDimensionsLabel(w, h);
       // Device Hub can also change the display outside tlbx.
       if (posePopoverOpen && (displayedPose?.width !== w || displayedPose.height !== h)) {
@@ -423,7 +431,7 @@ async function requestPose(change?: Partial<SimulatorPose>): Promise<void> {
   const { signal } = requests;
   panel.disabled = true;
   if (change) {
-    pointerStart = null;
+    surface.cancel();
     panel.setAttribute('aria-busy', 'true');
   }
   if (!change) renderPose();
@@ -513,8 +521,9 @@ function updateControls(dev: AndroidDeviceInfo | null): void {
   const input = canControl(dev);
   if (!input) {
     keyboard?.reset();
-    pointerStart = null;
+    surface.cancel();
   }
+  updateKeypad(input && !!approvedPhone());
   updateIphonePanel(dev);
   const simulator = ios && dev.isEmulator;
   showDeviceControl('back-btn', !ios && input);
@@ -532,6 +541,7 @@ function updateControls(dev: AndroidDeviceInfo | null): void {
 let displayedSerial: string | null = null;
 
 function clearDevicePreview(): void {
+  setKeypadOpen(false);
   iphoneControl = undefined;
   canRequestVideo = false;
   updateIphonePanel(null);
@@ -543,7 +553,7 @@ function clearDevicePreview(): void {
   }
   keyboard?.reset();
   fallbackQueue = Promise.resolve();
-  pointerStart = null;
+  surface.cancel();
   getEl('android-device-canvas')?.classList.add('hidden');
   getEl('android-device-screen')?.classList.add('hidden');
   getEl('android-device-recording-link')?.classList.add('hidden');
@@ -935,6 +945,7 @@ function sendControlOrBatch(
   const dev = getSelectedDevice();
   if (!isOpen || owner !== $activeSessionId.get() || !canControl(dev)) return;
   if (isPhysicalIphone(dev?.serial)) {
+    if (surface.touching) return;
     // Keep input bound to the exact approved stream and display we painted.
     // A disconnected socket must never fall back to an HTTP retry.
     const dims = videoStream?.getTouchDimensions();
@@ -951,129 +962,6 @@ function sendControlOrBatch(
     if (!signal.aborted && serial === selectedSerial && isOpen)
       await sendBatchSteps([{ action, ...payload }]);
   });
-}
-
-function mapPointerToDevice(
-  target: HTMLCanvasElement | HTMLImageElement,
-  clientX: number,
-  clientY: number,
-): { x: number; y: number; height: number } | null {
-  if (getEl('android-device-pose')?.hasAttribute('aria-busy')) return null;
-  return mapDevicePoint(target, clientX, clientY, videoStream?.getTouchDimensions());
-}
-
-function showTapRipple(target: HTMLElement, clientX: number, clientY: number): void {
-  const ripple = getEl('android-device-ripple');
-  const viewport = target.parentElement;
-  if (!ripple || !viewport) return;
-  const vpRect = viewport.getBoundingClientRect();
-  ripple.style.left = `${clientX - vpRect.left}px`;
-  ripple.style.top = `${clientY - vpRect.top}px`;
-  ripple.classList.remove('hidden');
-  // Restart CSS animation
-  ripple.style.animation = 'none';
-  ripple.getBoundingClientRect();
-  ripple.style.animation = '';
-}
-
-function handleSurfacePointerDown(
-  target: HTMLCanvasElement | HTMLImageElement,
-  event: PointerEvent,
-): void {
-  if (!event.isPrimary || event.button !== 0 || !canControl(getSelectedDevice())) return;
-  const mapped = mapPointerToDevice(target, event.clientX, event.clientY);
-  if (!mapped) return;
-
-  keyboard?.flush();
-  if (event.pointerType === 'mouse') {
-    event.preventDefault();
-    keyboard?.focus();
-  }
-  pointerStart = {
-    pointerId: event.pointerId,
-    clientX: event.clientX,
-    clientY: event.clientY,
-    deviceX: mapped.x,
-    deviceY: mapped.y,
-    startedAt: Date.now(),
-  };
-  target.setPointerCapture(event.pointerId);
-}
-
-function handleSurfacePointerUp(
-  target: HTMLCanvasElement | HTMLImageElement,
-  event: PointerEvent,
-): void {
-  if (pointerStart?.pointerId !== event.pointerId) return;
-  const start = pointerStart;
-  pointerStart = null;
-
-  const mapped = mapPointerToDevice(target, event.clientX, event.clientY);
-  if (!mapped) return;
-
-  const dist = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY);
-  showTapRipple(target, event.clientX, event.clientY);
-
-  if (dist > SWIPE_THRESHOLD_PX) {
-    const durationMs = Math.max(120, Math.min(1200, Date.now() - start.startedAt));
-    sendControlOrBatch('swipe', {
-      x1: start.deviceX,
-      y1: start.deviceY,
-      x2: mapped.x,
-      y2: mapped.y,
-      durationMs,
-    });
-    return;
-  }
-
-  const held = Date.now() - start.startedAt;
-  const longPress = getSelectedDevice()?.supportsHinge || isPhysicalIphone(selectedSerial);
-  sendControlOrBatch('tap', {
-    x: mapped.x,
-    y: mapped.y,
-    durationMs: longPress && held >= 500 ? Math.min(held, 1000) : undefined,
-  });
-}
-
-function handleSurfaceWheel(target: HTMLCanvasElement | HTMLImageElement, event: WheelEvent): void {
-  if (!canControl(getSelectedDevice()) || Math.abs(event.deltaY) < 4) return;
-  event.preventDefault();
-  const now = Date.now();
-  if (now - lastWheelSwipeAt < (isPhysicalIphone(selectedSerial) ? 220 : 140)) return;
-  lastWheelSwipeAt = now;
-
-  const center = mapPointerToDevice(target, event.clientX, event.clientY);
-  if (!center) return;
-  const span = Math.round(center.height * 0.22);
-  const dir = event.deltaY > 0 ? -1 : 1;
-  const margin = Math.round(center.height * 0.06);
-  const y1 = Math.max(
-    margin + (dir < 0 ? span : 0),
-    Math.min(center.height - margin - (dir > 0 ? span : 0), center.y),
-  );
-  const y2 = y1 + dir * span;
-  sendControlOrBatch('swipe', { x1: center.x, y1, x2: center.x, y2, durationMs: 180 });
-}
-
-function bindSurfaceInteraction(target: HTMLCanvasElement | HTMLImageElement | null): void {
-  if (!target) return;
-  const el: HTMLElement = target;
-  el.addEventListener('pointerdown', (event) => {
-    handleSurfacePointerDown(target, event);
-  });
-  el.addEventListener('pointerup', (event) => {
-    handleSurfacePointerUp(target, event);
-  });
-  el.addEventListener('lostpointercapture', (event) => {
-    if (pointerStart?.pointerId === event.pointerId) pointerStart = null;
-  });
-  el.addEventListener(
-    'wheel',
-    (event) => {
-      handleSurfaceWheel(target, event);
-    },
-    { passive: false },
-  );
 }
 
 function initResizeGrip(dock: HTMLElement): void {
@@ -1111,11 +999,11 @@ function resetDeviceTarget(): void {
   videoDismissed = false;
   window.clearTimeout(offlineRetry);
   offlineDelay = 500;
-  lastWheelSwipeAt = 0;
   requests.abort();
   setSimulatorPending(false);
   requests = new AbortController();
   busy = false;
+  surface.cancel();
   videoStream?.stop();
   clearDevicePreview();
   displayedSerial = null;
@@ -1230,6 +1118,55 @@ function bindNavigationControls(): void {
   });
 }
 
+function updateKeypad(available: boolean): void {
+  getButtonEl('iphone-keypad-toggle')?.classList.toggle('hidden', !available);
+  if (!available) setKeypadOpen(false);
+}
+
+function setKeypadOpen(open: boolean): void {
+  const pad = getEl('iphone-keypad');
+  const toggle = getButtonEl('iphone-keypad-toggle');
+  if (!pad || !toggle) return;
+  pad.hidden = !open;
+  toggle.setAttribute('aria-expanded', String(open));
+  if (open) {
+    setControlsPopoverOpen(false);
+    pad.focus({ preventScroll: true });
+  }
+}
+
+function bindIphoneKeypad(): void {
+  const pad = getEl('iphone-keypad');
+  const toggle = getButtonEl('iphone-keypad-toggle');
+  if (!pad || !toggle) return;
+  toggle.addEventListener('click', () => {
+    if (canControl(approvedPhone())) setKeypadOpen(pad.hasAttribute('hidden'));
+  });
+  // iOS may hide its secure keypad in captured frames. Forward only the
+  // individual key on the approved stream, with no draft, paste or submit.
+  const press = (key: string): void => {
+    if (pad.hidden || !canControl(approvedPhone())) return;
+    if (key === 'Escape') {
+      setKeypadOpen(false);
+      toggle.focus({ preventScroll: true });
+    } else if (key === 'Backspace') sendControlOrBatch('key', { key: 'BACKSPACE' });
+    else if (/^[0-9]$/.test(key)) sendControlOrBatch('text', { text: key });
+  };
+  pad.addEventListener('click', (event) => {
+    const button = (event.target as Element).closest('button');
+    if (!button) return;
+    if (event.detail > 0) pad.focus({ preventScroll: true });
+    press(button.value);
+  });
+  pad.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+    if (event.key !== 'Backspace' && event.key !== 'Escape' && !/^[0-9]$/.test(event.key)) return;
+    event.preventDefault();
+    if (!event.repeat) press(event.key);
+  });
+}
+
 function bindTextInputControls(): void {
   const surfaceInput = document.getElementById('android-device-keyboard');
   if (surfaceInput instanceof HTMLTextAreaElement) {
@@ -1273,6 +1210,7 @@ export function initAndroidDeviceDock(selectSession: (id: string) => void): void
 
   initResizeGrip(dock);
   bindIphoneAccess();
+  bindIphoneKeypad();
 
   getButtonEl('android-device-close')?.addEventListener('click', () => {
     closeAndroidDeviceDock();
@@ -1315,8 +1253,7 @@ export function initAndroidDeviceDock(selectSession: (id: string) => void): void
     }
   });
   bindPoseControls();
-  bindSurfaceInteraction(getCanvasEl('android-device-canvas'));
-  bindSurfaceInteraction(getImageEl('android-device-screen'));
+  surface.bind(getCanvasEl('android-device-canvas'), getImageEl('android-device-screen'));
   bindNavigationControls();
   bindTextInputControls();
 
