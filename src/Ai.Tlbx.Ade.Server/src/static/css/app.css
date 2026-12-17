@@ -25059,6 +25059,24 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   color: #f87171;
 }
 
+.system-health-device-feedback {
+  padding: 6px 12px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.system-health-device-feedback.is-ok {
+  color: #4ade80;
+}
+
+.system-health-device-feedback.is-warn {
+  color: #fbbf24;
+}
+
+.system-health-device-feedback.is-error {
+  color: #f87171;
+}
+
 .system-health-banner {
   display: flex;
   align-items: center;

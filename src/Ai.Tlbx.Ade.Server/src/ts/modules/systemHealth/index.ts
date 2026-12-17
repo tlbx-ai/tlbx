@@ -14,6 +14,7 @@ import {
 import {
   canRepairHarnessMcp,
   canUpdateHarness,
+  canUpdateTlbx,
   computeDeviceSeverity,
   computeFleetSeverity,
   deviceApiUrl,
@@ -22,6 +23,7 @@ import {
   formatFleetActionLabel,
   LOCAL_DEVICE_ID,
   summarizeDeviceActions,
+  summarizeDeviceHarnessActions,
   summarizeFleetActions,
   type FleetDeviceHealth,
   type HarnessHealth,
@@ -30,6 +32,7 @@ import {
   type SystemHealthReport,
   type SystemHealthUpdateResponse,
 } from './fleet';
+import { applyUpdate as applyLocalTlbxUpdate } from '../updating/checker';
 
 interface ActiveAction {
   key: string;
@@ -50,6 +53,9 @@ interface RowFeedback {
 }
 
 const AUTO_SELF_HEAL_STORAGE_KEY = 'tlbx:system-health:auto-self-heal';
+const TLBX_SELF_PROFILE = '__tlbx__';
+const REMOTE_TLBX_RESTART_POLL_MS = 3_000;
+const REMOTE_TLBX_RESTART_TIMEOUT_MS = 90_000;
 
 let dialogEl: HTMLDialogElement | null = null;
 let triggerBtn: HTMLButtonElement | null = null;
@@ -526,8 +532,124 @@ async function updateHarness(device: FleetDeviceHealth, harness: HarnessHealth):
   }
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+async function readErrorBody(res: Response): Promise<string> {
+  try {
+    const raw = (await res.text()).trim();
+    if (!raw) return `Update failed (HTTP ${res.status}).`;
+    try {
+      const parsed = JSON.parse(raw) as { detail?: string; message?: string; title?: string };
+      return parsed.detail || parsed.message || parsed.title || raw;
+    } catch {
+      return raw;
+    }
+  } catch {
+    return `Update failed (HTTP ${res.status}).`;
+  }
+}
+
+async function waitForRemoteTlbxRestart(
+  device: FleetDeviceHealth,
+  expectedVersion: string | null,
+): Promise<SystemHealthReport | null> {
+  const deadline = Date.now() + REMOTE_TLBX_RESTART_TIMEOUT_MS;
+  await sleep(REMOTE_TLBX_RESTART_POLL_MS);
+  while (Date.now() < deadline) {
+    const { report } = await fetchDeviceHealthReport(device.deviceId, null, true);
+    if (
+      report &&
+      (!report.tlbxUpdateAvailable ||
+        (expectedVersion !== null && report.tlbxVersion === expectedVersion))
+    ) {
+      return report;
+    }
+    await sleep(REMOTE_TLBX_RESTART_POLL_MS);
+  }
+  return null;
+}
+
+async function updateTlbxDevice(device: FleetDeviceHealth): Promise<void> {
+  if (!canUpdateTlbx(device)) return;
+  if (device.isLocal) {
+    if (dialogEl?.open) dialogEl.close();
+    await applyLocalTlbxUpdate();
+    return;
+  }
+
+  const key = actionKey(device.deviceId, TLBX_SELF_PROFILE, 'update');
+  if (activeActions.has(key)) return;
+  const fbKey = feedbackKey(device.deviceId, TLBX_SELF_PROFILE);
+  const expectedVersion = device.report?.tlbxLatestVersion ?? null;
+
+  activeActions.set(key, {
+    key,
+    deviceId: device.deviceId,
+    deviceName: device.name,
+    profile: TLBX_SELF_PROFILE,
+    name: `tlbx (${device.name})`,
+    kind: 'update',
+    label: `Updating tlbx on ${device.name}…`,
+  });
+  rowFeedback.delete(fbKey);
+  renderDialogBody();
+
+  const waitAndReport = async (): Promise<boolean> => {
+    rowFeedback.set(fbKey, {
+      tone: 'ok',
+      text: expectedVersion
+        ? `Update to v${expectedVersion} started — waiting for ${device.name} to restart…`
+        : `Update started — waiting for ${device.name} to restart…`,
+    });
+    renderDialogBody();
+    const nextReport = await waitForRemoteTlbxRestart(device, expectedVersion);
+    if (nextReport) {
+      applyDeviceReport(device.deviceId, nextReport, null);
+      rowFeedback.set(fbKey, {
+        tone: 'ok',
+        text: `Updated tlbx to v${nextReport.tlbxVersion}.`,
+      });
+      return true;
+    }
+    rowFeedback.set(fbKey, {
+      tone: 'warn',
+      text: `Update was triggered on ${device.name}, still restarting. Click Refresh shortly.`,
+    });
+    return false;
+  };
+
+  try {
+    const res = await fetch(deviceApiUrl(device.deviceId, '/api/update/apply'), {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+    if (res.ok || res.status === 502 || res.status === 503 || res.status === 504) {
+      await waitAndReport();
+    } else {
+      const message = await readErrorBody(res);
+      rowFeedback.set(fbKey, { tone: 'error', text: message });
+    }
+  } catch (err) {
+    const recovered = await waitAndReport();
+    if (!recovered) {
+      rowFeedback.set(fbKey, {
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update remote tlbx.',
+      });
+    }
+  } finally {
+    activeActions.delete(key);
+    renderDialogBody();
+  }
+}
+
 async function repairAndUpdateDevices(devices: ReadonlyArray<FleetDeviceHealth>): Promise<void> {
   const tasks: Array<Promise<void>> = [];
+  let localTlbxUpdateDevice: FleetDeviceHealth | null = null;
   for (const device of devices) {
     if (!device.online || !device.report) continue;
     for (const harness of device.report.harnesses) {
@@ -546,9 +668,20 @@ async function repairAndUpdateDevices(devices: ReadonlyArray<FleetDeviceHealth>)
         })(),
       );
     }
+    if (canUpdateTlbx(device)) {
+      if (device.isLocal) {
+        localTlbxUpdateDevice = device;
+      } else {
+        tasks.push(updateTlbxDevice(device));
+      }
+    }
   }
-  if (tasks.length === 0) return;
-  await Promise.allSettled(tasks);
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks);
+  }
+  if (localTlbxUpdateDevice) {
+    await updateTlbxDevice(localTlbxUpdateDevice);
+  }
 }
 
 function formatMcpStatus(status: string): { text: string; tone: string } {
@@ -826,9 +959,30 @@ function createDeviceHeaderActions(device: FleetDeviceHealth): HTMLDivElement {
   }
 
   if (!device.report) return right;
-  const summary = summarizeDeviceActions(device);
-  if (summary.total === 0) return right;
 
+  if (canUpdateTlbx(device)) {
+    const isUpdatingTlbx = isActionRunning(device.deviceId, TLBX_SELF_PROFILE, 'update');
+    const targetVer = device.report.tlbxLatestVersion
+      ? ` to v${device.report.tlbxLatestVersion}`
+      : '';
+    right.append(
+      createActionButton(
+        isUpdatingTlbx ? 'Updating tlbx…' : 'Update tlbx',
+        'system-health-action-btn is-accent',
+        isUpdatingTlbx,
+        isUpdatingTlbx,
+        () => {
+          void updateTlbxDevice(device);
+        },
+        `Update tlbx on ${device.name}${targetVer}`,
+      ),
+    );
+  }
+
+  const harnessSummary = summarizeDeviceHarnessActions(device);
+  if (harnessSummary.total === 0) return right;
+
+  const summary = summarizeDeviceActions(device);
   const deviceBusy = Array.from(activeActions.values()).some((a) => a.deviceId === device.deviceId);
   const cls =
     summary.repairCount > 0
@@ -898,6 +1052,14 @@ function createDeviceSection(device: FleetDeviceHealth): HTMLElement {
   if (!device.online) section.classList.add('is-offline');
 
   section.append(createDeviceHeader(device));
+
+  const tlbxFeedback = rowFeedback.get(feedbackKey(device.deviceId, TLBX_SELF_PROFILE));
+  if (tlbxFeedback) {
+    const feedbackEl = document.createElement('div');
+    feedbackEl.className = `system-health-device-feedback is-${tlbxFeedback.tone}`;
+    feedbackEl.textContent = tlbxFeedback.text;
+    section.append(feedbackEl);
+  }
 
   if (!device.online) {
     return section;
