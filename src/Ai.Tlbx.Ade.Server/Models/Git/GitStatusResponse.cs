@@ -22,6 +22,8 @@ public sealed class GitStatusResponse
     public GitLogEntry[] RecentCommits { get; set; } = [];
     public int StashCount { get; set; }
     public string RepoRoot { get; set; } = "";
+    public string? RemoteName { get; set; }
+    public string? RemoteUrl { get; set; }
     public int TotalAdditions { get; set; }
     public int TotalDeletions { get; set; }
     public bool FilesOmitted { get; set; }
