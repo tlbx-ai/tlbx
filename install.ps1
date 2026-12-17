@@ -1,47 +1,29 @@
-﻿# tlbx Windows Installer Bootstrapper
-# Usage: irm https://get.tlbx.ai/install.ps1 | iex
-# Dev:   & ([scriptblock]::Create((irm https://get.tlbx.ai/install.ps1))) -Dev
-
+# Windows PowerShell 5.1 / PowerShell 7
+# irm https://get.tlbx.ai/install.ps1 | iex
+# & ([scriptblock]::Create((irm https://get.tlbx.ai/install.ps1))) -Dev
 param(
-    [switch]$Dev,
-    [int]$Port = 0,
-    [switch]$SystemMode,
-    [switch]$UserMode,
-    [switch]$NoBrowser,
-    [switch]$NonInteractive,
-    [switch]$Uninstall,
-    [string]$ReplayFile,
-    [string]$LogFile
+    [switch]$Dev, [int]$Port, [switch]$SystemMode, [switch]$UserMode,
+    [switch]$NoBrowser, [switch]$NonInteractive, [switch]$Uninstall,
+    [SecureString]$Password, [string]$LogFile,
+    # Internal parameters for the elevated worker. No password or replay file on disk.
+    [string]$PasswordHash, [object]$WorkerStream
 )
 
+# Limit preferences, helper functions and transient secrets to this invocation, including iex.
+& {
+param($PortSpecified)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-
-# Ensure TLS 1.2 (and 1.3 where available) on Windows PowerShell 5.1
-try {
-    $tlsProtocols = [Net.SecurityProtocolType]::Tls12
-    if ([Enum]::IsDefined([Net.SecurityProtocolType], 'Tls13')) {
-        $tlsProtocols = $tlsProtocols -bor [Net.SecurityProtocolType]::Tls13
-    }
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor $tlsProtocols
-} catch {
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+    throw 'tlbx setup requires FullLanguage PowerShell. Ask your administrator for an approved installer.'
 }
-
+$state = @{ Step = 'Initializing'; Finished = $false; Lines = [Collections.Generic.List[string]]::new() }
 $BuildsOrigin = 'https://builds.tlbx.ai'
-$InstallerOrigin = 'https://get.tlbx.ai/install.ps1'
+$Channel = if ($Dev) { 'dev' } else { 'main' }
 $Arch = if ([Environment]::Is64BitOperatingSystem) { 'win-x64' } else { 'win-x86' }
 $AssetName = "mt-$Arch.zip"
-$MinPasswordLength = 10
-$MaxPasswordLength = 1024
-
-$script:LogFilePath = if (-not [string]::IsNullOrWhiteSpace($LogFile)) { $LogFile } else { $null }
-$script:LogWriter = $null
-$script:CurrentStep = 'Initializing'
-$script:TranscriptLines = [System.Collections.Generic.List[string]]::new()
-
-function Format-Timestamp {
-    return (Get-Date).ToString('HH:mm:ss')
-}
+$utf8 = [Text.UTF8Encoding]::new($false)
+$totalSteps = 9
 
 function Format-ByteSize([long]$Bytes) {
     if ($Bytes -ge 1MB) { return ('{0:N1} MB' -f ($Bytes / 1MB)) }
@@ -49,767 +31,616 @@ function Format-ByteSize([long]$Bytes) {
     return "$Bytes B"
 }
 
-function Open-LogWriter([string]$Path) {
-    if ([string]::IsNullOrWhiteSpace($Path)) { return }
-    Close-LogWriter
-    $fs = [System.IO.FileStream]::new(
-        $Path,
-        [System.IO.FileMode]::Append,
-        [System.IO.FileAccess]::Write,
-        [System.IO.FileShare]::ReadWrite
-    )
-    $sw = [System.IO.StreamWriter]::new($fs, [System.Text.UTF8Encoding]::new($false))
-    $sw.AutoFlush = $true
-    $script:LogWriter = $sw
-}
-
-function Close-LogWriter {
-    if ($null -ne $script:LogWriter) {
-        try { $script:LogWriter.Dispose() } catch {}
-        $script:LogWriter = $null
-    }
-}
-
 function Render-StructuredLine([string]$Level, [string]$Message) {
+    if ($Level -eq 'STEP') { $state.Step = $Message -replace '^\[\d\d:\d\d:\d\d\] ', '' }
+    if ($WorkerStream) { $WorkerStream.WriteLine("$Level|$Message"); return }
     $color = switch ($Level) {
-        'STEP' { 'Cyan' }
-        'OK'   { 'Green' }
-        'WARN' { 'Yellow' }
-        'ERR'  { 'Red' }
-        'OUT'  { 'DarkGray' }
-        'HB'   { 'DarkYellow' }
+        STEP { 'Cyan' }
+        OK { 'Green' }
+        WARN { 'Yellow' }
+        ERR { 'Red' }
+        HB { 'DarkYellow' }
         default { 'Gray' }
     }
+    $state.Lines.Add($Message)
     Write-Host $Message -ForegroundColor $color
-    $script:TranscriptLines.Add($Message)
-}
-
-function Write-InstallLog {
-    param(
-        [string]$Message,
-        [ValidateSet('INFO', 'STEP', 'OK', 'WARN', 'ERR', 'OUT', 'HB')]
-        [string]$Level = 'INFO',
-        [switch]$NoTimestamp
-    )
-    $line = if ($NoTimestamp) { $Message } else { "[$(Format-Timestamp)] $Message" }
-    if ($script:LogFilePath) {
-        try {
-            if ($null -eq $script:LogWriter) {
-                Open-LogWriter $script:LogFilePath
-            }
-            $script:LogWriter.WriteLine("$Level|$line")
-        } catch {
-        }
-    } else {
-        Render-StructuredLine -Level $Level -Message $line
+    if ($LogFile) {
+        try { [IO.File]::AppendAllText($LogFile, "$Message`r`n", $utf8) }
+        catch { Write-Warning "Cannot append to log '$LogFile': $($_.Exception.Message)" }
     }
 }
 
-function Write-Step {
-    param(
-        [int]$Index,
-        [int]$Total,
-        [string]$Description
-    )
-    $script:CurrentStep = "[$Index/$Total] $Description"
-    Write-InstallLog -Level 'STEP' -Message $script:CurrentStep
+function Write-InstallLog([string]$Message, [string]$Level = 'INFO') {
+    Render-StructuredLine $Level "[$(Get-Date -Format HH:mm:ss)] $Message"
+}
+
+function Write-Step([int]$Index, [string]$Description) {
+    Write-InstallLog "[$Index/$totalSteps] $Description" STEP
 }
 
 function Save-FailureTranscript {
-    $diagPath = Join-Path ([IO.Path]::GetTempPath()) 'tlbx-install-last.log'
-    try {
-        [System.IO.File]::WriteAllLines($diagPath, $script:TranscriptLines, [System.Text.UTF8Encoding]::new($false))
-        return $diagPath
-    } catch {
-        return $null
+    $name = "tlbx-install-$(Get-Date -Format yyyyMMdd-HHmmss)-$PID.log"
+    foreach ($base in @($env:TEMP, [Environment]::GetFolderPath('LocalApplicationData'), $HOME)) {
+        if (-not $base) { continue }
+        try {
+            $path = [IO.Path]::Combine($base, $name)
+            [IO.File]::WriteAllLines($path, $state.Lines, $utf8)
+            return $path
+        } catch {}
+    }
+}
+
+function New-WorkDirectory {
+    foreach ($base in @($env:TEMP, [Environment]::GetFolderPath('LocalApplicationData'))) {
+        if (-not $base -or $base -notmatch '^[A-Za-z]:\\') { continue }
+        try {
+            $dir = [IO.Path]::Combine($base, 'tlbx-' + [Guid]::NewGuid().ToString('N'))
+            [IO.Directory]::CreateDirectory($dir) | Out-Null
+            return $dir
+        } catch { Write-InstallLog "Cannot use '$base': $($_.Exception.Message)" WARN }
+    }
+    throw 'Set TEMP to a writable local folder with free space.'
+}
+
+function Invoke-FileOperation([scriptblock]$Action) {
+    for ($i = 1; ; $i++) {
+        try { & $Action; return }
+        catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($i -ge 5 -or $cause -is [IO.InvalidDataException] -or
+                ($cause -is [ComponentModel.Win32Exception] -and $cause.NativeErrorCode -in @(193, 216, 577, 1260))) { throw }
+            Write-InstallLog "File unavailable (attempt $i/5). Waiting for scans or locks: $($_.Exception.Message)" WARN
+            Start-Sleep -Seconds $i
+        }
     }
 }
 
 function Invoke-LoggedNative {
-    param(
-        [string]$FilePath,
-        [string[]]$Arguments,
-        [string]$StepLabel = 'Command',
-        [string]$StdinLine = $null,
-        [int]$TimeoutSec = 180
-    )
-    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    param([string]$FilePath, [string[]]$Arguments, [string]$StepLabel = 'Command',
+          [string]$StdinLine, [int]$TimeoutSec = 300)
+    $psi = [Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = $FilePath
+    $psi.WorkingDirectory = [IO.Path]::GetDirectoryName($FilePath)
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
-    $psi.RedirectStandardInput = ($null -ne $StdinLine)
-
-    $quotedArgs = foreach ($arg in $Arguments) {
-        if ($arg -match '[\s"]') {
-            '"' + ($arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
-        } else {
-            $arg
-        }
+    $psi.RedirectStandardInput = $true
+    $psi.StandardOutputEncoding = $utf8
+    $psi.StandardErrorEncoding = $utf8
+    $quoted = foreach ($arg in $Arguments) {
+        '"' + ($arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
     }
-    $psi.Arguments = ($quotedArgs -join ' ')
-
-    $proc = [System.Diagnostics.Process]::new()
+    $psi.Arguments = $quoted -join ' '
+    $proc = [Diagnostics.Process]::new()
     $proc.StartInfo = $psi
-
-    $queue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
-    $outTask = $null
-    $errTask = $null
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $lastOutputSec = 0.0
-    $lastHeartbeatSec = 0.0
-
+    $started = $false
     try {
-        if (-not $proc.Start()) {
-            throw "Failed to start '$FilePath'."
+        Invoke-FileOperation { if (-not $proc.Start()) { throw "Cannot start $FilePath" } }
+        $started = $true
+        $streams = @($proc.StandardOutput, $proc.StandardError)
+        $reads = @($streams[0].ReadLineAsync(), $streams[1].ReadLineAsync())
+        if ($PSBoundParameters.ContainsKey('StdinLine')) {
+            $bytes = $utf8.GetBytes("$StdinLine`n")
+            $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
         }
-
-        if ($null -ne $StdinLine) {
-            try {
-                $proc.StandardInput.WriteLine($StdinLine)
-                $proc.StandardInput.Flush()
-            } finally {
-                $proc.StandardInput.Close()
+        $proc.StandardInput.Close()
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $last = 0
+        $exited = $null
+        while ($true) {
+            $active = $false
+            for ($i = 0; $i -lt 2; $i++) {
+                if ($null -eq $reads[$i] -or -not $reads[$i].IsCompleted) { continue }
+                $line = $reads[$i].GetAwaiter().GetResult()
+                if ($null -eq $line) { $reads[$i] = $null; continue }
+                $active = $true
+                if ($line) {
+                    Write-InstallLog "  | $line" OUT
+                    $last = $sw.Elapsed.TotalSeconds
+                }
+                $reads[$i] = $streams[$i].ReadLineAsync()
             }
+            $elapsed = $sw.Elapsed.TotalSeconds
+            if ($proc.HasExited) {
+                # A detached user supervisor may still own both inherited handles.
+                if ($null -eq $exited) { $exited = $elapsed }
+                if ((!$reads[0] -and !$reads[1]) -or (!$active -and $elapsed - $exited -gt 1)) { break }
+            }
+            if ($elapsed -ge $TimeoutSec) { throw "$StepLabel timed out after $TimeoutSec seconds." }
+            if ($elapsed - $last -ge 8) {
+                Write-InstallLog "$($state.Step) - $StepLabel still running ($([int]$elapsed)s)" HB
+                $last = $elapsed
+            }
+            if (!$active) { Start-Sleep -Milliseconds 60 }
         }
-
-        $outTask = $proc.StandardOutput.ReadLineAsync()
-        $errTask = $proc.StandardError.ReadLineAsync()
-
-        while (-not $proc.HasExited -or $null -ne $outTask -or $null -ne $errTask) {
-            $emitted = $false
-
-            while ($null -ne $outTask -and $outTask.IsCompleted) {
-                $line = $outTask.GetAwaiter().GetResult()
-                if ($null -eq $line) {
-                    $outTask = $null
-                } else {
-                    if (-not [string]::IsNullOrWhiteSpace($line)) {
-                        Write-InstallLog -Level 'OUT' -Message "      | $line"
-                        $emitted = $true
-                    }
-                    $outTask = $proc.StandardOutput.ReadLineAsync()
-                }
-            }
-
-            while ($null -ne $errTask -and $errTask.IsCompleted) {
-                $line = $errTask.GetAwaiter().GetResult()
-                if ($null -eq $line) {
-                    $errTask = $null
-                } else {
-                    if (-not [string]::IsNullOrWhiteSpace($line)) {
-                        Write-InstallLog -Level 'OUT' -Message "      | $line"
-                        $emitted = $true
-                    }
-                    $errTask = $proc.StandardError.ReadLineAsync()
-                }
-            }
-
-            if ($emitted) {
-                $lastOutputSec = $sw.Elapsed.TotalSeconds
-                $lastHeartbeatSec = $lastOutputSec
-            }
-
-            if (-not $proc.HasExited) {
-                $elapsed = $sw.Elapsed.TotalSeconds
-                if ($elapsed -ge $TimeoutSec) {
-                    try { $proc.Kill() } catch {}
-                    throw "$StepLabel timed out after ${TimeoutSec}s."
-                }
-                if (($elapsed - $lastOutputSec) -ge 8 -and ($elapsed - $lastHeartbeatSec) -ge 8) {
-                    Write-InstallLog -Level 'HB' -Message ("      ... still running: $StepLabel ({0:N0}s elapsed)" -f $elapsed)
-                    $lastHeartbeatSec = $elapsed
-                }
-                Start-Sleep -Milliseconds 100
-            } elseif ($null -ne $outTask -or $null -ne $errTask) {
-                Start-Sleep -Milliseconds 25
-            }
-        }
-
-        $proc.WaitForExit()
         return $proc.ExitCode
     } finally {
+        if ($started -and !$proc.HasExited) { try { $proc.Kill() } catch {} }
         $proc.Dispose()
     }
 }
 
-function Invoke-HttpGetString {
-    param(
-        [string]$Uri,
-        [int]$TimeoutMs = 30000,
-        [int]$MaxAttempts = 3
-    )
-    $lastError = $null
-    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+function Wait-Transfer($Task, [int]$TimeoutSec) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $next = 8
+    while (!$Task.IsCompleted) {
+        if ($timer.Elapsed.TotalSeconds -ge $TimeoutSec) { throw "Network stalled for $TimeoutSec seconds." }
+        if ($timer.Elapsed.TotalSeconds -ge $next) {
+            Write-InstallLog "$($state.Step) - waiting for network ($next s)" HB
+            $next += 8
+        }
+        $null = ([IAsyncResult]$Task).AsyncWaitHandle.WaitOne(200)
+    }
+    return $Task.GetAwaiter().GetResult()
+}
+
+function Invoke-Download([string]$Uri, [string]$Destination, [long]$Size = 0) {
+    $part = "$Destination.part"
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $resp = $null
+        $output = $null
+        $req = [Net.HttpWebRequest]::Create($Uri)
+        $req.AllowAutoRedirect = $false
+        $req.UserAgent = "tlbx-installer/$Arch"
+        $req.Timeout = 30000
+        $req.ReadWriteTimeout = 60000
+        if ($PSVersionTable.PSVersion.Major -eq 5) {
+            $req.Proxy = [Net.WebRequest]::GetSystemWebProxy()
+            $req.Proxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials
+        }
         try {
-            $req = [System.Net.HttpWebRequest]::Create($Uri)
-            $req.Method = 'GET'
-            $req.AllowAutoRedirect = $false
-            $req.Timeout = $TimeoutMs
-            $req.ReadWriteTimeout = $TimeoutMs
-            $req.UserAgent = "tlbx-installer-windows/$Arch"
-            $resp = [System.Net.HttpWebResponse]$req.GetResponse()
-            try {
-                if ([int]$resp.StatusCode -lt 200 -or [int]$resp.StatusCode -ge 300) {
-                    throw "Unexpected HTTP $([int]$resp.StatusCode) from $Uri"
-                }
-                $sr = [System.IO.StreamReader]::new($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
-                try {
-                    return $sr.ReadToEnd()
-                } finally {
-                    $sr.Dispose()
-                }
-            } finally {
-                $resp.Dispose()
+            $resp = Wait-Transfer $req.GetResponseAsync() 30
+            if ([int]$resp.StatusCode -ne 200 -or $resp.ContentType -match 'text/html') {
+                throw "Unexpected HTTP $([int]$resp.StatusCode) ($($resp.ContentType)). Check redirects and captive portal."
             }
+            if ($Size -and $resp.ContentLength -gt 0 -and $resp.ContentLength -ne $Size) { throw 'Incorrect Content-Length.' }
+            $limit = if ($Size) { $Size } else { 32MB }
+            $inputStream = $resp.GetResponseStream()
+            $output = [IO.File]::Create($part)
+            $buffer = [byte[]]::new(131072)
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $last = 0
+            while (($n = Wait-Transfer ($inputStream.ReadAsync($buffer, 0, $buffer.Length)) 60) -gt 0) {
+                if ($sw.Elapsed.TotalMinutes -gt 15 -or $output.Length + $n -gt $limit) { throw 'Download exceeded time or size limit.' }
+                $output.Write($buffer, 0, $n)
+                if ($sw.Elapsed.TotalSeconds - $last -ge 2) {
+                    Write-InstallLog "Received $(Format-ByteSize $output.Length) of $(Format-ByteSize $resp.ContentLength)"
+                    $last = $sw.Elapsed.TotalSeconds
+                }
+            }
+            if (!$output.Length -or ($Size -and $output.Length -ne $Size) -or
+                ($resp.ContentLength -ge 0 -and $output.Length -ne $resp.ContentLength)) { throw 'Incomplete download.' }
+            Write-InstallLog "Received $(Format-ByteSize $output.Length)" OK
+            $output.Dispose()
+            Invoke-FileOperation { [IO.File]::Move($part, $Destination) }
+            return
         } catch {
-            $lastError = $_
-            if ($attempt -lt $MaxAttempts) {
-                Write-InstallLog -Level 'WARN' -Message "      Request failed (attempt $attempt/$MaxAttempts): $($_.Exception.Message). Retrying in 2s..."
-                Start-Sleep -Seconds 2
-            }
+            if ($attempt -eq 3) { throw }
+            Write-InstallLog "Download attempt $attempt/3 failed: $($_.Exception.GetBaseException().Message). Retrying..." WARN
+            Start-Sleep -Seconds 2
+        } finally {
+            $req.Abort()
+            if ($output) { $output.Dispose() }
+            if ($resp) { $resp.Dispose() }
+            [IO.File]::Delete($part)
         }
-    }
-    throw "Failed to fetch $Uri after $MaxAttempts attempts: $($lastError.Exception.Message)"
-}
-
-function Invoke-HttpDownloadFile {
-    param(
-        [string]$Uri,
-        [string]$DestinationPath,
-        [long]$ExpectedBytes = 0,
-        [int]$ConnectTimeoutMs = 30000,
-        [int]$ReadTimeoutMs = 60000,
-        [int]$MaxAttempts = 3
-    )
-    $lastError = $null
-    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
-        $partPath = "$DestinationPath.part"
-        try {
-            if (Test-Path -LiteralPath $partPath) {
-                Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
-            }
-
-            $req = [System.Net.HttpWebRequest]::Create($Uri)
-            $req.Method = 'GET'
-            $req.AllowAutoRedirect = $false
-            $req.Timeout = $ConnectTimeoutMs
-            $req.ReadWriteTimeout = $ReadTimeoutMs
-            $req.UserAgent = "tlbx-installer-windows/$Arch"
-
-            $resp = [System.Net.HttpWebResponse]$req.GetResponse()
-            try {
-                if ([int]$resp.StatusCode -lt 200 -or [int]$resp.StatusCode -ge 300) {
-                    throw "Unexpected HTTP $([int]$resp.StatusCode) downloading $Uri"
-                }
-                $totalBytes = if ($resp.ContentLength -gt 0) { [long]$resp.ContentLength } else { $ExpectedBytes }
-                $inStream = $resp.GetResponseStream()
-                $outStream = [System.IO.File]::Create($partPath)
-                $sw = [System.Diagnostics.Stopwatch]::StartNew()
-                $buffer = New-Object byte[] 65536
-                [long]$downloaded = 0
-                $lastReportSec = 0.0
-                $lastPctBucket = -1
-
-                try {
-                    while (($read = $inStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-                        $outStream.Write($buffer, 0, $read)
-                        $downloaded += $read
-                        $elapsed = $sw.Elapsed.TotalSeconds
-                        $pct = if ($totalBytes -gt 0) { [int][Math]::Floor(($downloaded * 100.0) / $totalBytes) } else { -1 }
-                        $pctBucket = if ($pct -ge 0) { [int][Math]::Floor($pct / 10) } else { -1 }
-
-                        if (($elapsed - $lastReportSec) -ge 2.0 -or ($pctBucket -gt $lastPctBucket -and $pctBucket -gt 0)) {
-                            $speed = if ($elapsed -gt 0.1) { Format-ByteSize ([long]($downloaded / $elapsed)) } else { '...' }
-                            if ($totalBytes -gt 0) {
-                                Write-InstallLog -Level 'INFO' -Message ("      Download progress: {0}% ({1} / {2}, {3}/s)" -f $pct, (Format-ByteSize $downloaded), (Format-ByteSize $totalBytes), $speed)
-                            } else {
-                                Write-InstallLog -Level 'INFO' -Message ("      Download progress: {0} ({1}/s)" -f (Format-ByteSize $downloaded), $speed)
-                            }
-                            $lastReportSec = $elapsed
-                            $lastPctBucket = $pctBucket
-                        }
-                    }
-                    $outStream.Flush()
-                } finally {
-                    $outStream.Dispose()
-                    $inStream.Dispose()
-                }
-
-                Move-Item -LiteralPath $partPath -Destination $DestinationPath -Force
-                $elapsedTotal = [Math]::Max(0.1, $sw.Elapsed.TotalSeconds)
-                Write-InstallLog -Level 'OK' -Message ("      Download complete ({0} in {1:N1}s, {2}/s)" -f (Format-ByteSize $downloaded), $elapsedTotal, (Format-ByteSize ([long]($downloaded / $elapsedTotal))))
-                return
-            } finally {
-                $resp.Dispose()
-            }
-        } catch {
-            $lastError = $_
-            if (Test-Path -LiteralPath $partPath) {
-                Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
-            }
-            if ($attempt -lt $MaxAttempts) {
-                Write-InstallLog -Level 'WARN' -Message "      Download interrupted (attempt $attempt/$MaxAttempts): $($_.Exception.Message). Retrying in 2s..."
-                Start-Sleep -Seconds 2
-            }
-        }
-    }
-    throw "Download failed after $MaxAttempts attempts: $($lastError.Exception.Message)"
-}
-
-function Expand-ArchiveFast {
-    param(
-        [string]$ZipPath,
-        [string]$DestinationPath
-    )
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    if (Test-Path -LiteralPath $DestinationPath) {
-        Remove-Item -LiteralPath $DestinationPath -Recurse -Force
-    }
-    New-Item -ItemType Directory -Path $DestinationPath -Force | Out-Null
-    try {
-        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
-        [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $DestinationPath)
-    } catch {
-        Write-InstallLog -Level 'WARN' -Message "      Fast unzip unavailable ($($_.Exception.Message)); falling back to Expand-Archive..."
-        Expand-Archive -LiteralPath $ZipPath -DestinationPath $DestinationPath -Force
-    }
-    $fileCount = @(Get-ChildItem -LiteralPath $DestinationPath -Recurse -File -ErrorAction SilentlyContinue).Count
-    Write-InstallLog -Level 'OK' -Message ("      Extracted {0} files in {1:N1}s" -f $fileCount, $sw.Elapsed.TotalSeconds)
-}
-
-function Restart-TlbxWindowsService {
-    param(
-        [string]$ServiceName = 'tlbx',
-        [int]$TimeoutSec = 30
-    )
-    Write-InstallLog -Level 'INFO' -Message "      Restarting Windows service '$ServiceName' (timeout ${TimeoutSec}s)..."
-    try {
-        $svc = Get-Service -Name $ServiceName -ErrorAction Stop
-        $timeout = [TimeSpan]::FromSeconds($TimeoutSec)
-        if ($svc.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
-            $svc.Stop()
-            $svc.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, $timeout)
-        }
-        $svc.Start()
-        $svc.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, $timeout)
-        Write-InstallLog -Level 'OK' -Message "      Windows service '$ServiceName' is Running."
-    } catch {
-        Write-InstallLog -Level 'WARN' -Message "      Service restart warning: $($_.Exception.Message)"
     }
 }
 
 function Test-IsElevated {
-    try {
-        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-        $principal = [Security.Principal.WindowsPrincipal]::new($id)
-        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    } catch {
-        return $false
-    }
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try { return ([Security.Principal.WindowsPrincipal]::new($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+    finally { $id.Dispose() }
 }
 
-function Test-PasswordConfigured([string]$SettingsDir) {
-    $candidates = @($SettingsDir)
-    if ($SettingsDir -ieq (Join-Path $env:ProgramData 'tlbx')) {
-        $candidates += (Join-Path $env:ProgramData 'MidTerm')
-    } elseif ($SettingsDir -ieq (Join-Path $HOME '.tlbx')) {
-        $candidates += (Join-Path $HOME '.midterm')
-    }
-    foreach ($dir in $candidates) {
-        $settingsPath = Join-Path $dir 'settings.json'
-        if (-not (Test-Path -LiteralPath $settingsPath)) { continue }
+function Test-PasswordConfigured([string[]]$Directories) {
+    foreach ($dir in $Directories) {
+        $file = [IO.Path]::Combine($dir, 'secrets.bin')
+        if (!(Test-Path -LiteralPath $file)) { continue }
         try {
-            $json = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
-            if (-not [string]::IsNullOrWhiteSpace([string]$json.passwordHash)) {
-                return $true
-            }
-        } catch {
-        }
+            $data = [IO.File]::ReadAllText($file) | ConvertFrom-Json
+            if (!$data -or $data -isnot [pscustomobject]) { throw 'Invalid secret store.' }
+            $key = $data.PSObject.Properties['midterm.password_hash']
+            if ($key -and $key.Value) { return $true }
+            # Migration never replaces an existing store with a legacy one.
+            if ($dir -eq $Directories[0]) { return $false }
+            throw 'Legacy store has no password. Back it up before migration.'
+        } catch { throw "Cannot inspect '$file'. Check permissions or restore your secret store before reinstalling." }
     }
     return $false
 }
 
-function Read-PlainPassword {
-    for ($attempt = 0; $attempt -lt 3; $attempt++) {
-        $sec1 = Read-Host "New password (min $MinPasswordLength chars)" -AsSecureString
-        $sec2 = Read-Host 'Confirm password' -AsSecureString
-        $b1 = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec1)
-        $b2 = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec2)
-        try {
-            $p1 = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b1)
-            $p2 = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b2)
-        } finally {
-            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b1)
-            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b2)
+function Get-PasswordHash([SecureString]$Secret, [SecureString]$Confirm) {
+    if (!$Secret -or $Secret.Length -lt 10 -or $Secret.Length -gt 1024) { throw 'Use 10 to 1024 characters.' }
+    $marshal = [Runtime.InteropServices.Marshal]
+    $first = $marshal::SecureStringToBSTR($Secret)
+    try {
+        $plain = $marshal::PtrToStringBSTR($first)
+        if ($PSBoundParameters.ContainsKey('Confirm')) {
+            if ($null -eq $Confirm) { throw 'Input cancelled.' }
+            $second = $marshal::SecureStringToBSTR($Confirm)
+            try {
+                if (![string]::Equals($plain, $marshal::PtrToStringBSTR($second), [StringComparison]::Ordinal)) { throw 'Passwords do not match.' }
+            } finally { $marshal::ZeroFreeBSTR($second) }
         }
-        if ([string]::IsNullOrEmpty($p1) -or $p1.Length -lt $MinPasswordLength -or $p1.Length -gt $MaxPasswordLength) {
-            Write-Host "  Password must be between $MinPasswordLength and $MaxPasswordLength characters." -ForegroundColor Red
-            continue
-        }
-        if ($p1 -cne $p2) {
-            Write-Host '  Passwords do not match. Try again.' -ForegroundColor Red
-            continue
-        }
-        return $p1
+        $kdf = [Security.Cryptography.Rfc2898DeriveBytes]::new($plain, 32, 600000, [Security.Cryptography.HashAlgorithmName]::SHA256)
+        try { return '$PBKDF2$600000$' + [Convert]::ToBase64String($kdf.Salt) + '$' + [Convert]::ToBase64String($kdf.GetBytes(32)) }
+        finally { $kdf.Dispose() }
+    } finally { $marshal::ZeroFreeBSTR($first) }
+}
+
+function Read-LoginHash {
+    for ($i = 1; $i -le 3; $i++) {
+        $first = Read-Host 'New login password (10-1024 characters)' -AsSecureString
+        if ($null -eq $first) { throw 'Password input cancelled.' }
+        $second = Read-Host 'Confirm password' -AsSecureString
+        if ($null -eq $second) { throw 'Password input cancelled.' }
+        try { return Get-PasswordHash $first $second }
+        catch { Write-InstallLog $_.Exception.Message WARN }
+        finally { $first.Dispose(); $second.Dispose() }
     }
-    throw 'Password setup cancelled after 3 invalid attempts.'
+    throw 'Password setup cancelled after 3 attempts.'
 }
 
 function Get-SelfScriptContent {
-    if ($null -ne $MyInvocation.MyCommand -and $null -ne $MyInvocation.MyCommand.ScriptBlock) {
-        $text = $MyInvocation.MyCommand.ScriptBlock.ToString()
-        if (-not [string]::IsNullOrWhiteSpace($text)) { return $text }
-    }
-    if (-not [string]::IsNullOrWhiteSpace($PSCommandPath) -and (Test-Path -LiteralPath $PSCommandPath -PathType Leaf)) {
-        return Get-Content -LiteralPath $PSCommandPath -Raw -Encoding UTF8
-    }
-    return Invoke-HttpGetString -Uri $InstallerOrigin -TimeoutMs 30000 -MaxAttempts 2
+    # Function MyInvocation points to this helper. Walk its AST to the file/iex root.
+    $ast = (${function:Get-SelfScriptContent}).Ast
+    while ($null -ne $ast.Parent) { $ast = $ast.Parent }
+    return $ast.Extent.Text
 }
 
-function New-ElevationHandoffDir {
-    $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $base = Join-Path ([IO.Path]::GetTempPath()) ("tlbx-elev-" + [Guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $base -Force | Out-Null
-    # Grant current user, Administrators, and SYSTEM full control so separate-account UAC can access it
-    & icacls.exe $base /inheritance:r /grant:r "*$($userSid):(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
-    return $base
-}
-
-function Read-StreamedLogLines {
-    param(
-        [System.IO.StreamReader]$Reader
-    )
-    $count = 0
-    while ($null -ne ($raw = $Reader.ReadLine())) {
-        if ($raw -match '^(INFO|STEP|OK|WARN|ERR|OUT|HB)\|(.*)$') {
-            $lvl = $Matches[1]
-            $msg = $Matches[2]
-            if ($lvl -eq 'STEP') { $script:CurrentStep = $msg }
-            Render-StructuredLine -Level $lvl -Message $msg
-        } elseif (-not [string]::IsNullOrWhiteSpace($raw)) {
-            Render-StructuredLine -Level 'INFO' -Message $raw
-        }
-        $count++
+function New-WorkerPipe($Name) {
+    $acl = [IO.Pipes.PipeSecurity]::new()
+    foreach ($sid in @('S-1-5-32-544', 'S-1-5-18')) {
+        $acl.AddAccessRule([IO.Pipes.PipeAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid), 'ReadWrite', 'Allow'))
     }
-    return $count
-}
-
-if ($Uninstall) {
-    $candidates = @(
-        (Join-Path $env:ProgramFiles 'tlbx\tlbx.exe'),
-        (Join-Path $env:LOCALAPPDATA 'tlbx\tlbx.exe')
-    ) | Where-Object { Test-Path -LiteralPath $_ }
-    if (-not $candidates) {
-        Write-Host 'tlbx is not installed.' -ForegroundColor Yellow
-        return
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+        return [IO.Pipes.NamedPipeServerStreamAcl]::Create($Name, 'InOut', 1, 'Byte', 'Asynchronous', 65536, 65536, $acl)
     }
-    & $candidates[0] uninstall --yes
-    exit $LASTEXITCODE
+    return [IO.Pipes.NamedPipeServerStream]::new($Name, 'InOut', 1, 'Byte', 'Asynchronous', 65536, 65536, $acl)
 }
 
-# Replay mode (hidden elevated child process spawned by UAC handoff)
-$plainPassword = $null
-$useSystemMode = $false
-if (-not [string]::IsNullOrWhiteSpace($ReplayFile)) {
+function Invoke-ElevatedSetup {
+    $name = 'tlbx-' + [Guid]::NewGuid().ToString('N')
+    $packet = @{ body = Get-SelfScriptContent; dev = [bool]$Dev; port = $Port; hash = $PasswordHash } | ConvertTo-Json -Compress
+    $bytes = $utf8.GetBytes($packet)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = [Convert]::ToBase64String($sha.ComputeHash($bytes)) } finally { $sha.Dispose() }
+    # Bind the payload to this UAC request. Never run a mutable script from the caller's TEMP.
+    $bootstrap = @'
+$ErrorActionPreference = 'Stop'
+$pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'PIPE_NAME', 'InOut', 'None', 'Identification')
+try {
+    $pipe.Connect(30000)
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    $writer = [IO.StreamWriter]::new($pipe, $utf8)
+    $writer.AutoFlush = $true
+    $reader = [IO.StreamReader]::new($pipe, $utf8)
+    $bytes = [Convert]::FromBase64String($reader.ReadLine())
+    if ([Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)) -cne 'PACKET_HASH') {
+        throw 'Elevation payload verification failed.'
+    }
+    $p = $utf8.GetString($bytes) | ConvertFrom-Json
+    & ([scriptblock]::Create($p.body)) -Dev:$p.dev -Port $p.port -SystemMode -NonInteractive -NoBrowser -PasswordHash $p.hash -WorkerStream $writer *>&1 |
+        ForEach-Object { $writer.WriteLine("OUT|[$(Get-Date -Format HH:mm:ss)] $_") }
+    $writer.WriteLine('DONE|ok')
+} catch {
+    if ($writer) { $writer.WriteLine("ERR|[$(Get-Date -Format HH:mm:ss)] $($_.Exception.Message)") }
+    exit 1
+} finally { $pipe.Dispose() }
+'@
+    $bootstrap = $bootstrap.Replace('PIPE_NAME', $name).Replace('PACKET_HASH', $digest)
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
+    $system = if ([Environment]::Is64BitOperatingSystem -and ![Environment]::Is64BitProcess) { 'Sysnative' } else { 'System32' }
+    $shell = "$env:SystemRoot\$system\WindowsPowerShell\v1.0\powershell.exe"
+    $pipe = New-WorkerPipe $name
+    $child = $null
     try {
-        if ($script:LogFilePath) {
-            Open-LogWriter $script:LogFilePath
-        }
-        Write-InstallLog -Level 'INFO' -Message "Elevated installer worker started (PID $PID, PowerShell $($PSVersionTable.PSVersion))."
-        if (-not (Test-Path -LiteralPath $ReplayFile -PathType Leaf)) {
-            throw "Elevated replay file not found: $ReplayFile"
-        }
-        $replay = Get-Content -LiteralPath $ReplayFile -Raw -Encoding UTF8 | ConvertFrom-Json
-        Remove-Item -LiteralPath $ReplayFile -Force -ErrorAction SilentlyContinue
-
-        if (-not $script:LogFilePath -and $replay.logPath) {
-            $script:LogFilePath = [string]$replay.logPath
-            Open-LogWriter $script:LogFilePath
-        }
-        $Dev = [bool]$replay.dev
-        $Port = [int]$replay.port
-        $NoBrowser = $true
-        $NonInteractive = $true
-        $useSystemMode = $true
-        $plainPassword = if ($replay.password) { [string]$replay.password } else { $null }
-    } catch {
-        Write-InstallLog -Level 'ERR' -Message "ERROR during elevated startup: $($_.Exception.Message)"
-        Close-LogWriter
-        exit 1
-    }
-} else {
-    $Channel = if ($Dev) { 'dev' } else { 'main' }
-    Write-InstallLog -Level 'STEP' -Message "tlbx Windows Installer ($Arch, channel: $Channel, PowerShell $($PSVersionTable.PSVersion))"
-
-    $isElevated = Test-IsElevated
-    $interactive = (-not $NonInteractive) -and [Environment]::UserInteractive
-
-    # 1. Choose install mode (System-wide Windows Service vs. Current User)
-    if ($SystemMode) {
-        $useSystemMode = $true
-    } elseif ($UserMode) {
-        $useSystemMode = $false
-    } elseif ($interactive) {
-        Write-Host ''
-        Write-Host 'Install mode:' -ForegroundColor White
-        Write-Host '  [1] System-wide Windows Service (recommended, starts on boot, requires Admin/UAC)'
-        Write-Host '  [2] Current user only (no Admin required)'
-        $choice = (Read-Host 'Choose [1/2] (default: 1)').Trim()
-        $useSystemMode = ($choice -ne '2')
-    } else {
-        $useSystemMode = $isElevated
-    }
-
-    # 2. Ask for port if not explicitly provided
-    if ($Port -le 0) {
-        if ($interactive) {
-            $portInput = (Read-Host 'Port (default: 2000)').Trim()
-            if ([string]::IsNullOrWhiteSpace($portInput)) {
-                $Port = 2000
-            } elseif (($portInput -match '^\d+$') -and ([int]$portInput -ge 1) -and ([int]$portInput -le 65535)) {
-                $Port = [int]$portInput
-            } else {
-                throw "Invalid port '$portInput'. Expected a number between 1 and 65535."
-            }
-        } else {
-            $Port = 2000
-        }
-    }
-
-    # 3. Collect password BEFORE elevation so the elevated leg runs silently with zero second-window prompts
-    $previewSettingsDir = if ($useSystemMode) { Join-Path $env:ProgramData 'tlbx' } else { Join-Path $HOME '.tlbx' }
-    if ($interactive -and -not (Test-PasswordConfigured $previewSettingsDir)) {
-        Write-Host ''
-        Write-Host 'Configure your tlbx login password:' -ForegroundColor Cyan
-        $plainPassword = Read-PlainPassword
-    }
-
-    $modeLabel = if ($useSystemMode) { 'System-wide Windows Service' } else { 'Current user' }
-    Write-InstallLog -Level 'INFO' -Message "Selected: $modeLabel | Port: $Port | Channel: $Channel | Admin: $isElevated"
-
-    # 4. If System-wide was chosen from a non-admin shell, hand off via hidden elevated child & stream output live
-    if ($useSystemMode -and -not $isElevated) {
-        Write-Host ''
-        $script:CurrentStep = 'UAC elevation'
-        Write-InstallLog -Level 'WARN' -Message '[UAC] Requesting Administrator privileges — approve the Windows UAC prompt (check taskbar if behind window)...'
-
-        $handoffDir = New-ElevationHandoffDir
-        $elevatedScript = Join-Path $handoffDir 'tlbx-install-elevated.ps1'
-        $replayPath = Join-Path $handoffDir 'tlbx-install-replay.json'
-        $logPath = Join-Path $handoffDir 'install.log'
-        New-Item -ItemType File -Path $logPath -Force | Out-Null
-
-        $scriptBody = Get-SelfScriptContent
-        [System.IO.File]::WriteAllText($elevatedScript, $scriptBody, [System.Text.UTF8Encoding]::new($false))
-        $replayJson = @{
-            dev      = [bool]$Dev
-            port     = [int]$Port
-            password = $plainPassword
-            logPath  = $logPath
-        } | ConvertTo-Json -Compress
-        [System.IO.File]::WriteAllText($replayPath, $replayJson, [System.Text.UTF8Encoding]::new($false))
-
-        $shellExe = (Get-Process -Id $PID).Path
-        $argString = "-NoProfile -ExecutionPolicy Bypass -File `"$elevatedScript`" -ReplayFile `"$replayPath`" -LogFile `"$logPath`""
-
-        $readStream = $null
-        $reader = $null
+        $connect = $pipe.WaitForConnectionAsync()
         try {
-            try {
-                $child = Start-Process -FilePath $shellExe -ArgumentList $argString -Verb RunAs -WindowStyle Hidden -PassThru -ErrorAction Stop
-            } catch [System.ComponentModel.Win32Exception] {
-                if ($_.Exception.NativeErrorCode -eq 1223) {
-                    Write-InstallLog -Level 'WARN' -Message 'UAC elevation was cancelled by user.'
-                    Write-InstallLog -Level 'INFO' -Message 'Tip: Re-run and choose [2] Current user only to install without Administrator privileges.'
-                    return
-                }
-                throw
+            $child = Start-Process -FilePath $shell -WorkingDirectory $env:SystemRoot -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -Verb RunAs -WindowStyle Hidden -PassThru
+        } catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -is [ComponentModel.Win32Exception] -and $cause.NativeErrorCode -eq 1223) {
+                throw 'UAC cancelled (1223). Run again with -UserMode to install without administrator rights.'
             }
-
-            Write-InstallLog -Level 'OK' -Message "[UAC] Approved (elevated PID $($child.Id)). Streaming elevated installation into this console..."
-
-            $readStream = [System.IO.FileStream]::new(
-                $logPath,
-                [System.IO.FileMode]::Open,
-                [System.IO.FileAccess]::Read,
-                [System.IO.FileShare]::ReadWrite
-            )
-            $reader = [System.IO.StreamReader]::new($readStream, [System.Text.Encoding]::UTF8)
-
-            $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            $lastActivitySec = 0.0
-            $lastHeartbeatSec = 0.0
-            $totalLines = 0
-
-            while (-not $child.HasExited) {
-                $n = Read-StreamedLogLines -Reader $reader
-                if ($n -gt 0) {
-                    $totalLines += $n
-                    $lastActivitySec = $sw.Elapsed.TotalSeconds
-                    $lastHeartbeatSec = $lastActivitySec
-                } else {
-                    $elapsed = $sw.Elapsed.TotalSeconds
-                    if (($elapsed - $lastActivitySec) -ge 8 -and ($elapsed - $lastHeartbeatSec) -ge 8) {
-                        if ($totalLines -eq 0) {
-                            Write-InstallLog -Level 'HB' -Message ("      ... waiting for elevated PowerShell to start ({0:N0}s elapsed; antivirus may be scanning)..." -f $elapsed)
-                        } else {
-                            Write-InstallLog -Level 'HB' -Message ("      ... still running: $($script:CurrentStep) ({0:N0}s elapsed)" -f $elapsed)
-                        }
-                        $lastHeartbeatSec = $elapsed
-                    }
+            throw "Cannot elevate. Check UAC policy or use -UserMode. $($cause.Message)"
+        }
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $last = 0
+        while (!$connect.IsCompleted) {
+            if ($child.HasExited -or $timer.Elapsed.TotalSeconds -gt 60) { throw 'Elevated PowerShell did not connect. Check application control and PowerShell policy.' }
+            if ($timer.Elapsed.TotalSeconds - $last -gt 8) {
+                Write-InstallLog "$($state.Step) - waiting for elevated PowerShell..." HB
+                $last = $timer.Elapsed.TotalSeconds
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        $null = $connect.GetAwaiter().GetResult()
+        $send = $utf8.GetBytes([Convert]::ToBase64String($bytes) + "`n")
+        if (!$pipe.WriteAsync($send, 0, $send.Length).Wait(30000)) { throw 'Timed out sending setup options.' }
+        $reader = [IO.StreamReader]::new($pipe, $utf8)
+        $done = $false
+        while ($true) {
+            $read = $reader.ReadLineAsync()
+            while (!$read.IsCompleted) {
+                if ($timer.Elapsed.TotalSeconds - $last -ge 8) {
+                    Write-InstallLog "$($state.Step) - elevated setup still running ($([int]$timer.Elapsed.TotalSeconds)s)" HB
+                    $last = $timer.Elapsed.TotalSeconds
                 }
+                if ($timer.Elapsed.TotalMinutes -gt 60) { throw 'Elevated setup timed out. Check service status before retrying.' }
                 Start-Sleep -Milliseconds 100
             }
-
-            $child.WaitForExit()
-            Start-Sleep -Milliseconds 150
-            $null = Read-StreamedLogLines -Reader $reader
-
-            if ($child.ExitCode -ne 0) {
-                $diagLog = Save-FailureTranscript
-                Write-InstallLog -Level 'ERR' -Message "Elevated installation failed during '$($script:CurrentStep)' (exit code $($child.ExitCode))."
-                if ($diagLog) {
-                    Write-InstallLog -Level 'WARN' -Message "Full installation log saved to: $diagLog"
-                }
-                throw "Elevated installation failed with exit code $($child.ExitCode)."
-            }
-        } finally {
-            if ($null -ne $reader) { try { $reader.Dispose() } catch {} }
-            if ($null -ne $readStream) { try { $readStream.Dispose() } catch {} }
-            Remove-Item -LiteralPath $handoffDir -Recurse -Force -ErrorAction SilentlyContinue
+            $raw = $read.GetAwaiter().GetResult()
+            if ($null -eq $raw) { break }
+            $last = $timer.Elapsed.TotalSeconds
+            if ($raw -eq 'DONE|ok') { $done = $true; continue }
+            if ($raw -match '^([A-Z]+)\|(.*)$') { Render-StructuredLine $Matches[1] $Matches[2] }
+            else { Render-StructuredLine OUT $raw }
         }
-
-        # Refresh PATH in the current PowerShell session and open browser in the user's desktop session
-        $sysRoot = Join-Path $env:ProgramFiles 'tlbx'
-        $pathEntries = ($env:PATH -split ';') | Where-Object { $_ }
-        if (-not ($pathEntries | Where-Object { $_.TrimEnd('\') -ieq $sysRoot.TrimEnd('\') })) {
-            $env:PATH = "$sysRoot;$env:PATH"
-        }
-        $installedTlbx = Join-Path $sysRoot 'tlbx.exe'
-        if (-not $NoBrowser -and (Test-Path -LiteralPath $installedTlbx)) {
-            Write-InstallLog -Level 'STEP' -Message '[7/7] Opening tlbx in browser...'
-            & $installedTlbx open
-        }
-        Write-InstallLog -Level 'OK' -Message "Installation complete! tlbx is ready on port $Port."
-        return
+        if (!$child.WaitForExit(10000) -or $child.ExitCode -ne 0 -or !$done) { throw 'Elevated setup failed or the output stream was interrupted.' }
+    } finally {
+        $pipe.Dispose()
+        if ($child) { $child.Dispose() }
     }
 }
 
-$Channel = if ($Dev) { 'dev' } else { 'main' }
-$totalSteps = 7
-
-try {
-    $catalogUrl = "$BuildsOrigin/v1/channels/$Channel/releases.json"
-    Write-Step -Index 1 -Total $totalSteps -Description "Checking release catalog ($Channel)..."
-    $catalogRaw = Invoke-HttpGetString -Uri $catalogUrl -TimeoutMs 30000 -MaxAttempts 3
-    $releases = $catalogRaw | ConvertFrom-Json
-    $release = @($releases) | Where-Object {
-        @($_.assets | Where-Object { $_.name -ceq $AssetName }).Count -eq 1
-    } | Select-Object -First 1
-
-    if (-not $release) {
-        throw "No release found for $AssetName on channel '$Channel'."
+function Get-LocalEndpoint {
+    # Only loopback uses the self-signed certificate. Never follow a redirect or use a proxy.
+    foreach ($scheme in @('https','http')) {
+        try {
+            $request = New-Object -ComObject WinHttp.WinHttpRequest.5.1
+            $request.SetProxy(1)
+            $request.SetTimeouts(1500, 1500, 1500, 1500)
+            $request.Open('GET', "${scheme}://127.0.0.1:$Port/api/version", $false)
+            $request.Option(6) = $false
+            if ($scheme -eq 'https') { $request.Option(4) = 0x3300 }
+            $request.Send()
+            if ($request.Status -in @(401,503) -and $request.GetResponseHeader('X-MidTerm-Auth-Required') -eq 'true') {
+                return @{ Scheme = $scheme; Password = $request.Status -eq 401 }
+            }
+        } catch { continue }
     }
+}
 
-    $asset = @($release.assets | Where-Object { $_.name -ceq $AssetName })[0]
-    $tag = [string]$release.tag_name
-    $expectedSha = ([string]$asset.digest) -replace '^sha256:', ''
-    $assetSize = if ($asset.size) { [long]$asset.size } else { 0 }
-    if ($expectedSha -notmatch '^[0-9a-fA-F]{64}$') {
-        throw "Catalog entry for $tag is missing a valid SHA256 digest."
+function Test-InstallPort {
+    $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    if (!($listeners | Where-Object { $_.Port -eq $Port })) { return }
+    if (!(Get-LocalEndpoint)) { throw "Port $Port is occupied by another application. Stop it or use -Port with a free port." }
+    Write-InstallLog "An existing tlbx/MidTerm instance is listening on port $Port." WARN
+    if (![IO.File]::Exists("$root\tlbx.exe") -and !(Test-Path -LiteralPath $settings[1])) {
+        throw 'Check the existing installation scope or choose another -Port.'
     }
+}
 
-    $sizeNote = if ($assetSize -gt 0) { ", $(Format-ByteSize $assetSize)" } else { '' }
-    Write-InstallLog -Level 'OK' -Message "      Found tlbx $tag ($AssetName$sizeNote)"
-
-    $tempDir = Join-Path ([IO.Path]::GetTempPath()) ("tlbx-bootstrap-" + [Guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+function Assert-SignedPackage([string]$Directory, [string]$Version) {
+    # Manifest v2, using the release key in scripts/publish-builds.ps1. Windows
+    # PowerShell's CNG API expects an ECS3 public blob and fixed-width r || s.
+    $spki = [Convert]::FromBase64String('MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE9txOtWhrtgO7q8Hlpe7tzv8ARMHaLYpO1JFm9psIc6LyBMLgwgz0GXfL+kU7iDVK0GyE6q2nsz7AEhKfwfbQY7d+k/WKPDEvV6OzYIYStxW4v2mAKNY1XHyuOntapcb/')
+    $blob = [byte[]](@(69,67,83,51,48,0,0,0) + $spki[-96..-1])
+    $manifest = [IO.File]::ReadAllText("$Directory\version.json") | ConvertFrom-Json
+    $payload = [Convert]::FromBase64String($manifest.signedPayload)
+    $der = [Convert]::FromBase64String($manifest.metadataSignature)
+    if ($der.Length -gt 104 -or $der[0] -ne 48 -or $der[1] -ne $der.Length - 2) { throw 'Malformed signature.' }
+    $signature = [byte[]]::new(96)
+    $cursor = 2
+    foreach ($end in @(48,96)) {
+        $length = $der[$cursor + 1]
+        if ($der[$cursor] -ne 2 -or $length -lt 1 -or $length -gt 49) { throw 'Invalid signature integer.' }
+        $cursor += 2
+        if ($length -eq 49 -and $der[$cursor] -ne 0) { throw 'Oversized signature integer.' }
+        $cursor += $length
+        $count = [Math]::Min(48, [int]$length)
+        [Array]::Copy($der, $cursor - $count, $signature, $end - $count, $count)
+    }
+    if ($cursor -ne $der.Length) { throw 'Unexpected signature length.' }
+    $key = [Security.Cryptography.CngKey]::Import($blob, [Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+    $verifier = [Security.Cryptography.ECDsaCng]::new($key)
     try {
-        $zipPath = Join-Path $tempDir $AssetName
-        $extractDir = Join-Path $tempDir 'payload'
+        $verifier.HashAlgorithm = [Security.Cryptography.CngAlgorithm]::Sha256
+        if (!$verifier.VerifyData($payload, $signature)) { throw 'Release signature verification failed.' }
+    } finally { $verifier.Dispose(); $key.Dispose() }
+    $signed = $utf8.GetString($payload) | ConvertFrom-Json
+    $track = if ($Dev) { 'dev' } else { 'stable' }
+    if ($signed.signatureVersion -ne 2 -or $signed.web -cne $Version -or $signed.platform -cne $Arch -or $signed.channel -cne $track) {
+        throw 'Signed version, platform or channel does not match the catalog.'
+    }
+    foreach ($file in [IO.Directory]::GetFiles($Directory, '*.exe')) {
+        $name = [IO.Path]::GetFileName($file)
+        $hash = Invoke-FileOperation { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash }
+        if ($hash -ine $signed.checksums.$name) { throw "Signed checksum mismatch for $name." }
+    }
+    Write-InstallLog 'Release signature and executable checksums verified.' OK
+}
 
-        Write-Step -Index 2 -Total $totalSteps -Description "Downloading tlbx $tag ($AssetName$sizeNote)..."
-        Invoke-HttpDownloadFile -Uri ([string]$asset.browser_download_url) -DestinationPath $zipPath -ExpectedBytes $assetSize
+function Install-Package {
+    Write-Step 3 "Checking release catalog ($Channel, $Arch)..."
+    $temp = New-WorkDirectory
+    try {
+        $catalog = Join-Path $temp 'releases.json'
+        Invoke-Download "$BuildsOrigin/v1/channels/$Channel/releases.json" $catalog
+        $json = [IO.File]::ReadAllText($catalog)
+        if ($json -notmatch '^\s*\[') { throw 'Expected a JSON catalog. Check proxy, filtering or captive portal.' }
+        $releases = $json | ConvertFrom-Json
+        $release = $releases | Where-Object {
+            @($_.assets | Where-Object { $_.name -ceq $AssetName }).Count -eq 1
+        } | Select-Object -First 1
+        if (!$release) { throw "No $AssetName build is available for $Channel." }
+        $asset = @($release.assets | Where-Object { $_.name -ceq $AssetName })[0]
+        $tag = [string]$release.tag_name
+        $expected = ([string]$asset.digest) -replace '^sha256:', ''
+        $size = [long]$asset.size
+        if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?\z' -or
+            $expected -notmatch '^[a-f0-9]{64}\z' -or $size -le 0 -or $size -gt 1GB) { throw 'Invalid release metadata.' }
+        $version = $tag.Substring(1)
+        $url = "$BuildsOrigin/$Channel/$version/$Arch/$AssetName"
+        if ($asset.browser_download_url -cne $url) { throw 'Unexpected release URL. Check proxy or catalog integrity.' }
+        Write-Step 4 "Downloading tlbx $tag ($(Format-ByteSize $size))..."
+        $zip = Join-Path $temp $AssetName
+        Invoke-Download $url $zip $size
+        Write-Step 5 'Verifying SHA-256...'
+        $actual = Invoke-FileOperation { (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash }
+        if ($actual -ine $expected) { throw 'SHA-256 mismatch. Discarding the download. Check proxy or security filtering.' }
 
-        Write-Step -Index 3 -Total $totalSteps -Description 'Verifying SHA-256 checksum...'
-        $actualSha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
-        if ($actualSha -ine $expectedSha) {
-            throw "SHA256 verification failed for $AssetName (expected $expectedSha, got $actualSha)."
-        }
-        Write-InstallLog -Level 'OK' -Message "      SHA-256 verified ($($actualSha.Substring(0, 12).ToLowerInvariant())...)"
-
-        Write-Step -Index 4 -Total $totalSteps -Description 'Extracting release archive...'
-        Expand-ArchiveFast -ZipPath $zipPath -DestinationPath $extractDir
-        $supervisorExe = Join-Path $extractDir 'tlbx.exe'
-        if (-not (Test-Path -LiteralPath $supervisorExe)) {
-            throw "Downloaded archive $AssetName does not contain tlbx.exe."
-        }
-
-        $modeDesc = if ($useSystemMode) { 'system service' } else { 'current user' }
-        Write-Step -Index 5 -Total $totalSteps -Description "Running tlbx setup ($modeDesc, port $Port)..."
-        $setupArgs = @('setup', '--from-dir', $extractDir, '--port', "$Port", '--no-browser')
-        if ($useSystemMode) { $setupArgs += '--system' } else { $setupArgs += '--user' }
-
-        $setupSw = [System.Diagnostics.Stopwatch]::StartNew()
-        $setupExit = Invoke-LoggedNative -FilePath $supervisorExe -Arguments $setupArgs -StepLabel 'tlbx setup' -TimeoutSec 180
-        if ($setupExit -ne 0) {
-            throw "tlbx setup failed with exit code $setupExit."
-        }
-        Write-InstallLog -Level 'OK' -Message ("      tlbx setup completed in {0:N1}s." -f $setupSw.Elapsed.TotalSeconds)
-
-        $targetInstallRoot = if ($useSystemMode) { Join-Path $env:ProgramFiles 'tlbx' } else { Join-Path $env:LOCALAPPDATA 'tlbx' }
-        $targetSettingsDir = if ($useSystemMode) { Join-Path $env:ProgramData 'tlbx' } else { Join-Path $HOME '.tlbx' }
-        $installedTlbx = Join-Path $targetInstallRoot 'tlbx.exe'
-
-        Write-Step -Index 6 -Total $totalSteps -Description 'Finalizing authentication and service state...'
-        if ($plainPassword -and (Test-Path -LiteralPath $installedTlbx) -and -not (Test-PasswordConfigured $targetSettingsDir)) {
-            Write-InstallLog -Level 'INFO' -Message '      Applying configured login password...'
-            $pwArgs = @('--set-password', '--settings-dir', $targetSettingsDir)
-            if ($useSystemMode) { $pwArgs += '--service-mode' }
-            $pwExit = Invoke-LoggedNative -FilePath $installedTlbx -Arguments $pwArgs -StepLabel 'tlbx --set-password' -StdinLine $plainPassword -TimeoutSec 30
-            if ($pwExit -ne 0) {
-                throw "Failed to save password (exit code $pwExit)."
+        Write-Step 6 'Extracting and checking runtime binaries...'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = Invoke-FileOperation { [IO.Compression.ZipFile]::OpenRead($zip) }
+        try {
+            $allowed = @('version.json','runtime-inputs.json','SHA256SUMS.txt','THIRD-PARTY-LICENSES.txt',
+                'tlbx.exe','tlbx-server.exe','tlbx-agent.exe','tlbx-pty.exe','tlbx-tmux.exe','conpty.dll',
+                'mt.exe','mthost.exe','mtagenthost.exe','mttmux.exe','x64/','x86/','arm64/',
+                'x64/OpenConsole.exe','x86/OpenConsole.exe','arm64/OpenConsole.exe')
+            $expanded = 0L
+            foreach ($entry in $archive.Entries) {
+                $expanded += $entry.Length
+                if ($entry.FullName -cnotin $allowed -or $expanded -gt 2GB) { throw 'Unexpected archive path or expanded size.' }
             }
-            if ($useSystemMode) {
-                Restart-TlbxWindowsService -ServiceName 'tlbx' -TimeoutSec 30
+        } finally { $archive.Dispose() }
+        $dir = Join-Path $temp 'payload'
+        Invoke-FileOperation {
+            if ([IO.Directory]::Exists($dir)) { [IO.Directory]::Delete($dir, $true) }
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dir)
+            foreach ($exe in @('tlbx', 'tlbx-server', 'tlbx-pty', 'tlbx-agent', 'tlbx-tmux')) {
+                if (![IO.File]::Exists("$dir\$exe.exe")) { throw "Missing $exe.exe. Check quarantine." }
             }
-        } else {
-            Write-InstallLog -Level 'INFO' -Message '      Existing password configuration preserved.'
         }
+        Assert-SignedPackage $dir $version
+        $server = "$dir\tlbx-server.exe"
+        if ((Invoke-LoggedNative $server @('--version') 'Runtime probe' -TimeoutSec 30) -ne 0) { throw 'Runtime probe failed. Check OS version, architecture and application control.' }
 
-        # Refresh PATH in the current PowerShell session
-        $pathEntries = ($env:PATH -split ';') | Where-Object { $_ }
-        if (-not ($pathEntries | Where-Object { $_.TrimEnd('\') -ieq $targetInstallRoot.TrimEnd('\') })) {
-            $env:PATH = "$targetInstallRoot;$env:PATH"
-        }
+        Write-Step 7 'Checking login credentials before startup...'
+        if (!(Test-PasswordConfigured $settings)) {
+            if (!$PasswordHash) { throw 'A new installation needs a password. Run interactively or supply -Password as a SecureString.' }
+            $mode = if ($SystemMode) { '--service-mode' } else { '--user-mode' }
+            $options = @('--write-secret','password_hash','--settings-dir',$settings[0],$mode)
+            if ((Invoke-LoggedNative $server $options 'Saving password hash' $PasswordHash 45) -ne 0 -or
+                !(Test-PasswordConfigured @($settings[0]))) { throw 'Password could not be saved. Check settings folder permissions.' }
+        } else { Write-InstallLog 'Preserving existing password.' OK }
 
-        if (-not $script:LogFilePath) {
-            if (-not $NoBrowser -and (Test-Path -LiteralPath $installedTlbx)) {
-                Write-Step -Index 7 -Total $totalSteps -Description 'Opening tlbx in browser...'
-                & $installedTlbx open
-            } else {
-                Write-Step -Index 7 -Total $totalSteps -Description 'Installation finalized.'
-            }
-            Write-InstallLog -Level 'OK' -Message "Installation complete! tlbx $tag is ready on port $Port."
-        } else {
-            Write-InstallLog -Level 'OK' -Message "Elevated installation steps complete for tlbx $tag."
-        }
+        Write-Step 8 "Running tlbx setup on port $Port..."
+        $mode = if ($SystemMode) { '--system' } else { '--user' }
+        $options = @('setup','--from-dir',$dir,'--port',"$Port",'--version',$version,'--no-browser',$mode)
+        $code = Invoke-LoggedNative "$dir\tlbx.exe" $options 'tlbx setup'
+        if ($code -ne 0) { throw "Setup exited with code $code. Check '$($settings[0])\setup.log' and service status." }
+        if (![IO.File]::Exists("$root\tlbx.exe")) { throw "Missing installed supervisor in '$root'. Check antivirus quarantine." }
+        if ($SystemMode -and (Get-Service -Name tlbx).Status -ne 'Running') { throw 'Service is not running. Check sc.exe query tlbx and Event Viewer.' }
     } finally {
-        Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+        try { Invoke-FileOperation { [IO.Directory]::Delete($temp, $true) } }
+        catch { Write-InstallLog "Could not remove temporary files in '$temp'." WARN }
     }
+}
+
+$previousTls = [Net.ServicePointManager]::SecurityProtocol
+try {
+    if (!$WorkerStream) { Write-Step 1 "Checking Windows, installation mode and port ($Arch, PowerShell $($PSVersionTable.PSVersion))..." }
+    if ($PSVersionTable.PSVersion -lt [version]'5.1') { throw 'Use Windows PowerShell 5.1 or PowerShell 7.' }
+    if ([Environment]::OSVersion.Version.Major -lt 10) { throw 'Use a supported Windows 10/11 or Windows Server system.' }
+    if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') {
+        Write-InstallLog 'Windows ARM64 requires x64 emulation. The runtime will be tested before setup.' WARN
+    }
+    if ($PSVersionTable.PSVersion.Major -eq 5) { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
+    $admin = Test-IsElevated
+    $interactive = !$NonInteractive -and [Environment]::UserInteractive -and ![Console]::IsInputRedirected -and
+        !([Environment]::GetCommandLineArgs() -match '^-(NonI|NonInteractive)$')
+    if ($SystemMode -and $UserMode) { throw 'Choose only one of -SystemMode and -UserMode.' }
+    if ($PasswordHash -and (!$WorkerStream -or $PasswordHash -cnotmatch '^\$PBKDF2\$600000\$[A-Za-z0-9+/]{43}=\$[A-Za-z0-9+/]{43}=\z')) {
+        throw 'Invalid internal password handoff. Use -Password with a SecureString.'
+    }
+    if ($WorkerStream -and !$admin) { throw 'UAC did not grant administrator rights.' }
+    if (!$SystemMode -and !$UserMode) {
+        if ($interactive -and !$Uninstall) {
+            $choice = Read-Host '[1] System service (admin) or [2] current user (default 1)'
+            if ($null -eq $choice -or $choice.Trim() -notin @('','1','2')) { throw 'Choose 1 or 2. Input cancelled or invalid.' }
+            $SystemMode = $choice.Trim() -ne '2'
+        } else { $SystemMode = $admin }
+    }
+    if ($SystemMode) {
+        $base = if ($env:ProgramW6432) { $env:ProgramW6432 } else { [Environment]::GetFolderPath('ProgramFiles') }
+        $data = [Environment]::GetFolderPath('CommonApplicationData')
+        $settings = @("$data\tlbx", "$data\MidTerm")
+    } else {
+        $base = [Environment]::GetFolderPath('LocalApplicationData')
+        $profileDir = [Environment]::GetFolderPath('UserProfile')
+        $settings = @("$profileDir\.tlbx", "$profileDir\.midterm", "$([Environment]::GetFolderPath('ApplicationData'))\MidTerm")
+    }
+    if (!$base -or $settings[0] -match '^\\[^\\]') { throw 'Windows profile or application folders are unavailable.' }
+    $root = Join-Path $base 'tlbx'
+    if ($Uninstall) {
+        if ([bool]$SystemMode -ne $admin) { throw 'Run system uninstall as administrator and user uninstall from a non-admin shell.' }
+        if (![IO.File]::Exists("$root\tlbx.exe")) { throw "No tlbx installation found in '$root'. Check installation scope." }
+        if ((Invoke-LoggedNative "$root\tlbx.exe" @('uninstall','--yes') 'Uninstall') -ne 0) { throw 'Uninstall failed.' }
+        $state.Finished = $true
+        return
+    }
+    if (!$PortSpecified) {
+        $Port = 2000
+        if ($interactive) {
+            $answer = Read-Host 'Port (default 2000)'
+            if ($null -eq $answer -or $answer.Trim() -notmatch '^[0-9]{0,5}$') { throw 'Enter a numeric port from 1 to 65535.' }
+            if ($answer.Trim()) { $Port = [int]$answer.Trim() }
+        }
+    }
+    if ($Port -lt 1 -or $Port -gt 65535) { throw 'Port must be from 1 to 65535.' }
+    if ($SystemMode -and !$admin -and (!$interactive -or $env:SSH_CONNECTION)) {
+        throw 'Run from an elevated interactive shell or choose -UserMode. UAC cannot be completed here.'
+    }
+    if ($WorkerStream) {
+        $state.Step = '[2/9] Checking elevated privileges'
+    } else {
+        Test-InstallPort
+        Write-Step 2 "Checking credentials and privileges for '$root' (port $Port)..."
+        try { $configured = Test-PasswordConfigured $settings }
+        catch {
+            if (!$SystemMode -or $admin) { throw }
+            Write-InstallLog 'Cannot inspect service credentials as this user. The administrator will check them before setup.' WARN
+            $configured = $true
+        }
+        if (!$configured) {
+            if ($Password) { $PasswordHash = Get-PasswordHash $Password }
+            elseif ($interactive) { $PasswordHash = Read-LoginHash }
+            else { throw 'Fresh installation requires -Password (SecureString) or an interactive console.' }
+        }
+    }
+    if ($SystemMode -and !$admin) {
+        Write-InstallLog 'Approve the Windows UAC prompt. Setup output will continue here.' WARN
+        Invoke-ElevatedSetup
+    } else { Install-Package }
+    if ($WorkerStream) { return }
+
+    Write-Step 9 'Finishing installation...'
+    if (($env:PATH -split ';') -notcontains $root) { $env:PATH = "$root;$env:PATH" }
+    $endpoint = Get-LocalEndpoint
+    if (!$endpoint) { throw "No tlbx response on port $Port. Check '$($settings[0])\setup.log' and service status." }
+    if (!$endpoint.Password) { throw "Password unavailable. Run tlbx --set-password for '$($settings[0])' and restart tlbx." }
+    $url = "$($endpoint.Scheme)://localhost:$Port"
+    if (!$NoBrowser -and $interactive -and !$env:SSH_CONNECTION) {
+        try { Start-Process -FilePath $url }
+        catch { Write-InstallLog "Browser launch failed. Open $url manually." WARN }
+    }
+    Write-InstallLog "Installation complete. Open $url" OK
+    $state.Finished = $true
 } catch {
-    Write-InstallLog -Level 'ERR' -Message "ERROR during '$($script:CurrentStep)': $($_.Exception.Message)"
-    if ($script:LogFilePath) {
-        Close-LogWriter
-        exit 1
+    $state.Finished = $true
+    $hint = switch -Regex ($state.Step) {
+        '^\[[34]/' { 'Check DNS, HTTPS proxy, trusted CA and access to builds.tlbx.ai.'; break }
+        '^\[[56]/' { 'Check free space, antivirus quarantine, file locks and application control.'; break }
+        '^\[8/' { 'Check port conflicts, service logs, disk space and Controlled Folder Access.'; break }
+        default { 'Check the options, input and account permissions above.' }
     }
-    $diagLog = Save-FailureTranscript
-    if ($diagLog) {
-        Write-InstallLog -Level 'WARN' -Message "Full installation log saved to: $diagLog"
+    Write-InstallLog "ERROR during $($state.Step) $($_.Exception.Message) $hint" ERR
+    if (!$WorkerStream) {
+        $saved = Save-FailureTranscript
+        if ($saved) { Write-InstallLog "Failure log: $saved" WARN }
+        else { Write-InstallLog 'No writable log location. Save this console output.' WARN }
     }
     throw
 } finally {
-    Close-LogWriter
+    [Net.ServicePointManager]::SecurityProtocol = $previousTls
+    if (!$WorkerStream -and !$state.Finished) {
+        $state.Lines.Add("Interrupted during $($state.Step)")
+        $saved = Save-FailureTranscript
+        if ($saved) { [Console]::Error.WriteLine("Interrupted. Failure log: $saved") }
+    }
 }
+} ($PSBoundParameters.ContainsKey('Port'))
