@@ -39,6 +39,7 @@ import {
   reconcileComputerUseSessions,
   type ComputerUseWsMessage,
 } from '../smartInput/computerUseBar';
+import { tryHandleElevatedWsMessage, type ElevatedWsMessage } from '../smartInput/elevatedBar';
 import { getRememberedActiveSessionId } from '../updating/appShellState';
 import { handleHiddenSessionClosed } from '../commands/commandsPanel';
 import { closeOverlay } from '../commands/outputPanel';
@@ -153,7 +154,8 @@ type DirectStateMessage =
   | TerminalNotificationMessage
   | TerminalTextActivityMessage
   | PromptDraftWsMessage
-  | ComputerUseWsMessage;
+  | ComputerUseWsMessage
+  | ElevatedWsMessage;
 type StateWsMessage =
   | TmuxDockMessage
   | TmuxFocusMessage
@@ -358,7 +360,7 @@ function handleDirectStateMessage(data: StateWsMessage): data is DirectStateMess
     handleComputerUseWsMessage(data);
     return true;
   }
-  return false;
+  return tryHandleElevatedWsMessage(data);
 }
 
 function enqueueBrowserUiCommand(msg: BrowserUiMessage): void {

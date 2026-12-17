@@ -6842,6 +6842,7 @@
           "showChangelogAfterUpdate",
           "showUpdateNotification",
           "computerUseEnabled",
+          "allowElevatedExecution",
           "updateChannel",
           "language",
           "managerBarButtons",
@@ -7156,6 +7157,9 @@
             "type": "boolean"
           },
           "computerUseEnabled": {
+            "type": "boolean"
+          },
+          "allowElevatedExecution": {
             "type": "boolean"
           },
           "updateChannel": {

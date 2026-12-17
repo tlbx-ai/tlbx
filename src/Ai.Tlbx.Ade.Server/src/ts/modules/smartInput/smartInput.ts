@@ -15,6 +15,7 @@ import {
   initializeQuestionAnswerBox,
 } from './questionAnswer';
 import { initializeComputerUseBar } from './computerUseBar';
+import { initializeElevatedBar } from './elevatedBar';
 import {
   enqueuePendingComposerPrompt,
   initializePendingPromptBar,
@@ -231,7 +232,13 @@ let richComposer: RichComposer | null = null;
 let activeTextarea: HTMLTextAreaElement | null = null;
 let syncQuestionAnswerBox: (() => void) | null = null;
 let computerUseVisible = false;
+let elevatedVisible = false;
 let syncComputerUseBar: (() => void) | null = null;
+let syncElevatedBar: (() => void) | null = null;
+
+function hasApprovalBarVisible(): boolean {
+  return computerUseVisible || elevatedVisible;
+}
 let syncPendingPromptBar: (() => void) | null = null;
 let composerExpandBtn: HTMLButtonElement | null = null;
 let sendBtn: HTMLButtonElement | null = null;
@@ -1646,6 +1653,16 @@ export function initSmartInput(): void {
     });
   }
 
+  if (footerPrimaryHost && !syncElevatedBar) {
+    syncElevatedBar = initializeElevatedBar({
+      host: footerPrimaryHost,
+      onVisibilityChange: (visible) => {
+        elevatedVisible = visible;
+        syncSmartInputVisibility();
+      },
+    });
+  }
+
   $activeSessionId.subscribe((sessionId) => {
     persistDraftForSession(lastSessionId);
     lastSessionId = sessionId;
@@ -2003,7 +2020,7 @@ function syncSmartInputVisibility(focusTextarea: boolean = false): void {
     document.activeElement === activeTextarea || (richComposer?.hasFocus() ?? false);
 
   const layoutState = getAdaptiveFooterLayoutState();
-  if (!layoutState.showFooter && !computerUseVisible) {
+  if (!layoutState.showFooter && !hasApprovalBarVisible()) {
     hideAdaptiveFooter();
     updateFooterReservedHeight();
     return;
@@ -2711,7 +2728,7 @@ function syncInputRow(layoutState: AdaptiveFooterLayoutState): void {
     return;
   }
 
-  footerPrimaryHost.toggleAttribute('hidden', !layoutState.showInput && !computerUseVisible);
+  footerPrimaryHost.toggleAttribute('hidden', !layoutState.showInput && !hasApprovalBarVisible());
   dockedBar.classList.toggle('visible', layoutState.showInput);
 
   if (!layoutState.showInput) {
@@ -3955,6 +3972,7 @@ function applyDraftToTextarea(
 function syncDraftForActiveSession(): void {
   syncQuestionAnswerBox?.();
   syncComputerUseBar?.();
+  syncElevatedBar?.();
   syncPendingPromptBar?.();
   const sessionId = $activeSessionId.get();
   applyDraftToTextarea(activeTextarea, sessionId);

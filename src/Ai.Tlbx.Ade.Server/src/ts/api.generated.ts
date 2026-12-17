@@ -5149,6 +5149,7 @@ export interface components {
       showChangelogAfterUpdate: boolean;
       showUpdateNotification: boolean;
       computerUseEnabled: boolean;
+      allowElevatedExecution: boolean;
       updateChannel: null | string;
       language: components['schemas']['LanguageSetting'];
       managerBarButtons: components['schemas']['ManagerBarButton'][];
