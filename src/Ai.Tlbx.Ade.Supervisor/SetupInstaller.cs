@@ -235,6 +235,7 @@ public static class SetupInstaller
             return 1;
         }
         log($"tlbx is running at {url}");
+        SupervisorEngine.PruneOldVersions(installRoot, version, previousVersion: null, log);
         if (request.OpenBrowser)
         {
             TryOpenBrowser(url);
