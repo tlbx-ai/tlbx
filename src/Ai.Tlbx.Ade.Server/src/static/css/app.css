@@ -19993,13 +19993,73 @@ button.agent-history-attachment-image {
   background: color-mix(in srgb, var(--accent-red) 18%, transparent);
 }
 
-.git-panel-summary-subtitle {
+.git-panel-summary-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  flex-wrap: wrap;
   margin-top: 4px;
+  min-width: 0;
+}
+
+.git-panel-summary-subtitle {
   font-size: var(--fs-sm);
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.git-panel-remote-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  text-decoration: none;
+  border: 1px solid transparent;
+  transition:
+    color 0.12s ease,
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.git-panel-remote-link[hidden] {
+  display: none;
+}
+
+.git-panel-remote-link:hover,
+.git-panel-remote-link:focus-visible {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--bg-hover) 85%, transparent);
+  border-color: var(--border-color);
+  outline: none;
+}
+
+.git-remote-provider-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.git-panel-remote-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.git-remote-external-icon {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  opacity: 0.7;
 }
 
 .git-panel-content {
