@@ -1,6 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 16 16" role="img" aria-labelledby="title desc" style="--tlbx-ink:#f7f8fb;--tlbx-background:#05070b;--tlbx-accent:#69b7ff">
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 400 400" role="img" aria-labelledby="title desc">
   <title id="title">tlbx favicon</title>
   <desc id="desc">A long isometric toolbox with a closed lid, eye, front chevron, and G-shaped side handle.</desc>
+  <style>
+    :root { --tlbx-ink:#111622; --tlbx-background:#111622; --tlbx-accent:#1476ce }
+    @media (prefers-color-scheme: dark) {
+      :root { --tlbx-ink:#f7f8fb;--tlbx-background:#05070b;--tlbx-accent:#69b7ff }
+    }
+  </style>
   <defs>
     <radialGradient id="tlbx-pupil-glow">
       <stop offset="0" stop-color="var(--tlbx-accent)" stop-opacity="0.72"/>
@@ -8,8 +14,7 @@
       <stop offset="1" stop-color="var(--tlbx-accent)" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <rect width="16" height="16" rx="3" fill="var(--tlbx-background)"/>
-  <g transform="translate(0.31 0.49) scale(0.03655)">
+  <g transform="translate(7.75 12.25) scale(0.91375)">
     <g fill="none" stroke="var(--tlbx-ink)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
       <path d="M 12 98 L 265 7 L 385 69 L 385 299 L 132 390 L 12 328 Z"/>
       <path d="M 12 98 L 132 160 L 385 69"/>

@@ -235,12 +235,14 @@ function markMarkup(config, { compact = false, pupilVariant = compact ? 'topbar'
 function svgDocument(config, options = {}) {
   const {
     compact = false,
+    adaptive = false,
     foreground = false,
     tile = false,
     pupilVariant = compact ? 'topbar' : 'detail',
     title = 'tlbx toolbox mark',
   } = options;
-  const viewBox = compact ? '0 0 16 16' : foreground ? '0 0 512 512' : '0 0 400 400';
+  const viewBox = compact && !adaptive ? '0 0 16 16' : foreground ? '0 0 512 512' : '0 0 400 400';
+  const unit = adaptive ? 400 / 16 : 1;
   const tileMarkup =
     tile === 'rounded'
       ? compact
@@ -257,7 +259,7 @@ function svgDocument(config, options = {}) {
   const markTransform = foreground
     ? 'translate(96 96) scale(.8)'
     : compact
-    ? `translate(${config.compactOffsetX} ${config.compactOffsetY}) scale(${config.compactScale})`
+    ? `translate(${config.compactOffsetX * unit} ${config.compactOffsetY * unit}) scale(${config.compactScale * unit})`
     : tile !== false && !compact
       ? 'translate(70 70) scale(.65)'
       : '';
@@ -270,9 +272,18 @@ function svgDocument(config, options = {}) {
       <stop offset="1" stop-color="var(--tlbx-accent)" stop-opacity="0"/>
     </radialGradient>`;
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="${viewBox}" role="img" aria-labelledby="title desc" style="--tlbx-ink:${config.ink};--tlbx-background:${config.background};--tlbx-accent:${config.accent}">
+  const palette = `--tlbx-ink:${config.ink};--tlbx-background:${config.background};--tlbx-accent:${config.accent}`;
+  const style = adaptive ? '' : ` style="${palette}"`;
+  const theme = adaptive ? `
+  <style>
+    :root { --tlbx-ink:#111622; --tlbx-background:#111622; --tlbx-accent:#1476ce }
+    @media (prefers-color-scheme: dark) {
+      :root { ${palette} }
+    }
+  </style>` : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="${viewBox}" role="img" aria-labelledby="title desc"${style}>
   <title id="title">${title}</title>
-  <desc id="desc">${description}</desc>
+  <desc id="desc">${description}</desc>${theme}
   <defs>
     ${defsMarkup}
   </defs>
@@ -305,6 +316,10 @@ const outputs = [
   ],
   [
     'src/Ai.Tlbx.Ade.Server/src/static/favicon.svg',
+    svgDocument(config, { compact: true, adaptive: true, title: 'tlbx favicon' }),
+  ],
+  [
+    'scripts/brand/favicon-fallback.svg',
     svgDocument(config, {
       compact: true,
       tile: 'rounded',

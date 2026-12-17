@@ -6,7 +6,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$compactSource = Join-Path $repoRoot 'src\Ai.Tlbx.Ade.Server\src\static\favicon.svg'
+# Static exports cannot adapt to the viewer's theme. Keep their fixed dark tile.
+$compactSource = Join-Path $PSScriptRoot 'favicon-fallback.svg'
 $compactOpaqueSource = Join-Path $repoRoot 'src\Ai.Tlbx.Ade.Server\src\static\favicon-opaque.svg'
 $largeSource = Join-Path $repoRoot 'src\Ai.Tlbx.Ade.Server\src\static\favicon-large.svg'
 $foregroundSource = Join-Path $repoRoot 'src\Ai.Tlbx.Ade.Server\src\static\img\tlbx-toolbox-foreground.svg'
