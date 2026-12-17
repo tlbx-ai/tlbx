@@ -202,6 +202,7 @@ export async function runCreateSessionFlow<TShell>(
     req,
     effectiveSelection.provider,
     effectiveSelection.resumeThreadId,
+    effectiveSelection.agent,
   );
   runOptimisticAcpSessionLaunch({
     tempId,

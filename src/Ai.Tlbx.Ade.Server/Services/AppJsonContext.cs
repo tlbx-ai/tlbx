@@ -451,6 +451,8 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(Services.Elevated.ElevatedScriptResponse))]
 [JsonSerializable(typeof(Services.Elevated.ElevatedErrorResponse))]
 [JsonSerializable(typeof(Services.Elevated.ElevatedAuditEntry))]
+[JsonSerializable(typeof(Services.Sessions.AntigravityCustomAgentDto))]
+[JsonSerializable(typeof(List<Services.Sessions.AntigravityCustomAgentDto>))]
 [JsonSerializable(typeof(Services.Connect.ConnectV3PeerProxyRequest))]
 [JsonSerializable(typeof(Services.Android.AndroidScreenrecordRequest))]
 [JsonSerializable(typeof(Services.Android.AndroidScreenrecordResponse))]

@@ -5744,6 +5744,8 @@ export interface components {
       slashCommandDelayMs: number;
       background?: null | boolean;
       parentSessionId?: null | string;
+      agent?: null | string;
+      additionalDirectories?: null | string[];
       backgroundTask?: null | string;
     };
     WorkerBootstrapResponse: {

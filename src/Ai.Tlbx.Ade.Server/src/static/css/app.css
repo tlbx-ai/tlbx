@@ -29089,6 +29089,34 @@ button.tree-expand {
   gap: 8px;
 }
 
+.sl-agy-agent-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.sl-agy-agent-picker[hidden] {
+  display: none;
+}
+
+.sl-agy-agent-label {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.sl-agy-agent-select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+}
+
 .smart-input-computer-use-bar {
   display: flex;
   flex-wrap: wrap;

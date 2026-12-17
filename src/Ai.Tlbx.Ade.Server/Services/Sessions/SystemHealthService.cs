@@ -285,6 +285,13 @@ public sealed partial class SystemHealthService : IDisposable
                               latestVersion is not null &&
                               IsNewerSemver(latestVersion, installedVersion);
 
+        if (string.Equals(spec.Profile, "antigravity", StringComparison.Ordinal) &&
+            AntigravityUsageReader.BuildOutdatedVersionWarning(installedVersion) is { } agyWarning)
+        {
+            dependencyIssue ??= agyWarning;
+            updateAvailable = true;
+        }
+
         var mcp = InspectMcpWiring(spec.Profile, installed, workspace, stableLauncherPath);
 
         return new HarnessHealthDto

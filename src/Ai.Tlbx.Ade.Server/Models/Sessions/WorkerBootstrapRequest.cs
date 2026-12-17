@@ -26,6 +26,12 @@ public sealed class WorkerBootstrapRequest
     /// <summary>Optional parent session ID that spawned this background session.</summary>
     public string? ParentSessionId { get; set; }
 
+    /// <summary>Optional custom agent name (e.g. Antigravity 1.6+ '--agent &lt;name&gt;').</summary>
+    public string? Agent { get; set; }
+
+    /// <summary>Optional additional workspace directories passed via '--add-dir' (Antigravity 1.6+).</summary>
+    public List<string>? AdditionalDirectories { get; set; }
+
     /// <summary>Concise task description for a background session.</summary>
     public string? BackgroundTask { get; set; }
 }

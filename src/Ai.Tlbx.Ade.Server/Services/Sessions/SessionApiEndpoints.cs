@@ -536,6 +536,12 @@ public static partial class SessionApiEndpoints
                 await sessionManager.SetSessionNameAsync(sessionId, request.Name, isManual: true, ct);
             }
 
+            if (!string.IsNullOrWhiteSpace(request.Agent) || (request.AdditionalDirectories?.Count > 0))
+            {
+                app.Services.GetRequiredService<SessionAppServerControlHostRuntimeService>()
+                    .SetSessionLaunchExtras(sessionId, request.Agent, request.AdditionalDirectories);
+            }
+
             var workerSession = GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, sessionId);
             var resolvedProfile = aiCliProfileService.NormalizeProfile(request.Profile, workerSession);
 
@@ -630,6 +636,12 @@ public static partial class SessionApiEndpoints
         }
         app.MapPost("/api/workers/bootstrap", (WorkerBootstrapRequest request, CancellationToken ct) => BootstrapWorker(request, ct));
         ConversationHistoryEndpoints.Map(app, BootstrapWorker);
+
+        app.MapGet("/api/providers/antigravity/agents", (string? workingDirectory) =>
+        {
+            var agents = AntigravityAgentDiscovery.Discover(workingDirectory, app.Services.GetRequiredService<Settings.SettingsService>().Load());
+            return Results.Json(agents, AppJsonContext.Default.ListAntigravityCustomAgentDto);
+        });
 
         app.MapGet("/api/providers/{provider}/resume-candidates", async Task<IResult> (
             string provider,
