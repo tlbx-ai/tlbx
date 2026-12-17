@@ -822,7 +822,7 @@ document.addEventListener('tlbx-session-here', (event) => {
   void createSession((event as CustomEvent<string>).detail);
 });
 
-async function createSession(preset?: string): Promise<void> {
+async function createSession(preset?: string, peerId?: string): Promise<void> {
   await runCreateSessionFlow(
     {
       resolveNewSessionDimensions,
@@ -840,6 +840,7 @@ async function createSession(preset?: string): Promise<void> {
       },
     },
     preset,
+    peerId,
   );
 }
 
@@ -1111,6 +1112,9 @@ function clickActiveSessionTabBarControl(selector: string): void {
 }
 
 function bindEvents(): void {
+  document.addEventListener('tlbx-new-session-on-device', (event) => {
+    void createSession(undefined, (event as CustomEvent<string>).detail);
+  });
   bindClick('btn-new-session', () => {
     void createSession();
   });

@@ -1231,6 +1231,8 @@ function createAdHocSection(): HTMLElement {
 
   const header = createServerHeader();
   header.classList.add('sidebar-local-header');
+  header.setAttribute('aria-haspopup', 'menu');
+  bindPeerMenu(header, '');
   header.querySelector('.sidebar-peer-dot')?.classList.add('online');
   header.addEventListener('click', () => {
     localSessionsExpanded = !localSessionsExpanded;

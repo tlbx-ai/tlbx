@@ -1,6 +1,8 @@
+import { openDesktop } from './desktop';
 import { showAlert } from '../../utils/dialog';
 import { t } from '../i18n';
 import {
+  getSidebarLocalServer,
   getSidebarRemotePeers,
   updateRemotePeerLogin,
   type SidebarRemotePeer,
@@ -69,7 +71,16 @@ export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
   };
 
   const currentPeer = (): SidebarRemotePeer | undefined =>
-    getSidebarRemotePeers().find((p) => p.nodeId === nodeId && canLogOut(p));
+    !nodeId
+      ? {
+          ...getSidebarLocalServer(),
+          nodeId,
+          online: true,
+          version: null,
+          sessionCount: 0,
+          needsAttention: false,
+        }
+      : getSidebarRemotePeers().find((p) => p.nodeId === nodeId && canLogOut(p));
 
   const open = (x: number, y: number): void => {
     cancelHold();
@@ -86,6 +97,29 @@ export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
     menu.popover = 'auto';
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', peer.name);
+    const action = (label: string, run: () => void): void => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.textContent = label;
+      item.addEventListener('click', () => {
+        menu.hidePopover();
+        if (currentPeer()) run();
+      });
+      menu.append(item);
+    };
+    action(t('sidebar.newTerminal'), () => {
+      document.dispatchEvent(new CustomEvent('tlbx-new-session-on-device', { detail: nodeId }));
+    });
+    const os = peer.os ?? '';
+    if (/^win(?:dows|\d|\s)/i.test(os))
+      action('RDP', () => {
+        openDesktop(peer, 'rdp');
+      });
+    if (/^linux\b/i.test(os))
+      action('VNC', () => {
+        openDesktop(peer, 'vnc');
+      });
     const logout = document.createElement('button');
     logout.type = 'button';
     logout.setAttribute('role', 'menuitem');
@@ -107,19 +141,20 @@ export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
         header.focus({ preventScroll: true });
       }
     });
-    menu.addEventListener('focusout', () => {
+    menu.addEventListener('focusout', (event) => {
+      if (event.relatedTarget instanceof Node && menu.contains(event.relatedTarget)) return;
       if (menu.matches(':popover-open')) menu.hidePopover();
     });
     menu.addEventListener('toggle', () => {
       if (!menu.matches(':popover-open')) menu.remove();
     });
-    menu.append(logout);
+    if (nodeId) menu.append(logout);
     header.after(menu);
     menu.showPopover();
     const rect = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(4, Math.min(x, innerWidth - rect.width - 4))}px`;
     menu.style.top = `${Math.max(4, Math.min(y, innerHeight - rect.height - 4))}px`;
-    logout.focus({ preventScroll: true });
+    menu.querySelector('button')?.focus({ preventScroll: true });
   };
 
   header.addEventListener('contextmenu', (event) => {

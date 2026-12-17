@@ -946,6 +946,12 @@ Start-Service -Name $serviceName -ErrorAction Stop
                 return;
             }
 
+            if (path == "/ws/desktop")
+            {
+                await Services.WebSockets.DesktopSocket.HandleAsync(context, authService, connectV3Service);
+                return;
+            }
+
             if (path == "/ws/device-stream")
             {
                 var deviceStreamHandler = context.RequestServices.GetRequiredService<Services.Android.DeviceStreamWebSocketHandler>();
