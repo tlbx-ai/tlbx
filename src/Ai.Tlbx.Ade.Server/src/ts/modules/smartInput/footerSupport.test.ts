@@ -5,6 +5,7 @@ vi.mock('../appServerControl/input', () => ({
   hasInterruptibleAppServerControlTurnWork: () => true,
 }));
 vi.mock('../appServerControl/quickSettings', () => ({
+  getRunningTurnPermission: () => undefined,
   getAppServerControlQuickSettingsDraft: () => ({
     model: 'B',
     effort: 'high',
