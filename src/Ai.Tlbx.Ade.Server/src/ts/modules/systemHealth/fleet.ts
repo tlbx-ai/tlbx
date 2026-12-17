@@ -107,6 +107,10 @@ export function canUpdateHarness(harness: HarnessHealth): boolean {
   return harness.installed && harness.updateAvailable && Boolean(harness.updateCommand);
 }
 
+export function canUpdateTlbx(device: FleetDeviceHealth): boolean {
+  return device.online && Boolean(device.report?.tlbxUpdateAvailable);
+}
+
 export function computeDeviceSeverity(device: FleetDeviceHealth): HealthSeverity {
   if (!device.online) return 'healthy';
   if (device.error) return 'error';
@@ -141,7 +145,7 @@ export function computeFleetSeverity(devices: ReadonlyArray<FleetDeviceHealth>):
   return hasWarning ? 'warning' : 'healthy';
 }
 
-export function summarizeDeviceActions(device: FleetDeviceHealth): DeviceActionSummary {
+export function summarizeDeviceHarnessActions(device: FleetDeviceHealth): DeviceActionSummary {
   let repairCount = 0;
   let updateCount = 0;
   for (const harness of device.report?.harnesses ?? []) {
@@ -149,6 +153,16 @@ export function summarizeDeviceActions(device: FleetDeviceHealth): DeviceActionS
     if (canUpdateHarness(harness)) updateCount += 1;
   }
   return { repairCount, updateCount, total: repairCount + updateCount };
+}
+
+export function summarizeDeviceActions(device: FleetDeviceHealth): DeviceActionSummary {
+  const harnesses = summarizeDeviceHarnessActions(device);
+  const tlbxUpdate = canUpdateTlbx(device) ? 1 : 0;
+  return {
+    repairCount: harnesses.repairCount,
+    updateCount: harnesses.updateCount + tlbxUpdate,
+    total: harnesses.total + tlbxUpdate,
+  };
 }
 
 export function summarizeFleetActions(
