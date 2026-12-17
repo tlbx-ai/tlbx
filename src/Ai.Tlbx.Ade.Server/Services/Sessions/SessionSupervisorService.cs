@@ -179,7 +179,8 @@ public sealed class SessionSupervisorService
 
                 var turnState = history.CurrentTurn.State?.Trim().ToLowerInvariant();
                 if (turnState is "running" or "in_progress" or "started" or "submitted" ||
-                    history.Session.State is "running" or "starting" or "connecting")
+                    history.Session.State is "running" or "starting" or "connecting" ||
+                    _appServerControlHostRuntime.IsBusy(session.Id))
                 {
                     return (BusyTurnState, null);
                 }
@@ -189,6 +190,10 @@ public sealed class SessionSupervisorService
                 {
                     return (BlockedState, "agent-runtime-error");
                 }
+            }
+            else if (_appServerControlHostRuntime.IsBusy(session.Id))
+            {
+                return (BusyTurnState, null);
             }
 
             if (_appServerControlHostRuntime.TryGetRuntimeSummary(session.Id, out var summary))

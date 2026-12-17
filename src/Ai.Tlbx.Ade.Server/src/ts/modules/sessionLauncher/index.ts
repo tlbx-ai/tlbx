@@ -1,3 +1,6 @@
+import { bindPickerActions, collectPickerPlaces, renderPickerPlaces } from '../filePicker';
+import { renderPickerFolders } from '../filePickerRows';
+import { bindAddressBar } from '../fileAddress';
 import { escapeHtml } from '../../utils/dom';
 import type { AgentControllerInstallation } from '../../api/types';
 import { showTextPrompt } from '../../utils/dialog';
@@ -8,14 +11,13 @@ import { registerBackButtonLayer } from '../navigation/backButtonGuard';
 import { getLaunchableHubMachines, refreshHubState, subscribeHubState } from '../hub/runtime';
 import type { HubMachineState } from '../hub/types';
 import type { LaunchEntry } from '../history/historyDropdown';
+import { removeHistoryEntry } from '../history/historyApi';
 import { openProviderResumePicker } from '../providerResume';
 import {
   applyLauncherBrowserDefaults,
-  buildLauncherPlaces,
   commitLauncherPathForAction,
   filterLauncherDirectoryEntries,
   resolveTuiCommandForProfile,
-  type LauncherPlaceItem,
 } from './launcherInit';
 import {
   getCachedConversationDirs,
@@ -40,22 +42,26 @@ import {
 import {
   cloneLauncherRepository,
   createLauncherFolder,
+  deletePeerHistoryEntry,
   fetchAgentControllerInstallations,
   fetchDirectories,
   fetchHomePath,
   fetchLauncherConversationDirs,
   fetchLauncherHistoryEntries,
+  fetchPeerHistoryEntries,
+  fetchScopeBoxPeers,
   fetchTargetRoots,
   fetchWritableDirectory,
   type LauncherDirectoryEntry,
   type LauncherDirectoryListResponse,
+  type ScopeBoxPeerInfo,
 } from './launcherApi';
 import {
-  buildBreadcrumbsHtml,
-  buildFolderListHtml,
-  buildPlacesSidebarHtml,
+  buildBookmarksPaneHtml,
+  buildLauncherModalShellHtml,
   buildProviderBarHtml,
   formatPrimaryLaunchLabel,
+  type LauncherBookmarkItem,
   type LauncherRenderProviderDef,
 } from './launcherRender';
 
@@ -113,6 +119,9 @@ export interface SessionLauncherSelection {
   workingDirectory: string | null;
   resumeThreadId?: string | null;
   target: SessionLauncherTarget;
+  bookmarkEntry?: LaunchEntry | null;
+  bookmarkPeerNodeId?: string | null;
+  bookmarkPeerName?: string | null;
 }
 
 let activeLauncherPromise: Promise<SessionLauncherSelection | null> | null = null;
@@ -146,25 +155,39 @@ interface LauncherState {
 
 export function buildSessionLauncherTargets(
   machines: ReadonlyArray<HubMachineState>,
+  scopePeers: ReadonlyArray<ScopeBoxPeerInfo> = [],
 ): SessionLauncherTarget[] {
-  return [
-    { id: LOCAL_TARGET_ID, kind: 'local' },
-    ...machines.map((machine) => ({
+  const peerTargets: HubSessionLauncherTarget[] = scopePeers
+    .filter((peer) => peer.online)
+    .map((peer) => ({
+      id: `peer:${peer.nodeId}`,
+      kind: 'hub' as const,
+      machineId: peer.nodeId,
+      machineName: peer.name,
+      baseUrl: peer.linkUrl,
+      currentVersion: peer.version ?? null,
+    }));
+
+  const seenIds = new Set(peerTargets.map((target) => target.machineId));
+  const hubTargets: HubSessionLauncherTarget[] = machines
+    .filter((machine) => !seenIds.has(machine.machine.id))
+    .map((machine) => ({
       id: `hub:${machine.machine.id}`,
       kind: 'hub' as const,
       machineId: machine.machine.id,
       machineName: machine.machine.name,
       baseUrl: machine.machine.baseUrl,
       currentVersion: machine.currentVersion ?? null,
-    })),
-  ];
+    }));
+
+  return [{ id: LOCAL_TARGET_ID, kind: 'local' }, ...peerTargets, ...hubTargets];
 }
 
 export function isProviderSupportedOnTarget(
-  provider: LauncherProvider,
-  target: SessionLauncherTarget,
+  _provider: LauncherProvider,
+  _target: SessionLauncherTarget,
 ): boolean {
-  return target.kind === 'local' || provider === 'terminal';
+  return true;
 }
 
 function getMajorMinorVersion(version: string | null | undefined): string | null {
@@ -215,136 +238,24 @@ function resolveOpeningPresetPath(): string | null {
   return recent[0] ?? null;
 }
 
-function collectLauncherPlaces(state: LauncherState): {
-  bookmarks: LauncherPlaceItem[];
-  recent: LauncherPlaceItem[];
-} {
-  const bookmarkItems = state.historyEntries
-    .filter((entry) => entry.isStarred && entry.workingDirectory.trim().length > 0)
-    .sort((a, b) => a.order - b.order)
-    .map((entry) => ({
-      label: entry.label?.trim() || '',
-      path: entry.workingDirectory.trim(),
-    }));
-
-  const recentItems: Array<{ path: string; label?: string | null; providerHint?: string | null }> =
-    [];
-
-  for (const path of getRememberedLauncherRecentPaths()) {
-    recentItems.push({ path });
-  }
-  for (const session of $sessionList.get()) {
-    if (session.currentDirectory?.trim()) {
-      recentItems.push({
-        path: session.currentDirectory.trim(),
-        providerHint: session.profileHint,
-      });
-    }
-  }
-  for (const dir of state.conversationDirs) {
-    recentItems.push(dir);
-  }
-  for (const entry of state.historyEntries) {
-    if (!entry.isStarred && entry.workingDirectory.trim().length > 0) {
-      recentItems.push({ path: entry.workingDirectory.trim() });
-    }
-  }
-
-  return buildLauncherPlaces({ bookmarks: bookmarkItems, recentPaths: recentItems });
-}
-
 function getLauncherTargetWarning(target: SessionLauncherTarget): string | null {
   if (target.kind !== 'hub') {
     return null;
   }
-  const messages = [t('sessionLauncher.remoteTerminalOnly')];
   const localVersion = JS_BUILD_VERSION;
   if (!hasMatchingMajorMinorVersion(localVersion, target.currentVersion)) {
-    messages.push(
-      `${t('sessionLauncher.remoteVersionWarning')} (${target.currentVersion ?? '?'} vs ${localVersion})`,
-    );
+    return `${t('sessionLauncher.remoteVersionWarning')} (${target.currentVersion ?? '?'} vs ${localVersion})`;
   }
-  return messages.join('\n');
+  return null;
 }
 
-function buildModalShellHtml(): string {
-  return `
-    <div class="modal session-launcher-modal" role="dialog" aria-modal="true" aria-labelledby="session-launcher-title">
-      <div class="modal-content session-launcher-content">
-        <div class="sl-header">
-          <div class="sl-header-left">
-            <h3 id="session-launcher-title">${escapeHtml(t('sessionLauncher.title'))}</h3>
-            <div class="sl-targets" data-role="targets" hidden></div>
-          </div>
-          <button class="modal-close" type="button" data-role="cancel" aria-label="${escapeHtml(t('dialog.cancel'))}">&times;</button>
-        </div>
-        <div class="sl-provider-bar" data-role="providers"></div>
-        <div class="sl-provider-hint" data-role="provider-hint" hidden></div>
-        <div class="sl-picker">
-          <div class="sl-toolbar">
-            <div class="sl-nav-group">
-              <button type="button" class="sl-icon-btn" data-action="back" title="${escapeHtml(t('sessionLauncher.back'))}" aria-label="${escapeHtml(t('sessionLauncher.back'))}" disabled>
-                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5"/></svg>
-              </button>
-              <button type="button" class="sl-icon-btn" data-action="up" title="${escapeHtml(t('sessionLauncher.up'))}" aria-label="${escapeHtml(t('sessionLauncher.up'))}" disabled>
-                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15V5m0 0-4 4m4-4 4 4"/></svg>
-              </button>
-            </div>
-            <div class="sl-address-bar" data-role="address-bar">
-              <div class="sl-breadcrumbs" data-role="breadcrumbs"></div>
-              <input
-                type="text"
-                class="sl-path-input"
-                data-role="path"
-                spellcheck="false"
-                autocomplete="off"
-                hidden
-              />
-            </div>
-            <div class="sl-toolbar-actions">
-              <input
-                type="search"
-                class="sl-filter-input"
-                data-role="filter"
-                placeholder="${escapeHtml(t('sessionLauncher.filterFolders'))}"
-                aria-label="${escapeHtml(t('sessionLauncher.filterFolders'))}"
-                spellcheck="false"
-                autocomplete="off"
-              />
-              <button type="button" class="sl-icon-btn" data-action="new-folder" title="${escapeHtml(t('sessionLauncher.newFolder'))}" aria-label="${escapeHtml(t('sessionLauncher.newFolder'))}">
-                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.4l1.6 1.8H16A1.5 1.5 0 0 1 17.5 7.3v7.2A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5V5.5Z"/><path d="M10 8.5v4.5M7.75 10.75h4.5"/></svg>
-              </button>
-              <button type="button" class="sl-icon-btn" data-action="clone-repo" title="${escapeHtml(t('sessionLauncher.cloneRepo'))}" aria-label="${escapeHtml(t('sessionLauncher.cloneRepo'))}">
-                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5.5" r="1.8"/><circle cx="14" cy="5.5" r="1.8"/><circle cx="10" cy="14.5" r="1.8"/><path d="M6 7.3v1.5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V7.3M10 10.8v1.9"/></svg>
-              </button>
-            </div>
-          </div>
-          <div class="sl-panes">
-            <aside class="sl-places" data-role="places" aria-label="${escapeHtml(t('sessionLauncher.places'))}"></aside>
-            <div class="sl-main">
-              <div class="sl-status" data-role="status" hidden></div>
-              <div class="sl-folder-list" data-role="list" role="listbox"></div>
-            </div>
-          </div>
-        </div>
-        <div class="sl-footer">
-          <div class="sl-footer-path" data-role="footer-path"></div>
-          <div class="sl-footer-actions">
-            <button type="button" class="sl-btn sl-btn-ghost" data-role="cancel">${escapeHtml(t('dialog.cancel'))}</button>
-            <button type="button" class="sl-btn sl-btn-secondary" data-role="resume-btn" hidden>${escapeHtml(t('providerResume.title'))}</button>
-            <button type="button" class="sl-btn sl-btn-primary" data-role="launch-btn">${escapeHtml(t('sessionLauncher.startTerminal'))}</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-export async function openSessionLauncher(): Promise<SessionLauncherSelection | null> {
+export async function openSessionLauncher(
+  preset?: string,
+): Promise<SessionLauncherSelection | null> {
   if (activeLauncherPromise) {
     return null;
   }
-  activeLauncherPromise = openSessionLauncherInternal();
+  activeLauncherPromise = openSessionLauncherInternal(preset);
   try {
     return await activeLauncherPromise;
   } finally {
@@ -353,15 +264,17 @@ export async function openSessionLauncher(): Promise<SessionLauncherSelection | 
 }
 
 /* eslint-disable complexity, max-lines-per-function -- modal controller coordinates keyboard navigation, async directory loading, and cached places in one closure. */
-async function openSessionLauncherInternal(): Promise<SessionLauncherSelection | null> {
+async function openSessionLauncherInternal(
+  preset?: string,
+): Promise<SessionLauncherSelection | null> {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay session-launcher-overlay';
-    overlay.innerHTML = buildModalShellHtml();
+    overlay.innerHTML = buildLauncherModalShellHtml();
 
     const cachedInstallations = getCachedInstallations();
     const rememberedProvider = getRememberedSessionLauncherProvider() ?? 'terminal';
-    const openingPresetPath = resolveOpeningPresetPath();
+    const openingPresetPath = preset ?? resolveOpeningPresetPath();
     const cachedHome = getCachedHomeDefaults(LOCAL_TARGET_ID);
     const cachedRoots = getCachedTargetRoots(LOCAL_TARGET_ID) ?? [];
     const initialCandidatePath =
@@ -403,11 +316,23 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
       return el;
     }
 
+    const bookmarksPaneEl = requireEl('[data-role="bookmarks-pane"]');
     const targetsEl = requireEl('[data-role="targets"]');
     const providersEl = requireEl('[data-role="providers"]');
     const providerHintEl = requireEl('[data-role="provider-hint"]');
     const addressBarEl = requireEl('[data-role="address-bar"]');
-    const breadcrumbsEl = requireEl('[data-role="breadcrumbs"]');
+    const address = bindAddressBar(
+      addressBarEl,
+      (path) => {
+        clearPendingPathFollow();
+        state.pathDraft = path;
+        state.pathDirty = true;
+        void loadDirectory(path).then((ok) => {
+          if (ok && state.pathDraft === state.currentPath) exitPathEditMode(false);
+        });
+      },
+      enterPathEditMode,
+    );
     const pathEl = requireEl('[data-role="path"]') as HTMLInputElement;
     const filterEl = requireEl('[data-role="filter"]') as HTMLInputElement;
     const placesEl = requireEl('[data-role="places"]');
@@ -455,8 +380,33 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
       return filterLauncherDirectoryEntries(state.entries, state.filterQuery);
     }
 
+    let scopeBoxPeers: ScopeBoxPeerInfo[] = [];
+    const remoteBookmarksByPeer = new Map<string, LaunchEntry[]>();
+
+    function collectAllBookmarkItems(): LauncherBookmarkItem[] {
+      const localLabel = t('sessionLauncher.localTargetTitle');
+      const items: LauncherBookmarkItem[] = state.historyEntries.map((entry) => ({
+        entry,
+        originTargetId: LOCAL_TARGET_ID,
+        originLabel: localLabel,
+        peerNodeId: null,
+      }));
+      for (const peer of scopeBoxPeers) {
+        const entries = remoteBookmarksByPeer.get(peer.nodeId) ?? [];
+        for (const entry of entries) {
+          items.push({
+            entry,
+            originTargetId: `peer:${peer.nodeId}`,
+            originLabel: peer.name,
+            peerNodeId: peer.nodeId,
+          });
+        }
+      }
+      return items;
+    }
+
     function renderTargets(): void {
-      state.targets = buildSessionLauncherTargets(getLaunchableHubMachines());
+      state.targets = buildSessionLauncherTargets(getLaunchableHubMachines(), scopeBoxPeers);
       if (!state.targets.some((target) => target.id === state.selectedTargetId)) {
         state.selectedTargetId = LOCAL_TARGET_ID;
       }
@@ -516,20 +466,22 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
     function renderNavigation(): void {
       backBtn.disabled = state.pathHistory.length === 0;
       upBtn.disabled = !state.parentPath;
-      breadcrumbsEl.hidden = state.pathEditing;
-      pathEl.hidden = !state.pathEditing;
+      address.setEditing(state.pathEditing);
       if (!state.pathEditing) {
-        breadcrumbsEl.innerHTML = buildBreadcrumbsHtml(state.currentPath || state.pathDraft);
+        address.show(state.currentPath || state.pathDraft);
       } else if (pathEl.value !== state.pathDraft) {
         pathEl.value = state.pathDraft;
       }
     }
 
     function renderPlaces(): void {
+      bookmarksPaneEl.innerHTML = buildBookmarksPaneHtml(
+        collectAllBookmarkItems(),
+        state.selectedTargetId,
+      );
       const target = getSelectedTarget();
-      const { bookmarks, recent } = collectLauncherPlaces(state);
-      placesEl.innerHTML = buildPlacesSidebarHtml({
-        bookmarks,
+      const { recent } = collectPickerPlaces(state.historyEntries, state.conversationDirs);
+      renderPickerPlaces(placesEl, {
         recent,
         homePath: state.homePath,
         roots: state.roots,
@@ -552,7 +504,7 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
       if (state.highlightedIndex >= visible.length) {
         state.highlightedIndex = visible.length - 1;
       }
-      listEl.innerHTML = buildFolderListHtml({
+      renderPickerFolders(listEl, {
         entries: visible,
         highlightedIndex: state.highlightedIndex,
         filterQuery: state.filterQuery,
@@ -989,6 +941,34 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
       }
     });
 
+    function loadInstallationsForTarget(target: SessionLauncherTarget): void {
+      const targetId = target.id;
+      state.providersLoaded = false;
+      renderProvidersAndFooter();
+      void fetchAgentControllerInstallations(target)
+        .then((installations) => {
+          if (state.selectedTargetId !== targetId) return;
+          if (target.kind === 'local') {
+            setCachedInstallations(installations);
+          }
+          state.agentControllerInstallations = installations;
+          state.providersLoaded = true;
+          const exists = getSessionLauncherProviderDefinitions(installations).some(
+            (def) => def.provider === state.selectedProvider,
+          );
+          if (!exists) {
+            state.selectedProvider = 'terminal';
+            rememberSessionLauncherProvider(state.selectedProvider);
+          }
+          renderProvidersAndFooter();
+        })
+        .catch(() => {
+          if (state.selectedTargetId !== targetId) return;
+          state.providersLoaded = true;
+          renderProvidersAndFooter();
+        });
+    }
+
     targetsEl.addEventListener('click', (event) => {
       const targetId = (event.target as HTMLElement | null)?.closest<HTMLElement>(
         '[data-target-id]',
@@ -999,22 +979,14 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
       state.pathDirty = false;
       state.pathEditing = false;
       state.pathHistory = [];
+      state.currentPath = '';
+      state.pathDraft = '';
+      state.entries = [];
       state.roots = getCachedTargetRoots(targetId) ?? [];
       renderAll();
-      void loadSelectedTargetBrowser(getSelectedTarget());
-    });
-
-    addressBarEl.addEventListener('click', (event) => {
-      const target = event.target as HTMLElement | null;
-      const crumb = target?.closest<HTMLElement>('[data-crumb-path]');
-      if (crumb?.dataset.crumbPath) {
-        clearPendingPathFollow();
-        void loadDirectory(crumb.dataset.crumbPath);
-        return;
-      }
-      if (!state.pathEditing && target !== pathEl) {
-        enterPathEditMode();
-      }
+      const nextTarget = getSelectedTarget();
+      void loadSelectedTargetBrowser(nextTarget);
+      loadInstallationsForTarget(nextTarget);
     });
 
     pathEl.addEventListener('input', () => {
@@ -1047,6 +1019,8 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
     });
 
     pathEl.addEventListener('blur', () => {
+      if (!state.pathEditing) return;
+      clearPendingPathFollow();
       const candidate = state.pathDraft.trim();
       exitPathEditMode(false);
       if (candidate && candidate !== state.currentPath) {
@@ -1077,45 +1051,68 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
       }
     });
 
-    placesEl.addEventListener('click', (event) => {
+    for (const host of [placesEl, listEl]) {
+      bindPickerActions(
+        host,
+        (path) => {
+          clearPendingPathFollow();
+          void loadDirectory(path);
+        },
+        (path) => {
+          void launch({ overridePath: path });
+        },
+      );
+    }
+
+    bookmarksPaneEl.addEventListener('click', (event) => {
       const target = event.target as HTMLElement | null;
-      const quickLaunch = target?.closest<HTMLElement>('[data-quick-launch-path]')?.dataset
-        .quickLaunchPath;
-      if (quickLaunch) {
+      const deleteBtn = target?.closest<HTMLElement>('[data-delete-bookmark-key]');
+      const deleteKey = deleteBtn?.dataset.deleteBookmarkKey;
+      if (deleteKey) {
         event.stopPropagation();
-        void launch({ overridePath: quickLaunch });
+        const item = collectAllBookmarkItems().find(
+          (candidate) => `${candidate.originTargetId}:${candidate.entry.id}` === deleteKey,
+        );
+        if (!item) return;
+        const removePromise = item.peerNodeId
+          ? deletePeerHistoryEntry(item.peerNodeId, item.entry.id)
+          : removeHistoryEntry(item.entry.id);
+        void removePromise
+          .then(() => {
+            if (item.peerNodeId) {
+              const prev = remoteBookmarksByPeer.get(item.peerNodeId) ?? [];
+              remoteBookmarksByPeer.set(
+                item.peerNodeId,
+                prev.filter((entry) => entry.id !== item.entry.id),
+              );
+            } else {
+              state.historyEntries = state.historyEntries.filter(
+                (entry) => entry.id !== item.entry.id,
+              );
+              setCachedHistoryEntries(state.historyEntries);
+            }
+            renderPlaces();
+          })
+          .catch(() => {});
         return;
       }
-      const placePath = target?.closest<HTMLElement>('[data-place-path]')?.dataset.placePath;
-      if (placePath) {
-        clearPendingPathFollow();
-        void loadDirectory(placePath);
-      }
-    });
 
-    placesEl.addEventListener('dblclick', (event) => {
-      const placePath = (event.target as HTMLElement | null)?.closest<HTMLElement>(
-        '[data-place-path]',
-      )?.dataset.placePath;
-      if (placePath) {
-        void launch({ overridePath: placePath });
-      }
-    });
-
-    listEl.addEventListener('click', (event) => {
-      const target = event.target as HTMLElement | null;
-      const quickLaunch = target?.closest<HTMLElement>('[data-quick-launch-path]')?.dataset
-        .quickLaunchPath;
-      if (quickLaunch) {
-        event.stopPropagation();
-        void launch({ overridePath: quickLaunch });
-        return;
-      }
-      const openPath = target?.closest<HTMLElement>('[data-open-path]')?.dataset.openPath;
-      if (openPath) {
-        clearPendingPathFollow();
-        void loadDirectory(openPath);
-      }
+      const launchBtnEl = target?.closest<HTMLElement>('[data-launch-bookmark-key]');
+      const bookmarkKey = launchBtnEl?.dataset.launchBookmarkKey;
+      if (!bookmarkKey) return;
+      const item = collectAllBookmarkItems().find(
+        (candidate) => `${candidate.originTargetId}:${candidate.entry.id}` === bookmarkKey,
+      );
+      if (!item) return;
+      close({
+        provider: 'terminal',
+        launchMode: 'new',
+        workingDirectory: item.entry.workingDirectory || null,
+        target: getSelectedTarget(),
+        bookmarkEntry: item.entry,
+        bookmarkPeerNodeId: item.peerNodeId,
+        bookmarkPeerName: item.originLabel,
+      });
     });
 
     launchBtn.addEventListener('click', () => {
@@ -1175,24 +1172,19 @@ async function openSessionLauncherInternal(): Promise<SessionLauncherSelection |
     // Background revalidation (non-blocking)
     void loadSelectedTargetBrowser(getSelectedTarget(), openingPresetPath);
     void refreshHubState().catch(() => {});
-    void fetchAgentControllerInstallations()
-      .then((installations) => {
-        setCachedInstallations(installations);
-        state.agentControllerInstallations = installations;
-        state.providersLoaded = true;
-        const exists = getSessionLauncherProviderDefinitions(installations).some(
-          (def) => def.provider === state.selectedProvider,
-        );
-        if (!exists) {
-          state.selectedProvider = 'terminal';
-          rememberSessionLauncherProvider(state.selectedProvider);
-        }
-        renderProvidersAndFooter();
-      })
-      .catch(() => {
-        state.providersLoaded = true;
-        renderProvidersAndFooter();
-      });
+    void fetchScopeBoxPeers().then((peers) => {
+      scopeBoxPeers = peers;
+      renderTargets();
+      for (const peer of peers) {
+        void fetchPeerHistoryEntries(peer.nodeId).then((entries) => {
+          if (entries.length > 0) {
+            remoteBookmarksByPeer.set(peer.nodeId, entries);
+            renderPlaces();
+          }
+        });
+      }
+    });
+    loadInstallationsForTarget(getSelectedTarget());
 
     void fetchLauncherHistoryEntries().then((entries) => {
       if (entries.length > 0) {

@@ -17,6 +17,7 @@ import {
   restartStalledSessionRecovery,
   resetMuxChannelRuntimeForTests,
   sendInput,
+  sendTerminalResponse,
   setInputLatencyTracingEnabled,
   setTerminalParseStallHandler,
   suspendMuxForBrowserBackground,
@@ -2341,6 +2342,83 @@ describe('muxChannel', () => {
       frames[0]!.byteLength,
     );
     expect(markerView.getUint32(harness.constants.MUX_HEADER_SIZE, true)).not.toBe(0);
+  });
+
+  // Link v3 routes peer aliases through the regular terminal mux.
+  describe('Link peer terminal lifecycle', () => {
+    const alias = 'r123abcd';
+
+    function announce(ws: MockWebSocket, version: number): void {
+      const init = new Uint8Array(constants.MUX_HEADER_SIZE + 2);
+      init[0] = 0xff;
+      new DataView(init.buffer).setUint16(constants.MUX_HEADER_SIZE, version, true);
+      ws.onmessage?.({ data: init.buffer } as MessageEvent<ArrayBuffer>);
+    }
+
+    function peerInput(ws: MockWebSocket): Array<[number, string]> {
+      const frames: Array<[number, string]> = [];
+      for (const [frame] of ws.send.mock.calls as [Uint8Array][]) {
+        if (![0x02, 0x14, 0x15].includes(frame[0]!)) continue;
+        expect(new TextDecoder().decode(frame.subarray(1, constants.MUX_HEADER_SIZE))).toBe(alias);
+        frames.push([frame[0]!, new TextDecoder().decode(frame.subarray(constants.MUX_HEADER_SIZE))]);
+      }
+      return frames;
+    }
+
+    it('suspends output and flushes early peer input after resume', async () => {
+      const { ws } = await loadHarness([0]);
+      stores.$activeSessionId.set(alias);
+      suspendMuxForBrowserBackground();
+      expect(ws.readyState).toBe(MockWebSocket.CLOSED);
+      sendInput(alias, 'queued');
+      expect(MockWebSocket.instances).toHaveLength(1);
+      recoverVisibleTerminalsAfterBrowserResume(alias, [alias]);
+      expect(MockWebSocket.instances).toHaveLength(2);
+      const next = MockWebSocket.instances[1]!;
+      expect(new URL(next.url).searchParams.get('activeSessionId')).toBe(alias);
+      next.onopen?.(new Event('open'));
+      announce(next, 3);
+      expect(peerInput(next)).toEqual([[0x15, 'queued']]);
+    });
+
+    it('separates buffered input, parser replies and new typing', async () => {
+      const { ws } = await loadHarness([0]);
+      ws.onopen?.(new Event('open'));
+      ws.send.mockClear();
+      const request = vi.mocked((await import('./stateChannel')).requestSizeControlForCurrentInput);
+      request.mockClear();
+      sendInput(alias, 'old Ä');
+      expect(request).toHaveBeenCalledWith(alias);
+      expect(peerInput(ws)).toEqual([]);
+      announce(ws, 3);
+      sendTerminalResponse(alias, '\x1b[1;1R');
+      sendInput(alias, 'now\r');
+      expect(peerInput(ws)).toEqual([[0x15, 'old Ä'], [0x02, '\x1b[1;1R'], [0x14, 'now\r']]);
+      expect(request).toHaveBeenCalledOnce();
+    });
+
+    it('preserves queued peer bytes on protocol 2', async () => {
+      const { ws } = await loadHarness([0]);
+      ws.readyState = MockWebSocket.CLOSED;
+      sendInput(alias, 'legacy');
+      ws.readyState = MockWebSocket.OPEN;
+      ws.onopen?.(new Event('open'));
+      announce(ws, 2);
+      expect(peerInput(ws)).toEqual([[0x14, 'legacy']]);
+    });
+
+    it('reconnects a dropped foreground peer channel once', async () => {
+      vi.useFakeTimers();
+      const { ws } = await loadHarness([0]);
+      stores.$activeSessionId.set(alias);
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      ws.readyState = MockWebSocket.CLOSED;
+      ws.onclose?.({ code: 1006 } as CloseEvent);
+      vi.advanceTimersByTime(999);
+      expect(MockWebSocket.instances).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(MockWebSocket.instances).toHaveLength(2);
+    });
   });
 
   it('waits for init after reconnect and replays queued Unicode as buffered user input', async () => {

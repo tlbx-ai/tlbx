@@ -7,23 +7,49 @@
  * into unrelated sibling bars.
  */
 
+import { requireNativeAgentConsent } from '../appServerControl/nativeAiConsent';
+import { isRemoteSessionUnavailable } from '../sidebar/remotePeersState';
 import {
   getQuestionAnswer,
   endQuestionAnswer,
   initializeQuestionAnswerBox,
 } from './questionAnswer';
+import { initializeComputerUseBar } from './computerUseBar';
+import {
+  enqueuePendingComposerPrompt,
+  initializePendingPromptBar,
+  type PendingComposerPrompt,
+} from './pendingPromptBar';
 import { uploadRichComposerFile } from './richComposerUpload';
 import { RichComposer } from './richComposer';
+import {
+  forgetPromptDraftSyncSession,
+  registerRemotePromptDraftListener,
+  schedulePromptDraftSync,
+  type SyncedPromptDraft,
+} from './draftSync';
 import { AgentCommandPalette } from './agentCommandPalette';
 import {
   createAgentSessionInfoButton,
   getAgentSessionCommands,
+  getPromptSuggestion,
+  hasNativeMidTurnSteer,
+  dismissPromptSuggestion,
+  onPromptSuggestionChanged,
   openAgentSessionDetails,
   sessionToolText,
   setAgentSessionActionHandler,
   type SessionTool,
 } from '../agentView/sessionTools';
-import { compactAppServerControlSession } from '../../api/client';
+import {
+  bootstrapWorker,
+  compactAppServerControlSession,
+  forkAppServerControlSession,
+  rewindAppServerControlSession,
+  setSessionTopic,
+} from '../../api/client';
+import { openBtwSideChat, syncBtwCardVisibility } from '../agentView/btwOverlay';
+import { supportsAppServerControlFastMode } from '../appServerControl/modelOptions';
 import {
   orderedRichAttachments,
   prepareSmartInputOutboundPrompt,
@@ -38,12 +64,13 @@ import {
   $actionGraphsOpen,
   $currentSettings,
   $activeSessionId,
-  $boardsOpen,
   $focusedSessionId,
   $globalHistoryOpen,
   $layout,
   $settingsOpen,
   $voiceAvailable,
+  getSession,
+  setSession,
 } from '../../stores';
 import { GOAL_CHANGED_EVENT, openAppServerControlGoalEditor } from '../appServerControl/goals';
 import { t } from '../i18n';
@@ -60,6 +87,7 @@ import {
   handleAppServerControlEscape,
   hasInterruptibleAppServerControlTurnWork,
   isAppServerControlActiveSession,
+  supportsNativeMidTurnSteer,
 } from '../appServerControl/input';
 import {
   getAppServerControlActiveProvider,
@@ -82,7 +110,12 @@ import {
 import { shouldShowManagerBar } from '../managerBar/visibility';
 import { getActiveTab, onTabActivated } from '../sessionTabs';
 import { onDevModeChanged } from '../sidebar/voiceSection';
-import { showDropToast, uploadFile } from '../terminal';
+import {
+  registerComposerFileDropHandler,
+  setupFileDrop,
+  showDropToast,
+  uploadFile,
+} from '../terminal';
 import { shouldShowTouchController } from '../touchController/detection';
 import { closePopup as closeTouchControllerPopup } from '../touchController/popups';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
@@ -97,6 +130,7 @@ import {
   MAX_APP_SERVER_CONTROL_IMAGE_BYTES,
   cloneAppServerControlComposerDraftAttachments,
   createAppServerControlComposerDraftAttachment,
+  hydrateAppServerControlComposerDraftAttachment,
   isAppServerControlComposerImageFile,
   releaseAppServerControlComposerDraftAttachmentPreviews,
 } from './appServerControlAttachments';
@@ -130,6 +164,7 @@ import {
   getSmartInputPromptHistoryForSession,
   loadSmartInputCurrentDraft,
   persistSmartInputCurrentDraft,
+  tryParseComposerDraft,
   loadAppServerControlDraftAttachmentsForSession,
   loadSmartInputPromptHistoryForSession,
   pushSmartInputPromptHistoryEntryForSession,
@@ -195,6 +230,9 @@ let touchControllerEl: HTMLElement | null = null;
 let richComposer: RichComposer | null = null;
 let activeTextarea: HTMLTextAreaElement | null = null;
 let syncQuestionAnswerBox: (() => void) | null = null;
+let computerUseVisible = false;
+let syncComputerUseBar: (() => void) | null = null;
+let syncPendingPromptBar: (() => void) | null = null;
 let composerExpandBtn: HTMLButtonElement | null = null;
 let sendBtn: HTMLButtonElement | null = null;
 let toolsToggleBtn: HTMLButtonElement | null = null;
@@ -244,6 +282,7 @@ let tiledComposerHooks: {
 
 const AUTO_SEND_LONG_PRESS_MS = 520;
 const sessionDrafts = new Map<string, SmartInputComposerDraft>();
+let suppressOutgoingDraftSync = false;
 const appServerControlAttachmentDrafts = new Map<
   string,
   AppServerControlComposerDraftAttachment[]
@@ -391,7 +430,6 @@ function isFooterSuppressed(): boolean {
   return (
     $settingsOpen.get() ||
     $actionGraphsOpen.get() ||
-    $boardsOpen.get() ||
     $globalHistoryOpen.get() ||
     Boolean($layout.get().root) ||
     (!!sessionId && getActiveTab(sessionId) === 'files')
@@ -531,6 +569,9 @@ function setAppServerControlDraftAttachments(
     sessionId,
     attachments,
   );
+  if (!suppressOutgoingDraftSync) {
+    schedulePromptDraftSync(sessionId, sessionDrafts.get(sessionId) ?? null, attachments, true);
+  }
 }
 
 function clearAppServerControlDraftAttachments(sessionId: string, revokePreviews = true): void {
@@ -539,6 +580,9 @@ function clearAppServerControlDraftAttachments(sessionId: string, revokePreviews
     sessionId,
     revokePreviews,
   );
+  if (!suppressOutgoingDraftSync) {
+    schedulePromptDraftSync(sessionId, sessionDrafts.get(sessionId) ?? null, [], true);
+  }
 }
 
 function getSessionPromptHistory(sessionId: string | null): SmartInputPromptHistoryEntry[] {
@@ -696,6 +740,57 @@ function handleRichComposerKeydown(event: KeyboardEvent): boolean {
   return false;
 }
 
+function stageOptimisticRichComposerFile(
+  sessionId: string,
+  file: File,
+  signal?: AbortSignal,
+): {
+  attachment: AppServerControlComposerDraftAttachment;
+  done: Promise<AppServerControlComposerDraftAttachment>;
+} {
+  const attachment = isAppServerControlComposerImageFile(file)
+    ? createImageDraftAttachmentWithReference(sessionId, file, null)
+    : createAppServerControlComposerDraftAttachment(sessionId, file, null, file);
+  if (attachment.kind === 'file') {
+    attachment.referenceKind = 'file';
+    attachment.referenceOrdinal = allocateSessionReferenceOrdinal(sessionId, 'file');
+    attachment.referenceLabel = formatSmartInputReferenceLabel('file', attachment.referenceOrdinal);
+  }
+  setAppServerControlDraftAttachments(sessionId, [
+    ...getAppServerControlDraftAttachments(sessionId),
+    attachment,
+  ]);
+  const done = uploadRichComposerFile({
+    sessionId,
+    file,
+    uploadFile,
+    ...(signal ? { signal } : {}),
+    tooLarge: t('smartInput.imageTooLarge'),
+    failed: t('smartInput.attachmentUploadFailed'),
+  }).then(
+    (path) => {
+      attachment.uploadedPath = path;
+      attachment.file = null;
+      const current = getAppServerControlDraftAttachments(sessionId);
+      if (current.some((item) => item.id === attachment.id)) {
+        setAppServerControlDraftAttachments(sessionId, [...current]);
+      }
+      return attachment;
+    },
+    (error: unknown) => {
+      const current = getAppServerControlDraftAttachments(sessionId);
+      if (current.some((item) => item.id === attachment.id)) {
+        setAppServerControlDraftAttachments(
+          sessionId,
+          current.filter((item) => item.id !== attachment.id),
+        );
+      }
+      throw error;
+    },
+  );
+  return { attachment, done };
+}
+
 async function stageRichComposerFile(
   sessionId: string,
   file: File,
@@ -799,51 +894,184 @@ function insertAgentCommand(sessionId: string, text: string): void {
   richComposer?.focus();
 }
 
-async function executeAgentSessionTool(sessionId: string, action: SessionTool): Promise<void> {
-  if ($activeSessionId.get() !== sessionId) return;
+function runBtwCommand(sessionId: string, question: string): Promise<void> {
+  openBtwSideChat(sessionId, question);
+  return Promise.resolve();
+}
+
+async function runForkCommand(sessionId: string, title: string): Promise<void> {
+  const result = await forkAppServerControlSession(sessionId, { title: title || null });
+  setSession(result.session);
+  window.dispatchEvent(
+    new CustomEvent('tlbx:activate-agent-session', { detail: { session: result.session } }),
+  );
+  const msg =
+    result.mode === 'native' ? sessionToolText('forkedNative') : sessionToolText('forkedHandoff');
+  showDropToast(msg);
+}
+
+async function runClearCommand(sessionId: string): Promise<void> {
+  const current = getSession(sessionId);
+  const provider =
+    getAppServerControlQuickSettingsProvider(sessionId) ??
+    getAppServerControlActiveProvider(sessionId) ??
+    current?.profileHint ??
+    'codex';
+  const { data } = await bootstrapWorker({
+    cols: 120,
+    rows: 36,
+    workingDirectory: current?.currentDirectory ?? null,
+    profile: provider,
+    appServerControlOnly: true,
+    agentControlled: false,
+    injectGuidance: false,
+    launchDelayMs: 0,
+    slashCommands: [],
+    slashCommandDelayMs: 0,
+  });
+  if (data?.session) {
+    setSession(data.session);
+    window.dispatchEvent(
+      new CustomEvent('tlbx:activate-agent-session', { detail: { session: data.session } }),
+    );
+  }
+}
+
+async function runSettingsSlashCommand(
+  sessionId: string,
+  action: 'model' | 'effort' | 'fast',
+  args: string,
+): Promise<void> {
+  if (action === 'model') {
+    if (args) await configureAppServerControlQuickSettings(sessionId, { model: args });
+    else {
+      appServerControlModelSelect?.focus();
+      appServerControlModelSelect?.click();
+    }
+    return;
+  }
+  if (action === 'effort') {
+    if (args)
+      await configureAppServerControlQuickSettings(sessionId, { effort: args.toLowerCase() });
+    else appServerControlEffortSelect?.focus();
+    return;
+  }
+  const draft = getAppServerControlQuickSettingsDraft(sessionId);
+  const lower = args.toLowerCase();
+  const next =
+    lower === 'on' ? 'on' : lower === 'off' ? 'off' : draft.fastMode === 'on' ? 'off' : 'on';
+  await configureAppServerControlQuickSettings(sessionId, { fastMode: next });
+}
+
+const SESSION_TOOL_HANDLERS: Record<
+  SessionTool,
+  (sessionId: string, args: string) => Promise<void> | void
+> = {
+  status: (sid) => {
+    openAgentSessionDetails(sid, 'status');
+  },
+  usage: (sid) => {
+    openAgentSessionDetails(sid, 'usage');
+  },
+  history: (sid) => {
+    openAgentSessionDetails(sid, 'history');
+  },
+  help: (sid) => {
+    openAgentSessionDetails(sid, 'help');
+  },
+  goal: (sid) => {
+    openAppServerControlGoalEditor(sid);
+  },
+  compact: async (sid, args) => {
+    await compactAppServerControlSession(sid, args || null);
+  },
+  rewind: async (sid, args) => {
+    const unrevert = args.toLowerCase() === 'redo';
+    await rewindAppServerControlSession(sid, { unrevert });
+    showDropToast(unrevert ? sessionToolText('rewindRedone') : sessionToolText('rewindDone'));
+  },
+  btw: runBtwCommand,
+  fork: runForkCommand,
+  rename: async (sid, args) => {
+    if (!args) throw new Error(sessionToolText('renameRequiresTitle'));
+    const updated = await setSessionTopic(sid, args);
+    setSession(updated);
+    showDropToast(sessionToolText('renamed'));
+  },
+  clear: runClearCommand,
+  model: (sid, args) => runSettingsSlashCommand(sid, 'model', args),
+  effort: (sid, args) => runSettingsSlashCommand(sid, 'effort', args),
+  fast: (sid, args) => runSettingsSlashCommand(sid, 'fast', args),
+  handoff: (sid) => {
+    appServerControlHandoffHandler?.(sid);
+  },
+  resume: async (sid) => {
+    const resumeArgs = getAppServerControlResumeArgs(sid);
+    if (resumeArgs && appServerControlResumeConversationHandler) {
+      await appServerControlResumeConversationHandler(resumeArgs);
+    }
+  },
+};
+
+async function executeAgentSessionTool(
+  sessionId: string,
+  action: SessionTool,
+  args = '',
+): Promise<void> {
   if (getAppServerControlStartupState(sessionId) === 'resuming') return;
-  if (action === 'status' || action === 'usage' || action === 'help') {
-    openAgentSessionDetails(sessionId, action);
-    return;
-  }
-  if (action === 'goal') {
-    openAppServerControlGoalEditor(sessionId);
-    return;
-  }
-  if (action === 'compact') {
-    await compactAppServerControlSession(sessionId);
-    return;
-  }
-  if (action === 'handoff') {
-    appServerControlHandoffHandler?.(sessionId);
-    return;
-  }
-  const args = getAppServerControlResumeArgs(sessionId);
-  if (args && appServerControlResumeConversationHandler)
-    await appServerControlResumeConversationHandler(args);
+  await SESSION_TOOL_HANDLERS[action](sessionId, args.trim());
+}
+
+export async function executeAgentSlashCommand(sessionId: string, text: string): Promise<boolean> {
+  const match = /^\/([a-z][\w:-]*)(?:\s+(.*))?$/is.exec(text.trim());
+  if (!match) return false;
+  const name = (match[1] ?? '').toLowerCase();
+  const rawArgs = match[2]?.trim() ?? '';
+  const command = getAgentSessionCommands(sessionId).find(
+    (entry) => entry.name.toLowerCase() === name,
+  );
+  if (!command) throw new Error(sessionToolText('unknownCommand'));
+  if (!command.local) return false;
+  if (rawArgs && !command.acceptsArgs) throw new Error(sessionToolText('noArguments'));
+  const tool: SessionTool = name === 'context' ? 'usage' : (name as SessionTool);
+  await executeAgentSessionTool(sessionId, tool, rawArgs);
+  return true;
 }
 
 function initializeRichComposer(textarea: HTMLTextAreaElement): void {
-  setAgentSessionActionHandler((sessionId, action) =>
-    executeAgentSessionTool(sessionId, action).catch((error: unknown) => {
+  setAgentSessionActionHandler((sessionId, action, args) =>
+    executeAgentSessionTool(sessionId, action, args).catch((error: unknown) => {
       showDropToast(String(error));
     }),
   );
+  $activeSessionId.subscribe((sessionId) => {
+    syncBtwCardVisibility(sessionId);
+  });
   agentCommandPalette = new AgentCommandPalette((sessionId, command) => {
-    if (command.local) {
+    if (command.local && !command.requiresArgs) {
       if (activeTextarea) clearSubmittedSmartInputState(sessionId, activeTextarea);
       void executeAgentSessionTool(sessionId, command.name as SessionTool).catch(
         (error: unknown) => {
           showDropToast(String(error));
         },
       );
-    } else insertAgentCommand(sessionId, `/${command.name}${command.inputHint ? ' ' : ''}`);
+    } else
+      insertAgentCommand(
+        sessionId,
+        `/${command.name}${command.inputHint || command.acceptsArgs ? ' ' : ''}`,
+      );
   });
   window.addEventListener('tlbx:insert-agent-command', (event) => {
     const detail = (event as CustomEvent<{ sessionId: string; text: string }>).detail;
     insertAgentCommand(detail.sessionId, detail.text);
   });
+  onPromptSuggestionChanged((id) => {
+    if (richComposer?.isActive(id)) richComposer.refreshSuggestion();
+  });
   richComposer = new RichComposer({
+    suggestion: (id) =>
+      $activeSessionId.get() === id && !getQuestionAnswer(id) ? getPromptSuggestion(id) : undefined,
+    dismissSuggestion: dismissPromptSuggestion,
     notice: showDropToast,
     changed: (sessionId, draft, edited) => {
       if (edited) resetPromptHistoryNavigation(sessionId);
@@ -876,6 +1104,7 @@ function initializeRichComposer(textarea: HTMLTextAreaElement): void {
       });
     },
     stageFile: stageRichComposerFile,
+    stageFileOptimistic: stageOptimisticRichComposerFile,
     stageText: stageRichComposerText,
     attachments: getAppServerControlDraftAttachments,
     open: (sessionId, attachment, imageAnnotation) => {
@@ -929,11 +1158,27 @@ function setSessionDraft(sessionId: string, draft: SmartInputComposerDraft): voi
   ) {
     sessionDrafts.delete(sessionId);
     persistSmartInputCurrentDraft(sessionId, null);
+    if (!suppressOutgoingDraftSync) {
+      schedulePromptDraftSync(
+        sessionId,
+        null,
+        getAppServerControlDraftAttachments(sessionId),
+        false,
+      );
+    }
     return;
   }
 
   sessionDrafts.set(sessionId, normalizedDraft);
   persistSmartInputCurrentDraft(sessionId, normalizedDraft);
+  if (!suppressOutgoingDraftSync) {
+    schedulePromptDraftSync(
+      sessionId,
+      normalizedDraft,
+      getAppServerControlDraftAttachments(sessionId),
+      false,
+    );
+  }
 }
 
 export function setSmartInputHandoffDraft(sessionId: string, path: string): void {
@@ -1204,10 +1449,15 @@ function syncTextareaSelectionToComposerBoundaries(textarea: HTMLTextAreaElement
 function createImageDraftAttachmentWithReference(
   sessionId: string,
   file: File,
-  uploadedPath: string,
+  uploadedPath: string | null,
   referenceOrdinal: number = allocateSessionReferenceOrdinal(sessionId, 'image'),
 ): AppServerControlComposerDraftAttachment {
-  const attachment = createAppServerControlComposerDraftAttachment(sessionId, file, uploadedPath);
+  const attachment = createAppServerControlComposerDraftAttachment(
+    sessionId,
+    file,
+    uploadedPath,
+    uploadedPath ? null : file,
+  );
   attachment.referenceKind = 'image';
   attachment.referenceOrdinal = referenceOrdinal;
   attachment.referenceLabel = formatSmartInputReferenceLabel('image', referenceOrdinal);
@@ -1300,6 +1550,15 @@ function removeAttachmentsByIds(sessionId: string, attachmentIds: readonly strin
  */
 export function isSmartInputMode(): boolean {
   const state = getSmartInputVisibilityState();
+  // The shared prompt is hidden during tiling. Let a tap focus its terminal
+  // instead of forwarding it into an invisible editor on the Duo.
+  if (
+    state.tilingActive &&
+    !state.appServerControlActive &&
+    document.documentElement.dataset.tlbxFoldKeys
+  ) {
+    return false;
+  }
   return (
     state.appServerControlActive ||
     (Boolean(state.activeSessionId) && state.inputMode === 'smartinput')
@@ -1322,8 +1581,70 @@ export function isBothMode(): boolean {
  * Keeps the footer dock aligned with session changes, AppServerControl activation, mobile
  * touch controls, and dev-only voice affordances.
  */
+function applyRemotePromptDraft(remote: SyncedPromptDraft): void {
+  const { sessionId } = remote;
+  const hydratedAttachments = remote.attachments.map((attachment) =>
+    hydrateAppServerControlComposerDraftAttachment(sessionId, attachment),
+  );
+  let parsedDraft: SmartInputComposerDraft | null = null;
+  if (remote.composerDraftJson) {
+    try {
+      parsedDraft = tryParseComposerDraft(JSON.parse(remote.composerDraftJson) as unknown);
+    } catch {
+      parsedDraft = null;
+    }
+  }
+
+  suppressOutgoingDraftSync = true;
+  try {
+    if (hydratedAttachments.length > 0) {
+      setAppServerControlDraftAttachmentsForSession(
+        appServerControlAttachmentDrafts,
+        sessionId,
+        hydratedAttachments,
+      );
+    } else {
+      clearAppServerControlDraftAttachmentsForSession(
+        appServerControlAttachmentDrafts,
+        sessionId,
+        true,
+      );
+    }
+
+    if (parsedDraft) {
+      sessionDrafts.set(sessionId, parsedDraft);
+      persistSmartInputCurrentDraft(sessionId, parsedDraft);
+    } else {
+      sessionDrafts.delete(sessionId);
+      persistSmartInputCurrentDraft(sessionId, null);
+    }
+
+    richComposer?.forget(sessionId);
+    if ($activeSessionId.get() === sessionId) {
+      syncDraftForActiveSession();
+      renderAppServerControlAttachmentDrafts(sessionId);
+    }
+  } finally {
+    suppressOutgoingDraftSync = false;
+  }
+}
+
 export function initSmartInput(): void {
+  registerComposerFileDropHandler(handleDroppedSessionFiles);
+  registerRemotePromptDraftListener(applyRemotePromptDraft);
   ensureFooterHosts();
+
+  if (footerPrimaryHost && !syncComputerUseBar) {
+    syncComputerUseBar = initializeComputerUseBar({
+      host: footerPrimaryHost,
+      activeSession: () => $activeSessionId.get(),
+      sessionName: (id) => getSession(id)?.name ?? undefined,
+      onVisibilityChange: (visible) => {
+        computerUseVisible = visible;
+        syncSmartInputVisibility();
+      },
+    });
+  }
 
   $activeSessionId.subscribe((sessionId) => {
     persistDraftForSession(lastSessionId);
@@ -1352,7 +1673,6 @@ export function initSmartInput(): void {
   $actionGraphsOpen.subscribe(() => {
     syncSmartInputVisibility();
   });
-  $boardsOpen.subscribe(syncSmartInputVisibility);
   $globalHistoryOpen.subscribe(syncSmartInputVisibility);
 
   $voiceAvailable.subscribe(() => {
@@ -1683,7 +2003,7 @@ function syncSmartInputVisibility(focusTextarea: boolean = false): void {
     document.activeElement === activeTextarea || (richComposer?.hasFocus() ?? false);
 
   const layoutState = getAdaptiveFooterLayoutState();
-  if (!layoutState.showFooter) {
+  if (!layoutState.showFooter && !computerUseVisible) {
     hideAdaptiveFooter();
     updateFooterReservedHeight();
     return;
@@ -1747,6 +2067,7 @@ function ensureFooterHosts(): void {
   footerStatusHost ??= document.getElementById('adaptive-footer-status') as HTMLDivElement | null;
   if (footerDock && !('composerBackdropClickBound' in footerDock.dataset)) {
     footerDock.dataset.composerBackdropClickBound = 'true';
+    setupFileDrop(footerDock);
     footerDock.addEventListener('click', (event) => {
       if (event.target === footerDock && isComposerExpanded($activeSessionId.get())) {
         setActiveSessionComposerExpanded(false);
@@ -1882,14 +2203,22 @@ function createDockedDOM(): void {
     },
     onAppServerControlFastToggle: () => {
       const sessionId = $activeSessionId.get();
+      if (!sessionId) {
+        return;
+      }
+      const provider = getAppServerControlQuickSettingsProvider(sessionId);
+      const draft = getAppServerControlQuickSettingsDraft(sessionId);
       if (
-        !sessionId ||
-        !['codex', 'claude'].includes(getAppServerControlQuickSettingsProvider(sessionId) ?? '')
+        !supportsAppServerControlFastMode(
+          provider,
+          draft.model,
+          draft.modelOptions,
+          draft.configOptions,
+        )
       ) {
         return;
       }
 
-      const draft = getAppServerControlQuickSettingsDraft(sessionId);
       void configureAppServerControlQuickSettings(sessionId, {
         fastMode: draft.fastMode === 'on' ? 'off' : 'on',
       });
@@ -2158,6 +2487,20 @@ function createDockedDOM(): void {
     activeSession: () => $activeSessionId.get(),
     focus: focusSmartInput,
   });
+  syncPendingPromptBar = initializePendingPromptBar({
+    host: dockedBar,
+    activeSession: () => $activeSessionId.get(),
+    onDispatch: (sessionId, item) => {
+      dispatchPreparedRichComposerTurn(sessionId, item, activeTextarea);
+    },
+    onEdit: (sessionId, item) => {
+      if ($activeSessionId.get() !== sessionId || !activeTextarea) return;
+      const existing = activeTextarea.value.trim();
+      activeTextarea.value = existing ? `${existing}\n${item.text}` : item.text;
+      activeTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+      focusSmartInput();
+    },
+  });
   sendBtn = dom.sendBtn;
   toolsToggleBtn = dom.toolsToggleBtn;
   inlineToolHost = dom.inlineToolHost;
@@ -2368,7 +2711,7 @@ function syncInputRow(layoutState: AdaptiveFooterLayoutState): void {
     return;
   }
 
-  footerPrimaryHost.toggleAttribute('hidden', !layoutState.showInput);
+  footerPrimaryHost.toggleAttribute('hidden', !layoutState.showInput && !computerUseVisible);
   dockedBar.classList.toggle('visible', layoutState.showInput);
 
   if (!layoutState.showInput) {
@@ -2494,13 +2837,24 @@ function syncStatusRow(layoutState: AdaptiveFooterLayoutState): void {
 
   if (layoutState.appServerControlActive) {
     const startupState = getAppServerControlStartupState(layoutState.activeSessionId);
+    if (startupState === 'failed') {
+      footerStatusHost.dataset.appServerControlCompact = shouldUseCompactAppServerControlStatusRail(
+        layoutState,
+      )
+        ? 'true'
+        : 'false';
+      footerStatusHost.appendChild(createAgentStartupStatus(startupState));
+      return;
+    }
     const optimistic = canUseOptimisticAppServerControlSurface(
       layoutState.activeSessionId,
       startupState,
     );
-    if (startupState === 'ready' || optimistic)
-      renderAppServerControlStatusRow(layoutState, startupState === 'ready');
-    else footerStatusHost.appendChild(createAgentStartupStatus(startupState));
+    renderAppServerControlStatusRow(
+      layoutState,
+      startupState,
+      startupState !== 'ready' && !optimistic,
+    );
     return;
   }
 
@@ -2536,37 +2890,65 @@ function createAgentStartupStatus(state: 'loading' | 'resuming' | 'failed'): HTM
   return status;
 }
 
+function createInlineAgentStartupIndicator(state: 'loading' | 'resuming'): HTMLElement {
+  const status = document.createElement('span');
+  status.className = 'agent-startup-inline-status';
+  status.dataset.state = state;
+  status.setAttribute('role', 'status');
+  status.textContent = t(
+    state === 'resuming' ? 'smartInput.agentResuming' : 'smartInput.agentStarting',
+  );
+  return status;
+}
+
 function attachAgentSessionInfoToQuickSettingsRow(
   row: HTMLDivElement,
   sessionId: string,
-  showSessionInfo = true,
+  startupState: ReturnType<typeof getAppServerControlStartupState> = 'ready',
 ): void {
-  const existing = row.querySelector('.agent-session-info-trigger');
-  if (existing) existing.remove();
-  if (showSessionInfo) row.appendChild(createAgentSessionInfoButton(sessionId));
+  row.querySelector('.agent-session-info-trigger')?.remove();
+  row.querySelector('.agent-startup-inline-status')?.remove();
+  if (startupState === 'ready') {
+    row.appendChild(createAgentSessionInfoButton(sessionId));
+  } else if (startupState === 'loading' || startupState === 'resuming') {
+    row.appendChild(createInlineAgentStartupIndicator(startupState));
+  }
 }
 
-function appendAgentSessionInfoIfReady(
+function appendAgentSessionInfoOrStartup(
   host: HTMLElement,
   sessionId: string,
-  showSessionInfo: boolean,
+  startupState: ReturnType<typeof getAppServerControlStartupState>,
 ): void {
-  if (showSessionInfo) host.appendChild(createAgentSessionInfoButton(sessionId));
+  if (startupState === 'ready') {
+    host.appendChild(createAgentSessionInfoButton(sessionId));
+  } else if (startupState === 'loading' || startupState === 'resuming') {
+    host.appendChild(createInlineAgentStartupIndicator(startupState));
+  }
+}
+
+function hasAppServerControlStatusElements(): boolean {
+  return [
+    footerStatusHost,
+    appServerControlQuickSettingsRow,
+    appServerControlQuickSettingsActions,
+    appServerControlModelSelect,
+    appServerControlEffortSelect,
+    appServerControlFastToggle,
+    appServerControlPlanSelect,
+    appServerControlPermissionSelect,
+  ].every(Boolean);
 }
 
 function renderAppServerControlStatusRow(
   layoutState: AdaptiveFooterLayoutState,
-  showSessionInfo: boolean,
+  startupState: ReturnType<typeof getAppServerControlStartupState>,
+  controlsLocked = false,
 ): void {
   if (
+    !hasAppServerControlStatusElements() ||
     !footerStatusHost ||
-    !appServerControlQuickSettingsRow ||
-    !appServerControlQuickSettingsActions ||
-    !appServerControlModelSelect ||
-    !appServerControlEffortSelect ||
-    !appServerControlFastToggle ||
-    !appServerControlPlanSelect ||
-    !appServerControlPermissionSelect
+    !appServerControlQuickSettingsRow
   ) {
     return;
   }
@@ -2576,6 +2958,7 @@ function renderAppServerControlStatusRow(
   syncAppServerControlQuickSettingsActions(sessionId);
   const useCompactRail = shouldUseCompactAppServerControlStatusRail(layoutState);
   footerStatusHost.dataset.appServerControlCompact = useCompactRail ? 'true' : 'false';
+  appServerControlQuickSettingsRow.dataset.startupState = startupState;
 
   if (!useCompactRail) {
     appServerControlQuickSettingsRow.classList.remove(
@@ -2585,7 +2968,7 @@ function renderAppServerControlStatusRow(
     attachAgentSessionInfoToQuickSettingsRow(
       appServerControlQuickSettingsRow,
       sessionId,
-      showSessionInfo,
+      startupState,
     );
     footerStatusHost.appendChild(appServerControlQuickSettingsRow);
     return;
@@ -2595,6 +2978,7 @@ function renderAppServerControlStatusRow(
   summaryBtn.type = 'button';
   summaryBtn.className =
     'adaptive-footer-status-summary adaptive-footer-status-summary-appServerControl';
+  summaryBtn.disabled = controlsLocked;
   summaryBtn.textContent = formatAppServerControlQuickSettingsSummary(
     draft,
     getAppServerControlQuickSettingsProvider(sessionId),
@@ -2607,11 +2991,12 @@ function renderAppServerControlStatusRow(
   summaryBtn.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
+    if (controlsLocked) return;
     setAppServerControlQuickSettingsSheetOpen(!appServerControlQuickSettingsSheetOpen);
   });
   appServerControlSettingsSummaryBtn = summaryBtn;
   footerStatusHost.appendChild(summaryBtn);
-  appendAgentSessionInfoIfReady(footerStatusHost, sessionId, showSessionInfo);
+  appendAgentSessionInfoOrStartup(footerStatusHost, sessionId, startupState);
 
   setAutomationOverflowProxyAnchor(null);
   if (layoutState.isMobile && layoutState.showAutomation) {
@@ -2712,21 +3097,16 @@ function setAppServerControlQuickSettingsSheetOpen(open: boolean): void {
   if (appServerControlSettingsSummaryBtn) {
     appServerControlSettingsSummaryBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
-  if (appServerControlQuickSettingsRow) {
+  if (
+    appServerControlQuickSettingsRow &&
+    appServerControlQuickSettingsRow.classList.contains(
+      'smart-input-appServerControl-settings-sheet',
+    )
+  ) {
     appServerControlQuickSettingsRow.hidden = !open;
-    if (
-      appServerControlQuickSettingsRow.classList.contains(
-        'smart-input-appServerControl-settings-sheet',
-      )
-    ) {
-      footerStatusHost?.classList.toggle('adaptive-footer-status-sheet-open', open);
-      if (
-        open &&
-        footerStatusHost &&
-        !footerStatusHost.contains(appServerControlQuickSettingsRow)
-      ) {
-        footerStatusHost.appendChild(appServerControlQuickSettingsRow);
-      }
+    footerStatusHost?.classList.toggle('adaptive-footer-status-sheet-open', open);
+    if (open && footerStatusHost && !footerStatusHost.contains(appServerControlQuickSettingsRow)) {
+      footerStatusHost.appendChild(appServerControlQuickSettingsRow);
     }
   }
   if (!footerResizeObserver) {
@@ -2754,15 +3134,37 @@ function clearSendAutoSendLongPressTimer(): void {
   }
 }
 
+function applyAutoSendEnabled(next: boolean): void {
+  autoSendEnabled = next;
+  try {
+    localStorage.setItem('smartinput-autosend', String(autoSendEnabled));
+  } catch {
+    /* Ignore storage errors. */
+  }
+  const settingToggle = document.getElementById(
+    'setting-voice-autosend',
+  ) as HTMLInputElement | null;
+  if (settingToggle && settingToggle.checked !== autoSendEnabled) {
+    settingToggle.checked = autoSendEnabled;
+  }
+  updateAutoSendVisibilitySupport({ dockedBar, sendBtn, autoSendEnabled });
+  syncSmartInputVisibility();
+}
+
 function toggleAutoSendEnabled(): void {
   if (!canUseSmartInputVoiceSupport()) {
     return;
   }
+  applyAutoSendEnabled(!autoSendEnabled);
+}
 
-  autoSendEnabled = !autoSendEnabled;
-  localStorage.setItem('smartinput-autosend', String(autoSendEnabled));
-  updateAutoSendVisibilitySupport({ dockedBar, sendBtn, autoSendEnabled });
-  syncSmartInputVisibility();
+if (typeof window !== 'undefined') {
+  window.addEventListener('tlbx-voice-autosend-changed', (event) => {
+    const next = (event as CustomEvent<boolean>).detail;
+    if (typeof next === 'boolean' && next !== autoSendEnabled) {
+      applyAutoSendEnabled(next);
+    }
+  });
 }
 
 function toggleAppServerControlPlanMode(sessionId: string): void {
@@ -2872,18 +3274,33 @@ async function addAppServerControlComposerFiles(
   const insertedReferenceIds: string[] = [];
   let errorMessage: string | null = null;
 
-  for (const file of files) {
-    if (
-      isAppServerControlComposerImageFile(file) &&
-      file.size > MAX_APP_SERVER_CONTROL_IMAGE_BYTES
-    ) {
-      errorMessage = `${t('smartInput.imageTooLarge')}: ${file.name}`;
-      continue;
-    }
+  const uploadResults = await Promise.all(
+    files.map(async (file) => {
+      if (
+        isAppServerControlComposerImageFile(file) &&
+        file.size > MAX_APP_SERVER_CONTROL_IMAGE_BYTES
+      ) {
+        return {
+          file,
+          uploadedPath: null,
+          error: `${t('smartInput.imageTooLarge')}: ${file.name}`,
+        };
+      }
+      const uploadedPath = await uploadFile(sessionId, file);
+      if (!uploadedPath) {
+        return {
+          file,
+          uploadedPath: null,
+          error: `${t('smartInput.attachmentUploadFailed')}: ${file.name}`,
+        };
+      }
+      return { file, uploadedPath, error: null };
+    }),
+  );
 
-    const uploadedPath = await uploadFile(sessionId, file);
-    if (!uploadedPath) {
-      errorMessage ??= `${t('smartInput.attachmentUploadFailed')}: ${file.name}`;
+  for (const { file, uploadedPath, error } of uploadResults) {
+    if (error || !uploadedPath) {
+      errorMessage ??= error;
       continue;
     }
 
@@ -3175,6 +3592,40 @@ function handleSmartInputCut(event: ClipboardEvent, textarea: HTMLTextAreaElemen
   removeAttachmentsByIds(sessionId, deleteResult.removedReferenceIds);
 }
 
+async function handleDroppedSessionFiles(
+  sessionId: string,
+  files: readonly File[],
+): Promise<boolean> {
+  if (!sessionId || files.length === 0) {
+    return false;
+  }
+
+  if (Boolean($layout.get().root) && !isMobileViewport() && tiledComposerHooks) {
+    const handled = await tiledComposerHooks.onFilesSelected(sessionId, files);
+    if (handled) {
+      closeTiledToolsPopover();
+      return true;
+    }
+  }
+
+  const isAppServerControl = isAppServerControlActiveSession(sessionId);
+  const inputMode = $currentSettings.get()?.inputMode;
+  const composerAvailable =
+    isAppServerControl || inputMode === 'smartinput' || inputMode === 'both';
+  if (!composerAvailable) {
+    return false;
+  }
+
+  await addAppServerControlComposerFiles(
+    sessionId,
+    files,
+    $activeSessionId.get() === sessionId && activeTextarea
+      ? getSmartInputComposerSelection(activeTextarea)
+      : null,
+  );
+  return true;
+}
+
 async function handleSmartInputSelectedFiles(files: FileList): Promise<void> {
   const sessionId = $activeSessionId.get();
   if (!sessionId || files.length === 0) {
@@ -3246,19 +3697,20 @@ async function handleAgentComposerCommand(
   const match = /^\/([a-z][\w:-]*)(?:\s+(.*))?$/is.exec(text.trim());
   if (!match) return false;
   const name = (match[1] ?? '').toLowerCase();
+  const rawArgs = match[2]?.trim() ?? '';
   const command = getAgentSessionCommands(sessionId).find(
     (entry) => entry.name.toLowerCase() === name,
   );
   if (!command) throw new Error(sessionToolText('unknownCommand'));
   if (!command.local) return false;
-  if (match[2]?.trim()) throw new Error(sessionToolText('noArguments'));
-  if (name === 'compact') {
-    await executeAgentSessionTool(sessionId, 'compact');
+  if (rawArgs && !command.acceptsArgs) throw new Error(sessionToolText('noArguments'));
+  if (name === 'compact' || name === 'rewind') {
+    await executeAgentSessionTool(sessionId, name, rawArgs);
     clearSubmittedSmartInputState(sessionId, ta);
   } else {
     clearSubmittedSmartInputState(sessionId, ta);
     const tool: SessionTool = name === 'context' ? 'usage' : (name as SessionTool);
-    await executeAgentSessionTool(sessionId, tool);
+    await executeAgentSessionTool(sessionId, tool, rawArgs);
   }
   return true;
 }
@@ -3304,6 +3756,16 @@ async function sendQuestionComposerAnswer(args: {
   return false;
 }
 
+function captureRichComposerDraft(sessionId: string): Omit<PendingComposerPrompt, 'id'> | null {
+  const draft = cloneSmartInputComposerDraft(getSessionDraft(sessionId));
+  const ids = new Set(getSmartInputComposerReferenceIds(draft));
+  const attachments = cloneAppServerControlComposerDraftAttachments(
+    getAppServerControlDraftAttachments(sessionId).filter((entry) => ids.has(entry.id)),
+  );
+  const text = getSessionDraftText(sessionId);
+  return text || attachments.length ? { draft, text, attachments } : null;
+}
+
 async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement): Promise<void> {
   const editor = richComposer;
   const startupState = getAppServerControlStartupState(sessionId);
@@ -3321,13 +3783,12 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
     if (!isCurrentDocument()) return;
     if (editor.hasUnresolvedInput(sessionId))
       throw new Error(t('smartInput.attachmentUploadFailed'));
-    const draft = cloneSmartInputComposerDraft(getSessionDraft(sessionId));
-    const ids = new Set(getSmartInputComposerReferenceIds(draft));
-    const attachments = cloneAppServerControlComposerDraftAttachments(
-      getAppServerControlDraftAttachments(sessionId).filter((entry) => ids.has(entry.id)),
-    );
-    const text = getSessionDraftText(sessionId);
-    if (!text && attachments.length === 0) return;
+    const snapshot = captureRichComposerDraft(sessionId);
+    if (!snapshot) return;
+    const { draft, attachments, text } = snapshot;
+    // Keep the draft and its attachments intact if consent is declined.
+    await requireNativeAgentConsent(sessionId);
+    if (!isCurrentDocument()) return;
     if (
       await sendQuestionComposerAnswer({
         sessionId,
@@ -3343,67 +3804,94 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
       handledCommand = await handleAgentComposerCommand(sessionId, text, ta);
       if (handledCommand) return;
     }
-    const optimisticAttachments = attachments
-      .filter((attachment) => attachment.referenceKind !== 'text')
-      .map((attachment) => ({
-        kind: attachment.kind,
-        path: attachment.uploadedPath ?? '',
-        displayName: attachment.displayName,
-        mimeType: attachment.mimeType,
-      }));
-    const optimisticRequest = createAppServerControlTurnRequest(
-      text,
-      optimisticAttachments,
-      sessionId,
-    );
-    const optimisticId = dispatchSubmittedAppServerControlTurn(sessionId, optimisticRequest);
     pushCurrentPromptToHistory(sessionId);
     clearSubmittedSmartInputState(sessionId, ta);
     collapseComposerAfterSuccessfulSend(sessionId);
-
-    void (async () => {
-      const liveSessionId = isPendingOrAttachingAcpSession(sessionId)
-        ? await waitForAcpSessionReady(sessionId)
-        : sessionId;
-      if (getAppServerControlStartupState(liveSessionId) === 'loading') {
-        await waitForAppServerControlSessionReady(liveSessionId);
-      }
-      return submitAppServerControlComposerDraft({
-        sessionId: liveSessionId,
-        draft,
-        attachments,
-        uploadFailureMessage: t('smartInput.attachmentUploadFailed'),
-        attachmentReadFailureMessage: t('smartInput.attachmentSendFailed'),
-        uploadFile,
-        createTurnRequest: createAppServerControlTurnRequest,
-        submitTurn: (targetSessionId, request) =>
-          submitAppServerControlComposerPrompt(
-            targetSessionId,
-            request,
-            sendCommandBayPrompt,
-            optimisticId,
-          ),
-      });
-    })()
-      .then(({ submittedTurn }) => submittedTurn)
-      .catch((error: unknown) => {
-        const message =
-          error instanceof Error ? error.message : t('smartInput.attachmentSendFailed');
-        const liveId = resolveLiveAcpSessionId(sessionId);
-        failOptimisticAppServerControlTurn(liveId, optimisticId, optimisticRequest, message);
-        // Restore the user's typed text if the composer is still empty so no thought is lost.
-        if (text && !ta.value.trim()) {
-          ta.value = text;
-          ta.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-        showDropToast(message);
-      });
+    dispatchOrQueueRichComposerTurn(sessionId, { id: '', text, draft, attachments }, ta);
   } catch (error) {
     showDropToast(error instanceof Error ? error.message : t('smartInput.attachmentSendFailed'));
   } finally {
     if (isCurrentDocument()) editor.setSubmitting(sessionId, false);
     focusAfterComposerSend(sessionId, handledCommand);
   }
+}
+
+function dispatchOrQueueRichComposerTurn(
+  sessionId: string,
+  item: PendingComposerPrompt,
+  ta: HTMLTextAreaElement | null,
+): void {
+  if (shouldQueuePendingPrompt(sessionId)) {
+    enqueuePendingComposerPrompt(sessionId, item);
+    return;
+  }
+  dispatchPreparedRichComposerTurn(sessionId, item, ta);
+}
+
+function shouldQueuePendingPrompt(sessionId: string): boolean {
+  if (!hasInterruptibleAppServerControlTurnWork(sessionId)) return false;
+  const provider =
+    getAppServerControlActiveProvider(sessionId) ??
+    getAppServerControlQuickSettingsProvider(sessionId);
+  return !supportsNativeMidTurnSteer(provider, hasNativeMidTurnSteer(sessionId));
+}
+
+function dispatchPreparedRichComposerTurn(
+  sessionId: string,
+  item: PendingComposerPrompt,
+  ta: HTMLTextAreaElement | null,
+): void {
+  const { text, draft, attachments } = item;
+  const optimisticAttachments = attachments
+    .filter((attachment) => attachment.referenceKind !== 'text')
+    .map((attachment) => ({
+      kind: attachment.kind,
+      path: attachment.uploadedPath ?? '',
+      displayName: attachment.displayName,
+      mimeType: attachment.mimeType,
+    }));
+  const optimisticRequest = createAppServerControlTurnRequest(
+    text,
+    optimisticAttachments,
+    sessionId,
+  );
+  const optimisticId = dispatchSubmittedAppServerControlTurn(sessionId, optimisticRequest);
+
+  void (async () => {
+    const liveSessionId = isPendingOrAttachingAcpSession(sessionId)
+      ? await waitForAcpSessionReady(sessionId)
+      : sessionId;
+    if (getAppServerControlStartupState(liveSessionId) === 'loading') {
+      await waitForAppServerControlSessionReady(liveSessionId);
+    }
+    return submitAppServerControlComposerDraft({
+      sessionId: liveSessionId,
+      draft,
+      attachments,
+      uploadFailureMessage: t('smartInput.attachmentUploadFailed'),
+      attachmentReadFailureMessage: t('smartInput.attachmentSendFailed'),
+      uploadFile,
+      createTurnRequest: createAppServerControlTurnRequest,
+      submitTurn: (targetSessionId, request) =>
+        submitAppServerControlComposerPrompt(
+          targetSessionId,
+          request,
+          sendCommandBayPrompt,
+          optimisticId,
+        ),
+    });
+  })()
+    .then(({ submittedTurn }) => submittedTurn)
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : t('smartInput.attachmentSendFailed');
+      const liveId = resolveLiveAcpSessionId(sessionId);
+      failOptimisticAppServerControlTurn(liveId, optimisticId, optimisticRequest, message);
+      if (text && ta && !ta.value.trim() && $activeSessionId.get() === sessionId) {
+        ta.value = text;
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      showDropToast(message);
+    });
 }
 
 function focusAfterComposerSend(sessionId: string, handledCommand: boolean): void {
@@ -3413,6 +3901,12 @@ function focusAfterComposerSend(sessionId: string, handledCommand: boolean): voi
 async function sendText(ta: HTMLTextAreaElement): Promise<void> {
   const sessionId = $activeSessionId.get();
   if (!sessionId) return;
+  // Do not clear the live document (including attachments and selection)
+  // or queue a command while its destination is known to be unavailable.
+  if (isRemoteSessionUnavailable(getSession(sessionId))) {
+    showDropToast(t('auth.connectionError'));
+    return;
+  }
   if (isAppServerControlActiveSession(sessionId)) {
     await sendRichComposerTurn(sessionId, ta);
     return;
@@ -3460,6 +3954,8 @@ function applyDraftToTextarea(
 }
 function syncDraftForActiveSession(): void {
   syncQuestionAnswerBox?.();
+  syncComputerUseBar?.();
+  syncPendingPromptBar?.();
   const sessionId = $activeSessionId.get();
   applyDraftToTextarea(activeTextarea, sessionId);
   renderAppServerControlAttachmentDrafts(sessionId);
@@ -3472,7 +3968,12 @@ export function removeSmartInputSessionState(sessionId: string): void {
   persistSmartInputCurrentDraft(sessionId, null);
   richComposer?.forget(sessionId);
   sessionComposerPendingOperations.delete(sessionId);
-  clearAppServerControlDraftAttachments(sessionId);
+  clearAppServerControlDraftAttachmentsForSession(
+    appServerControlAttachmentDrafts,
+    sessionId,
+    true,
+  );
+  forgetPromptDraftSyncSession(sessionId);
   sessionPromptHistories.delete(sessionId);
   resetPromptHistoryNavigation(sessionId);
   sessionPinnedTools.delete(sessionId);
@@ -3576,14 +4077,17 @@ function pinToolForSession(sessionId: string, tool: ToolKind): void {
 function syncAppServerControlQuickSettingsControls(): void {
   const sessionId = $activeSessionId.get();
   const startupState = sessionId ? getAppServerControlStartupState(sessionId) : 'loading';
-  if (
-    sessionId &&
-    isAppServerControlActiveSession(sessionId) &&
-    startupState !== 'ready' &&
-    !canUseOptimisticAppServerControlSurface(sessionId, startupState)
-  ) {
+  const appServerActive = Boolean(sessionId && isAppServerControlActiveSession(sessionId));
+  if (appServerActive && startupState === 'failed') {
     setAppServerControlQuickSettingsSheetOpen(false);
     return;
+  }
+  const controlsLocked =
+    appServerActive &&
+    startupState !== 'ready' &&
+    !canUseOptimisticAppServerControlSurface(sessionId, startupState);
+  if (controlsLocked) {
+    setAppServerControlQuickSettingsSheetOpen(false);
   }
   syncAppServerControlQuickSettingsControlsSupport({
     appServerControlQuickSettingsRow,
@@ -3595,6 +4099,7 @@ function syncAppServerControlQuickSettingsControls(): void {
     appServerControlPermissionSelect,
     appServerControlSettingsSummaryBtn,
     dockedBar,
+    controlsLocked,
     getVisibilityState: getSmartInputVisibilityState,
     setAppServerControlQuickSettingsSheetOpen,
   });

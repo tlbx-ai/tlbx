@@ -1,3 +1,4 @@
+import type { FileBrowserIconName } from '../fileBrowser/icons';
 /**
  * File Viewer Rendering Utilities
  *
@@ -125,7 +126,20 @@ export const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp
 
 export const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.avi']);
 
-export const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.ogg', '.aac']);
+export const AUDIO_EXTENSIONS = new Set([
+  '.mp3',
+  '.wav',
+  '.ogg',
+  '.aac',
+  '.m4a',
+  '.flac',
+  '.opus',
+  '.oga',
+  '.weba',
+  '.aiff',
+  '.aif',
+  '.mpga',
+]);
 
 export const IMAGE_MIMES = [
   'image/png',
@@ -137,7 +151,6 @@ export const IMAGE_MIMES = [
 ];
 
 export const VIDEO_MIMES = ['video/mp4', 'video/webm', 'video/ogg', 'video/quicktime'];
-export const AUDIO_MIMES = ['audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/webm', 'audio/aac'];
 export const PDF_MIME = 'application/pdf';
 
 const DEFAULT_TERMINAL_FONT_SIZE = 14;
@@ -146,7 +159,7 @@ const VIEWER_LINE_HEIGHT = 1.5;
 const BINARY_BYTES_PER_LINE = 16;
 
 export function getFileName(path: string): string {
-  const parts = path.replace(/\\/g, '/').split('/');
+  const parts = path.startsWith('/') ? path.split('/') : path.split(/[\\/]/);
   return parts[parts.length - 1] || path;
 }
 
@@ -157,21 +170,22 @@ export function getExtension(path: string): string {
 }
 
 export function joinPath(base: string, name: string): string {
-  const sep = base.includes('\\') ? '\\' : '/';
+  const sep = !base.startsWith('/') && base.includes('\\') ? '\\' : '/';
   return base.endsWith(sep) ? base + name : base + sep + name;
 }
 
-export function getFileIcon(name: string, isDir?: boolean): string {
-  if (isDir) return '📁';
+export function getFileIconName(name: string, isDir?: boolean): FileBrowserIconName {
+  if (isDir) return 'folder';
   const ext = getExtension(name).toLowerCase();
-  if (IMAGE_EXTENSIONS.has(ext)) return '🖼️';
-  if (VIDEO_EXTENSIONS.has(ext)) return '🎬';
-  if (AUDIO_EXTENSIONS.has(ext)) return '🎵';
-  if (ext === '.pdf') return '📕';
-  if (['.zip', '.tar', '.gz', '.7z', '.rar'].includes(ext)) return '📦';
-  if (['.js', '.ts', '.py', '.go', '.rs', '.java', '.c', '.cpp', '.cs'].includes(ext)) return '📝';
-  if (['.json', '.xml', '.yaml', '.yml', '.toml'].includes(ext)) return '⚙️';
-  return '📄';
+  if (IMAGE_EXTENSIONS.has(ext)) return 'image';
+  if (VIDEO_EXTENSIONS.has(ext)) return 'video';
+  if (AUDIO_EXTENSIONS.has(ext)) return 'audio';
+  if (ext === '.pdf') return 'pdf';
+  if (['.zip', '.tar', '.gz', '.7z', '.rar'].includes(ext)) return 'archive';
+  if (['.js', '.ts', '.py', '.go', '.rs', '.java', '.c', '.cpp', '.cs'].includes(ext))
+    return 'code';
+  if (['.json', '.xml', '.yaml', '.yml', '.toml'].includes(ext)) return 'settings';
+  return 'document';
 }
 
 export function formatSize(bytes: number): string {
@@ -219,7 +233,7 @@ export function isVideoFile(name: string, mime?: string): boolean {
 }
 
 export function isAudioFile(name: string, mime?: string): boolean {
-  if (mime && AUDIO_MIMES.includes(mime)) return true;
+  if (mime?.toLowerCase().startsWith('audio/')) return true;
   return AUDIO_EXTENSIONS.has(getExtension(name).toLowerCase());
 }
 

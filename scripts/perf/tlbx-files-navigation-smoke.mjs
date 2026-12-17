@@ -54,7 +54,7 @@ try {
   await viewOptions.locator('summary').click();
   await viewOptions.locator('[data-mode="tree"]').click();
   await page.keyboard.press('Escape');
-  const nav = wrapper.locator('.file-browser-navigation'), address = nav.locator('.file-browser-address-form input');
+  const nav = wrapper.locator('.file-browser-navigation'), address = nav.locator('.file-browser-location input');
   const tree = wrapper.locator('.file-browser-tree'), preview = wrapper.locator('.file-browser-preview');
   const dialog = page.locator('.file-unsaved-overlay'), editor = preview.locator('textarea');
   const waitPath = async target => page.waitForFunction(({ id, target }) => {
@@ -62,7 +62,7 @@ try {
     return nav?.getAttribute('aria-busy') === 'false' && nav.querySelector('input').value === target;
   }, { id: session, target });
   const go = async target => {
-    if (!(await address.isVisible())) await nav.locator('.file-browser-edit-address').click();
+    if (!(await address.isVisible())) await nav.locator('.file-browser-location .sl-edit-path').click();
     await address.fill(target); await address.press('Enter');
   };
   const choose = async name => tree.locator('.tree-node').filter({ has: page.locator('.tree-name', { hasText: new RegExp('^' + name.replace('.', '\\.') + '$') }) }).click();
@@ -97,7 +97,7 @@ try {
   assert.equal(await tree.locator('.selected .tree-name').innerText(), 'B.md'); assert.equal(await address.inputValue(), b);
   result.cases.push('An absolute file address opens its actual document and selects it in the containing folder');
   await go(nested); await waitPath(nested);
-  await nav.locator('[data-breadcrumb-path]').filter({ hasText: /^A$/ }).click(); await waitPath(a);
+  await nav.locator('[data-crumb-path]').filter({ hasText: /^A$/ }).click(); await waitPath(a);
   await tree.locator('.tree-node').filter({ has: page.locator('.tree-name', { hasText: /^nested$/ }) }).dblclick();
   await waitPath(nested);
   await nav.locator('[data-browser-navigation="up"]').click(); await waitPath(a);
@@ -160,14 +160,14 @@ try {
   await go(extra); await waitPath(extra);
   await page.locator(`.session-item[data-session-id="${otherSession}"] .session-title`).click(); release();
   await otherWrapper.locator('.tree-node').first().waitFor();
-  assert.equal(await otherWrapper.locator('.file-browser-address-form input').inputValue(), fixtures);
+  assert.equal(await otherWrapper.locator('.file-browser-location input').inputValue(), fixtures);
   await page.unroute('**/api/files/navigation**');
   await page.screenshot({ path: path.join(out, 'initial-load-session-race.png') });
   result.cases.push('An initial Files response survives another session navigating and returning before it finishes');
   for (let reload = 0; reload < 5; reload++) {
     await page.reload();
     await otherWrapper.locator('[data-panel="files"].active .tree-node').first().waitFor();
-    assert.equal(await otherWrapper.locator('.file-browser-address-form input').inputValue(), fixtures);
+    assert.equal(await otherWrapper.locator('.file-browser-location input').inputValue(), fixtures);
   }
   result.cases.push('Restored Files tabs hydrate on five real page reloads without toggling tabs');
   assert.deepEqual(result.errors, []); result.ok = true;

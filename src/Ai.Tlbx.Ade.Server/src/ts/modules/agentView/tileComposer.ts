@@ -8,10 +8,12 @@ import { createAppServerControlTurnRequest } from '../appServerControl/input';
 import { t } from '../i18n';
 import {
   closeTiledPopovers,
+  executeAgentSlashCommand,
   registerTiledComposerHooks,
   toggleTiledAppServerControlSettingsBar,
   toggleTiledToolsPanel,
 } from '../smartInput/smartInput';
+import { AgentCommandPalette } from '../smartInput/agentCommandPalette';
 import { showDropToast, uploadFile } from '../terminal';
 
 function isCompactViewport(): boolean {
@@ -121,8 +123,13 @@ function ensureTiledComposerHooks(): void {
 
       const next = [...(tileAttachments.get(sessionId) ?? [])];
       let errorMessage: string | null = null;
-      for (const file of files) {
-        const uploadedPath = await uploadFile(sessionId, file);
+      const results = await Promise.all(
+        files.map(async (file) => ({
+          file,
+          uploadedPath: await uploadFile(sessionId, file),
+        })),
+      );
+      for (const { file, uploadedPath } of results) {
         if (!uploadedPath) {
           errorMessage ??= `${t('smartInput.attachmentUploadFailed')}: ${file.name}`;
           continue;
@@ -233,6 +240,22 @@ function createAgentTileComposerBox(
   box.append(popoverHost, attachmentsHost, inputRow, metaRow);
 
   const getTargetSessionId = (): string => box.dataset.sessionId ?? sessionId;
+  const tilePalette = new AgentCommandPalette((targetId, command) => {
+    if (command.local && !command.requiresArgs) {
+      textarea.value = '';
+      tileDrafts.delete(targetId);
+      autoResizeTextarea(textarea);
+      void executeAgentSlashCommand(targetId, `/${command.name}`).catch((error: unknown) => {
+        showDropToast(error instanceof Error ? error.message : String(error));
+      });
+    } else {
+      const next = `/${command.name}${command.inputHint || command.acceptsArgs ? ' ' : ''}`;
+      textarea.value = next;
+      tileDrafts.set(targetId, next);
+      autoResizeTextarea(textarea);
+      textarea.focus();
+    }
+  });
 
   const doSubmit = async (): Promise<void> => {
     const targetId = getTargetSessionId();
@@ -240,6 +263,28 @@ function createAgentTileComposerBox(
     const draftFiles = tileAttachments.get(targetId) ?? [];
     if ((!text && draftFiles.length === 0) || tileSubmitting.has(targetId)) {
       return;
+    }
+
+    tilePalette.close();
+    if (draftFiles.length === 0 && text.startsWith('/')) {
+      tileSubmitting.add(targetId);
+      sendBtn.disabled = true;
+      closeTiledPopovers();
+      try {
+        const handled = await executeAgentSlashCommand(targetId, text);
+        if (handled) {
+          textarea.value = '';
+          tileDrafts.delete(targetId);
+          autoResizeTextarea(textarea);
+          return;
+        }
+      } catch (error) {
+        showDropToast(error instanceof Error ? error.message : String(error));
+        return;
+      } finally {
+        tileSubmitting.delete(targetId);
+        sendBtn.disabled = false;
+      }
     }
 
     tileSubmitting.add(targetId);
@@ -271,10 +316,17 @@ function createAgentTileComposerBox(
     onFocusTile(getTargetSessionId());
   });
   textarea.addEventListener('input', () => {
-    tileDrafts.set(getTargetSessionId(), textarea.value);
+    const targetId = getTargetSessionId();
+    tileDrafts.set(targetId, textarea.value);
     autoResizeTextarea(textarea);
+    const hasFiles = (tileAttachments.get(targetId)?.length ?? 0) > 0;
+    if (hasFiles) tilePalette.close();
+    else tilePalette.update(targetId, textarea.value, box);
   });
   textarea.addEventListener('keydown', (event) => {
+    if (tilePalette.keydown(event)) {
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       void doSubmit();

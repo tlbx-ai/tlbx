@@ -120,9 +120,9 @@ try {
   result.cases.push('Dock filtering works after presentation transfer and survives undocking');
   await modal.locator('.modal-close').click();
   await wrapper.locator('.session-tab[data-tab="files"]').click();
-  const address = wrapper.locator('.file-browser-address-form input');
+  const address = wrapper.locator('.file-browser-location input');
   await address.fill(path.join(fixtures, 'onlyignored')); await address.press('Enter');
-  await page.waitForFunction(target => document.querySelector('.file-browser-address-form input')?.value === target && document.querySelector('.file-browser-navigation')?.getAttribute('aria-busy') === 'false', path.join(fixtures, 'onlyignored'));
+  await page.waitForFunction(target => document.querySelector('.file-browser-location input')?.value === target && document.querySelector('.file-browser-navigation')?.getAttribute('aria-busy') === 'false', path.join(fixtures, 'onlyignored'));
   await revealControl(controls.locator('[data-file-visibility="showIgnored"]')); await controls.locator('[data-file-visibility="showIgnored"]').uncheck();
   await tree.locator('.tree-empty').waitFor(); assert.ok((await tree.locator('.tree-empty').innerText()).includes('visibility filters'));
   await revealControl(controls.locator('[data-file-visibility="showIgnored"]')); await controls.locator('[data-file-visibility="showIgnored"]').check(); await select('one.log').waitFor();
@@ -134,7 +134,7 @@ try {
   await otherWrapper.locator('.tree-name', { hasText: /^node_modules$/ }).waitFor();
   await otherWrapper.locator('.tree-name', { hasText: /^bin$/ }).waitFor();
   assert.equal(await otherWrapper.locator('[data-file-visibility="showIgnored"]').isDisabled(), true);
-  const otherAddress = otherWrapper.locator('.file-browser-address-form input');
+  const otherAddress = otherWrapper.locator('.file-browser-location input');
   await otherAddress.fill(path.join(nonGit, 'empty')); await otherAddress.press('Enter');
   await otherWrapper.locator('.tree-empty').waitFor(); assert.match(await otherWrapper.locator('.tree-empty').innerText(), /empty/i);
   result.cases.push('Non-Git directories retain ordinary folders and distinguish an actually empty directory from filtering');

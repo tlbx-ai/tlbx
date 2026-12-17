@@ -1,3 +1,4 @@
+import { requireNativeAgentConsent } from '../modules/appServerControl/nativeAiConsent';
 import {
   type AppServerControlCommandAcceptedResponse,
   type AppServerControlConfigureRequest,
@@ -15,7 +16,8 @@ import {
 } from './types';
 import { NativeHistoryDecoder } from './nativeHistoryDecoder';
 import { AppServerControlHttpError } from './errors';
-import { ReconnectController, createWsUrl } from '../utils';
+import { ReconnectController } from '../utils/reconnect';
+import { createWsUrl } from '../utils/websocket';
 import { handleAuthenticatedWebSocketClose } from '../modules/auth/sessionLifetime';
 
 type AppServerControlWsRequestAction =
@@ -53,7 +55,8 @@ type AppServerControlWsPending =
 
 type AppServerControlSubscriptionCallbacks = {
   onPatch(patch: AppServerControlHistoryDelta): void;
-  onHistoryWindow?(historyWindow: AppServerControlHistorySnapshot): void;
+  onHistoryWindow?(historyWindow: AppServerControlHistorySnapshot): unknown;
+  onResubscribe?(): void;
   onOpen?(): void;
   onError?(error: Event): void;
 };
@@ -106,7 +109,6 @@ const APP_SERVER_CONTROL_HISTORY_REQUEST_TIMEOUT_MS = 5000;
 const APP_SERVER_CONTROL_COMMAND_REQUEST_TIMEOUT_MS = 30000;
 const SUBSCRIBE_RETRY_BASE_DELAY_MS = 1000;
 const SUBSCRIBE_RETRY_MAX_DELAY_MS = 30_000;
-const SUBSCRIBE_RETRY_MAX_ATTEMPTS = 8;
 const subscribeRetryTimers = new Map<string, ReturnType<typeof globalThis.setTimeout>>();
 const subscribeRetryAttempts = new Map<string, number>();
 let ws: WebSocket | null = null;
@@ -246,6 +248,10 @@ function clearAllSubscribeRetries(resetAttempts = false): void {
   }
 }
 
+export function isAgentSubscriptionRetrying(sessionId: string): boolean {
+  return subscribeRetryAttempts.has(sessionId);
+}
+
 function scheduleSubscribeRetry(sessionId: string): void {
   if (browserBackgroundSuspended || ws?.readyState !== WebSocket.OPEN) {
     return;
@@ -255,44 +261,57 @@ function scheduleSubscribeRetry(sessionId: string): void {
   }
 
   const attempts = subscribeRetryAttempts.get(sessionId) ?? 0;
-  if (attempts >= SUBSCRIBE_RETRY_MAX_ATTEMPTS) {
-    return;
-  }
-
   subscribeRetryAttempts.set(sessionId, attempts + 1);
+  // Link aliases share a live browser socket even when their upstream
+  // disappears. Bound the wait after a long outage without replaying commands.
+  const remote = /^r[0-9a-f]{7}$/.test(sessionId);
   const delayMs = Math.min(
-    SUBSCRIBE_RETRY_MAX_DELAY_MS,
-    SUBSCRIBE_RETRY_BASE_DELAY_MS * 2 ** attempts,
+    remote ? 4000 : SUBSCRIBE_RETRY_MAX_DELAY_MS,
+    (remote ? 250 : SUBSCRIBE_RETRY_BASE_DELAY_MS) * 2 ** Math.min(attempts, 6),
   );
   const timer = globalThis.setTimeout(() => {
-    subscribeRetryTimers.delete(sessionId);
-    if (browserBackgroundSuspended || ws?.readyState !== WebSocket.OPEN) {
-      return;
-    }
-    const current = subscriptions.get(sessionId);
-    if (!current) {
-      subscribeRetryAttempts.delete(sessionId);
-      return;
-    }
-    sendRaw({
-      type: 'subscribe',
-      sessionId,
-      afterSequence: current.afterSequence,
-      historyWindow: current.historyWindow,
-    });
+    retryPendingAgentSubscription(sessionId);
   }, delayMs);
   subscribeRetryTimers.set(sessionId, timer);
+}
+
+// A peer can return between two retries without the browser socket closing.
+// Only resend a pending read subscription, preserving the history cursor.
+export function retryPendingAgentSubscription(sessionId: string): void {
+  if (!subscribeRetryTimers.has(sessionId)) return;
+  clearSubscribeRetry(sessionId);
+  if (browserBackgroundSuspended || ws?.readyState !== WebSocket.OPEN) return;
+  const current = subscriptions.get(sessionId);
+  if (!current) {
+    subscribeRetryAttempts.delete(sessionId);
+    return;
+  }
+  resubscribe(sessionId, current);
+}
+
+function resubscribe(sessionId: string, current: AppServerControlSessionSubscription): void {
+  for (const listener of current.listeners) listener.onResubscribe?.();
+  sendRaw({
+    type: 'subscribe',
+    sessionId,
+    afterSequence: current.afterSequence,
+    historyWindow: current.historyWindow,
+  });
+}
+
+function markSubscriptionConnected(sessionId: string): void {
+  const recovering = subscribeRetryAttempts.has(sessionId);
+  clearSubscribeRetry(sessionId, true);
+  if (recovering) {
+    const current = subscriptions.get(sessionId);
+    if (current) for (const listener of current.listeners) listener.onOpen?.();
+  }
 }
 
 function resubscribeAll(): void {
   clearAllSubscribeRetries(true);
   for (const [sessionId, subscription] of subscriptions) {
-    sendRaw({
-      type: 'subscribe',
-      sessionId,
-      afterSequence: subscription.afterSequence,
-      historyWindow: subscription.historyWindow,
-    });
+    resubscribe(sessionId, subscription);
   }
 }
 
@@ -319,7 +338,7 @@ function handleHistoryWindowMessage(
       return;
     }
 
-    clearSubscribeRetry(message.sessionId, true);
+    markSubscriptionConnected(message.sessionId);
 
     if (
       subscription.historyWindow?.windowRevision &&
@@ -329,13 +348,21 @@ function handleHistoryWindowMessage(
       return;
     }
 
-    subscription.afterSequence = Math.max(
-      subscription.afterSequence,
-      message.historyWindow.latestSequence,
+    let anyAccepted = false;
+    const normalized = normalizeHistoryWindowResponse(
+      message.historyWindow,
+      message.windowRevision,
     );
     for (const listener of subscription.listeners) {
-      listener.onHistoryWindow?.(
-        normalizeHistoryWindowResponse(message.historyWindow, message.windowRevision),
+      const res = listener.onHistoryWindow?.(normalized);
+      if (res !== false) {
+        anyAccepted = true;
+      }
+    }
+    if (anyAccepted || subscription.listeners.size === 0) {
+      subscription.afterSequence = Math.max(
+        subscription.afterSequence,
+        message.historyWindow.latestSequence,
       );
     }
     return;
@@ -394,7 +421,7 @@ const pendingMessageHandlers: {
 } = {
   ack: (message) => {
     if (message.action === 'subscribe' && message.sessionId) {
-      clearSubscribeRetry(message.sessionId, true);
+      markSubscriptionConnected(message.sessionId);
     }
     resolvePendingRequest(message.id, 'ack')?.resolve();
   },
@@ -422,7 +449,7 @@ function handlePendingServerMessage(message: PendingAppServerControlServerMessag
 }
 
 function emitSubscriptionPatch(sessionId: string, patch: AppServerControlHistoryDelta): void {
-  clearSubscribeRetry(sessionId, true);
+  markSubscriptionConnected(sessionId);
   handleSubscriptionSequenceUpdate(sessionId, patch.latestSequence, (subscription) => {
     for (const listener of subscription.listeners) {
       listener.onPatch(patch);
@@ -744,6 +771,7 @@ export async function submitAppServerControlTurnWs(
   sessionId: string,
   request: AppServerControlTurnRequest,
 ): Promise<AppServerControlTurnStartResponse> {
+  await requireNativeAgentConsent(sessionId);
   return requestTurnStarted('turn.submit', sessionId, request);
 }
 
@@ -772,6 +800,7 @@ export async function setAppServerControlGoalWs(
   sessionId: string,
   request: AppServerControlGoalSetRequest,
 ): Promise<AppServerControlGoalResponse> {
+  if (request.objective) await requireNativeAgentConsent(sessionId);
   const response = await requestCommandAccepted(
     request.operation === 'recover'
       ? 'runtime.recover'
@@ -794,6 +823,7 @@ export async function approveAppServerControlRequestWs(
   sessionId: string,
   requestId: string,
 ): Promise<AppServerControlCommandAcceptedResponse> {
+  await requireNativeAgentConsent(sessionId);
   return requestCommandAccepted('request.approve', sessionId, { requestId });
 }
 
@@ -824,6 +854,7 @@ export async function resolveAppServerControlUserInputWs(
   requestId: string,
   request: AppServerControlUserInputAnswerRequest,
 ): Promise<AppServerControlCommandAcceptedResponse> {
+  await requireNativeAgentConsent(sessionId);
   return requestCommandAccepted('userInput.resolve', sessionId, {
     requestId,
     userInputAnswer: request,

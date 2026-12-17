@@ -1,5 +1,6 @@
 import { SocketReadiness, resumeProbeTimeoutMs } from './socketReadiness';
 import { getSessions } from '../../api/client';
+import { updateRemotePeerRevision } from '../sidebar/remotePeersState';
 import { recordTextActivity } from '../sidebar/heatIndicator';
 /**
  * State Channel Module
@@ -33,6 +34,11 @@ import { applyTerminalScaling } from '../terminal/scaling';
 import { handleSessionClosed } from '../layout';
 import { updateEmptyState, updateMobileTitle } from '../sidebar/sessionList';
 import { renderUpdatePanel } from '../updating/checker';
+import {
+  handleComputerUseWsMessage,
+  reconcileComputerUseSessions,
+  type ComputerUseWsMessage,
+} from '../smartInput/computerUseBar';
 import { getRememberedActiveSessionId } from '../updating/appShellState';
 import { handleHiddenSessionClosed } from '../commands/commandsPanel';
 import { closeOverlay } from '../commands/outputPanel';
@@ -61,6 +67,7 @@ import { checkVersionAndReload } from '../../utils/versionCheck';
 import type { MobileDeviceAction } from '../web/mobileDeviceBridge';
 import type { MobileDeviceCommandResult } from '../web/mobileDeviceController';
 import { getOrCreateTabId } from '../../utils/cookies';
+import { handlePromptDraftWsMessage, type PromptDraftWsMessage } from '../smartInput/draftSync';
 import type { TerminalNotificationSignal } from '../terminal/terminalNotifications';
 
 interface TmuxDockMessage {
@@ -114,6 +121,7 @@ interface LayoutStateMessage {
 
 interface StateUpdateMessage {
   type?: undefined;
+  peerRevision?: number | null;
   sessions?: { sessions: Session[] } | null;
   update?: UpdateInfo | null;
   layout?: LayoutStateMessage | null;
@@ -141,16 +149,17 @@ interface TerminalTextActivityMessage {
   textActivityAgeMs: number | null;
 }
 type DirectStateMessage =
-  BrowserUiMessage | TerminalNotificationMessage | TerminalTextActivityMessage;
-
+  | BrowserUiMessage
+  | TerminalNotificationMessage
+  | TerminalTextActivityMessage
+  | PromptDraftWsMessage
+  | ComputerUseWsMessage;
 type StateWsMessage =
   | TmuxDockMessage
   | TmuxFocusMessage
   | TmuxSwapMessage
   | MainBrowserStatusMessage
-  | BrowserUiMessage
-  | TerminalNotificationMessage
-  | TerminalTextActivityMessage
+  | DirectStateMessage
   | StateUpdateMessage
   | CommandResponseMessage;
 
@@ -340,6 +349,15 @@ function handleDirectStateMessage(data: StateWsMessage): data is DirectStateMess
     return true;
   }
 
+  if (data.type === 'prompt-drafts-snapshot' || data.type === 'prompt-draft-updated') {
+    handlePromptDraftWsMessage(data);
+    return true;
+  }
+
+  if (data.type === 'computer-use-snapshot' || data.type === 'computer-use-state') {
+    handleComputerUseWsMessage(data);
+    return true;
+  }
   return false;
 }
 
@@ -356,10 +374,8 @@ function enqueueBrowserUiCommand(msg: BrowserUiMessage): void {
 }
 
 function handleMainBrowserStatus(data: MainBrowserStatusMessage): void {
-  if (data.revision !== undefined && data.revision < lastMainBrowserRevision) {
-    return;
-  }
   if (data.revision !== undefined) {
+    if (data.revision < lastMainBrowserRevision) return;
     lastMainBrowserRevision = data.revision;
   }
   $isMainBrowser.set(data.isMain);
@@ -398,11 +414,11 @@ function handleStateSocketMessage(data: StateWsMessage): void {
     return;
   }
 
-  if (data.terminalSizeControls !== undefined) {
-    setTerminalSizeControls(data.terminalSizeControls);
-  }
-  if (Array.isArray(data.sessions?.sessions))
+  if (data.terminalSizeControls !== undefined) setTerminalSizeControls(data.terminalSizeControls);
+  if (Array.isArray(data.sessions?.sessions)) {
     handleStateUpdate(data.sessions.sessions, data.layout);
+    updateRemotePeerRevision(data.peerRevision, data.sessions.sessions);
+  }
   if (data.managerBarQueue !== undefined) {
     setManagerBarQueue(data.managerBarQueue);
   }
@@ -639,6 +655,7 @@ export function handleStateUpdate(
   removeClosedSessions(validSessions);
   validSessions.forEach(syncSessionTerminalState);
   const sessionsChanged = setSessions(validSessions);
+  reconcileComputerUseSessions(serverSessionIds, sessionsChanged);
   if (sessionsChanged) {
     updateEmptyState();
   }

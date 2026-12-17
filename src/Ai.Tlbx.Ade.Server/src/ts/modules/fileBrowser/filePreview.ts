@@ -1,3 +1,4 @@
+import { createAudioView, createOfficeView } from '../fileViewer/mediaView';
 import { createPdfView } from '../fileViewer/pdfView';
 /**
  * File Browser Preview Panel
@@ -25,12 +26,34 @@ import {
 } from '../fileViewer/shared';
 import { createImageView } from '../fileViewer/imageView';
 import { FileEditState, releaseFileEdits, trackFileEdits } from '../fileViewer/editState';
+import { checkFilePath } from '../fileViewer/navigationApi';
 import { FileViewLoad } from '../fileViewer/loadState';
 import { readFileDocument, writeFileDocument, type FileDocument } from '../fileViewer/documentApi';
 import { createFileSaveStatus } from '../fileViewer/saveStatus';
 import { createDocumentNotice } from '../fileViewer/documentNotice';
 import { createTextView, getDocumentViewMode } from '../fileViewer/textView';
-import { pathDetailsButton } from '../fileViewer/pathDetails';
+import { pathDetailsButton, repositoryFilePath } from '../fileViewer/pathDetails';
+import { fetchDiffView } from '../git/gitApi';
+import { renderPatchFile } from '../git/gitDiffView';
+import type { GitDiffFileView, GitDiffViewResponse } from '../git/types';
+
+export interface GitDiffPreviewTarget {
+  repoRoot: string;
+  path: string;
+  scope: 'worktree' | 'staged';
+  status: string;
+  originalPath?: string | undefined;
+}
+
+const DIFF_WRAP_KEY = 'tlbx-git-diff-wrap';
+
+function readDiffWrap(): boolean {
+  try {
+    return localStorage.getItem(DIFF_WRAP_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 const log = createLogger('filePreview');
 const previewLoads = new WeakMap<HTMLElement, FileViewLoad>();
@@ -225,6 +248,7 @@ export function renderPreview(
   entry: FileTreeEntry,
   sessionId: string,
 ): void {
+  delete container.dataset.previewMode;
   requestedEditors.delete(container);
   previewLoads.get(container)?.abort();
   const load = new FileViewLoad(entry.fullPath, sessionId, container);
@@ -237,6 +261,27 @@ export function renderPreview(
     return;
   }
 
+  if (entry.isText == null) {
+    container.textContent = t('fileViewer.loading');
+    void checkFilePath(load).then((info) => {
+      if (!load.isActive()) return;
+      if (!info?.exists || info.isDirectory) {
+        container.textContent = t('fileViewer.fileNotFound');
+        return;
+      }
+      showPreview(container, { ...entry, ...info }, sessionId, load);
+    });
+    return;
+  }
+  showPreview(container, entry, sessionId, load);
+}
+
+function showPreview(
+  container: HTMLElement,
+  entry: FileTreeEntry,
+  sessionId: string,
+  load: FileViewLoad,
+): void {
   const mime = entry.mimeType ?? '';
   const viewUrl = buildViewUrl(entry.fullPath, sessionId);
   const previewKind = resolveFilePreviewKind(entry.fullPath, mime, entry.isText);
@@ -257,10 +302,19 @@ export function renderPreview(
     return;
   }
 
-  if (previewKind === 'audio') {
+  if (
+    previewKind === 'audio' ||
+    previewKind === 'docx' ||
+    previewKind === 'xlsx' ||
+    previewKind === 'pptx'
+  ) {
     const { shell, body, actions } = createPreviewShell(entry);
     appendPreviewFileActions(actions, entry, sessionId);
-    body.innerHTML = `<audio class="preview-audio" controls src="${escapeHtml(viewUrl)}"></audio>`;
+    body.replaceChildren(
+      previewKind === 'audio'
+        ? createAudioView(viewUrl, load.signal)
+        : createOfficeView(previewKind, viewUrl, 'preview-pdf', load.signal, entry.size),
+    );
     container.appendChild(shell);
     return;
   }
@@ -475,9 +529,199 @@ function renderTextContent(
 }
 
 export function clearPreview(container: HTMLElement): void {
+  delete container.dataset.previewMode;
   requestedEditors.delete(container);
   previewLoads.get(container)?.abort();
   previewLoads.delete(container);
   releaseFileEdits(container);
   container.innerHTML = `<div class="preview-empty">${t('fileBrowser.selectFile')}</div>`;
+}
+
+/**
+ * Render a lazy-loaded, on-demand Git diff inside the File Browser preview pane.
+ * Aborting or replacing the preview immediately releases all diff data from memory.
+ */
+export function renderGitDiffPreview(
+  container: HTMLElement,
+  target: GitDiffPreviewTarget,
+  sessionId: string,
+  onSwitchToFile?: (editMode: boolean) => void,
+): void {
+  container.dataset.previewMode = 'git-diff';
+  requestedEditors.delete(container);
+  previewLoads.get(container)?.abort();
+  const fullPath = repositoryFilePath(target.repoRoot, target.path);
+  const load = new FileViewLoad(fullPath, sessionId, container);
+  previewLoads.set(container, load);
+  releaseFileEdits(container);
+  container.replaceChildren();
+
+  const fileName = target.path.slice(target.path.lastIndexOf('/') + 1) || target.path;
+  const scopeLabel = t(target.scope === 'staged' ? 'git.stagedScope' : 'git.worktreeScope');
+  const syntheticEntry: FileTreeEntry = {
+    name: fileName,
+    fullPath,
+    isDirectory: false,
+    size: null,
+    mimeType: '',
+    isText: true,
+    gitStatus: target.status,
+  };
+
+  let sideBySide = false;
+  let wrapLines = readDiffWrap();
+  let activeDiff: GitDiffViewResponse | null = null;
+
+  const { shell, body, actions } = createPreviewShell(syntheticEntry, scopeLabel);
+  shell.classList.add('preview-git-diff-shell');
+  shell.dataset.diffWrap = String(wrapLines);
+
+  const modes = document.createElement('div');
+  modes.className = 'file-document-modes';
+  modes.setAttribute('role', 'group');
+  modes.setAttribute('aria-label', t('fileViewer.displayMode'));
+
+  const diffModeBtn = document.createElement('button');
+  diffModeBtn.type = 'button';
+  diffModeBtn.className = 'file-document-mode';
+  diffModeBtn.dataset.mode = 'diff';
+  diffModeBtn.textContent = 'Diff';
+  diffModeBtn.setAttribute('aria-pressed', 'true');
+  modes.append(diffModeBtn);
+
+  if (target.status !== 'deleted' && onSwitchToFile) {
+    const previewModeBtn = document.createElement('button');
+    previewModeBtn.type = 'button';
+    previewModeBtn.className = 'file-document-mode';
+    previewModeBtn.dataset.mode = 'preview';
+    previewModeBtn.textContent = t('fileViewer.modePreview');
+    previewModeBtn.setAttribute('aria-pressed', 'false');
+    previewModeBtn.addEventListener('click', () => {
+      onSwitchToFile(false);
+    });
+
+    const editModeBtn = document.createElement('button');
+    editModeBtn.type = 'button';
+    editModeBtn.className = 'file-document-mode';
+    editModeBtn.dataset.mode = 'edit';
+    editModeBtn.textContent = t('fileViewer.modeEdit');
+    editModeBtn.setAttribute('aria-pressed', 'false');
+    editModeBtn.addEventListener('click', () => {
+      onSwitchToFile(true);
+    });
+    modes.append(previewModeBtn, editModeBtn);
+  }
+  actions.prepend(modes);
+
+  const sideBtn = document.createElement('button');
+  sideBtn.type = 'button';
+  sideBtn.className = 'file-document-mode git-diff-toggle-btn';
+  sideBtn.textContent = t('git.sideBySide');
+  sideBtn.setAttribute('aria-pressed', 'false');
+  sideBtn.addEventListener('click', () => {
+    sideBySide = !sideBySide;
+    sideBtn.setAttribute('aria-pressed', String(sideBySide));
+    if (activeDiff) renderDiffBody(activeDiff);
+  });
+
+  const wrapBtn = document.createElement('button');
+  wrapBtn.type = 'button';
+  wrapBtn.className = 'file-document-mode git-diff-toggle-btn';
+  wrapBtn.textContent = t('git.wrapLines');
+  wrapBtn.setAttribute('aria-pressed', String(wrapLines));
+  wrapBtn.addEventListener('click', () => {
+    wrapLines = !wrapLines;
+    shell.dataset.diffWrap = String(wrapLines);
+    wrapBtn.setAttribute('aria-pressed', String(wrapLines));
+    try {
+      localStorage.setItem(DIFF_WRAP_KEY, String(wrapLines));
+    } catch {
+      /* Ignore storage errors. */
+    }
+  });
+
+  const refreshBtn = createPreviewIconButton(
+    'preview-toolbar-action-btn',
+    t('fileViewer.refresh'),
+    `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M13.5 8a5.5 5.5 0 1 1-1.61-3.89L10.5 5.5H14V2l-1.36 1.36A7 7 0 1 0 15 8h-1.5z" />
+    </svg>`,
+  );
+  refreshBtn.addEventListener('click', () => {
+    void loadDiff();
+  });
+
+  actions.append(sideBtn, wrapBtn, refreshBtn);
+  if (target.status !== 'deleted') {
+    appendPreviewFileActions(actions, syntheticEntry, sessionId);
+  }
+
+  const diffContainer = document.createElement('div');
+  diffContainer.className = 'preview-git-diff-body';
+  body.append(diffContainer);
+  container.replaceChildren(shell);
+
+  load.signal.addEventListener(
+    'abort',
+    () => {
+      activeDiff = null;
+    },
+    { once: true },
+  );
+
+  const renderDiffBody = (diff: GitDiffViewResponse): void => {
+    const file: GitDiffFileView = diff.files.find((c) => c.path === target.path) ??
+      diff.files[0] ?? {
+        path: target.path,
+        originalPath: target.originalPath,
+        status: target.status,
+        additions: 0,
+        deletions: 0,
+        isBinary: false,
+        isTruncated: false,
+        hunks: [],
+      };
+
+    const statsHtml =
+      file.hasLineStats === false || file.isBinary
+        ? ''
+        : `<span class="git-file-loc"><span class="git-loc-add">+${file.additions}</span> <span class="git-loc-del">-${file.deletions}</span></span>`;
+    const renamedHtml = file.originalPath
+      ? `<div class="git-inspector-subtitle">${escapeHtml(t('git.renamedFrom'))}: ${escapeHtml(file.originalPath)}</div>`
+      : '';
+
+    diffContainer.innerHTML = `<div class="preview-git-diff-summary">
+      <div class="git-inspector-title-row">
+        <span class="git-summary-pill" data-git-scope="${target.scope}">${escapeHtml(scopeLabel)}</span>
+        ${statsHtml}
+      </div>
+      ${renamedHtml}
+    </div>
+    ${renderPatchFile(file, {
+      hideFileHeader: true,
+      sideBySide,
+      staged: target.scope === 'staged',
+    })}`;
+  };
+
+  const loadDiff = async (): Promise<void> => {
+    diffContainer.innerHTML = `<div class="preview-loading">${t('git.loadingDiff')}</div>`;
+    const diff = await fetchDiffView(
+      sessionId,
+      target.repoRoot,
+      target.path,
+      target.scope,
+      load.signal,
+    );
+    if (!load.isActive()) return;
+    if (!diff) {
+      activeDiff = null;
+      diffContainer.innerHTML = `<div class="preview-error">${t('git.diffUnavailable')}</div>`;
+      return;
+    }
+    activeDiff = diff;
+    renderDiffBody(diff);
+  };
+
+  void loadDiff();
 }

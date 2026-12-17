@@ -43,9 +43,12 @@ import {
 } from './modules/hub';
 import {
   fetchHistory,
+  fetchPeerHistory,
   refreshHistory,
   type LaunchEntry,
   createHistoryEntry,
+  createPeerHistoryEntry,
+  patchPeerHistoryEntry,
 } from './modules/history';
 import {
   buildPlainShellBookmarkDedupeKey,
@@ -89,12 +92,12 @@ import {
   renameSession as apiRenameSession,
   setSessionBookmark,
   setSessionControl as apiSetSessionControl,
+  setSessionTopic as apiSetSessionTopic,
 } from './api/client';
 import { sendActiveSessionHint, requestSizeControlForCurrentInput } from './modules/comms';
 import { t } from './modules/i18n';
 import { closeOperatorView } from './modules/operator';
 import { closeActionGraphsView } from './modules/actionGraphs';
-import { closeBoardsView } from './modules/boards';
 import { closeGlobalHistoryView } from './modules/globalHistory';
 import { repairTerminalDisplay } from './modules/terminal/displayRepair';
 import { hasDirtySessionFiles, confirmSessionFileNavigation } from './modules/fileViewer/editState';
@@ -146,7 +149,6 @@ interface BookmarkSessionRef {
 function closeOverlayViews(): void {
   closeOperatorView();
   closeActionGraphsView();
-  closeBoardsView();
   closeGlobalHistoryView();
 }
 
@@ -336,8 +338,9 @@ async function resolvePinnedBookmarkLabel(
   }
 
   if (!machineId) {
+    const peerNodeId = session.originPeerNodeId?.trim() || null;
     try {
-      const entries = await fetchHistory();
+      const entries = peerNodeId ? await fetchPeerHistory(peerNodeId) : await fetchHistory();
       const existing = findEquivalentStarredBookmark(entries, {
         bookmarkId: session.bookmarkId,
         launchMode: target.historyMode.launchMode,
@@ -689,14 +692,20 @@ export function createSessionActionHandlers({
     const bookmarkId = currentSession?.bookmarkId;
     if (!bookmarkId) return;
 
+    const peerNodeId = currentSession.originPeerNodeId?.trim() || null;
+    const patchLabel = () =>
+      peerNodeId
+        ? patchPeerHistoryEntry(peerNodeId, bookmarkId, { label: nameToSend || '' })
+        : patchHistoryEntry(bookmarkId, { label: nameToSend || '' });
+
     if (currentSession.appServerControlOnly) {
-      patchHistoryEntry(bookmarkId, { label: nameToSend || '' }).catch(() => {});
+      patchLabel().catch(() => {});
       return;
     }
 
     let entries: LaunchEntry[];
     try {
-      entries = await fetchHistory();
+      entries = peerNodeId ? await fetchPeerHistory(peerNodeId) : await fetchHistory();
     } catch {
       return;
     }
@@ -710,7 +719,7 @@ export function createSessionActionHandlers({
       return;
     }
 
-    patchHistoryEntry(bookmarkId, { label: nameToSend || '' }).catch(() => {});
+    patchLabel().catch(() => {});
   }
 
   function renameSession(sessionId: string, newName: string | null): void {
@@ -732,17 +741,26 @@ export function createSessionActionHandlers({
     const session = getSession(sessionId);
     if (!session) throw new Error('Session no longer exists');
     const nameToSend = trimmedName === '' || trimmedName === session.shellType ? '' : trimmedName;
+    const topicToSend = nameToSend || null;
     setPendingRename(sessionId, nameToSend);
-    setSession({ ...session, name: nameToSend, manuallyNamed: true });
+    setSession({ ...session, name: nameToSend, topic: topicToSend, manuallyNamed: true });
     try {
       const result = await apiRenameSession(sessionId, nameToSend);
       if (!result.response.ok) throw new Error(`Rename failed (${result.response.status})`);
+      await apiSetSessionTopic(sessionId, topicToSend).catch((topicErr: unknown) => {
+        log.warn(() => `Failed to sync session topic for ${sessionId}: ${String(topicErr)}`);
+      });
       void patchPinnedHistoryLabelIfMatchingTuple(sessionId, nameToSend);
     } catch (error) {
       clearPendingRename(sessionId);
       const current = getSession(sessionId);
       if (current)
-        setSession({ ...current, name: session.name, manuallyNamed: session.manuallyNamed });
+        setSession({
+          ...current,
+          name: session.name,
+          topic: session.topic ?? null,
+          manuallyNamed: session.manuallyNamed,
+        });
       throw error;
     }
   }
@@ -794,8 +812,10 @@ export function createSessionActionHandlers({
     const item = dom.sessionList?.querySelector(`[data-session-id="${CSS.escape(sessionId)}"]`);
     const session = getSession(sessionId);
     if (item && session)
-      openInlineSessionRename(item, session.name || session.shellType, (name) =>
-        persistSessionName(sessionId, name),
+      openInlineSessionRename(
+        item,
+        session.topic?.trim() || session.name || session.shellType,
+        (name) => persistSessionName(sessionId, name),
       );
   }
 
@@ -803,7 +823,7 @@ export function createSessionActionHandlers({
     const session = getSession(sessionId);
     if (!session) return;
 
-    const currentName = session.name || session.shellType;
+    const currentName = session.topic?.trim() || session.name || session.shellType;
     const newName = await showTextPrompt({
       title: 'Rename terminal',
       initialValue: currentName,
@@ -934,11 +954,14 @@ export function createSessionActionHandlers({
     const target = resolved.target;
 
     try {
+      const peerNodeId = session.originPeerNodeId?.trim() || null;
       const label = await resolvePinnedBookmarkLabel(session, machineId, target);
       const input = buildPinnedHistoryEntryInput(session, label, target);
       const id = machineId
         ? (await createRemoteHistoryEntry(machineId, input)).id
-        : await createHistoryEntry(input);
+        : peerNodeId
+          ? await createPeerHistoryEntry(peerNodeId, input)
+          : await createHistoryEntry(input);
 
       if (!id) {
         throw new Error('The bookmark service did not return an id.');
@@ -947,7 +970,7 @@ export function createSessionActionHandlers({
       await ensurePinnedSessionBookmark(sessionRef, id);
       if (machineId) {
         await refreshHubState();
-      } else {
+      } else if (!peerNodeId) {
         refreshHistory();
       }
       animateBookmarkSaveSuccess(sessionId);

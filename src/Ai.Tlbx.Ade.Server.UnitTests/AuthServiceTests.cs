@@ -1,4 +1,7 @@
 using Ai.Tlbx.Ade.Server.Services;
+using Ai.Tlbx.Ade.Server.Services.Browser;
+using Ai.Tlbx.Ade.Server.Services.Connect;
+using Ai.Tlbx.Ade.Server.Services.Hosting;
 using Ai.Tlbx.Ade.Server.Services.Security;
 using Ai.Tlbx.Ade.Server.Settings;
 using Microsoft.Extensions.Time.Testing;
@@ -7,6 +10,7 @@ using System.Globalization;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Xunit;
 
 namespace Ai.Tlbx.Ade.Server.UnitTests;
@@ -58,6 +62,170 @@ public sealed class AuthServiceTests : IDisposable
         }
 
         GC.SuppressFinalize(this);
+    }
+
+    [Fact]
+    public void LinkRestoresOnlyTheSignedInDeviceAndHonorsExpiryAndPasswordRotation()
+    {
+        if (!IsWindows) return;
+        var session = ConnectProtocolTests.SignedInPeer(_authService);
+        var other = new ConnectPeerSession(_authService);
+        Assert.Null(other.GetToken());
+        var token = session.GetToken();
+        Assert.True(_authService.TryValidateSessionToken(token, out _, out var id));
+        _timeProvider.Advance(TimeSpan.FromDays(7));
+        using var refresh = ConnectProtocolTests.LoginResponse(_authService.RenewSessionToken(id));
+        session.ObserveResponse("POST", "/api/auth/refresh", token, refresh);
+        _timeProvider.Advance(TimeSpan.FromDays(2));
+        Assert.False(_authService.ValidateSessionToken(token));
+        Assert.NotNull(session.GetToken());
+        _timeProvider.Advance(AuthService.SessionTokenValidity);
+        Assert.Null(session.GetToken());
+
+        session = ConnectProtocolTests.SignedInPeer(_authService);
+        _authService.InvalidateAllSessions();
+        Assert.Null(session.GetToken());
+    }
+
+    [Fact]
+    public void LinkStreamsFollowSessionExpiryRevocationAndPasswordRotation()
+    {
+        if (!IsWindows) return;
+        var first = ConnectProtocolTests.SignedInPeer(_authService);
+        var second = ConnectProtocolTests.SignedInPeer(_authService);
+        var firstClosed = 0;
+        var secondClosed = 0;
+        using var a = first.TrackLifetime(first.GetToken()!, () => firstClosed++);
+        using var b = second.TrackLifetime(second.GetToken()!, () => secondClosed++);
+        first.Revoke();
+        Assert.Equal(1, firstClosed);
+        Assert.Equal(0, secondClosed);
+        _authService.InvalidateAllSessions();
+        Assert.Equal(1, firstClosed);
+        Assert.Equal(1, secondClosed);
+        var third = ConnectProtocolTests.SignedInPeer(_authService);
+        var expired = false;
+        using var c = third.TrackLifetime(third.GetToken()!, () => expired = true);
+        _timeProvider.Advance(AuthService.SessionTokenValidity + TimeSpan.FromSeconds(1));
+        Assert.True(expired);
+    }
+
+    [Fact]
+    public void LinkRejectsUnrelatedCookiesAndCannotRestoreAnInvalidatedLogin()
+    {
+        if (!IsWindows) return;
+        var session = new ConnectPeerSession(_authService);
+        using var response = ConnectProtocolTests.LoginResponse(_authService.CreateSessionToken());
+        session.ObserveResponse("POST", "/api/sessions", null, response);
+        session.ObserveResponse("POST", "/api/auth/refresh", null, response);
+        Assert.Null(session.GetToken());
+        response.StatusCode = System.Net.HttpStatusCode.Unauthorized;
+        session.ObserveResponse("POST", "/api/auth/login", null, response);
+        Assert.Null(session.GetToken());
+        response.StatusCode = System.Net.HttpStatusCode.OK;
+        session.ObserveResponse("POST", "/api/auth/login", null, response);
+        var current = session.GetToken();
+        Assert.True(_authService.TryValidateSessionToken(current, out _, out var id));
+        using var refresh = ConnectProtocolTests.LoginResponse(_authService.RenewSessionToken(id));
+        _authService.RevokeSessionToken(current);
+        session.ObserveResponse("POST", "/api/auth/refresh", current, refresh);
+        Assert.Null(session.GetToken());
+        session.Revoke();
+        using var lateLogin = ConnectProtocolTests.LoginResponse(_authService.CreateSessionToken());
+        session.ObserveResponse("POST", "/api/auth/login", null, lateLogin);
+        Assert.Null(session.GetToken());
+    }
+
+    [Fact]
+    public void LinkPeerSessionPersistsAcrossRestartAndHonorsLogoutExpiryPasswordRotationAndRevocation()
+    {
+        if (!IsWindows) return;
+        const string scopeId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string nodeId = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const string peerA = "cccccccccccccccccccccccccccccccc";
+        const string peerB = "dddddddddddddddddddddddddddddddd";
+        const string nodeToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+        ConnectV3ScopeConfiguration MakeConfig(params string[] revoked) => new(
+            "https://lnk.tlbx.ai", scopeId, "test", "pub", "meta",
+            nodeId, "priv", "nodepub", nodeToken, "box", "off", 1, revoked);
+
+        void StoreConfig(ConnectV3ScopeConfiguration cfg) =>
+            _settingsService.SecretStorage.SetSecret(
+                "connect.scope.v3",
+                JsonSerializer.Serialize(cfg, ConnectV3JsonContext.Default.ConnectV3ScopeConfiguration));
+
+        ConnectV3Service CreateService() => new(
+            _settingsService,
+            _authService,
+            new ServerBindingInfo(2100, "127.0.0.1"),
+            new BrowserPreviewOriginService(2100),
+            new BrowserPreviewRegistry());
+
+        var cfg = MakeConfig();
+        StoreConfig(cfg);
+
+        // 1. Login persists across service restart (simulated tlbx update) for signed-in peer only.
+        string? tokenA;
+        using (var first = CreateService())
+        {
+            var peerSession = first.GetPeerSession(cfg, peerA);
+            using var login = ConnectProtocolTests.LoginResponse(_authService.CreateSessionToken());
+            peerSession.ObserveResponse("POST", "/api/auth/login", null, login);
+            tokenA = peerSession.GetToken();
+            Assert.NotNull(tokenA);
+        }
+
+        using (var restarted = CreateService())
+        {
+            Assert.Equal(tokenA, restarted.GetPeerSession(cfg, peerA).GetToken());
+            Assert.Null(restarted.GetPeerSession(cfg, peerB).GetToken());
+
+            // 2. Logout clears persisted token so a subsequent restart requires login again.
+            using var logout = new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+            restarted.GetPeerSession(cfg, peerA).ObserveResponse("POST", "/api/auth/logout", tokenA, logout);
+            Assert.Null(restarted.GetPeerSession(cfg, peerA).GetToken());
+            Assert.Null(_settingsService.SecretStorage.GetSecret(ConnectV3Service.PeerSessionsSecretKey));
+        }
+
+        using (var afterLogout = CreateService())
+        {
+            Assert.Null(afterLogout.GetPeerSession(cfg, peerA).GetToken());
+
+            // 3. Password rotation invalidates persisted token on restart.
+            using var login = ConnectProtocolTests.LoginResponse(_authService.CreateSessionToken());
+            afterLogout.GetPeerSession(cfg, peerA).ObserveResponse("POST", "/api/auth/login", null, login);
+            Assert.NotNull(_settingsService.SecretStorage.GetSecret(ConnectV3Service.PeerSessionsSecretKey));
+        }
+
+        _authService.InvalidateAllSessions();
+        using (var afterPasswordChange = CreateService())
+        {
+            Assert.Null(afterPasswordChange.GetPeerSession(cfg, peerA).GetToken());
+            Assert.Null(_settingsService.SecretStorage.GetSecret(ConnectV3Service.PeerSessionsSecretKey));
+
+            // 4. Expiry invalidates persisted token on restart.
+            using var login = ConnectProtocolTests.LoginResponse(_authService.CreateSessionToken());
+            afterPasswordChange.GetPeerSession(cfg, peerA).ObserveResponse("POST", "/api/auth/login", null, login);
+        }
+
+        _timeProvider.Advance(AuthService.SessionTokenValidity + TimeSpan.FromSeconds(1));
+        using (var afterExpiry = CreateService())
+        {
+            Assert.Null(afterExpiry.GetPeerSession(cfg, peerA).GetToken());
+            Assert.Null(_settingsService.SecretStorage.GetSecret(ConnectV3Service.PeerSessionsSecretKey));
+
+            // 5. Revoked peer is not restored after restart.
+            using var login = ConnectProtocolTests.LoginResponse(_authService.CreateSessionToken());
+            afterExpiry.GetPeerSession(cfg, peerA).ObserveResponse("POST", "/api/auth/login", null, login);
+        }
+
+        StoreConfig(MakeConfig(peerA));
+        using (var afterRevocation = CreateService())
+        {
+            Assert.Throws<InvalidOperationException>(() => afterRevocation.GetPeerSession(MakeConfig(peerA), peerA));
+            Assert.Null(_settingsService.SecretStorage.GetSecret(ConnectV3Service.PeerSessionsSecretKey));
+        }
     }
 
     [Fact]

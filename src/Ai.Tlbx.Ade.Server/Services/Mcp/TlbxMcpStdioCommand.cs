@@ -22,8 +22,12 @@ namespace Ai.Tlbx.Ade.Server.Services.Mcp;
 /// <summary>The native local MCP adapter; no shell, provider flags or global configuration writes.</summary>
 internal static class TlbxMcpStdioCommand
 {
+    internal const string StartupErrorFileName = "startup-error.txt";
+
     internal static int Run(string[] args)
     {
+        var startupErrorPath = TryGetStartupErrorPath(args);
+        TryDeleteStartupError(startupErrorPath);
         try
         {
             if (args is ["bootstrap"]) return TlbxMcpInstallation.Run("generic");
@@ -32,11 +36,60 @@ internal static class TlbxMcpStdioCommand
             using var output = Console.OpenStandardOutput();
             return RunAsync(args, input, output, CancellationToken.None).GetAwaiter().GetResult();
         }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException or HttpRequestException or IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception error)
         {
-            Console.Error.WriteLine(error.Message);
+            var diagnostic = FormatStartupError(error);
+            TryWriteStartupError(startupErrorPath, diagnostic);
+            Console.Error.WriteLine(diagnostic);
             return 1;
         }
+    }
+
+    internal static string? TryGetStartupErrorPath(string[] args)
+    {
+        for (var index = 0; index + 1 < args.Length; index++)
+        {
+            if (args[index] != "--credentials-file") continue;
+            var credentialsPath = args[index + 1];
+            if (!string.IsNullOrWhiteSpace(credentialsPath) && Path.IsPathFullyQualified(credentialsPath))
+            {
+                var directory = Path.GetDirectoryName(credentialsPath);
+                if (!string.IsNullOrEmpty(directory)) return Path.Combine(directory, StartupErrorFileName);
+            }
+            break;
+        }
+        return null;
+    }
+
+    internal static string FormatStartupError(Exception error)
+    {
+        var message = error.Message.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        var summary = message.StartsWith("TLBX_MCP_", StringComparison.Ordinal)
+            ? message
+            : $"{error.GetType().Name}: {message}";
+        if (error.InnerException is { } inner && !string.IsNullOrWhiteSpace(inner.Message))
+        {
+            var innerMessage = inner.Message.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (!summary.Contains(innerMessage, StringComparison.Ordinal))
+            {
+                summary += $" ({inner.GetType().Name}: {innerMessage})";
+            }
+        }
+        return summary.Length > 500 ? summary[..500] : summary;
+    }
+
+    private static void TryDeleteStartupError(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        try { File.Delete(path); }
+        catch { /* best effort */ }
+    }
+
+    private static void TryWriteStartupError(string? path, string diagnostic)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        try { File.WriteAllText(path, diagnostic, new UTF8Encoding(false)); }
+        catch { /* best effort */ }
     }
 
     // Each connection owns its cookie authority and optional TLS pin; sharing a global
@@ -167,7 +220,7 @@ internal static class TlbxMcpStdioCommand
                             return await TlbxMcpIsolatedProcessTool.InvokeLocalAsync(effectiveParams, ct).ConfigureAwait(false);
                         if (effectiveParams?.Name == TlbxMcpProcessWaitTool.ToolName)
                             return await TlbxMcpProcessWaitTool.InvokeLocalAsync(effectiveParams, ct).ConfigureAwait(false);
-                        if (effectiveParams?.Name is TlbxMcpFileCallTool.ToolName or TlbxMcpArtifactSaveTool.ToolName or TlbxMcpOutputFileTool.ToolName)
+                        if (effectiveParams?.Name is "secrets_exec" or "secrets_import" or TlbxMcpFileCallTool.ToolName or TlbxMcpArtifactSaveTool.ToolName or TlbxMcpOutputFileTool.ToolName)
                             return await ExecuteWithReconnectAsync(
                                 getUpstream, reconnectUpstream, retryAfterReconnect: false,
                                 (upstream, token) => TlbxMcpNativeWorkflow.InvokeNativeStepAsync(upstream, effectiveParams, token),
@@ -257,7 +310,7 @@ internal static class TlbxMcpStdioCommand
         "repos_list" or "background_list" or
         "agent_history" or "agent_session_status" or "agent_sessions_list" or "agent_capabilities" or "agent_usage" or
         "status_list" or "work_list" or "checkpoints_list" or "control_plane_get" or "control_events" or
-        "boards_list" or "board_get" or "artifacts_list" or "artifact_read" or
+        "artifacts_list" or "artifact_read" or
         "browser_status" or "browser_url" or "browser_previews" or
         "android_devices" or "android_ui_tree" or "android_logcat" or
         "terminal_tail" or "terminal_buffer" or "update_status";
@@ -351,7 +404,7 @@ internal static class TlbxMcpStdioCommand
             || string.IsNullOrWhiteSpace(toolVal.GetString()))
             return false;
         var name = toolVal.GetString()!.Trim();
-        if (name is not ("process_run_isolated" or TlbxMcpProcessWaitTool.ToolName or TlbxMcpFileCallTool.ToolName
+        if (name is not ("secrets_exec" or "secrets_import" or "process_run_isolated" or TlbxMcpProcessWaitTool.ToolName or TlbxMcpFileCallTool.ToolName
             or TlbxMcpArtifactSaveTool.ToolName or TlbxMcpOutputFileTool.ToolName or "update_apply"
             or "workflow_run" or "context_get" or "context_repair" or TlbxMcpDiscoverTool.ToolName))
             return false;
@@ -455,7 +508,13 @@ internal static class TlbxMcpStdioCommand
 
     internal static HttpClientHandler CreateHttpHandler(McpStdioOptions options, CookieContainer cookies)
     {
-        var handler = new HttpClientHandler { CookieContainer = cookies, UseCookies = true, AllowAutoRedirect = false };
+        var handler = new HttpClientHandler
+        {
+            CookieContainer = cookies,
+            UseCookies = true,
+            AllowAutoRedirect = false,
+            UseProxy = !McpStdioOptions.IsLoopbackOrigin(options.Origin)
+        };
         if (options.CertificateSha256 is not null)
         {
             handler.ServerCertificateCustomValidationCallback = (_, certificate, _, errors) =>
@@ -526,13 +585,16 @@ internal sealed class McpStdioOptions
         };
     }
 
+    internal static bool IsLoopbackOrigin(Uri origin) =>
+        origin.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+        (IPAddress.TryParse(origin.Host.Trim('[', ']'), out var ip) && IPAddress.IsLoopback(ip));
+
     internal static Uri ValidateOrigin(string url, bool operatorMode = false)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var origin) || origin.Scheme != Uri.UriSchemeHttps ||
             origin.UserInfo.Length != 0 || origin.Query.Length != 0 || origin.Fragment.Length != 0 ||
             (!operatorMode && origin.AbsolutePath != "/") ||
-            (!operatorMode && !(origin.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-                (IPAddress.TryParse(origin.Host.Trim('[', ']'), out var ip) && IPAddress.IsLoopback(ip)))))
+            (!operatorMode && !IsLoopbackOrigin(origin)))
             throw new ArgumentException("TLBX_MCP_ORIGIN: Use HTTPS without userinfo or query. Automatic runtime binding requires direct loopback without a path; remote or proxy-prefixed owner calls require explicit --operator and explicit targets.");
         return new Uri(origin.AbsoluteUri.TrimEnd('/') + "/");
     }

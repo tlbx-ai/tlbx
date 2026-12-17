@@ -4691,7 +4691,6 @@ export interface components {
       rows: number;
       shell?: null | string;
       workingDirectory?: null | string;
-      spaceId?: null | string;
       workspacePath?: null | string;
       surface?: null | string;
       name?: null | string;
@@ -4921,16 +4920,6 @@ export interface components {
     HistoryReorderRequest: {
       orderedIds: string[];
     };
-    HubMachineInfo: {
-      id: string;
-      name: string;
-      baseUrl: string;
-      enabled: boolean;
-      hasApiKey: boolean;
-      hasPassword: boolean;
-      lastFingerprint: null | string;
-      pinnedFingerprint: null | string;
-    };
     /** Format: binary */
     IFormFile: string;
     InjectGuidanceResponse: {
@@ -5065,6 +5054,7 @@ export interface components {
       showAgentMessageTimestamps: boolean;
       showAgentTechnicalDetails: boolean;
       agentWarmPoolEnabled: boolean;
+      acpPromptSuggestionsViaAir: boolean;
       /** Format: int32 */
       toolCallOutputLines: number;
       /** Format: int32 */
@@ -5143,8 +5133,6 @@ export interface components {
       inputMode: string;
       fileRadar: boolean;
       showBookmarks: boolean;
-      showSpaces: boolean;
-      showBoards: boolean;
       allowAdHocSessionBookmarks: boolean;
       showSidebarSessionFilter: boolean;
       worktreeRootDirectory: string;
@@ -5160,6 +5148,7 @@ export interface components {
       codexLocalEchoEnabled: boolean;
       showChangelogAfterUpdate: boolean;
       showUpdateNotification: boolean;
+      computerUseEnabled: boolean;
       updateChannel: null | string;
       language: components['schemas']['LanguageSetting'];
       managerBarButtons: components['schemas']['ManagerBarButton'][];
@@ -5167,7 +5156,6 @@ export interface components {
       runAsUserSid: null | string;
       authenticationEnabled: boolean;
       certificatePath: null | string;
-      hubMachines: components['schemas']['HubMachineInfo'][];
     };
     NetworkEndpointInfo: {
       name: string;
@@ -5305,7 +5293,6 @@ export interface components {
       order: number;
       parentSessionId: null | string;
       bookmarkId: null | string;
-      spaceId: null | string;
       workspacePath: null | string;
       surface: null | string;
       isAdHoc: boolean;
@@ -5320,6 +5307,9 @@ export interface components {
       backgroundSummary: null | string;
       backgroundQuestion: null | string;
       supervisor: null | components['schemas']['SessionSupervisorInfoDto'];
+      originPeerName: null | string;
+      originPeerNodeId: null | string;
+      originPeerPlatform: null | string;
     };
     SessionInputRequest: {
       text?: null | string;
@@ -5437,6 +5427,8 @@ export interface components {
     ShellType: 'Pwsh' | 'PowerShell' | 'Cmd' | 'Bash' | 'Zsh' | null;
     StateUpdate: {
       sessions: null | components['schemas']['SessionListDto'];
+      /** Format: int64 */
+      peerRevision: null | number;
       update: null | components['schemas']['UpdateInfo'];
       layout: null | components['schemas']['SessionLayoutState'];
       managerBarQueue: null | components['schemas']['ManagerBarQueueEntryDto'][];
@@ -5742,7 +5734,6 @@ export interface components {
       profile?: null | string;
       appServerControlOnly: boolean;
       launchCommand?: null | string;
-      spaceId?: null | string;
       workspacePath?: null | string;
       surface?: null | string;
       /** Format: int32 */

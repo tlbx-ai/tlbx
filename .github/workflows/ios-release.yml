@@ -3,186 +3,81 @@ name: iOS Release
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: 'Export a signed package or upload it to App Store Connect'
+        type: choice
+        options: [export, upload]
+        default: export
+        required: true
       version:
-        description: 'Version (e.g. 1.0.0)'
+        description: 'Store version, e.g. 1.0.0'
+        type: string
+        required: true
+      build:
+        description: 'Unused build number above src/connectors/build-number'
+        type: string
         required: true
 
 concurrency:
-  group: mobile-app-release-${{ github.ref }}
+  group: mobile-app-release
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      OPERATION: ${{ inputs.operation }}
+      VERSION: ${{ inputs.version }}
+      BUILD: ${{ inputs.build }}
     steps:
+      - name: Check release inputs
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/dev && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Select the protected dev or main branch."
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
-      - name: Increment build number
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase
-          CURRENT=$(cat src/connectors/build-number | tr -d '[:space:]')
-          NEXT=$((CURRENT + 1))
-          echo "$NEXT" > src/connectors/build-number
-          git add src/connectors/build-number
-          git commit -m "[ci] build $NEXT"
-          git push
-          echo "BUILD_NUMBER=$NEXT" >> "$GITHUB_ENV"
+      - name: Check version and build number
+        run: python3 scripts/ios-appstore.py plan --version "$VERSION" --build "$BUILD"
 
-      - name: Select Xcode
-        run: |
-          xcode-select -p
-          xcodebuild -version
-
-      - name: Import certificate
+      - name: Sign and run the App Store operation
+        shell: bash
         env:
-          CERT_P12: ${{ secrets.IOS_DISTRIBUTION_CERT_P12 }}
-          CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+          APPSTORE_CONNECT_API_KEY_ID: ${{ secrets.APPSTORE_CONNECT_API_KEY_ID }}
+          APPSTORE_CONNECT_API_ISSUER_ID: ${{ secrets.APPSTORE_CONNECT_API_ISSUER_ID }}
+          PRIVATE_KEY: ${{ secrets.APPSTORE_CONNECT_API_PRIVATE_KEY }}
         run: |
-          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain"
-          KEYCHAIN_PASSWORD=$(openssl rand -hex 16)
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" \
-            -k "$KEYCHAIN_PATH" \
-            -P "$CERT_PASSWORD" \
-            -T /usr/bin/codesign
-          rm "$RUNNER_TEMP/cert.p12"
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
-          echo "KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
+          set -euo pipefail
+          umask 077
+          : "${PRIVATE_KEY:?Set APPSTORE_CONNECT_API_PRIVATE_KEY to the contents of the .p8 file}"
+          key_dir=$(mktemp -d "$RUNNER_TEMP/appstore.XXXXXX")
+          export APPSTORE_CONNECT_API_KEY_PATH="$key_dir/AuthKey.p8"
+          trap 'rm -f "$APPSTORE_CONNECT_API_KEY_PATH"; rmdir "$key_dir"' EXIT
+          printf '%s\n' "$PRIVATE_KEY" > "$APPSTORE_CONNECT_API_KEY_PATH"
+          unset PRIVATE_KEY
+          python3 scripts/ios-appstore.py "$OPERATION" --version "$VERSION" --build "$BUILD"
 
-      - name: Install provisioning profile
-        env:
-          PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+      - name: Keep the signed export for seven days
+        if: inputs.operation == 'export'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tlbx-ios-${{ inputs.version }}-${{ inputs.build }}
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
+          path: .artifacts/ios-appstore/tlbx.ipa
+
+      - name: Record the next step
+        if: inputs.operation == 'upload'
         run: |
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          echo "$PROVISIONING_PROFILE" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/tlbx.mobileprovision
-
-      - name: Set version
-        run: |
-          cd src/connectors/ios
-          sed -i '' "s/MARKETING_VERSION = .*/MARKETING_VERSION = ${{ github.event.inputs.version }};/g" MidTermConnector.xcodeproj/project.pbxproj
-          sed -i '' "s/CURRENT_PROJECT_VERSION = .*/CURRENT_PROJECT_VERSION = ${{ env.BUILD_NUMBER }};/g" MidTermConnector.xcodeproj/project.pbxproj
-
-      - name: Archive
-        run: |
-          cd src/connectors/ios
-          xcodebuild archive \
-            -project MidTermConnector.xcodeproj \
-            -scheme MidTermConnector \
-            -archivePath $RUNNER_TEMP/MidTermConnector.xcarchive \
-            -destination 'generic/platform=iOS' \
-            CODE_SIGN_STYLE=Manual \
-            DEVELOPMENT_TEAM=FK7G5C74WH \
-            -allowProvisioningUpdates
-
-      - name: Export signed IPA
-        run: |
-          cat > $RUNNER_TEMP/export.plist << 'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>app-store</string>
-            <key>teamID</key>
-            <string>FK7G5C74WH</string>
-          </dict>
-          </plist>
-          PLIST
-          xcodebuild -exportArchive \
-            -archivePath $RUNNER_TEMP/MidTermConnector.xcarchive \
-            -exportOptionsPlist $RUNNER_TEMP/export.plist \
-            -exportPath $RUNNER_TEMP/export
-          echo "=== IPA size ==="
-          ls -lh $RUNNER_TEMP/export/tlbx.ipa
-
-      - name: Setup App Store Connect API key
-        env:
-          API_KEY_ID: ${{ secrets.APPSTORE_CONNECT_API_KEY_ID }}
-          API_PRIVATE_KEY: ${{ secrets.APPSTORE_CONNECT_API_PRIVATE_KEY }}
-        run: |
-          mkdir -p ~/.private_keys
-          echo "$API_PRIVATE_KEY" > ~/.private_keys/AuthKey_${API_KEY_ID}.p8
-
-      - name: Validate IPA
-        env:
-          API_KEY_ID: ${{ secrets.APPSTORE_CONNECT_API_KEY_ID }}
-          API_ISSUER_ID: ${{ secrets.APPSTORE_CONNECT_API_ISSUER_ID }}
-        run: |
-          xcrun altool --validate-app \
-            -f $RUNNER_TEMP/export/tlbx.ipa \
-            --type ios \
-            --apiKey "$API_KEY_ID" \
-            --apiIssuer "$API_ISSUER_ID"
-
-      - name: Upload IPA to App Store Connect
-        env:
-          API_KEY_ID: ${{ secrets.APPSTORE_CONNECT_API_KEY_ID }}
-          API_ISSUER_ID: ${{ secrets.APPSTORE_CONNECT_API_ISSUER_ID }}
-        run: |
-          xcrun altool --upload-app \
-            -f $RUNNER_TEMP/export/tlbx.ipa \
-            --type ios \
-            --apiKey "$API_KEY_ID" \
-            --apiIssuer "$API_ISSUER_ID"
-
-      - name: Rename artifact for release
-        run: |
-          VERSION="${{ github.event.inputs.version }}"
-          cp $RUNNER_TEMP/export/tlbx.ipa \
-             "$RUNNER_TEMP/tlbx-ios-${VERSION}.ipa"
-
-      - name: Create or update GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="app-v${{ github.event.inputs.version }}"
-          VERSION="${{ github.event.inputs.version }}"
-
-          git tag "$TAG" 2>/dev/null && git push origin "$TAG" || true
-
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" \
-              --title "tlbx app v${VERSION}" \
-              --notes "## tlbx app v${VERSION} (build ${{ env.BUILD_NUMBER }})
-
-          ### Downloads
-          - **iOS IPA** — validated and uploaded to App Store Connect
-
-          ### Install
-          iOS: Available on the App Store after Apple review."
-
-          gh release upload "$TAG" \
-            "$RUNNER_TEMP/tlbx-ios-${VERSION}.ipa" \
-            --clobber
-
-      - name: Summary
-        run: |
-          VERSION="${{ github.event.inputs.version }}"
-          IPA_SIZE=$(stat -f%z "$RUNNER_TEMP/tlbx-ios-${VERSION}.ipa")
-          IPA_KB=$((IPA_SIZE / 1024))
-          echo "### iOS Release v${VERSION} (build ${{ env.BUILD_NUMBER }})" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **IPA size:** ${IPA_KB} KB" >> $GITHUB_STEP_SUMMARY
-          echo "- **App Store Connect:** validated + uploaded" >> $GITHUB_STEP_SUMMARY
-          echo "- **GitHub Release:** app-v${VERSION}" >> $GITHUB_STEP_SUMMARY
-
-      - name: Clean up
-        if: always()
-        run: |
-          if [[ -n "${KEYCHAIN_PATH:-}" && -e "$KEYCHAIN_PATH" ]]; then
-            security delete-keychain "$KEYCHAIN_PATH" || true
-          fi
-          rm -rf ~/.private_keys
-          rm -f ~/Library/MobileDevice/Provisioning\ Profiles/tlbx.mobileprovision
+          echo "Uploaded $VERSION ($BUILD) to App Store Connect. Check processing in TestFlight." >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit src/connectors/build-number = $BUILD via PR before the next mobile upload." >> "$GITHUB_STEP_SUMMARY"

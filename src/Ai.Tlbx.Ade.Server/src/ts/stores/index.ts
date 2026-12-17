@@ -46,9 +46,6 @@ export const $operatorOpen = atom(false);
 /** Agent-curated action graph canvas is covering terminal surfaces. */
 export const $actionGraphsOpen = atom(false);
 
-/** Boards occupies the workspace while terminal sessions remain running. */
-export const $boardsOpen = atom(false);
-
 /** Global cross-harness conversation history & resume view occupies the workspace. */
 export const $globalHistoryOpen = atom(false);
 

@@ -39,7 +39,6 @@ export type SessionInfoDto = Omit<Schemas['SessionInfoDto'], 'notes' | 'topic'> 
   appServerControlResumeThreadId?: string | null;
   topic?: string | null;
   notes?: string | null;
-  spaceId?: string | null;
   workspacePath?: string | null;
   surface?: string | null;
   isAdHoc?: boolean;
@@ -351,6 +350,7 @@ export interface AppServerControlQuestion {
   multiSelect: boolean;
   allowCustomAnswer?: boolean;
   isSecret?: boolean;
+  optional?: boolean;
   options: AppServerControlQuestionOption[];
 }
 
@@ -396,7 +396,9 @@ export interface AppServerControlSessionSummary {
   agentName?: string | null;
   availableCommands?: AppServerControlCommand[];
   availableCommandsOmitted?: boolean;
+  promptSuggestion?: string | null;
   supportsSessionList?: boolean | null;
+  supportsNativeMidTurnSteer?: boolean | null;
   supportsSessionResume?: boolean | null;
   usage?: AppServerControlUsageSummary | null;
   state: string;
@@ -438,6 +440,16 @@ export interface AppServerControlUsageLimit {
 export interface AppServerControlUsageSummary {
   accountLabel?: string | null;
   accountPlan?: string | null;
+  creditBalance?: number | null;
+  unlimitedCredits?: boolean | null;
+  activity?: {
+    lifetimeTokens?: number | null;
+    peakDailyTokens?: number | null;
+    longestRunningTurnSec?: number | null;
+    currentStreakDays?: number | null;
+    longestStreakDays?: number | null;
+    daily: Record<string, number>;
+  } | null;
   limitsStatus?: string | null;
   limitsCheckedAt?: string | null;
   limits?: AppServerControlUsageLimit[];
@@ -713,80 +725,6 @@ export type CreateHistoryRequest = Schemas['CreateHistoryRequest'] & {
 };
 export type HistoryPatchRequest = Schemas['HistoryPatchRequest'];
 
-// Spaces
-export interface SpaceWorkspaceSessionDto {
-  sessionId: string;
-  title: string;
-  surface: 'terminal' | 'codex' | 'claude' | 'grok';
-  appServerControlOnly: boolean;
-  profileHint?: string | null;
-}
-
-export interface SpaceWorkspaceDto {
-  key: string;
-  displayName: string;
-  path: string;
-  kind: 'plain' | 'worktree';
-  branch?: string | null;
-  head?: string | null;
-  isMain: boolean;
-  isDetached: boolean;
-  locked: boolean;
-  prunable: boolean;
-  changeCount: number;
-  hasChanges: boolean;
-  hasActiveAiSession: boolean;
-  activeSessions: SpaceWorkspaceSessionDto[];
-}
-
-export interface SpaceSummaryDto {
-  id: string;
-  displayName: string;
-  label: string;
-  kind: 'plain' | 'git';
-  rootPath: string;
-  importedPath: string;
-  commonRepoId?: string | null;
-  isPinned: boolean;
-  canInitGit: boolean;
-  canCreateWorktree: boolean;
-  primaryWorkspaceKey?: string | null;
-  createdAtUtc: string;
-  updatedAtUtc: string;
-  workspaces: SpaceWorkspaceDto[];
-}
-
-export interface SpaceImportRequest {
-  path: string;
-  label?: string | null;
-}
-
-export interface SpaceUpdateRequest {
-  label?: string | null;
-  isPinned?: boolean | null;
-}
-
-export interface SpaceCreateWorktreeRequest {
-  path: string;
-  branchName: string;
-  name?: string | null;
-}
-
-export interface SpaceUpdateWorkspaceRequest {
-  label?: string | null;
-}
-
-export interface SpaceDeleteWorktreeRequest {
-  force?: boolean;
-}
-
-export interface SpaceLaunchRequest {
-  surface: 'terminal' | 'codex' | 'claude' | 'grok';
-  cols?: number;
-  rows?: number;
-  shell?: string | null;
-}
-
 // Shells & Users
 export type ShellInfoDto = Schemas['ShellInfoDto'];
 export type UserInfo = Schemas['UserInfo'];
@@ -852,3 +790,89 @@ export type CursorInactiveStyle = CursorInactiveStyleSetting;
 export type BellStyle = BellStyleSetting;
 export type ClipboardShortcuts = ClipboardShortcutsSetting;
 export type TabTitleMode = TabTitleModeSetting;
+
+export interface AgentSideQuestionResponse {
+  answer: string;
+  model: string;
+  provider: string;
+  durationMs: number;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+}
+
+export interface AgentForkNewSessionResponse {
+  session: SessionInfoDto;
+  mode: string;
+  nativeThreadId?: string | null;
+}
+
+export interface UsageHistoryTotalsDto {
+  inputTokens: number;
+  outputTokens: number;
+  cachedReadTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  hasEstimatedCost: boolean;
+  sessionCount: number;
+  recordCount: number;
+}
+
+export interface UsageHistoryDailyBucketDto {
+  date: string;
+  inputTokens: number;
+  outputTokens: number;
+  cachedReadTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  sessionCount: number;
+}
+
+export interface UsageHistoryBreakdownDto {
+  key: string;
+  label: string;
+  provider?: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cachedReadTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  hasEstimatedCost: boolean;
+  sessionCount: number;
+}
+
+export interface UsageHistorySessionDto {
+  sessionId: string;
+  provider: string;
+  model?: string | null;
+  topic?: string | null;
+  workingDirectory?: string | null;
+  lastActiveUtc: string;
+  totalTokens: number;
+  costUsd: number;
+  costEstimated: boolean;
+}
+
+export interface UsageHistoryQuotaSnapshotDto {
+  recordedAtUtc: string;
+  provider: string;
+  limitId: string;
+  label: string;
+  usedPercent: number;
+  resetsAt?: string | null;
+}
+
+export interface UsageHistoryResponse {
+  days: number;
+  generatedAtUtc: string;
+  today: UsageHistoryTotalsDto;
+  last7Days: UsageHistoryTotalsDto;
+  period: UsageHistoryTotalsDto;
+  daily: UsageHistoryDailyBucketDto[];
+  byProvider: UsageHistoryBreakdownDto[];
+  byModel: UsageHistoryBreakdownDto[];
+  topSessions: UsageHistorySessionDto[];
+  recentQuotas: UsageHistoryQuotaSnapshotDto[];
+}

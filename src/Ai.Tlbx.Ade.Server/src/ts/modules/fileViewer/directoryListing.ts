@@ -1,8 +1,9 @@
+import { createPickerRow, patchPickerRow } from '../filePickerRows';
 import type { DirectoryEntry } from '../../types';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
 import { FileSelectionSurface } from './selectionSurface';
 import { createSelectionToolbar } from './selectionToolbar';
-import { getFileIcon, formatSize, joinPath } from './rendering';
+import { getFileIconName, formatSize, joinPath } from './rendering';
 import { t } from '../i18n';
 import { FileActions } from './fileActions';
 import type { OperationResult } from './operationsApi';
@@ -168,29 +169,7 @@ export class DirectoryListing {
   }
 
   private createRow(): HTMLElement {
-    const row = document.createElement('div');
-    row.setAttribute('role', 'option');
-    const label = document.createElement('span');
-    label.className = 'file-entry-label';
-    const metadata = document.createElement('span');
-    metadata.className = 'file-entry-metadata';
-    for (const className of [
-      'file-icon',
-      'file-name',
-      'file-visibility-badge',
-      'file-type',
-      'file-modified',
-      'file-size',
-    ]) {
-      const span = document.createElement('span');
-      span.className = className;
-      if (className === 'file-name' || className === 'file-visibility-badge') label.append(span);
-      else if (['file-type', 'file-modified', 'file-size'].includes(className))
-        metadata.append(span);
-      else row.append(span);
-    }
-    row.querySelector('.file-icon')?.after(label);
-    row.append(metadata);
+    const row = createPickerRow('file');
     this.surface.bind(row);
     row.addEventListener('click', (event) => {
       this.surface.choose(
@@ -213,15 +192,18 @@ export class DirectoryListing {
   }
 
   private patchRow(row: HTMLElement, entry: DirectoryEntry): void {
-    row.className = `file-list-item ${entry.isDirectory ? 'file-list-dir' : 'file-list-file'}`;
-    row.dataset.path = joinPath(this.path, entry.name);
-    row.title = row.dataset.path;
+    row.classList.toggle('file-list-dir', entry.isDirectory);
+    row.classList.toggle('file-list-file', !entry.isDirectory);
+    const fullPath = joinPath(this.path, entry.name);
+    patchPickerRow(
+      row,
+      { name: entry.name, fullPath },
+      getFileIconName(entry.name, entry.isDirectory),
+    );
     row.dataset.isDir = String(entry.isDirectory);
     this.surface.label(row, entry.name);
-    row.setAttribute('aria-label', row.dataset.path);
+    row.setAttribute('aria-label', fullPath);
     const values = [
-      getFileIcon(entry.name, entry.isDirectory),
-      entry.name,
       [
         entry.isHidden ? t('fileBrowser.hidden') : '',
         entry.isIgnored ? t('fileBrowser.ignored') : '',
@@ -232,19 +214,14 @@ export class DirectoryListing {
       modifiedLabel(entry),
       !entry.isDirectory && entry.size != null ? formatSize(entry.size) : '',
     ];
-    [
-      'file-icon',
-      'file-name',
-      'file-visibility-badge',
-      'file-type',
-      'file-modified',
-      'file-size',
-    ].forEach((className, index) => {
-      const span = row.querySelector<HTMLElement>(`.${className}`);
-      if (span) {
-        span.textContent = values[index] ?? '';
-        span.hidden = !span.textContent;
-      }
-    });
+    ['file-visibility-badge', 'file-type', 'file-modified', 'file-size'].forEach(
+      (className, index) => {
+        const span = row.querySelector<HTMLElement>(`.${className}`);
+        if (span) {
+          span.textContent = values[index] ?? '';
+          span.hidden = !span.textContent;
+        }
+      },
+    );
   }
 }

@@ -38,8 +38,10 @@ public static class AppServerControlProviderEventCompaction
             {
                 AgentName = source.AgentMetadataUpdated.AgentName,
                 Usage = source.AgentMetadataUpdated.Usage?.Clone(),
+                PromptSuggestion = source.AgentMetadataUpdated.PromptSuggestion,
                 AvailableCommands = source.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(source.AgentMetadataUpdated.AvailableCommands),
                 SupportsSessionList = source.AgentMetadataUpdated.SupportsSessionList,
+                SupportsNativeMidTurnSteer = source.AgentMetadataUpdated.SupportsNativeMidTurnSteer,
                 SupportsSessionResume = source.AgentMetadataUpdated.SupportsSessionResume
             },
             SessionState = source.SessionState is null ? null : new AppServerControlProviderSessionStatePayload
@@ -256,6 +258,7 @@ public static class AppServerControlProviderEventCompaction
             MultiSelect = source.MultiSelect,
             AllowCustomAnswer = source.AllowCustomAnswer,
             IsSecret = source.IsSecret,
+            Optional = source.Optional,
             Options = source.Options.Select(static option => new AppServerControlQuestionOption
             {
                 Label = option.Label,

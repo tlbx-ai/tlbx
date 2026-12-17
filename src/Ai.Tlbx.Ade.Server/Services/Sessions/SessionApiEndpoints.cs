@@ -20,7 +20,6 @@ using Ai.Tlbx.Ade.Server.Services.Tmux;
 using Ai.Tlbx.Ade.Server.Services.Updates;
 using Ai.Tlbx.Ade.Server.Services.WebPreview;
 using Ai.Tlbx.Ade.Server.Services.Browser;
-using Ai.Tlbx.Ade.Server.Services.Boards;
 using Microsoft.AspNetCore.Mvc;
 namespace Ai.Tlbx.Ade.Server.Services.Sessions;
 
@@ -239,9 +238,23 @@ public static partial class SessionApiEndpoints
         app.MapDelete("/api/manager-bar/queue/{queueId}", RemoveCommandBayQueueItem);
         app.MapDelete("/api/command-bay/queue/{queueId}", RemoveCommandBayQueueItem);
 
-        app.MapGet("/api/sessions", () =>
+        app.MapGet("/api/sessions", (HttpContext context) =>
         {
-            return Results.Json(GetSessionListDto(sessionManager, sessionSupervisor, appServerControlRuntime), AppJsonContext.Default.SessionListDto);
+            var dto = GetSessionListDto(sessionManager, sessionSupervisor, appServerControlRuntime);
+            var localOnly = string.Equals(context.Request.Query["localOnly"].FirstOrDefault(), "true", StringComparison.OrdinalIgnoreCase);
+            if (!localOnly)
+            {
+                var peerSessions = app.Services.GetService<Services.Connect.ConnectV3PeerSessionService>();
+                if (peerSessions is not null)
+                {
+                    var federated = peerSessions.GetFederatedSessions();
+                    if (federated.Count > 0)
+                    {
+                        dto.Sessions.AddRange(federated);
+                    }
+                }
+            }
+            return Results.Json(dto, AppJsonContext.Default.SessionListDto);
         });
 
         app.MapGet("/api/sessions/process-context", async (HttpContext context, int processId,
@@ -349,7 +362,6 @@ public static partial class SessionApiEndpoints
                 rows,
                 shellType?.ToString(),
                 request?.WorkingDirectory,
-                request?.SpaceId,
                 request?.WorkspacePath,
                 request?.Surface,
                 launchCommand,
@@ -373,15 +385,12 @@ public static partial class SessionApiEndpoints
                     }
 
                     var launchedSession = result.Session!;
-                    ApplySessionSpaceMetadata(
+                    ApplySessionWorkspaceMetadata(
                         sessionManager,
                         launchedSession.Id,
-                        request?.SpaceId,
                         request?.WorkspacePath,
                         request?.Surface,
-                        string.IsNullOrWhiteSpace(request?.SpaceId)
-                            ? SessionLaunchOrigins.AdHoc
-                            : SessionLaunchOrigins.Space);
+                        SessionLaunchOrigins.AdHoc);
                     if (!string.IsNullOrWhiteSpace(request?.Name))
                     {
                         await sessionManager.SetSessionNameAsync(
@@ -443,7 +452,6 @@ public static partial class SessionApiEndpoints
                     return Results.Conflict("The source working directory is unavailable.");
 
                 request.WorkingDirectory = handoffSource.CurrentDirectory;
-                request.SpaceId = handoffSource.SpaceId;
                 request.WorkspacePath = handoffSource.WorkspacePath;
                 request.ResumeThreadId = null;
             }
@@ -482,15 +490,12 @@ public static partial class SessionApiEndpoints
                 }
             }
 
-            ApplySessionSpaceMetadata(
+            ApplySessionWorkspaceMetadata(
                 sessionManager,
                 sessionId,
-                request.SpaceId,
                 request.WorkspacePath,
                 request.Surface,
-                string.IsNullOrWhiteSpace(request.SpaceId)
-                    ? SessionLaunchOrigins.AdHoc
-                    : SessionLaunchOrigins.Space);
+                SessionLaunchOrigins.AdHoc);
 
             if (request.AgentControlled)
             {
@@ -624,7 +629,6 @@ public static partial class SessionApiEndpoints
             }, AppJsonContext.Default.WorkerBootstrapResponse);
         }
         app.MapPost("/api/workers/bootstrap", (WorkerBootstrapRequest request, CancellationToken ct) => BootstrapWorker(request, ct));
-        BoardSessionEndpoints.Map(app, BootstrapWorker, SubmitPrompt);
         ConversationHistoryEndpoints.Map(app, BootstrapWorker);
 
         app.MapGet("/api/providers/{provider}/resume-candidates", async Task<IResult> (
@@ -676,6 +680,25 @@ public static partial class SessionApiEndpoints
                 await sessionCloseCleanup.ReclaimAfterUserTriggeredCloseAsync(id);
             }
             return Results.Ok();
+        });
+
+        app.MapPost("/api/sessions/{id}/size-control", async (string id, HttpContext context, CancellationToken ct) =>
+        {
+            if (sessionManager.GetSession(id) is null) return Results.NotFound();
+            var browserId = BrowserIdentity.TryBuildFromBrowserRequest(context.Request);
+            if (string.IsNullOrWhiteSpace(browserId))
+            {
+                return Results.BadRequest("Browser client and tab identity headers are required.");
+            }
+
+            var result = await terminalSizeControlService.RequestControlAsync(
+                id,
+                browserId,
+                force: true,
+                BrowserIdentity.GetDeviceLabel(context.Request),
+                expectedEpoch: null,
+                ct);
+            return Results.Json(result, AppJsonContext.Default.TerminalSizeControlCommandResult);
         });
 
         app.MapPost("/api/sessions/{id}/resize", async (string id, ResizeRequest request, HttpContext context, CancellationToken ct) =>
@@ -1559,6 +1582,27 @@ public static partial class SessionApiEndpoints
             }
         });
 
+        var usageHistoryService = app.Services.GetRequiredService<UsageHistoryService>();
+        var sideQuestionService = app.Services.GetRequiredService<AgentSideQuestionService>();
+        app.Services.GetRequiredService<SessionAppServerControlHostRuntimeService>().UsageObserved +=
+            (sessionId, provider, threadId, model, cwd, usage) =>
+            {
+                var topic = sessionManager.GetSession(sessionId)?.Topic;
+                usageHistoryService.RecordUsage(sessionId, provider, threadId, model, cwd, topic, usage);
+            };
+
+        app.MapGet("/api/usage/history", (int? days) =>
+        {
+            var report = usageHistoryService.GetHistory(days ?? 30);
+            return Results.Json(report, AppJsonContext.Default.UsageHistoryResponse);
+        });
+
+        app.MapDelete("/api/usage/history", () =>
+        {
+            usageHistoryService.ClearHistory();
+            return Results.Ok();
+        });
+
         app.MapGet("/api/sessions/{id}/agent-control/usage", async (string id, CancellationToken ct) =>
         {
             if (sessionManager.GetSession(id) is null) return Results.NotFound();
@@ -1575,6 +1619,7 @@ public static partial class SessionApiEndpoints
 
         app.MapPost("/api/sessions/{id}/agent-control/compact", async (
             string id,
+            HttpContext httpContext,
             CancellationToken ct) =>
         {
             if (sessionManager.GetSession(id) is null)
@@ -1587,15 +1632,243 @@ public static partial class SessionApiEndpoints
                 return Results.Conflict("Agent Controller runtime is not attached.");
             }
 
+            string? instructions = null;
+            if (httpContext.Request.ContentLength is > 0 ||
+                httpContext.Request.Headers.TransferEncoding.Count > 0)
+            {
+                try
+                {
+                    var body = await JsonSerializer.DeserializeAsync(
+                        httpContext.Request.Body,
+                        AppJsonContext.Default.AppServerControlCompactRequest,
+                        ct).ConfigureAwait(false);
+                    instructions = body?.Instructions;
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest("Invalid compact request payload.");
+                }
+            }
+
             try
             {
-                var response = await appServerControlRuntime.CompactThreadAsync(id, ct).ConfigureAwait(false);
+                var response = await appServerControlRuntime.CompactThreadAsync(id, instructions, ct).ConfigureAwait(false);
                 return Results.Json(response, AppJsonContext.Default.AppServerControlCommandAcceptedResponse);
             }
             catch (InvalidOperationException ex)
             {
                 return Results.BadRequest(ex.Message);
             }
+        });
+
+        app.MapPost("/api/sessions/{id}/agent-control/rewind", async (
+            string id,
+            HttpContext httpContext,
+            CancellationToken ct) =>
+        {
+            if (sessionManager.GetSession(id) is null) return Results.NotFound();
+            if (!appServerControlRuntime.IsAttached(id))
+                return Results.Conflict("Agent Controller runtime is not attached.");
+
+            AppServerControlRewindRequest? rewindRequest = null;
+            if (httpContext.Request.ContentLength is > 0 ||
+                httpContext.Request.Headers.TransferEncoding.Count > 0)
+            {
+                try
+                {
+                    rewindRequest = await JsonSerializer.DeserializeAsync(
+                        httpContext.Request.Body,
+                        AppJsonContext.Default.AppServerControlRewindRequest,
+                        ct).ConfigureAwait(false);
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest("Invalid rewind request payload.");
+                }
+            }
+
+            try
+            {
+                var response = await appServerControlRuntime.RewindThreadAsync(id, rewindRequest, ct).ConfigureAwait(false);
+                return Results.Json(response, AppJsonContext.Default.AppServerControlCommandAcceptedResponse);
+            }
+            catch (InvalidOperationException ex) { return Results.BadRequest(ex.Message); }
+            catch (IOException) { return Results.Conflict("Agent Controller runtime disconnected while rewinding."); }
+        });
+
+        app.MapPost("/api/sessions/{id}/agent-control/btw", async (
+            string id,
+            AgentSideQuestionRequest request,
+            CancellationToken ct) =>
+        {
+            var session = sessionManager.GetSession(id);
+            if (session is null) return Results.NotFound();
+            if (string.IsNullOrWhiteSpace(request?.Question))
+                return Results.BadRequest("Question is required.");
+
+            try
+            {
+                var sessionDto = GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, id);
+                var providerHint = aiCliProfileService.NormalizeProfile(sessionDto.ProfileHint, sessionDto);
+                var result = await sideQuestionService.AskAsync(
+                    id,
+                    providerHint,
+                    session.CurrentDirectory,
+                    request.Question,
+                    ct).ConfigureAwait(false);
+                return Results.Json(result, AppJsonContext.Default.AgentSideQuestionResponse);
+            }
+            catch (ArgumentException ex) { return Results.BadRequest(ex.Message); }
+            catch (InvalidOperationException ex) { return Results.Conflict(ex.Message); }
+        });
+
+        app.MapPost("/api/sessions/{id}/agent-control/fork", async (
+            string id,
+            HttpContext httpContext,
+            CancellationToken ct) =>
+        {
+            var sourceSession = sessionManager.GetSession(id);
+            if (sourceSession is null) return Results.NotFound();
+            if (!appServerControlRuntime.IsAttached(id))
+                return Results.Conflict("Agent Controller runtime is not attached.");
+
+            AgentForkNewSessionRequest? forkRequest = null;
+            if (httpContext.Request.ContentLength is > 0 ||
+                httpContext.Request.Headers.TransferEncoding.Count > 0)
+            {
+                try
+                {
+                    forkRequest = await JsonSerializer.DeserializeAsync(
+                        httpContext.Request.Body,
+                        AppJsonContext.Default.AgentForkNewSessionRequest,
+                        ct).ConfigureAwait(false);
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest("Invalid fork request payload.");
+                }
+            }
+
+            var cachedWindow = appServerControlRuntime.TryGetCachedHistoryWindow(id);
+            var sourceDto = GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, id);
+            var profile = aiCliProfileService.NormalizeProfile(sourceDto.ProfileHint ?? cachedWindow?.Provider, sourceDto);
+            var cwd = sourceSession.CurrentDirectory;
+            var sourceThreadId = cachedWindow?.Thread?.ThreadId;
+            string? forkedNativeThreadId = null;
+            var useClaudeForkFlag = false;
+            var mode = "native";
+
+            if (string.Equals(profile, AiCliProfileService.ClaudeProfile, StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(sourceThreadId))
+            {
+                forkedNativeThreadId = sourceThreadId;
+                useClaudeForkFlag = true;
+            }
+            else
+            {
+                try
+                {
+                    var nativeFork = await appServerControlRuntime.ForkAgentSessionAsync(
+                        id,
+                        new AppServerControlSessionForkRequest
+                        {
+                            ProviderSessionId = sourceThreadId,
+                            TurnId = forkRequest?.TurnId,
+                            CursorId = forkRequest?.CursorId,
+                            Title = forkRequest?.Title,
+                            Cwd = cwd
+                        },
+                        ct).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(nativeFork.SessionId))
+                    {
+                        forkedNativeThreadId = nativeFork.SessionId;
+                    }
+                }
+                catch (InvalidOperationException)
+                {
+                    mode = "handoff";
+                }
+                catch (IOException)
+                {
+                    mode = "handoff";
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(forkedNativeThreadId))
+            {
+                mode = "handoff";
+            }
+
+            var createdSession = await sessionManager.CreateSessionAsync(
+                shellType: null,
+                cols: 120,
+                rows: 36,
+                workingDirectory: cwd,
+                ct: ct).ConfigureAwait(false);
+            var newSessionId = createdSession?.Id;
+            if (string.IsNullOrWhiteSpace(newSessionId))
+            {
+                return Results.Problem("Failed to create forked session.");
+            }
+
+            if (profile != AiCliProfileService.UnknownProfile)
+                sessionManager.SetProfileHint(newSessionId, profile);
+            sessionManager.SetAppServerControlOnly(newSessionId, true);
+
+            var baseName = !string.IsNullOrWhiteSpace(forkRequest?.Title)
+                ? forkRequest.Title.Trim()
+                : !string.IsNullOrWhiteSpace(sourceSession.Topic)
+                    ? $"{sourceSession.Topic.Trim()} (fork)"
+                    : $"{sourceSession.Name} (fork)";
+            sessionManager.SetSessionTopic(newSessionId, baseName);
+
+            if (mode == "native" && !string.IsNullOrWhiteSpace(forkedNativeThreadId))
+            {
+                if (useClaudeForkFlag)
+                {
+                    appServerControlRuntime.MarkPendingForkSession(newSessionId);
+                }
+                sessionManager.SetAppServerControlResumeThreadId(newSessionId, forkedNativeThreadId);
+            }
+            else
+            {
+                var sourceItems = cachedWindow?.History ?? [];
+                var handoff = HarnessHandoffBuilder.Build(new HarnessHandoffBuildInput(
+                    ConversationId: $"fork_{Guid.NewGuid():N}"[..16],
+                    FromProvider: profile,
+                    FromModel: cachedWindow?.QuickSettings?.Model,
+                    FromThreadId: sourceThreadId,
+                    ToProvider: profile,
+                    ToModel: cachedWindow?.QuickSettings?.Model,
+                    WorkingDirectory: cwd ?? string.Empty,
+                    TlbxTopic: sourceSession.Topic,
+                    AgentTopic: null,
+                    HandoffNote: "Forked conversation branch from parent session.",
+                    IsDelta: false,
+                    AfterOrder: null,
+                    HistoryItems: sourceItems));
+                appServerControlRuntime.StagePendingHandoff(newSessionId, handoff.Envelope, sourceItems);
+            }
+
+            var newSessionDto = GetSessionDto(sessionManager, sessionSupervisor, appServerControlRuntime, newSessionId);
+            var prewarmSession = newSessionDto;
+            var prewarmResume = mode == "native" ? forkedNativeThreadId : null;
+            _ = Task.Run(
+                () => appServerControlRuntime.EnsureAttachedAsync(
+                    newSessionId,
+                    prewarmSession,
+                    prewarmResume,
+                    CancellationToken.None),
+                CancellationToken.None);
+
+            return Results.Json(
+                new AgentForkNewSessionResponse
+                {
+                    Session = newSessionDto,
+                    Mode = mode,
+                    NativeThreadId = prewarmResume
+                },
+                AppJsonContext.Default.AgentForkNewSessionResponse);
         });
 
         app.MapGet("/api/sessions/{id}/buffer/text", async (string id, bool includeBase64 = false, CancellationToken ct = default) =>
@@ -2678,16 +2951,14 @@ public static partial class SessionApiEndpoints
         return response;
     }
 
-    private static void ApplySessionSpaceMetadata(
+    private static void ApplySessionWorkspaceMetadata(
         TtyHostSessionManager sessionManager,
         string sessionId,
-        string? spaceId,
         string? workspacePath,
         string? surface,
         string? launchOrigin)
     {
         sessionManager.SetLaunchOrigin(sessionId, launchOrigin);
-        sessionManager.SetSpaceId(sessionId, spaceId);
         sessionManager.SetWorkspacePath(sessionId, workspacePath);
         sessionManager.SetSurface(sessionId, surface);
     }
@@ -2905,9 +3176,11 @@ public static partial class SessionApiEndpoints
                 {
                     AgentName = history.Session.AgentName,
                     Usage = history.Session.Usage,
+                    PromptSuggestion = history.Session.PromptSuggestion,
                     AvailableCommands = [],
                     AvailableCommandsOmitted = true,
                     SupportsSessionList = history.Session.SupportsSessionList,
+                    SupportsNativeMidTurnSteer = history.Session.SupportsNativeMidTurnSteer,
                     SupportsSessionResume = history.Session.SupportsSessionResume,
                     State = history.Session.State,
                     StateLabel = history.Session.StateLabel,
@@ -2942,9 +3215,11 @@ public static partial class SessionApiEndpoints
             {
                 AgentName = history.Session.AgentName,
                 Usage = history.Session.Usage,
+                PromptSuggestion = history.Session.PromptSuggestion,
                 AvailableCommands = includeCommands ? history.Session.AvailableCommands : [],
                 AvailableCommandsOmitted = !includeCommands,
                 SupportsSessionList = history.Session.SupportsSessionList,
+                SupportsNativeMidTurnSteer = history.Session.SupportsNativeMidTurnSteer,
                 SupportsSessionResume = history.Session.SupportsSessionResume,
                 State = history.Session.State,
                 StateLabel = history.Session.StateLabel,
@@ -3177,7 +3452,6 @@ public static partial class SessionApiEndpoints
         int rows,
         string? shell,
         string? workingDirectory,
-        string? spaceId,
         string? workspacePath,
         string? surface,
         string? launchCommand,
@@ -3190,7 +3464,6 @@ public static partial class SessionApiEndpoints
             rows.ToString(CultureInfo.InvariantCulture),
             shell ?? string.Empty,
             workingDirectory ?? string.Empty,
-            spaceId ?? string.Empty,
             workspacePath ?? string.Empty,
             surface ?? string.Empty,
             launchCommand ?? string.Empty,

@@ -30,9 +30,9 @@ public sealed class ConnectProvisioningGate(SettingsService settings, AuthServic
         {
             foreach (var expired in _unlocks.Where(pair => pair.Value.ExpiresAt <= _time.GetUtcNow()).Select(pair => pair.Key).ToArray()) _unlocks.Remove(expired);
             if (_unlocks.Count >= 64) return 429;
-            _unlocks[authentication.SessionTokenId] = new UnlockGrant(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)), _time.GetUtcNow().AddSeconds(120));
+            _unlocks[authentication.SessionTokenId] = new UnlockGrant(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)), _time.GetUtcNow().AddSeconds(600));
         }
-        response = new ConnectUnlockResponse(token, 120);
+        response = new ConnectUnlockResponse(token, 600);
         return 200;
     }
 

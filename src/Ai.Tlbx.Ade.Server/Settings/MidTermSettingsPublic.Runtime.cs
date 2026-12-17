@@ -1,6 +1,5 @@
 using System.Globalization;
 using Ai.Tlbx.Ade.Server.Services;
-using Ai.Tlbx.Ade.Server.Models.Hub;
 
 namespace Ai.Tlbx.Ade.Server.Settings;
 
@@ -72,6 +71,7 @@ public sealed partial class MidTermSettingsPublic
             ShowAgentMessageTimestamps = settings.ShowAgentMessageTimestamps,
             ShowAgentTechnicalDetails = settings.ShowAgentTechnicalDetails,
             AgentWarmPoolEnabled = settings.AgentWarmPoolEnabled,
+            AcpPromptSuggestionsViaAir = settings.AcpPromptSuggestionsViaAir,
             ToolCallOutputLines = NormalizeToolCallOutputLines(settings.ToolCallOutputLines),
             AgentImagePreviewWidth = Math.Clamp(settings.AgentImagePreviewWidth, 120, 1000),
             AgentChatFontScale = Math.Clamp(settings.AgentChatFontScale, 80, 160),
@@ -132,8 +132,6 @@ public sealed partial class MidTermSettingsPublic
             InputMode = settings.InputMode,
             FileRadar = settings.FileRadar,
             ShowBookmarks = settings.ShowBookmarks,
-            ShowSpaces = settings.ShowSpaces,
-            ShowBoards = settings.ShowBoards,
             AllowAdHocSessionBookmarks = settings.AllowAdHocSessionBookmarks,
             ShowSidebarSessionFilter = settings.ShowSidebarSessionFilter,
             WorktreeRootDirectory = SettingsService.ResolveEffectiveWorktreeRootDirectory(settings, ensureExists: true),
@@ -149,25 +147,13 @@ public sealed partial class MidTermSettingsPublic
             CodexLocalEchoEnabled = settings.CodexLocalEchoEnabled,
             ShowChangelogAfterUpdate = settings.ShowChangelogAfterUpdate,
             ShowUpdateNotification = settings.ShowUpdateNotification,
+            ComputerUseEnabled = settings.ComputerUseEnabled,
             UpdateChannel = settings.UpdateChannel,
             Language = settings.Language,
             RunAsUser = settings.RunAsUser,
             RunAsUserSid = settings.RunAsUserSid,
             AuthenticationEnabled = true,
-            CertificatePath = settings.CertificatePath,
-            HubMachines = settings.HubMachines
-                .Select(machine => new HubMachineInfo
-                {
-                    Id = machine.Id,
-                    Name = machine.Name,
-                    BaseUrl = machine.BaseUrl,
-                    Enabled = machine.Enabled,
-                    HasApiKey = !string.IsNullOrWhiteSpace(machine.ApiKey),
-                    HasPassword = !string.IsNullOrWhiteSpace(machine.Password),
-                    LastFingerprint = machine.LastFingerprint,
-                    PinnedFingerprint = machine.PinnedFingerprint
-                })
-                .ToList()
+            CertificatePath = settings.CertificatePath
         };
     }
 
@@ -190,6 +176,7 @@ public sealed partial class MidTermSettingsPublic
         settings.ShowAgentMessageTimestamps = ShowAgentMessageTimestamps;
         settings.ShowAgentTechnicalDetails = ShowAgentTechnicalDetails;
         settings.AgentWarmPoolEnabled = AgentWarmPoolEnabled;
+        settings.AcpPromptSuggestionsViaAir = AcpPromptSuggestionsViaAir;
         settings.ToolCallOutputLines = NormalizeToolCallOutputLines(ToolCallOutputLines);
         settings.AgentImagePreviewWidth = Math.Clamp(AgentImagePreviewWidth, 120, 1000);
         settings.AgentChatFontScale = Math.Clamp(AgentChatFontScale, 80, 160);
@@ -278,8 +265,6 @@ public sealed partial class MidTermSettingsPublic
             settings.InputMode = InputMode;
         settings.FileRadar = FileRadar;
         settings.ShowBookmarks = ShowBookmarks;
-        settings.ShowSpaces = ShowSpaces;
-        settings.ShowBoards = ShowBoards;
         settings.AllowAdHocSessionBookmarks = AllowAdHocSessionBookmarks;
         settings.ShowSidebarSessionFilter = ShowSidebarSessionFilter;
         settings.WorktreeRootDirectory = NormalizeOptionalDirectorySetting(WorktreeRootDirectory);
@@ -295,6 +280,7 @@ public sealed partial class MidTermSettingsPublic
         settings.CodexLocalEchoEnabled = CodexLocalEchoEnabled;
         settings.ShowChangelogAfterUpdate = ShowChangelogAfterUpdate;
         settings.ShowUpdateNotification = ShowUpdateNotification;
+        settings.ComputerUseEnabled = ComputerUseEnabled;
         if (UpdateChannel is "stable" or "dev")
             settings.UpdateChannel = UpdateChannel;
         settings.Language = Language;

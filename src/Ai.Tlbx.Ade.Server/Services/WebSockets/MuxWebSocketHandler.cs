@@ -31,6 +31,8 @@ public sealed class MuxWebSocketHandler
     private readonly ShareGrantService _shareGrantService;
     private readonly ShutdownService _shutdownService;
     private readonly TerminalSizeControlService _sizeControl;
+    private readonly Services.Connect.ConnectV3Service? _connectV3;
+    private readonly Services.Connect.ConnectV3PeerSessionService? _peerSessions;
 
     public MuxWebSocketHandler(
         TtyHostSessionManager sessionManager,
@@ -38,7 +40,10 @@ public sealed class MuxWebSocketHandler
         SettingsService settingsService,
         AuthService authService,
         ShareGrantService shareGrantService,
-        ShutdownService shutdownService, TerminalSizeControlService sizeControl)
+        ShutdownService shutdownService,
+        TerminalSizeControlService sizeControl,
+        Services.Connect.ConnectV3Service? connectV3 = null,
+        Services.Connect.ConnectV3PeerSessionService? peerSessions = null)
     {
         _sessionManager = sessionManager;
         _muxManager = muxManager;
@@ -47,6 +52,8 @@ public sealed class MuxWebSocketHandler
         _shareGrantService = shareGrantService;
         _shutdownService = shutdownService;
         _sizeControl = sizeControl;
+        _connectV3 = connectV3;
+        _peerSessions = peerSessions;
     }
 
     public async Task HandleAsync(HttpContext context)
@@ -180,7 +187,7 @@ public sealed class MuxWebSocketHandler
                     initialResumeCursors,
                     deferredReplayCts.Token);
             }
-            await ProcessMessagesAsync(ws, clientId, client, shareAccess,
+            await ProcessMessagesAsync(ws, clientId, client, shareAccess, initialResumeCursors,
                 BrowserIdentity.BuildFromRequest(context.Request), BrowserIdentity.GetDeviceLabel(context.Request));
         }
         finally
@@ -640,7 +647,8 @@ public sealed class MuxWebSocketHandler
         WebSocket ws,
         string clientId,
         MuxClient client,
-        ShareAccessContext? shareAccess, string browserId, string? browserLabel)
+        ShareAccessContext? shareAccess, IReadOnlyDictionary<string, ulong> initialResumeCursors,
+        string browserId, string? browserLabel)
     {
         var receiveBuffer = new byte[MuxProtocol.MaxFrameSize];
         var shutdownToken = _shutdownService.Token;
@@ -649,6 +657,10 @@ public sealed class MuxWebSocketHandler
             Log.Warn(() => $"[MuxHandler] Input lane failed: {ex.Message}");
             ws.Abort();
         }, shutdownToken);
+        await using var remoteBridge = _connectV3 is not null && _peerSessions is not null
+            ? new RemoteMuxBridge(_connectV3, _peerSessions, client, initialResumeCursors, shutdownToken)
+            : null;
+        remoteBridge?.ResumeActiveSession();
 
         try
         {
@@ -694,6 +706,25 @@ public sealed class MuxWebSocketHandler
                     if (!MuxProtocol.TryParseFrame(data.Span, out var type, out var sessionId, out _) ||
                         (shareAccess is not null && !string.Equals(sessionId, shareAccess.SessionId, StringComparison.Ordinal)))
                         continue;
+
+                    if (remoteBridge is not null && _peerSessions!.TryResolveAlias(sessionId, out var remoteRoute))
+                    {
+                        if (MuxProtocol.IsInput(type))
+                        {
+                            if (shareAccess is not null && !ShareGrantService.CanWrite(shareAccess)) continue;
+                            client.SetActiveSession(sessionId);
+                            if (type == MuxProtocol.TypeUserInput && shareAccess is null && data.Length > MuxProtocol.HeaderSize)
+                            {
+                                await _sizeControl.RecordInputAsync(sessionId, browserId, browserLabel, shutdownToken);
+                            }
+                        }
+                        if (type == MuxProtocol.TypeActiveSessionHint) client.SetActiveSession(sessionId);
+                        var ownedRemote = data.ToArray();
+                        await inbound.EnqueueAsync($"remote:{remoteRoute.PeerNodeId}:{sessionId}",
+                            ct => remoteBridge.ForwardFrameAsync(remoteRoute, ownedRemote, ct), ownedRemote.Length);
+                        continue;
+                    }
+
                     if (MuxProtocol.IsInput(type) || type is MuxProtocol.TypeInputTraceMarker or MuxProtocol.TypePing)
                     {
                         // The receive buffer is reused immediately. Each admitted

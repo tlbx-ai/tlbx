@@ -1,5 +1,4 @@
 using Ai.Tlbx.Ade.Common.Shells;
-using Ai.Tlbx.Ade.Server.Models.Hub;
 
 namespace Ai.Tlbx.Ade.Server.Settings;
 
@@ -24,6 +23,7 @@ public sealed partial class MidTermSettingsPublic
     public bool ShowAgentMessageTimestamps { get; set; } = false;
     public bool ShowAgentTechnicalDetails { get; set; } = false;
     public bool AgentWarmPoolEnabled { get; set; } = true;
+    public bool AcpPromptSuggestionsViaAir { get; set; }
     public int ToolCallOutputLines { get; set; } = 5;
     public int AgentImagePreviewWidth { get; set; } = 520;
     public int AgentChatFontScale { get; set; } = 100;
@@ -86,8 +86,6 @@ public sealed partial class MidTermSettingsPublic
     public string InputMode { get; set; } = "keyboard";
     public bool FileRadar { get; set; } = true;
     public bool ShowBookmarks { get; set; } = true;
-    public bool ShowSpaces { get; set; } = true;
-    public bool ShowBoards { get; set; } = false;
     public bool AllowAdHocSessionBookmarks { get; set; } = true;
     public bool ShowSidebarSessionFilter { get; set; } = false;
     public string WorktreeRootDirectory { get; set; } = "";
@@ -102,6 +100,7 @@ public sealed partial class MidTermSettingsPublic
     public bool CodexLocalEchoEnabled { get; set; } = false;
     public bool ShowChangelogAfterUpdate { get; set; } = true;
     public bool ShowUpdateNotification { get; set; } = true;
+    public bool ComputerUseEnabled { get; set; } = false;
     public string? UpdateChannel { get; set; }
     public LanguageSetting Language { get; set; } = LanguageSetting.Auto;
     public List<ManagerBarButton> ManagerBarButtons { get; set; } =
@@ -127,6 +126,4 @@ public sealed partial class MidTermSettingsPublic
     // HTTPS
     public string? CertificatePath { get; set; }
 
-    // Hub
-    public List<HubMachineInfo> HubMachines { get; set; } = [];
 }

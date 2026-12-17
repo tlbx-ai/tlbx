@@ -5,6 +5,7 @@ import type {
 } from '../../api/types';
 import { t } from '../i18n';
 import {
+  getRunningTurnPermission,
   getAppServerControlRuntimeSettingStatus,
   type AppServerControlRuntimeSettingStatus,
   type AppServerControlRuntimeSettingField,
@@ -101,6 +102,7 @@ export function syncAppServerControlQuickSettingsControls(args: {
   appServerControlPermissionSelect: HTMLSelectElement | null;
   appServerControlSettingsSummaryBtn: HTMLButtonElement | null;
   dockedBar: HTMLDivElement | null;
+  controlsLocked?: boolean;
   getVisibilityState: () => SmartInputVisibilityState;
   setAppServerControlQuickSettingsSheetOpen: (open: boolean) => void;
 }): void {
@@ -115,16 +117,19 @@ export function syncAppServerControlQuickSettingsControls(args: {
     appServerControlSettingsSummaryBtn,
     dockedBar,
   } = args;
-  if (
-    !appServerControlQuickSettingsRow ||
-    !appServerControlQuickSettingsActions ||
-    !appServerControlModelSelect ||
-    !appServerControlEffortSelect ||
-    !appServerControlPlanSelect ||
-    !appServerControlPermissionSelect
-  ) {
+  if (!appServerControlQuickSettingsRow || !appServerControlQuickSettingsActions) {
     return;
   }
+  const requiredSelects = resolveQuickSettingsSelects(
+    appServerControlModelSelect,
+    appServerControlEffortSelect,
+    appServerControlPlanSelect,
+    appServerControlPermissionSelect,
+  );
+  if (!requiredSelects) {
+    return;
+  }
+  const { modelSelect, effortSelect, planSelect, permissionSelect } = requiredSelects;
 
   const visibilityState = args.getVisibilityState();
   if (!shouldShowAppServerControlQuickSettings(visibilityState)) {
@@ -144,11 +149,13 @@ export function syncAppServerControlQuickSettingsControls(args: {
   const draft = getAppServerControlQuickSettingsDraft(sessionId);
   const effective = getAppServerControlQuickSettingsEffective(sessionId);
   const resolvedProviderModel = getAppServerControlResolvedProviderModel(provider);
-  const nativeConfigLocked = hasInterruptibleAppServerControlTurnWork(sessionId);
+  const locked = Boolean(args.controlsLocked);
+  const nativeConfigLocked = locked || hasInterruptibleAppServerControlTurnWork(sessionId);
   if (dockedBar) {
     dockedBar.dataset.appServerControlSession = 'true';
   }
   appServerControlQuickSettingsRow.dataset.provider = provider ?? '';
+  appServerControlQuickSettingsRow.dataset.locked = locked ? 'true' : 'false';
   syncNativeConfigControls(
     appServerControlQuickSettingsRow,
     sessionId,
@@ -157,7 +164,7 @@ export function syncAppServerControlQuickSettingsControls(args: {
   );
 
   setAppServerControlQuickSettingsDropdownOptions(
-    appServerControlModelSelect,
+    modelSelect,
     getAppServerControlModelOptions({
       provider,
       currentValues: [draft.model, effective.model],
@@ -167,7 +174,7 @@ export function syncAppServerControlQuickSettingsControls(args: {
   );
 
   setAppServerControlQuickSettingsDropdownOptions(
-    appServerControlEffortSelect,
+    effortSelect,
     getAppServerControlEffortOptions({
       model: draft.model,
       modelOptions: preferQuickSettingsOptions(draft, effective, 'modelOptions'),
@@ -182,29 +189,36 @@ export function syncAppServerControlQuickSettingsControls(args: {
     })),
   );
 
-  syncAppServerControlQuickSettingSelect(appServerControlModelSelect, draft.model ?? '');
-  syncAppServerControlQuickSettingSelect(appServerControlEffortSelect, draft.effort ?? '');
-  syncAppServerControlQuickSettingSelect(appServerControlPlanSelect, draft.planMode);
-  syncPermissionOptions(appServerControlPermissionSelect, provider, draft, effective);
-  setAppServerControlQuickSettingsDropdownDisabled(appServerControlModelSelect, false);
-  syncEffortControlAvailability(appServerControlEffortSelect, false);
-  setAppServerControlQuickSettingsDropdownDisabled(appServerControlPlanSelect, false);
-  setAppServerControlQuickSettingsDropdownDisabled(appServerControlPermissionSelect, false);
+  syncAppServerControlQuickSettingSelect(modelSelect, draft.model ?? '');
+  syncAppServerControlQuickSettingSelect(effortSelect, draft.effort ?? '');
+  syncAppServerControlQuickSettingSelect(planSelect, draft.planMode);
+  syncPermissionOptions(
+    permissionSelect,
+    provider,
+    draft,
+    effective,
+    getRunningTurnPermission(sessionId),
+  );
+  setAppServerControlQuickSettingsDropdownDisabled(modelSelect, locked);
+  syncEffortControlAvailability(effortSelect, locked);
+  setAppServerControlQuickSettingsDropdownDisabled(planSelect, locked);
+  setAppServerControlQuickSettingsDropdownDisabled(permissionSelect, locked);
   syncAppServerControlFastModeToggle({
     toggle: appServerControlFastToggle,
     available: supportsAppServerControlFastMode(
       provider,
       draft.model,
       preferQuickSettingsOptions(draft, effective, 'modelOptions'),
+      draft.configOptions ?? effective.configOptions,
     ),
-    locked: false,
+    locked,
     enabled: draft.fastMode === 'on',
   });
 
-  syncRuntimeSettingControlStatus(appServerControlModelSelect, sessionId, 'model');
-  syncRuntimeSettingControlStatus(appServerControlEffortSelect, sessionId, 'effort');
-  syncRuntimeSettingControlStatus(appServerControlPlanSelect, sessionId, 'planMode');
-  syncRuntimeSettingControlStatus(appServerControlPermissionSelect, sessionId, 'permissionMode');
+  syncRuntimeSettingControlStatus(modelSelect, sessionId, 'model');
+  syncRuntimeSettingControlStatus(effortSelect, sessionId, 'effort');
+  syncRuntimeSettingControlStatus(planSelect, sessionId, 'planMode');
+  syncRuntimeSettingControlStatus(permissionSelect, sessionId, 'permissionMode');
   syncRuntimeSettingControlStatus(appServerControlFastToggle, sessionId, 'fastMode');
 
   syncSettingsSummaryButton(
@@ -214,6 +228,23 @@ export function syncAppServerControlQuickSettingsControls(args: {
     resolvedProviderModel,
     provider,
   );
+}
+
+function resolveQuickSettingsSelects(
+  modelSelect: HTMLSelectElement | null,
+  effortSelect: HTMLSelectElement | null,
+  planSelect: HTMLSelectElement | null,
+  permissionSelect: HTMLSelectElement | null,
+): {
+  modelSelect: HTMLSelectElement;
+  effortSelect: HTMLSelectElement;
+  planSelect: HTMLSelectElement;
+  permissionSelect: HTMLSelectElement;
+} | null {
+  if (!modelSelect || !effortSelect || !planSelect || !permissionSelect) {
+    return null;
+  }
+  return { modelSelect, effortSelect, planSelect, permissionSelect };
 }
 
 function syncSettingsSummaryButton(
@@ -240,12 +271,21 @@ function syncPermissionOptions(
   provider: string | null,
   draft: AppServerControlQuickSettingsSummary,
   effective: AppServerControlQuickSettingsSummary,
+  running: string | undefined,
 ): void {
   const options: AppServerControlQuickSettingsOption[] = [
-    { value: 'manual', label: t('smartInput.permissionManual') },
+    {
+      value: 'manual',
+      label: t(provider === 'codex' ? 'smartInput.codexWorkspace' : 'smartInput.permissionManual'),
+    },
   ];
   if (provider !== 'antigravity' || supportsAntigravityAutoMode(effective)) {
-    options.push({ value: 'auto', label: t('smartInput.permissionAuto') });
+    options.push({
+      value: 'auto',
+      label: t(
+        provider === 'codex' ? 'smartInput.permissionFullAccess' : 'smartInput.permissionAuto',
+      ),
+    });
   }
   if (provider === 'antigravity') {
     options.push({
@@ -253,6 +293,11 @@ function syncPermissionOptions(
       label: t('smartInput.permissionFullAccess'),
       description: t('smartInput.permissionFullAccessDescription'),
     });
+  }
+  if (provider === 'codex' && running && running !== draft.permissionMode) {
+    const current = options.find((option) => option.value === running);
+    const next = options.find((option) => option.value === draft.permissionMode);
+    if (current && next) next.label = `${current.label} → ${next.label}`;
   }
   setAppServerControlQuickSettingsDropdownOptions(select, options);
   syncAppServerControlQuickSettingSelect(
@@ -291,7 +336,8 @@ function syncRuntimeSettingControlStatus(
   if (!container) return;
   const status = getAppServerControlRuntimeSettingStatus(sessionId, field);
   const description = formatRuntimeSettingStatus(status);
-  container.title = description;
+  const name = container.dataset.settingName ?? '';
+  container.title = [name, description].filter(Boolean).join(' · ');
   container.dataset.configureState = status?.state ?? '';
   container.setAttribute('aria-busy', status?.state === 'pending' ? 'true' : 'false');
   const trigger =

@@ -31,15 +31,23 @@ public static class CliCommands
             return true;
         }
 
-        if (args.Length > 0 && args[0] == "mcp")
+#if WINDOWS
+        if (args.Length > 0 && args[0] == "computer-use-helper" && OperatingSystem.IsWindows())
         {
-            Environment.ExitCode = Services.Mcp.TlbxMcpStdioCommand.Run(args[1..]);
+            Environment.ExitCode = Services.ComputerUse.WindowsComputerUseBackend.RunHelperCli(args[1..]);
             return true;
         }
 
-        if (args.Length > 0 && args[0] is "board" or "boards")
+        if (args.Length > 0 && args[0] == "computer-use-worker" && OperatingSystem.IsWindows())
         {
-            Environment.ExitCode = Services.Boards.BoardCliCommand.Run(args[1..], Environment.CurrentDirectory);
+            Environment.ExitCode = Services.ComputerUse.WindowsComputerUseBackend.RunWorkerCli(args[1..]);
+            return true;
+        }
+#endif
+
+        if (args.Length > 0 && args[0] == "mcp")
+        {
+            Environment.ExitCode = Services.Mcp.TlbxMcpStdioCommand.Run(args[1..]);
             return true;
         }
 
@@ -47,6 +55,17 @@ public static class CliCommands
         if (clipboardWriteImageIdx >= 0)
         {
             HandleClipboardWriteImage(args, clipboardWriteImageIdx);
+            return true;
+        }
+
+        if (args.Contains("--disable-mods", StringComparer.Ordinal))
+        {
+            var settingsService = new SettingsService();
+            var modStorage = new Services.Mods.ModStorageService(settingsService);
+            var disabled = modStorage.DisableAllMods();
+            Console.WriteLine(disabled > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"Disabled {disabled} UI mod(s) in '{modStorage.ModsRootDirectory}'.")
+                : "No enabled UI mods found.");
             return true;
         }
 
@@ -517,7 +536,6 @@ public static class CliCommands
         Console.WriteLine($"tlbx {GetVersion()} — browser control station");
         Console.WriteLine();
         Console.WriteLine("Usage: mt [options]");
-        Console.WriteLine("       mt board <command> [args] (run mt board help for persistent canvas commands)");
         Console.WriteLine();
         Console.WriteLine("Options:");
         Console.WriteLine("  --port <port>       Set listening port (default: 2000)");

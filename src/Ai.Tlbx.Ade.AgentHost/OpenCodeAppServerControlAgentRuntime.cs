@@ -95,6 +95,10 @@ internal sealed partial class OpenCodeAppServerControlAgentRuntime : IAppServerC
                     }, ct).ConfigureAwait(false);
                 case "thread.compact":
                     return await CompactAsync(command, ct).ConfigureAwait(false);
+                case "thread.rewind":
+                    return await RewindAsync(command, ct).ConfigureAwait(false);
+                case "session.fork":
+                    return await ForkSessionAsync(command, ct).ConfigureAwait(false);
                 case "session.list":
                     return await ListSessionsAsync(command, ct).ConfigureAwait(false);
                 case "request.resolve":
@@ -306,6 +310,75 @@ internal sealed partial class OpenCodeAppServerControlAgentRuntime : IAppServerC
             w.WriteEndObject();
         }, turn, compact: true));
         return Task.FromResult(TurnAccepted(command, turn));
+    }
+
+    private async Task<HostCommandOutcome> ForkSessionAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)
+    {
+        var req = command.ForkSession ?? new AppServerControlSessionForkRequest();
+        var messageId = !string.IsNullOrWhiteSpace(req.TurnId) ? req.TurnId.Trim() : null;
+        var result = await SendAsync(HttpMethod.Post, SessionPath() + "/fork", w =>
+        {
+            w.WriteStartObject();
+            if (messageId is not null) w.WriteString("messageID", messageId);
+            w.WriteEndObject();
+        }, ct).ConfigureAwait(false);
+        var forkedId = Text(result, "id") ?? Text(result, "sessionID");
+        if (string.IsNullOrWhiteSpace(forkedId))
+            throw new InvalidOperationException("OpenCode /fork did not return a forked session ID.");
+        return new HostCommandOutcome
+        {
+            Result = new AppServerControlHostCommandResultEnvelope
+            {
+                CommandId = command.CommandId,
+                SessionId = command.SessionId,
+                Status = "accepted",
+                ForkedSession = new AppServerControlSessionForkResponse { SessionId = forkedId }
+            }
+        };
+    }
+
+    private async Task<HostCommandOutcome> RewindAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)
+    {
+        lock (_state)
+        {
+            if (_turnId is not null || _requests.Count > 0)
+                throw new InvalidOperationException("Wait for the OpenCode turn and resolve pending requests before rewinding.");
+        }
+        var req = command.Rewind ?? new AppServerControlRewindRequest();
+        if (req.Unrevert)
+        {
+            await SendAsync(HttpMethod.Post, SessionPath() + "/unrevert", w => { w.WriteStartObject(); w.WriteEndObject(); }, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            var messageId = !string.IsNullOrWhiteSpace(req.MessageId) ? req.MessageId.Trim()
+                : !string.IsNullOrWhiteSpace(req.TurnId) ? req.TurnId.Trim()
+                : null;
+            if (messageId is null)
+            {
+                var messages = await SendAsync(HttpMethod.Get, SessionPath() + "/message", null, ct).ConfigureAwait(false);
+                if (messages.ValueKind == JsonValueKind.Array)
+                {
+                    using var enumerator = messages.EnumerateArray();
+                    while (enumerator.MoveNext())
+                    {
+                        var info = Value(enumerator.Current, "info");
+                        if (info is { ValueKind: JsonValueKind.Object } infoObj && Text(infoObj, "role") == "user")
+                            messageId = Text(infoObj, "id") ?? messageId;
+                    }
+                }
+            }
+            if (string.IsNullOrWhiteSpace(messageId))
+                throw new InvalidOperationException("No user message is available to rewind in this OpenCode session.");
+            await SendAsync(HttpMethod.Post, SessionPath() + "/revert", w =>
+            {
+                w.WriteStartObject();
+                w.WriteString("messageID", messageId);
+                w.WriteEndObject();
+            }, ct).ConfigureAwait(false);
+        }
+        await RefreshHistoryAsync(replay: false, ct).ConfigureAwait(false);
+        return Accepted(command);
     }
 
     private async Task RunOperationAsync(string path, Action<Utf8JsonWriter> body, string turn, bool compact)

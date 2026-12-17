@@ -147,7 +147,7 @@ function Test-TailnetAuthentication {
 }
 
 function Get-InstalledMidTermDirectory {
-    $service = Get-CimInstance Win32_Service -Filter "Name='MidTerm'" -ErrorAction SilentlyContinue
+    $service = if ($IsWindows) { Get-CimInstance Win32_Service -Filter "Name='MidTerm'" -ErrorAction SilentlyContinue }
     if ($service -and -not [string]::IsNullOrWhiteSpace($service.PathName)) {
         $pathName = $service.PathName.Trim()
         $match = [regex]::Match($pathName, '^"(?<path>[^"]+)"')
@@ -175,6 +175,18 @@ function Resolve-TtyHostPath {
         return $resolved
     }
 
+    if ($IsWindows -or $IsMacOS) {
+        $root = if ($IsWindows) { Join-Path $env:ProgramFiles 'tlbx' } else { '/usr/local/lib/tlbx' }
+        $current = Join-Path $root 'current.txt'
+        if (Test-Path -LiteralPath $current) {
+            $version = (Get-Content -LiteralPath $current -Raw).Trim()
+            if ($version -match '^\d+\.\d+\.\d+(?:-dev)?$') {
+                $pty = Join-Path $root "versions/$version/tlbx-pty$(if ($IsWindows) { '.exe' })"
+                if (Test-Path -LiteralPath $pty -PathType Leaf) { return $pty }
+            }
+        }
+    }
+
     $installDir = Get-InstalledMidTermDirectory
     $hostName = if ($IsWindows) { "mthost.exe" } else { "mthost" }
     $resolved = Join-Path $installDir $hostName
@@ -187,9 +199,10 @@ function Resolve-TtyHostPath {
 
 function Invoke-FrontendBuild {
     if ($NoBuild) {
-        $jsFile = Join-Path $WebProjectDir "wwwroot/js/terminal.min.js"
-        if (-not (Test-Path $jsFile)) {
-            throw "wwwroot/js/terminal.min.js not found. Run without -NoBuild first."
+        foreach ($entry in @("terminal.min.js", "login.min.js")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $WebProjectDir "wwwroot/js/$entry"))) {
+                throw "wwwroot/js/$entry not found. Run without -NoBuild first."
+            }
         }
 
         Write-Host "[1/4] Skipping frontend build (-NoBuild)" -ForegroundColor DarkGray
@@ -212,7 +225,7 @@ function Invoke-StaticAssetSync {
 }
 
 function Build-AgentHost {
-    Clear-TlbxDevGenerations $RepoRoot -KeepPaths @($script:currentAgentHostPath, (Join-Path ($script:currentWebOutputDir ?? $DevWebRoot) 'mt.dll'))
+    Clear-TlbxDevGenerations $RepoRoot -KeepPaths @($script:currentAgentHostPath, (Join-Path ($script:currentWebOutputDir ?? $DevWebRoot) 'tlbx-server.dll'))
     Write-Host "  Building local mtagenthost..." -ForegroundColor DarkGray
     $generation = [DateTimeOffset]::UtcNow.ToString("yyyyMMddHHmmssfff")
     $outputDir = Join-Path $DevAgentHostRoot $generation
@@ -222,7 +235,7 @@ function Build-AgentHost {
         throw "mtagenthost build failed"
     }
 
-    $hostDll = Join-Path $outputDir "mtagenthost.dll"
+    $hostDll = Join-Path $outputDir "tlbx-agent.dll"
     if (-not (Test-Path $hostDll)) {
         throw "Shadow-built mtagenthost was not found at $hostDll"
     }
@@ -231,21 +244,27 @@ function Build-AgentHost {
 }
 
 function Build-TmuxShim {
-    Write-Host "  Building local mttmux..." -ForegroundColor DarkGray
-    & dotnet build $TmuxShimProjectFile -c Debug --nologo | Out-Host
+    Write-Host "  Building local tlbx-tmux..." -ForegroundColor DarkGray
+    & dotnet build $TmuxShimProjectFile -c Debug --nologo --output (Join-Path (Split-Path -Parent $TmuxShimProjectFile) 'bin/Debug/net11.0') | Out-Host
     if ($LASTEXITCODE -ne 0) {
-        throw "mttmux build failed"
+        throw "tlbx-tmux build failed"
     }
 }
 
 function Build-WebServer {
-    Clear-TlbxDevGenerations $RepoRoot -KeepPaths @($script:currentAgentHostPath, (Join-Path ($script:currentWebOutputDir ?? $DevWebRoot) 'mt.dll'))
+    Clear-TlbxDevGenerations $RepoRoot -KeepPaths @($script:currentAgentHostPath, (Join-Path ($script:currentWebOutputDir ?? $DevWebRoot) 'tlbx-server.dll'))
     Write-Host "  Building local mt..." -ForegroundColor DarkGray
     # Native MCP adapters outlive mt and load its assemblies. Each build gets an
     # immutable runtime output so surviving adapters never lock the next build.
     $outputDir = Join-Path $DevWebRoot ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
-    & dotnet build $WebProjectFile -c Debug --nologo --output $outputDir `
+    # An empty RID selects the server's Windows-only secret storage, including on macOS.
+    $runtimeArgs = @()
+    if (-not $IsWindows) {
+        $runtimeArgs = @('--runtime', [System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier,
+            '-p:NuGetLockFilePath=obj/dev.packages.lock.json')
+    }
+    & dotnet build $WebProjectFile -c Debug --nologo --output $outputDir @runtimeArgs `
         "-p:UseSharedCompilation=false" `
         "-m:1" `
         "--property:SkipFrontendBuild=true" `
@@ -253,28 +272,27 @@ function Build-WebServer {
     if ($LASTEXITCODE -ne 0) {
         throw "mt build failed"
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $outputDir 'mt.dll'))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $outputDir 'tlbx-server.dll'))) {
         throw "Shadow-built mt was not found at $outputDir"
     }
     $shimOutputDir = Join-Path (Split-Path -Parent $TmuxShimProjectFile) 'bin/Debug/net11.0'
     $shimFiles = @(Get-ChildItem -LiteralPath $shimOutputDir -File | Where-Object {
-        $_.Name -eq 'mttmux' -or $_.Name.StartsWith('mttmux.', [StringComparison]::OrdinalIgnoreCase)
+        $_.Name -eq 'tlbx-tmux' -or $_.Name.StartsWith('tlbx-tmux.', [StringComparison]::OrdinalIgnoreCase)
     })
-    if ($shimFiles.Count -eq 0) { throw "Built mttmux payload was not found at $shimOutputDir" }
+    if ($shimFiles.Count -eq 0) { throw "Built tlbx-tmux payload was not found at $shimOutputDir" }
     foreach ($shimFile in $shimFiles) { Copy-Item -LiteralPath $shimFile.FullName -Destination $outputDir }
     $script:currentWebOutputDir = $outputDir
 }
 
 function Start-EsbuildWatch {
     Write-Host "[2/4] Starting esbuild watch..." -ForegroundColor Cyan
-    $mainTs = Join-Path $WebProjectDir "src/ts/main.ts"
-    $outFile = Join-Path $WebProjectDir "wwwroot/js/terminal.min.js"
-    $esbuildBin = Join-Path $WebProjectDir "node_modules/.bin/esbuild.cmd"
+    $esbuildBin = Join-Path $WebProjectDir $(if ($IsWindows) { "node_modules/.bin/esbuild.cmd" } else { "node_modules/.bin/esbuild" })
     $esbuildArgs = @(
-        $mainTs,
+        "terminal.min=src/ts/main.ts",
+        "login.min=src/ts/login.ts",
         "--bundle",
         "--sourcemap=linked",
-        "--outfile=$outFile",
+        "--outdir=wwwroot/js",
         "--target=es2020",
         "--watch=forever"
     )
@@ -429,8 +447,8 @@ function Stop-StaleSourceServerProcesses {
         return
     }
 
-    $webDll = '(?:' + [Regex]::Escape((Join-Path $DebugWebOutputDir 'mt.dll')) + '|' +
-        [Regex]::Escape($DevWebRoot) + '[\\/][^"\\/\s]+[\\/]mt\.dll)'
+    $webDll = '(?:' + [Regex]::Escape((Join-Path $DebugWebOutputDir 'tlbx-server.dll')) + '|' +
+        [Regex]::Escape($DevWebRoot) + '[\\/][^"\\/\s]+[\\/]tlbx-server\.dll)'
     $webCommand = '^(?:"[^"]+"|\S+)\s+(?:"{0}"|{0})(?=\s|$)' -f $webDll
     $portArgument = '(?:^|\s)--port\s+(?:"{0}"|{0})(?=\s|$)' -f [Regex]::Escape($Port.ToString())
     $bindArgument = '(?:^|\s)--bind\s+(?:"{0}"|{0})(?=\s|$)' -f [Regex]::Escape($BindAddress)
@@ -506,7 +524,7 @@ function Start-DevServer([string]$resolvedTtyHostPath) {
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = "dotnet"
     foreach ($arg in @(
-        (Join-Path $script:currentWebOutputDir "mt.dll"),
+        (Join-Path $script:currentWebOutputDir "tlbx-server.dll"),
         "--port", $Port.ToString(),
         "--bind", $BindAddress
     )) {

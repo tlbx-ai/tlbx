@@ -1,5 +1,6 @@
 import type { Session } from '../../types';
 import { dom } from '../../state';
+import { getSessionHarnessChipLabel } from '../sessionSurface';
 import { getSessionDisplayInfo } from './sessionList';
 
 interface SidebarSessionStructuralClassState {
@@ -38,6 +39,9 @@ export function syncSidebarSessionDisplayText(session: Session): boolean {
   }
 
   const displayInfo = getSessionDisplayInfo(session);
+  const chipLabel = getSessionHarnessChipLabel(session);
+  const primaryTitle = normalizeSessionText(session.topic) ?? displayInfo.primary;
+
   for (const item of items) {
     const title = item.querySelector<HTMLElement>('.session-title');
     const titleRow = item.querySelector<HTMLElement>('.session-title-row');
@@ -45,60 +49,34 @@ export function syncSidebarSessionDisplayText(session: Session): boolean {
       return false;
     }
 
-    if (title.textContent !== displayInfo.primary) {
-      title.textContent = displayInfo.primary;
+    let chip = titleRow.querySelector<HTMLElement>('.session-harness-chip');
+    if (!chip) {
+      chip = document.createElement('span');
+      chip.className = 'session-harness-chip';
+      titleRow.appendChild(chip);
+    } else if (chip !== titleRow.lastElementChild) {
+      titleRow.appendChild(chip);
+    }
+    if (chip.textContent !== chipLabel) {
+      chip.textContent = chipLabel;
     }
 
-    let subtitle = item.querySelector<HTMLElement>('.session-subtitle');
-    if (displayInfo.secondary) {
-      if (!subtitle) {
-        subtitle = document.createElement('div');
-        subtitle.className = 'session-subtitle';
-        titleRow.appendChild(subtitle);
-      }
-      if (subtitle.textContent !== displayInfo.secondary) {
-        subtitle.textContent = displayInfo.secondary;
-      }
-    } else {
-      subtitle?.remove();
+    if (title.textContent !== primaryTitle) {
+      title.textContent = primaryTitle;
+    }
+    if (title.title !== primaryTitle) {
+      title.title = primaryTitle;
     }
 
-    if (session.topic !== undefined) {
-      syncSidebarSessionTopic(item, session.topic);
-    }
+    item.querySelector<HTMLElement>('.session-subtitle')?.remove();
+    item.querySelector<HTMLElement>('.session-topic')?.remove();
+
     if (session.notes !== undefined) {
       syncSidebarSessionNotes(item, session.notes);
     }
   }
 
   return true;
-}
-
-function syncSidebarSessionTopic(item: HTMLElement, value: string | null | undefined): void {
-  const topic = normalizeSessionText(value);
-  let topicEl = item.querySelector<HTMLDivElement>('.session-topic');
-  const info = item.querySelector<HTMLElement>('.session-info');
-
-  if (!topic) {
-    topicEl?.remove();
-    return;
-  }
-
-  if (!topicEl && info) {
-    topicEl = document.createElement('div');
-    topicEl.className = 'session-topic';
-    const processInfo = info.querySelector<HTMLElement>('.session-process-info');
-    if (processInfo) {
-      info.insertBefore(topicEl, processInfo);
-    } else {
-      info.appendChild(topicEl);
-    }
-  }
-
-  if (topicEl && topicEl.textContent !== topic) {
-    topicEl.textContent = topic;
-    topicEl.title = topic;
-  }
 }
 
 function syncSidebarSessionNotes(item: HTMLElement, value: string | null | undefined): void {

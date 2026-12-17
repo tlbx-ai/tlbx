@@ -1,104 +1,73 @@
 package ai.tlbx.app
 
 import android.content.Context
-import org.json.JSONArray
-import java.util.concurrent.atomic.AtomicReference
+import java.net.URI
 
-/**
- * Stores non-secret tunnel configuration (tunnel server origin, provisioned flag,
- * and last selected machine slug). Raw `tlbx-k2-…` keys are NEVER persisted on disk;
- * they live only in WebView IndexedDB as non-extractable HKDF CryptoKeys.
- */
-class TunnelStore(context: Context) {
+/** Only preferences live here. Link owns the non-exportable keys in WebView IndexedDB. */
+internal class TunnelStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("tlbx_link_v3", Context.MODE_PRIVATE)
 
-    private val prefs = context.applicationContext
-        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    var tunnelOrigin: String
-        get() = prefs.getString(KEY_TUNNEL_ORIGIN, null) ?: LinkKeyCrypto.DEFAULT_TUNNEL_ORIGIN
+    var serverOrigin: String
+        get() = runCatching { normalizeOrigin(prefs.getString("server_origin", null).orEmpty()) }
+            .getOrDefault(DEFAULT_LINK_ORIGIN)
         set(value) {
-            prefs.edit().putString(KEY_TUNNEL_ORIGIN, value).apply()
+            prefs.edit().putString("server_origin", normalizeOrigin(value)).remove("last_path").apply()
         }
 
-    var isProvisioned: Boolean
-        get() = prefs.getBoolean(KEY_PROVISIONED, false)
-        set(value) {
-            prefs.edit().putBoolean(KEY_PROVISIONED, value).apply()
+    var locked: Boolean
+        get() = prefs.getBoolean("lock_app", false)
+        set(value) { prefs.edit().putBoolean("lock_app", value).apply() }
+
+    val overviewUrl get() = "$serverOrigin/"
+    val targetUrl: String
+        get() {
+            val path = prefs.getString("last_path", null) ?: return overviewUrl
+            if (!path.startsWith('/') || path.startsWith("//")) return overviewUrl
+            val target = serverOrigin + path
+            return if (sameOrigin(target, serverOrigin)) target else overviewUrl
         }
 
-    var lastSlug: String?
-        get() = prefs.getString(KEY_LAST_SLUG, null)?.takeIf { it.isNotBlank() }
-        set(value) {
-            prefs.edit().putString(KEY_LAST_SLUG, value).apply()
-        }
-
-    fun targetUrl(): String {
-        val origin = tunnelOrigin
-        val slug = lastSlug
-        return if (slug.isNullOrBlank()) "$origin/" else "$origin/$slug"
+    fun showComputers() {
+        prefs.edit().remove("last_path").apply()
     }
 
-    fun clear() {
-        prefs.edit()
-            .remove(KEY_PROVISIONED)
-            .remove(KEY_LAST_SLUG)
-            .apply()
+    fun record(url: String?) {
+        if (url == null || !sameOrigin(url, serverOrigin)) return
+        val parts = URI(url).rawPath.orEmpty().split('/').filter { it.isNotEmpty() }
+        val first = parts.firstOrNull()?.lowercase()
+        if (first == null || first == "index.html") {
+            showComputers()
+        } else if (parts.size <= 2 && first !in setOf("api", "__connect", "ws", "workspace.html", ".", "..")) {
+            prefs.edit().putString("last_path", "/" + parts.joinToString("/")).apply()
+        }
     }
 
     companion object {
-        private const val PREFS_NAME = "tlbx_tunnel_v2"
-        private const val KEY_TUNNEL_ORIGIN = "tunnel_origin"
-        private const val KEY_PROVISIONED = "provisioned"
-        private const val KEY_LAST_SLUG = "last_slug"
-    }
-}
+        const val DEFAULT_LINK_ORIGIN = "https://lnk.tlbx.ai"
 
-/**
- * Ephemeral in-memory one-shot handoff for provisioning a Link key into WebView's IndexedDB.
- * Consumed once and immediately zeroed out.
- */
-object PendingKeyProvisioning {
-
-    data class Payload(
-        val origin: String,
-        val rootKeyBytes: ByteArray,
-        val devicesJson: String,
-        val preferredDeviceId: String?,
-        val preferredSlug: String?
-    ) {
-        fun zero() {
-            rootKeyBytes.fill(0)
+        fun normalizeOrigin(raw: String): String {
+            val value = raw.trim().ifEmpty { return DEFAULT_LINK_ORIGIN }
+            val uri = URI.create(if (value.contains("://")) value else "https://$value")
+            val host = requireNotNull(uri.host).lowercase()
+            require(uri.scheme.equals("https", ignoreCase = true) && uri.rawUserInfo == null &&
+                '%' !in host && (uri.port == -1 || uri.port in 1..65535))
+            val port = if (uri.port > 0 && uri.port != 443) ":${uri.port}" else ""
+            return "https://$host$port"
         }
-    }
 
-    private val pending = AtomicReference<Payload?>(null)
+        fun allowedOrigins(server: String): Set<String> {
+            val host = URI(server).host
+            if (host.startsWith("[") || host.all { it.isDigit() || it == '.' }) return setOf(server)
+            return setOf(server, "https://workspace." + server.removePrefix("https://"))
+        }
 
-    fun stage(
-        origin: String,
-        rootKeyBytes: ByteArray,
-        devices: List<TunnelDevice>,
-        preferredDevice: TunnelDevice?
-    ) {
-        val json = JSONArray().apply {
-            devices.forEach { put(it.toVaultJson()) }
-        }.toString()
-        val next = Payload(
-            origin = origin,
-            rootKeyBytes = rootKeyBytes.copyOf(),
-            devicesJson = json,
-            preferredDeviceId = preferredDevice?.deviceId,
-            preferredSlug = preferredDevice?.linkSlug
-        )
-        pending.getAndSet(next)?.zero()
-    }
+        private fun origin(url: String?): String? = runCatching {
+            val uri = URI(url ?: return null)
+            if (!uri.scheme.equals("https", ignoreCase = true) || uri.host == null) return null
+            normalizeOrigin(url)
+        }.getOrNull()
 
-    fun takeForOrigin(origin: String): Payload? {
-        val current = pending.get() ?: return null
-        if (!current.origin.equals(origin, ignoreCase = true)) return null
-        return pending.getAndSet(null)
-    }
-
-    fun clear() {
-        pending.getAndSet(null)?.zero()
+        fun sameOrigin(url: String?, server: String) = origin(url) == server
+        fun trusted(url: String?, server: String) = origin(url) in allowedOrigins(server)
     }
 }

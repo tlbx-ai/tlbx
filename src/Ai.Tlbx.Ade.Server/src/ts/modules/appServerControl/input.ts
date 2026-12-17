@@ -13,7 +13,7 @@ import {
   acceptAppServerControlQuickSettings,
   createAppServerControlTurnRequestWithQuickSettings,
   getAppServerControlStartupState,
-  waitForAntigravityQuickSettings,
+  waitForTurnQuickSettings,
   waitForAppServerControlSessionReady,
 } from './quickSettings';
 import {
@@ -26,6 +26,20 @@ export const APP_SERVER_CONTROL_TURN_SUBMITTED_EVENT = 'midterm:appServerControl
 export const APP_SERVER_CONTROL_TURN_ACCEPTED_EVENT = 'midterm:appServerControl-turn-accepted';
 export const APP_SERVER_CONTROL_TURN_FAILED_EVENT = 'midterm:appServerControl-turn-failed';
 export const APP_SERVER_CONTROL_STOP_CHANGED_EVENT = 'midterm:appServerControl-stop-changed';
+export const APP_SERVER_CONTROL_TURN_STATE_CHANGED_EVENT =
+  'midterm:appServerControl-turn-state-changed';
+
+const NATIVE_MID_TURN_STEER_PROVIDERS = new Set(['codex', 'claude']);
+
+/** Older hosts and ACP agents without a negotiated capability keep the queue. */
+export function supportsNativeMidTurnSteer(
+  provider: string | null | undefined,
+  negotiated = false,
+): boolean {
+  const name = provider?.trim().toLowerCase();
+  if (!name) return false;
+  return NATIVE_MID_TURN_STEER_PROVIDERS.has(name) || (name === 'antigravity' && negotiated);
+}
 
 export interface AppServerControlTurnSubmittedEventDetail {
   optimisticId: string;
@@ -229,11 +243,23 @@ export function syncAppServerControlTurnExecutionState(
   const state = getOrCreateAppServerControlTurnState(sessionId);
   const turnId = currentTurn?.turnId?.trim() || null;
   const running = isRunningAppServerControlTurnState(currentTurn?.state);
+  const wasRunning = state.currentTurnRunning;
   const wasStopping = isAppServerControlStopPending(sessionId);
   if (state.currentTurnId !== turnId || !running) state.interruptInFlight = false;
   state.currentTurnId = turnId;
   state.currentTurnRunning = running;
   if (wasStopping !== isAppServerControlStopPending(sessionId)) notifyStopChanged(sessionId);
+  if (
+    wasRunning !== running &&
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function'
+  ) {
+    window.dispatchEvent(
+      new CustomEvent(APP_SERVER_CONTROL_TURN_STATE_CHANGED_EVENT, {
+        detail: { sessionId, running, turnId },
+      }),
+    );
+  }
   if (turnId && running && state.pendingInterruptAfterSubmit)
     void requestAppServerControlTurnInterrupt(sessionId, state, turnId);
 }
@@ -304,7 +330,7 @@ async function sendAppServerControlTurnWithLifecycle(
     if (getAppServerControlStartupState(targetSessionId) === 'loading') {
       await waitForAppServerControlSessionReady(targetSessionId);
     }
-    await waitForAntigravityQuickSettings(targetSessionId);
+    await waitForTurnQuickSettings(targetSessionId);
     const response = await sendAppServerControlTurn(targetSessionId, request);
     acceptAppServerControlQuickSettings(targetSessionId, response.provider, response.quickSettings);
     dispatchAppServerControlTurnEvent(APP_SERVER_CONTROL_TURN_ACCEPTED_EVENT, {

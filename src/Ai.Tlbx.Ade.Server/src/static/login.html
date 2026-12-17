@@ -36,7 +36,7 @@
                 <p class="login-tagline" data-i18n="auth.terminalMultiplexer">Terminal Multiplexer</p>
             </div>
 
-        <div id="cert-info" class="cert-info">
+        <div id="cert-info" class="cert-info hidden">
             <div class="cert-info-header">
                 <span class="cert-info-title" data-i18n="auth.certFingerprint">Certificate Fingerprint</span>
                 <a href="/trust.html" data-i18n="auth.verifyCertificate">Verify certificate</a>
@@ -57,12 +57,12 @@
                 <input type="text" name="username" autocomplete="username" tabindex="-1" style="position:absolute;left:-9999px;opacity:0" aria-hidden="true" />
                 <div class="form-group">
                     <label for="password" data-i18n="auth.password">Password</label>
-                    <input type="password" id="password" name="password" required autocomplete="current-password" />
+                    <input type="password" id="password" name="password" disabled required autocomplete="current-password" />
                 </div>
 
-                <div id="error-message" class="error-message hidden"></div>
+                <div id="error-message" role="alert" class="error-message hidden"></div>
 
-                <button type="submit" id="login-btn" class="login-btn" data-i18n="auth.login">Login</button>
+                <button type="submit" disabled id="login-btn" class="login-btn" data-i18n="auth.login">Login</button>
             </form>
 
         </div>
@@ -70,8 +70,6 @@
 
     </div>
 
-    <!-- Insider info: visible only when selecting all text (Ctrl+A) -->
-
-    <script src="/js/terminal.min.js?v=__MIDTERM_ASSET_VERSION__"></script>
+    <script src="/js/login.min.js?v=__MIDTERM_ASSET_VERSION__"></script>
 </body>
 </html>

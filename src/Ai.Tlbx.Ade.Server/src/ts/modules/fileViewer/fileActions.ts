@@ -13,6 +13,7 @@ import {
 import type { SelectedFile } from './selectionToolbar';
 import { joinPath, getFileName } from './rendering';
 import { fileBrowserIcon } from '../fileBrowser/icons';
+import { startSessionHere } from '../fileAddress';
 
 export interface FileActionContext {
   owner: HTMLElement;
@@ -29,6 +30,7 @@ interface ClipboardFiles {
 let clipboard: ClipboardFiles | null = null;
 const clipboardListeners = new Set<() => void>();
 const mutationActions = [
+  'sessionHere',
   'createFile',
   'createFolder',
   'rename',
@@ -166,7 +168,9 @@ export class FileActions {
     if (action === 'rename') return count !== 1;
     if (action === 'paste') return !clipboard?.paths.length;
     if (action === 'undo') return this.undo.length === 0;
-    return !['createFile', 'createFolder', 'recovery'].includes(action) && count === 0;
+    return (
+      !['sessionHere', 'createFile', 'createFolder', 'recovery'].includes(action) && count === 0
+    );
   }
 
   public showContext(event: MouseEvent): void {
@@ -229,10 +233,27 @@ export class FileActions {
     );
   }
 
-  private async run(action: Action): Promise<void> {
-    const snapshot = this.snapshot();
-    if (!snapshot || this.disabled(action, snapshot.files.length)) return;
-    if (['copy', 'cut'].includes(action)) {
+  private sessionTargetDirectory(snapshot: Snapshot): string | null {
+    if (snapshot.files.length === 1) {
+      const single = snapshot.files[0];
+      if (single?.isDirectory) return single.path;
+      if (single?.path) {
+        const parent = single.path.replace(/[\\/][^\\/]+$/, '');
+        if (/^[A-Za-z]:$/.test(parent)) return `${parent}\\`;
+        if (parent) return parent;
+        if (single.path.startsWith('/')) return '/';
+      }
+    }
+    return snapshot.directory || null;
+  }
+
+  private runImmediateAction(action: Action, snapshot: Snapshot): boolean {
+    if (action === 'sessionHere') {
+      const targetDirectory = this.sessionTargetDirectory(snapshot);
+      if (targetDirectory) startSessionHere(targetDirectory);
+      return true;
+    }
+    if (action === 'copy' || action === 'cut') {
       clipboard = {
         mode: action === 'cut' ? 'move' : 'copy',
         paths: snapshot.files.map((file) => file.path),
@@ -241,8 +262,15 @@ export class FileActions {
         listener();
       });
       this.message(t('fileBrowser.clipboardReady'));
-      return;
+      return true;
     }
+    return false;
+  }
+
+  private async run(action: Action): Promise<void> {
+    const snapshot = this.snapshot();
+    if (!snapshot || this.disabled(action, snapshot.files.length)) return;
+    if (this.runImmediateAction(action, snapshot)) return;
     this.busy = true;
     this.update();
     try {
@@ -523,7 +551,8 @@ export class FileActions {
     let action: Action | undefined;
     if (modifier && event.key.toLowerCase() === 'c') action = 'copy';
     else if (modifier && event.key.toLowerCase() === 'x') action = 'cut';
-    else if (modifier && event.key.toLowerCase() === 'v') action = 'paste';
+    else if (modifier && event.key.toLowerCase() === 'v' && clipboard?.paths.length)
+      action = 'paste';
     else if (event.key === 'F2') action = 'rename';
     else if (event.key === 'Delete') action = 'delete';
     if (!action) return;

@@ -1,7 +1,7 @@
 /**
  * Git Dock
  *
- * Dock logic for snapping the git panel to the right sidebar.
+ * Dock logic for snapping the lightweight git changed-files panel to the right sidebar.
  */
 
 import {
@@ -12,25 +12,20 @@ import {
 } from '../../stores';
 import { handleDockLayoutChange } from '../terminal/scaling';
 import { setActionButtonActive } from '../sessionTabs';
-import {
-  refreshGitPanel,
-  renderGitPanelInto,
-  showCommitInGitPanel,
-  suspendGitPanel,
-} from './gitPanel';
+import { refreshGitPanel, renderGitPanelInto, suspendGitPanel } from './gitPanel';
 import { subscribeToSession } from './gitChannel';
 import { closeCommandsDock } from '../commands/dock';
 import { adjustInnerDockPositions, updateAllDockMargins } from '../web';
 import { createLogger } from '../logging';
-import { requestCloseFileViewerDock } from '../fileViewer';
+import { openCommitDiff, requestCloseFileViewerDock } from '../fileViewer';
 import { resizeFilePane } from '../fileViewer/paneResize';
 import { t } from '../i18n';
 import { createGitDockFocus } from './gitDockFocus';
 
 const log = createLogger('gitDock');
 
-const DOCK_MIN_WIDTH = 250;
-const DOCK_MAX_WIDTH = 600;
+const DOCK_MIN_WIDTH = 240;
+const DOCK_MAX_WIDTH = 520;
 const DOCK_WIDTH_KEY = 'mt-git-dock-width';
 
 let activeUnsub: (() => void) | null = null;
@@ -122,8 +117,7 @@ export async function openGitCommitDock(
   hash: string,
   repoRoot?: string,
 ): Promise<void> {
-  if (!(await openGitDockAfterFileDecision(sessionId, repoRoot))) return;
-  await showCommitInGitPanel(sessionId, hash, repoRoot);
+  await openCommitDiff(sessionId, hash, repoRoot);
 }
 
 export function closeGitDock(): void {
@@ -169,7 +163,7 @@ export function setupGitDockResize(): void {
     panel: dockPanel,
     grip: gripEl,
     key: DOCK_WIDTH_KEY,
-    defaultWidth: 400,
+    defaultWidth: 320,
     widthProperty: '--git-pane-width',
     direction: -1,
     bounds: () => {

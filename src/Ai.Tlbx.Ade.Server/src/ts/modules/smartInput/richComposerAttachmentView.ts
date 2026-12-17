@@ -25,6 +25,7 @@ export function richAttachmentView(
   preview.className = 'rich-composer-attachment-preview';
   const image = document.createElement('img');
   image.draggable = false;
+  image.decoding = 'async';
   const label = document.createElement('span');
   preview.append(image, label);
   const remove = document.createElement('button');
@@ -48,6 +49,7 @@ export function richAttachmentView(
     const src = attachment?.previewUrl ?? '';
     const displayName = attachment?.displayName ?? '';
     dom.dataset.attachmentKind = kind;
+    dom.dataset.uploading = attachment && !attachment.uploadedPath ? 'true' : 'false';
     label.textContent = attachment?.referenceLabel ?? (displayName || t('smartInput.fileBadge'));
     preview.title = displayName;
     image.hidden = !src;

@@ -82,3 +82,29 @@ export function getPrimarySurfaceLabel(session: SessionSurfaceLike | null | unde
     ? getAgentSurfaceLabel(session)
     : t('session.terminal');
 }
+
+export function getSessionHarnessChipLabel(session: SessionSurfaceLike | null | undefined): string {
+  if (!isAgentSurfaceSession(session)) {
+    return 'TRM';
+  }
+  const profile = resolveSessionAgentProfile(session);
+  switch (profile) {
+    case 'antigravity':
+      return 'AGY';
+    case 'codex':
+      return 'CODEX';
+    case 'claude':
+      return 'CLAUDE';
+    case 'grok':
+      return 'GROK';
+    case 'copilot':
+      return 'COPILOT';
+    case 'gemini':
+      return 'GEMINI';
+    case 'opencode':
+      return 'OPENCODE';
+    case null:
+    default:
+      return 'ACP';
+  }
+}

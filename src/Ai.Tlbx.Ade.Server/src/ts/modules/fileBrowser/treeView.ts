@@ -1,3 +1,4 @@
+import { createPickerRow, patchPickerRow } from '../filePickerRows';
 /**
  * File Browser Tree View
  *
@@ -9,7 +10,7 @@ import { fetchTree } from './treeApi';
 import { t } from '../i18n';
 import { patchFileStatusBadge } from '../git/fileStatus';
 import { getFileVisibility } from '../fileViewer/visibility';
-import { getFileIcon, formatSize } from '../fileViewer/rendering';
+import { getFileIconName, formatSize } from '../fileViewer/rendering';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
 import { FileSelectionSurface } from '../fileViewer/selectionSurface';
 import { createSelectionToolbar } from '../fileViewer/selectionToolbar';
@@ -64,6 +65,10 @@ interface TreeState {
 
 const treeStates = new Map<string, TreeState>();
 const rowEntries = new WeakMap<HTMLElement, FileTreeEntry>();
+
+export function hasExpandedFolders(sessionId: string): boolean {
+  return !!treeStates.get(sessionId)?.expandedPaths.size;
+}
 
 export function getTreeSelection(sessionId: string): FileTreeEntry | null {
   const state = treeStates.get(sessionId);
@@ -267,6 +272,10 @@ export function applyTreeRoot(sessionId: string, rootPath: string, data: FileTre
   state.viewSelection = [...(saved?.paths ?? [])];
   state.viewAnchor = saved?.anchor ?? null;
   state.surface.selection.restore(state.viewSelection, state.viewAnchor);
+  // History retains selections and expansion, never every previously visited listing.
+  for (const path of state.treeData.keys()) {
+    if (!state.expandedPaths.has(path)) state.treeData.delete(path);
+  }
   state.treeData.set(rootPath, data.entries);
   state.excludedCount = data.visibility.excludedCount;
   renderTree(state);
@@ -399,43 +408,13 @@ function shouldPreviewFile(state: TreeState, entry: FileTreeEntry): boolean {
 }
 
 function createTreeNode(state: TreeState): HTMLElement {
-  const node = document.createElement('div');
-  node.className = 'tree-node';
-  node.setAttribute('role', 'treeitem');
+  const node = createPickerRow('tree');
   state.surface.bind(node);
-  const label = document.createElement('span');
-  label.className = 'file-entry-label';
-  const metadata = document.createElement('span');
-  metadata.className = 'file-entry-metadata';
-  for (const className of [
-    'tree-indent',
-    'tree-expand',
-    'tree-icon',
-    'tree-name',
-    'file-visibility-badge',
-    'tree-git-badge',
-    'tree-type',
-    'tree-modified',
-    'tree-size',
-  ]) {
-    const span = document.createElement(className === 'tree-expand' ? 'button' : 'span');
-    span.className = className;
-    if (span instanceof HTMLButtonElement) {
-      span.type = 'button';
-      span.tabIndex = -1;
-      span.addEventListener('click', (event) => {
-        event.stopPropagation();
-        const entry = rowEntries.get(node);
-        if (entry?.isDirectory) void toggleExpand(state, entry);
-      });
-    }
-    if (['tree-name', 'file-visibility-badge', 'tree-git-badge'].includes(className))
-      label.append(span);
-    else if (['tree-type', 'tree-modified', 'tree-size'].includes(className)) metadata.append(span);
-    else node.appendChild(span);
-  }
-  node.querySelector('.tree-icon')?.after(label);
-  node.append(metadata);
+  node.querySelector('.tree-expand')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const entry = rowEntries.get(node);
+    if (entry?.isDirectory) void toggleExpand(state, entry);
+  });
   node.addEventListener('click', (event) => {
     const entry = rowEntries.get(node);
     if (!entry) return;
@@ -505,8 +484,7 @@ function patchTreeNode(
   const node = wrapper.firstElementChild as HTMLElement;
   rowEntries.set(node, entry);
   state.visibleEntries.set(entry.fullPath, entry);
-  node.dataset.path = entry.fullPath;
-  node.title = entry.fullPath;
+  patchPickerRow(node, entry, getFileIconName(entry.name, entry.isDirectory));
   node.dataset.isDir = String(entry.isDirectory);
   state.surface.label(node, entry.name);
   node.setAttribute('aria-label', entry.fullPath);
@@ -555,8 +533,7 @@ function patchTreeMetadata(node: HTMLElement, entry: FileTreeEntry): void {
     const element = node.querySelector<HTMLElement>(selector);
     if (element && element.textContent !== value) element.textContent = value;
   };
-  text('.tree-icon', getFileIcon(entry.name, entry.isDirectory));
-  text('.tree-name', entry.name);
+
   text(
     '.file-visibility-badge',
     [entry.isHidden ? t('fileBrowser.hidden') : '', entry.isIgnored ? t('fileBrowser.ignored') : '']
@@ -624,6 +601,7 @@ async function navigateTreeBranch(state: TreeState, node: HTMLElement, key: stri
 async function toggleExpand(state: TreeState, entry: FileTreeEntry): Promise<void> {
   if (state.expandedPaths.has(entry.fullPath)) {
     state.expandedPaths.delete(entry.fullPath);
+    state.treeData.delete(entry.fullPath);
   } else {
     state.expandedPaths.add(entry.fullPath);
     const request = state.rootRequest;

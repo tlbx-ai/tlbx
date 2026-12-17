@@ -1342,7 +1342,7 @@ export function createTerminalForSession(
   dom.terminalsArea?.appendChild(container);
 
   // Set up file drop handler for drag-and-drop uploads
-  setupFileDrop(container);
+  setupFileDrop(container, sessionId);
 
   // Initialize xterm.js
   const terminal = new Terminal(getTerminalOptions());

@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Ai.Tlbx.Ade.Server.Models.Hub;
+using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Ai.Tlbx.Ade.Server.Settings;
 using Xunit;
 
@@ -34,28 +34,58 @@ public sealed class MidTermSettingsPublicTests
     }
 
     [Fact]
-    public void SidebarVisibility_MissingSettingsUseQuietDefaults()
+    public void AcpPromptSuggestionsViaAir_SettingsControlOnlyEligibleAdapters()
     {
-        var settings = JsonSerializer.Deserialize<MidTermSettings>("{}")!;
-        var visible = MidTermSettingsPublic.FromSettings(settings);
-        Assert.True(visible.ShowSpaces);
-        Assert.False(visible.ShowBoards);
-    }
+        var directory = Directory.CreateTempSubdirectory("tlbx-acp-settings-");
+        try
+        {
+            var service = new SettingsService(directory.FullName);
+            var catalog = new AcpAgentCatalogService(service);
+            Assert.True(catalog.TryGetDefinition("codex-air", out var builtIn));
+            Assert.Equal("codex-acp", builtIn.CommandName);
 
-    [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void SidebarVisibility_PatchAndJsonRoundTripPreserveIndependentChoices(bool spaces, bool boards)
-    {
-        var settings = new MidTermSettings();
-        var current = MidTermSettingsPublic.FromSettings(settings);
-        using var patch = JsonDocument.Parse(JsonSerializer.Serialize(new { showSpaces = spaces, showBoards = boards }));
-        MidTermSettingsPatch.Merge(current, patch.RootElement).ApplyTo(settings);
-        var saved = JsonSerializer.Deserialize<MidTermSettings>(JsonSerializer.Serialize(settings))!;
-        var roundTrip = MidTermSettingsPublic.FromSettings(saved);
-        Assert.Equal(spaces, roundTrip.ShowSpaces);
-        Assert.Equal(boards, roundTrip.ShowBoards);
-        Assert.True(roundTrip.ShowBookmarks);
+            var executable = Path.Combine(directory.FullName, "codex-acp.cmd");
+            var wrapper = Path.Combine(directory.FullName, "adapter");
+            File.WriteAllText(executable, string.Empty);
+            File.WriteAllText(wrapper, string.Empty);
+            File.WriteAllText(catalog.ManifestPath, JsonSerializer.Serialize(new
+            {
+                agents = new object[]
+                {
+                    new { profile = "custom-codex", name = "Custom Codex", command = executable },
+                    new { profile = "compatible", name = "Compatible", command = wrapper, jetBrainsAir = true },
+                    new { profile = "plain", name = "Plain", command = wrapper }
+                }
+            }));
+            Assert.False(catalog.ContainsProfile("codex-air"));
+
+            var settings = service.Load();
+            Assert.False(MidTermSettingsPublic.FromSettings(settings).AcpPromptSuggestionsViaAir);
+            Assert.False(AirEnabled("custom-codex"));
+            using var enable = JsonDocument.Parse("""{"acpPromptSuggestionsViaAir":true}""");
+            MidTermSettingsPatch.Merge(MidTermSettingsPublic.FromSettings(settings), enable.RootElement).ApplyTo(settings);
+            service.Save(settings);
+            var saved = new SettingsService(directory.FullName).Load();
+            Assert.True(MidTermSettingsPublic.FromSettings(saved).AcpPromptSuggestionsViaAir);
+            Assert.True(AirEnabled("custom-codex"));
+            Assert.True(AirEnabled("compatible"));
+            Assert.False(AirEnabled("plain"));
+
+            using var disable = JsonDocument.Parse("""{"acpPromptSuggestionsViaAir":false}""");
+            MidTermSettingsPatch.Merge(MidTermSettingsPublic.FromSettings(settings), disable.RootElement).ApplyTo(settings);
+            Assert.False(AirEnabled("custom-codex"));
+            Assert.False(AirEnabled("compatible"));
+
+            bool AirEnabled(string profile)
+            {
+                Assert.True(catalog.TryResolve(profile, null, out var agent));
+                return agent.JetBrainsAir;
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     [Theory]
@@ -142,112 +172,6 @@ public sealed class MidTermSettingsPublicTests
         Assert.Collection(
             settings.TerminalColorSchemes,
             scheme => Assert.Equal("Personal", scheme.Name));
-    }
-
-    [Fact]
-    public void FromSettings_ProjectsHubMachinesWithoutExposingSecrets()
-    {
-        var settings = new MidTermSettings
-        {
-            HubMachines =
-            [
-                new HubMachineSettings
-                {
-                    Id = "machine-a",
-                    Name = "Server",
-                    BaseUrl = "https://server:8443",
-                    Enabled = true,
-                    ApiKey = "api-secret",
-                    Password = "pw-secret",
-                    LastFingerprint = "AA:BB",
-                    PinnedFingerprint = "CC:DD"
-                }
-            ]
-        };
-
-        var publicSettings = MidTermSettingsPublic.FromSettings(settings);
-
-        var machine = Assert.Single(publicSettings.HubMachines);
-        Assert.Equal("machine-a", machine.Id);
-        Assert.True(machine.HasApiKey);
-        Assert.True(machine.HasPassword);
-        Assert.Equal("AA:BB", machine.LastFingerprint);
-        Assert.Equal("CC:DD", machine.PinnedFingerprint);
-    }
-
-    [Fact]
-    public void ApplyTo_DoesNotReplaceExistingHubMachineSecrets()
-    {
-        var settings = new MidTermSettings
-        {
-            HubMachines =
-            [
-                new HubMachineSettings
-                {
-                    Id = "machine-a",
-                    Name = "Existing",
-                    BaseUrl = "https://server:8443",
-                    ApiKey = "api-secret",
-                    Password = "pw-secret"
-                }
-            ]
-        };
-
-        var publicSettings = new MidTermSettingsPublic
-        {
-            DefaultCols = settings.DefaultCols,
-            DefaultRows = settings.DefaultRows,
-            DefaultWorkingDirectory = settings.DefaultWorkingDirectory,
-            FontSize = settings.FontSize,
-            FontFamily = settings.FontFamily,
-            LineHeight = settings.LineHeight,
-            LetterSpacing = settings.LetterSpacing,
-            FontWeight = settings.FontWeight,
-            FontWeightBold = settings.FontWeightBold,
-            CursorStyle = settings.CursorStyle,
-            CursorBlink = settings.CursorBlink,
-            CursorInactiveStyle = settings.CursorInactiveStyle,
-            Theme = settings.Theme,
-            TerminalColorScheme = settings.TerminalColorScheme,
-            TerminalColorSchemes = settings.TerminalColorSchemes,
-            BackgroundImageEnabled = settings.BackgroundImageEnabled,
-            BackgroundKenBurnsEnabled = settings.BackgroundKenBurnsEnabled,
-            BackgroundKenBurnsZoomPercent = settings.BackgroundKenBurnsZoomPercent,
-            BackgroundKenBurnsSpeedPxPerSecond = settings.BackgroundKenBurnsSpeedPxPerSecond,
-            UiTransparency = settings.UiTransparency,
-            TerminalTransparency = settings.TerminalTransparency,
-            TabTitleMode = settings.TabTitleMode,
-            MinimumContrastRatio = settings.MinimumContrastRatio,
-            SmoothScrolling = settings.SmoothScrolling,
-            ScrollbarStyle = settings.ScrollbarStyle,
-            UseWebGL = settings.UseWebGL,
-            ScrollbackLines = settings.ScrollbackLines,
-            BellStyle = settings.BellStyle,
-            NotificationPriority = settings.NotificationPriority,
-            CopyOnSelect = settings.CopyOnSelect,
-            RightClickPaste = settings.RightClickPaste,
-            ClipboardShortcuts = settings.ClipboardShortcuts,
-            TerminalEnterMode = settings.TerminalEnterMode,
-            ScrollbackProtection = settings.ScrollbackProtection,
-            KeepSystemAwakeWithActiveSessions = settings.KeepSystemAwakeWithActiveSessions,
-            InputMode = settings.InputMode,
-            FileRadar = settings.FileRadar,
-            ShowSidebarSessionFilter = settings.ShowSidebarSessionFilter,
-            TmuxCompatibility = settings.TmuxCompatibility,
-            ManagerBarEnabled = settings.ManagerBarEnabled,
-            ManagerBarButtons = settings.ManagerBarButtons,
-            DevMode = settings.DevMode,
-            ShowChangelogAfterUpdate = settings.ShowChangelogAfterUpdate,
-            ShowUpdateNotification = settings.ShowUpdateNotification,
-            UpdateChannel = settings.UpdateChannel,
-            Language = settings.Language
-        };
-
-        publicSettings.ApplyTo(settings);
-
-        var machine = Assert.Single(settings.HubMachines);
-        Assert.Equal("api-secret", machine.ApiKey);
-        Assert.Equal("pw-secret", machine.Password);
     }
 
 }

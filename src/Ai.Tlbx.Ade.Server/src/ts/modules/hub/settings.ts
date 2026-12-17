@@ -1,385 +1,558 @@
-import { t } from '../i18n';
-import { showAlert, showConfirm } from '../../utils/dialog';
-import { escapeHtml } from '../../utils/dom';
-import {
-  applyHubUpdates,
-  clearHubMachinePin,
-  createHubMachine,
-  createRemoteSession,
-  deleteHubMachine,
-  pinHubMachine,
-  refreshHubMachine,
-  updateHubMachine,
-} from './api';
-import { getHubMachines, refreshHubState } from './runtime';
-import type { HubMachineState, HubMachineUpsertRequest } from './types';
-import { registerBackButtonLayer } from '../navigation/backButtonGuard';
+// Localhost Link (v3) status, machines overview, and password-gated configuration tab.
+import { openMobilePairing } from './mobilePairing';
+import { showConfirm } from '../../utils/dialog';
+import { openSettings, switchSettingsTab } from '../settings';
+import { isLocalConnectSetup } from '../settings/connectSetup';
 
-interface HubMachineDraft {
-  machineId: string | null;
-  baseUrl: string;
-  apiKey?: string | null;
-  password?: string | null;
+export interface SwarmIssue {
+  code: string;
+  severity: string;
+  message: string;
 }
 
-let releaseBackButtonLayer: (() => void) | null = null;
-
-function getInput(id: string): HTMLInputElement | null {
-  return document.getElementById(id) as HTMLInputElement | null;
+export interface SwarmPeerDiagnostic {
+  nodeId: string;
+  name: string;
+  kind: string;
+  online: boolean;
+  certVerified: boolean;
+  revoked: boolean;
+  os?: string | null;
+  version?: string | null;
+  sessionCount: number;
+  needsAttention: boolean;
 }
 
-function getValue(id: string): string {
-  return getInput(id)?.value.trim() ?? '';
+export interface SwarmDiagnosticsSnapshot {
+  enrolled: boolean;
+  serverUrl?: string | null;
+  scopeId?: string | null;
+  scopeName?: string | null;
+  nodeId?: string | null;
+  boxName?: string | null;
+  peerMcpPolicy: string;
+  signalingConnected: boolean;
+  signalingConnectedAt?: number | null;
+  lastError?: string | null;
+  reconnectAttempts: number;
+  epoch: number;
+  revokedCount: number;
+  activeIncomingTunnels: number;
+  activeOutgoingTunnels: number;
+  machineName: string;
+  peers: SwarmPeerDiagnostic[];
+  issues: SwarmIssue[];
 }
 
-function getMachineModal(): HTMLElement | null {
-  return document.getElementById('hub-machine-modal');
+export interface LinkMachineItem {
+  name: string;
+  isSelf: boolean;
+  online: boolean;
+  os: string | null;
+  sessionCount: number;
+  activeTunnels: number;
+  certVerified: boolean;
+  revoked: boolean;
 }
 
-function getMachineById(machineId: string): HubMachineState | undefined {
-  return getHubMachines().find((machine) => machine.machine.id === machineId);
+export interface LinkScopeSummary {
+  machines: LinkMachineItem[];
+  onlineMachineCount: number;
+  onlineBrowserCount: number;
+  visibleIssues: SwarmIssue[];
 }
 
-function setStatus(message: string): void {
-  const status = document.getElementById('hub-settings-status');
-  if (status) {
-    status.textContent = message;
+export interface LinkPanelVisibility {
+  showMachines: boolean;
+  showReadonlyPolicy: boolean;
+  showRemoteNote: boolean;
+  showLockGate: boolean;
+  showJoinForm: boolean;
+  showEnrolledControls: boolean;
+}
+
+let bound = false;
+let unlockedToken: string | null = null;
+let unlockedUntil = 0;
+let lastSnapshot: SwarmDiagnosticsSnapshot | null = null;
+
+function byId(id: string): HTMLElement | null {
+  return document.getElementById(id);
+}
+
+function setHidden(id: string, hidden: boolean): void {
+  const node = byId(id);
+  if (node) node.hidden = hidden;
+}
+
+function inputValue(id: string): string {
+  const node = document.getElementById(id) as HTMLInputElement | null;
+  return node?.value.trim() ?? '';
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function setActionStatus(message: string, isError = false): void {
+  const node = byId('swarm-action-status');
+  if (!node) return;
+  node.textContent = message;
+  node.hidden = !message;
+  node.dataset.tone = isError ? 'error' : 'info';
+}
+
+function isUnlocked(): boolean {
+  if (!unlockedToken) return false;
+  if (Date.now() >= unlockedUntil) {
+    unlockedToken = null;
+    unlockedUntil = 0;
+    return false;
   }
+  return true;
 }
 
-function clearMachineModal(): void {
-  const machineIdInput = getInput('hub-machine-id');
-  const urlInput = getInput('hub-machine-url');
-  const apiKeyInput = getInput('hub-machine-api-key');
-  const passwordInput = getInput('hub-machine-password');
-
-  if (machineIdInput) machineIdInput.value = '';
-  if (urlInput) urlInput.value = '';
-  if (apiKeyInput) apiKeyInput.value = '';
-  if (passwordInput) passwordInput.value = '';
+function isRemoteLinkSession(): boolean {
+  return window.location.pathname.startsWith('/remote/');
 }
 
-function setMachineModalTitle(machineId: string | null): void {
-  const title = document.getElementById('hub-machine-modal-title');
-  if (!title) {
-    return;
-  }
-
-  title.textContent = machineId ? t('settings.hub.editHost') : t('settings.hub.addHost');
+function formatPolicyLabel(policy: string): string {
+  return policy === 'allow_scope' ? 'Allow within Scope' : 'Off (Human UI only)';
 }
 
-function applyMachineSecretPlaceholders(machine: HubMachineState | undefined): void {
-  const apiKeyInput = getInput('hub-machine-api-key');
-  const passwordInput = getInput('hub-machine-password');
-  if (apiKeyInput) {
-    apiKeyInput.placeholder =
-      machine?.machine.hasApiKey === true
-        ? t('settings.hub.apiKeyStoredPlaceholder')
-        : t('settings.hub.apiKeyPlaceholder');
-  }
-  if (passwordInput) {
-    passwordInput.placeholder =
-      machine?.machine.hasPassword === true
-        ? t('settings.hub.passwordStoredPlaceholder')
-        : t('settings.hub.passwordPlaceholder');
-  }
-}
-
-function populateMachineModal(machine: HubMachineState | undefined): void {
-  const machineIdInput = getInput('hub-machine-id');
-  const urlInput = getInput('hub-machine-url');
-
-  if (machine && machineIdInput && urlInput) {
-    machineIdInput.value = machine.machine.id;
-    urlInput.value = machine.machine.baseUrl;
-  }
-
-  applyMachineSecretPlaceholders(machine);
-}
-
-function openMachineModal(machineId?: string): void {
-  const modal = getMachineModal();
-  if (!modal) {
-    return;
-  }
-
-  clearMachineModal();
-  const machine = machineId ? getMachineById(machineId) : undefined;
-  populateMachineModal(machine);
-  setMachineModalTitle(machine?.machine.id ?? null);
-  if (!releaseBackButtonLayer) {
-    releaseBackButtonLayer = registerBackButtonLayer(closeMachineModal);
-  }
-  modal.classList.remove('hidden');
-  getInput('hub-machine-url')?.focus();
-}
-
-function closeMachineModal(): void {
-  releaseBackButtonLayer?.();
-  releaseBackButtonLayer = null;
-
-  const modal = getMachineModal();
-  if (!modal) {
-    return;
-  }
-
-  modal.classList.add('hidden');
-  clearMachineModal();
-}
-
-function buildDraft(): HubMachineDraft {
-  const machineId = getValue('hub-machine-id') || null;
-  const machine = machineId ? getMachineById(machineId) : undefined;
-  const apiKey = getValue('hub-machine-api-key');
-  const password = getValue('hub-machine-password');
-
-  const request: HubMachineDraft = {
-    machineId,
-    baseUrl: getValue('hub-machine-url'),
+export function partitionLinkPeers(snap: SwarmDiagnosticsSnapshot): LinkScopeSummary {
+  const selfMachine: LinkMachineItem = {
+    name: snap.boxName?.trim() || snap.machineName,
+    isSelf: true,
+    online: snap.signalingConnected,
+    os: null,
+    sessionCount: 0,
+    activeTunnels: snap.activeIncomingTunnels,
+    certVerified: true,
+    revoked: false,
   };
 
-  if (apiKey) {
-    request.apiKey = apiKey;
-  } else if (!machineId || !machine?.machine.hasApiKey) {
-    request.apiKey = null;
-  }
+  const remoteMachines: LinkMachineItem[] = snap.peers
+    .filter((peer) => peer.kind === 'box')
+    .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name))
+    .map((peer) => ({
+      name: peer.name,
+      isSelf: false,
+      online: peer.online,
+      os: peer.os ?? null,
+      sessionCount: peer.sessionCount,
+      activeTunnels: 0,
+      certVerified: peer.certVerified,
+      revoked: peer.revoked,
+    }));
 
-  if (password) {
-    request.password = password;
-  } else if (!machineId || !machine?.machine.hasPassword) {
-    request.password = null;
-  }
+  const machines = snap.enrolled ? [selfMachine, ...remoteMachines] : [];
+  const onlineMachineCount = machines.filter((machine) => machine.online).length;
+  const onlineBrowserCount = snap.peers.filter(
+    (peer) => peer.kind === 'browser' && peer.online,
+  ).length;
+  const visibleIssues = snap.issues.filter((issue) => issue.code !== 'not_enrolled');
 
-  return request;
+  return { machines, onlineMachineCount, onlineBrowserCount, visibleIssues };
 }
 
-function toUpsertRequest(draft: HubMachineDraft): HubMachineUpsertRequest {
-  const machine = draft.machineId ? getMachineById(draft.machineId) : undefined;
-  const request: HubMachineUpsertRequest = {
-    name: machine?.machine.name ?? '',
-    baseUrl: draft.baseUrl,
-    enabled: machine?.machine.enabled ?? true,
+export function resolveLinkPanelVisibility(args: {
+  enrolled: boolean;
+  unlocked: boolean;
+  isRemote: boolean;
+}): LinkPanelVisibility {
+  return {
+    showMachines: args.enrolled,
+    showReadonlyPolicy: args.enrolled && (args.isRemote || !args.unlocked),
+    showRemoteNote: args.isRemote,
+    showLockGate: !args.isRemote && !args.unlocked,
+    showJoinForm: !args.isRemote && args.unlocked && !args.enrolled,
+    showEnrolledControls: !args.isRemote && args.unlocked && args.enrolled,
   };
-
-  if (draft.apiKey !== undefined) {
-    request.apiKey = draft.apiKey;
-  }
-
-  if (draft.password !== undefined) {
-    request.password = draft.password;
-  }
-
-  return request;
 }
 
-function renderHubMachines(): void {
-  const list = document.getElementById('hub-machine-list');
-  if (!list) return;
+function updateLockUi(enrolled: boolean): void {
+  const visibility = resolveLinkPanelVisibility({
+    enrolled,
+    unlocked: isUnlocked(),
+    isRemote: isRemoteLinkSession(),
+  });
 
-  list.replaceChildren();
-  const machines = getHubMachines();
-  if (machines.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'hub-machine-empty';
-    empty.textContent = t('settings.hub.noMachinesConfigured');
-    list.appendChild(empty);
-    return;
+  setHidden('link-machines-section', !visibility.showMachines);
+  setHidden('link-policy-readonly', !visibility.showReadonlyPolicy);
+  setHidden('link-remote-note', !visibility.showRemoteNote);
+  setHidden('swarm-lock-gate', !visibility.showLockGate);
+  setHidden('swarm-join-form', !visibility.showJoinForm);
+  setHidden('swarm-enrolled-controls', !visibility.showEnrolledControls);
+
+  const heading = byId('link-config-heading');
+  if (heading) {
+    heading.textContent = enrolled ? 'Access & Configuration' : 'Connect this Machine';
+  }
+  const lockHint = byId('link-lock-hint');
+  if (lockHint) {
+    lockHint.textContent = enrolled
+      ? 'Confirm your local tlbx password to change access policy or leave this Scope.'
+      : 'Confirm your local tlbx password to connect this machine to a Scope.';
+  }
+}
+
+function updateHeaderDot(snap: SwarmDiagnosticsSnapshot): void {
+  const status = !snap.enrolled ? 'unknown' : snap.signalingConnected ? 'ok' : 'error';
+  const headerDot = byId('link-swarm-dot');
+  if (headerDot) headerDot.dataset.status = status;
+  const heroDot = byId('link-hero-dot');
+  if (heroDot) heroDot.dataset.status = status;
+}
+
+function renderIssueItem(issue: SwarmIssue): string {
+  const cls =
+    issue.severity === 'error'
+      ? 'link-issue-error'
+      : issue.severity === 'warning'
+        ? 'link-issue-warning'
+        : 'link-issue-info';
+  return `<div class="link-issue-banner ${cls}"><strong>${escapeHtml(
+    issue.severity.toUpperCase(),
+  )}</strong><span>${escapeHtml(issue.message)}</span></div>`;
+}
+
+function renderMachineRow(machine: LinkMachineItem): string {
+  const statusClass = machine.online ? 'hub-status-online' : 'hub-status-offline';
+  const stateLabel = machine.online ? 'Online' : 'Offline';
+  const subtitleParts = [stateLabel];
+  if (machine.os) subtitleParts.push(machine.os);
+
+  const selfBadge = machine.isSelf
+    ? '<span class="link-this-machine-badge">This machine</span>'
+    : '';
+
+  const pills: string[] = [];
+  if (machine.isSelf && machine.activeTunnels > 0) {
+    const label =
+      machine.activeTunnels === 1 ? '1 active tunnel' : `${machine.activeTunnels} active tunnels`;
+    pills.push(`<span class="hub-machine-pill">${label}</span>`);
+  } else if (!machine.isSelf && machine.online) {
+    const label =
+      machine.sessionCount > 0
+        ? machine.sessionCount === 1
+          ? '1 session'
+          : `${machine.sessionCount} sessions`
+        : 'Idle';
+    pills.push(`<span class="hub-machine-pill">${label}</span>`);
   }
 
-  for (const machine of machines) {
-    const article = document.createElement('article');
-    article.className = `hub-machine-row hub-status-${machine.status}`;
-    article.dataset.hubMachineId = machine.machine.id;
+  if (!machine.certVerified) {
+    pills.push('<span class="hub-machine-pill hub-machine-pill-danger">Unverified</span>');
+  }
+  if (machine.revoked) {
+    pills.push('<span class="hub-machine-pill hub-machine-pill-danger">Revoked</span>');
+  }
 
-    const updateLabel = machine.updateAvailable
-      ? (machine.latestVersion ?? t('settings.hub.updateAvailable'))
-      : t('settings.hub.noUpdate');
-    const authLabel = machine.machine.hasApiKey
-      ? t('settings.hub.authApiKey')
-      : machine.machine.hasPassword
-        ? t('settings.hub.authPassword')
-        : t('settings.hub.authOpen');
-    const trustLabel = machine.requiresTrust
-      ? t('settings.hub.trustRequired')
-      : machine.machine.pinnedFingerprint
-        ? t('settings.hub.trustPinned')
-        : t('settings.hub.trustUnpinned');
-
-    article.innerHTML = `
-      <div class="hub-machine-main">
-        <span class="hub-machine-indicator" aria-hidden="true"></span>
-        <div class="hub-machine-identity">
-          <span class="hub-machine-name">${escapeHtml(machine.machine.name)}</span>
-          <span class="hub-machine-url">${escapeHtml(machine.machine.baseUrl)}</span>
+  return `<article class="hub-machine-row ${statusClass}">
+    <div class="hub-machine-main">
+      <span class="hub-machine-indicator" aria-hidden="true"></span>
+      <div class="hub-machine-identity">
+        <div class="link-machine-name-row">
+          <span class="hub-machine-name">${escapeHtml(machine.name)}</span>
+          ${selfBadge}
         </div>
+        <span class="hub-machine-url">${escapeHtml(subtitleParts.join(' · '))}</span>
       </div>
-      <div class="hub-machine-meta">
-        <span class="hub-machine-pill"><strong>${escapeHtml(t('settings.hub.remoteSessions'))}</strong>${escapeHtml(String(machine.sessions.length))}</span>
-        <span class="hub-machine-pill"><strong>${escapeHtml(t('settings.hub.remoteUpdate'))}</strong>${escapeHtml(updateLabel)}</span>
-        <span class="hub-machine-pill"><strong>${escapeHtml(t('settings.hub.auth'))}</strong>${escapeHtml(authLabel)}</span>
-        <span class="hub-machine-pill ${machine.requiresTrust ? 'hub-machine-pill-warning' : ''}"><strong>${escapeHtml(t('settings.hub.trust'))}</strong>${escapeHtml(trustLabel)}</span>
-        ${machine.error ? `<span class="hub-machine-pill hub-machine-pill-danger">${escapeHtml(machine.error)}</span>` : ''}
-      </div>
-      <div class="hub-machine-actions">
-        <button type="button" class="btn-primary" data-action="create-session">${escapeHtml(t('settings.hub.createSession'))}</button>
-        <button type="button" class="btn-secondary" data-action="edit">${escapeHtml(t('settings.hub.edit'))}</button>
-        <button type="button" class="btn-secondary" data-action="refresh">${escapeHtml(t('settings.hub.refresh'))}</button>
-        <button type="button" class="btn-secondary" data-action="${machine.machine.pinnedFingerprint ? 'clear-pin' : 'pin'}">${escapeHtml(machine.machine.pinnedFingerprint ? t('settings.hub.clearPin') : t('settings.hub.pin'))}</button>
-        <button type="button" class="btn-danger" data-action="delete">${escapeHtml(t('settings.hub.removeMachine'))}</button>
-      </div>
-    `;
+    </div>
+    <div class="hub-machine-meta">${pills.join('')}</div>
+  </article>`;
+}
 
-    article.querySelectorAll<HTMLButtonElement>('button[data-action]').forEach((button) => {
-      button.addEventListener('click', () => {
-        void handleMachineAction(machine.machine.id, button.dataset.action ?? '');
-      });
-    });
+function buildMetaLine(snap: SwarmDiagnosticsSnapshot, summary: LinkScopeSummary): string {
+  const parts: string[] = [];
+  parts.push(
+    summary.onlineMachineCount === 1
+      ? '1 machine online'
+      : `${summary.onlineMachineCount} of ${summary.machines.length} machines online`,
+  );
+  if (summary.onlineBrowserCount > 0) {
+    parts.push(
+      summary.onlineBrowserCount === 1
+        ? '1 browser connected'
+        : `${summary.onlineBrowserCount} browsers connected`,
+    );
+  }
+  if (snap.activeIncomingTunnels > 0) {
+    parts.push(
+      snap.activeIncomingTunnels === 1
+        ? '1 active remote session'
+        : `${snap.activeIncomingTunnels} active remote sessions`,
+    );
+  }
+  return parts.join(' · ');
+}
 
-    list.appendChild(article);
+function setText(id: string, value: string): void {
+  const node = byId(id);
+  if (node) node.textContent = value;
+}
+
+function setHeroBadge(label: string, state: 'idle' | 'online' | 'offline'): void {
+  const badge = byId('link-status-badge');
+  if (!badge) return;
+  badge.textContent = label;
+  badge.dataset.state = state;
+}
+
+function mobilePairingTarget(
+  snap: SwarmDiagnosticsSnapshot | null,
+): { serverUrl: string; scopeId: string } | null {
+  if (
+    !snap?.enrolled ||
+    !snap.serverUrl ||
+    !snap.scopeId ||
+    !isLocalConnectSetup() ||
+    isRemoteLinkSession()
+  )
+    return null;
+  return { serverUrl: snap.serverUrl, scopeId: snap.scopeId };
+}
+
+function renderHero(snap: SwarmDiagnosticsSnapshot, summary: LinkScopeSummary): void {
+  const boxInput = document.getElementById('swarm-box-name') as HTMLInputElement | null;
+  if (boxInput && !boxInput.value) {
+    boxInput.value = snap.boxName ?? snap.machineName;
+  }
+
+  setHidden('link-add-mobile', !mobilePairingTarget(snap));
+  const portalLink = byId('link-open-portal') as HTMLAnchorElement | null;
+  if (portalLink && snap.serverUrl) {
+    portalLink.href = snap.serverUrl;
+  }
+
+  if (!snap.enrolled) {
+    setText('link-scope-title', 'Not linked');
+    setHeroBadge('Disconnected', 'idle');
+    setText(
+      'link-hero-subtitle',
+      'Connect this machine to a Scope on lnk.tlbx.ai for encrypted remote access.',
+    );
+    setText('link-meta-line', '');
+    setHidden('link-meta-line', true);
+    return;
+  }
+
+  setText('link-scope-title', snap.scopeName?.trim() || 'Linked Scope');
+  setHeroBadge(
+    snap.signalingConnected ? 'Online' : 'Offline',
+    snap.signalingConnected ? 'online' : 'offline',
+  );
+  setText('link-hero-subtitle', `This machine: ${snap.boxName?.trim() || snap.machineName}`);
+  setText('link-meta-line', buildMetaLine(snap, summary));
+  setHidden('link-meta-line', false);
+}
+
+function renderDiagnostics(snap: SwarmDiagnosticsSnapshot): void {
+  lastSnapshot = snap;
+  const summary = partitionLinkPeers(snap);
+
+  updateHeaderDot(snap);
+  updateLockUi(snap.enrolled);
+  renderHero(snap, summary);
+
+  const policy = document.getElementById('swarm-peer-mcp-policy') as HTMLSelectElement | null;
+  if (policy) {
+    policy.value = snap.peerMcpPolicy === 'allow_scope' ? 'allow_scope' : 'off';
+  }
+  const readonlyPolicy = byId('link-policy-readonly-value');
+  if (readonlyPolicy) {
+    readonlyPolicy.textContent = formatPolicyLabel(snap.peerMcpPolicy);
+  }
+
+  const issuesEl = byId('swarm-diag-issues');
+  if (issuesEl) {
+    issuesEl.innerHTML = summary.visibleIssues.map(renderIssueItem).join('');
+    issuesEl.hidden = summary.visibleIssues.length === 0;
+  }
+
+  const countEl = byId('link-machines-count');
+  if (countEl) {
+    countEl.textContent =
+      summary.machines.length === 1 ? '1 machine' : `${summary.machines.length} machines`;
+  }
+
+  const peersEl = byId('swarm-diag-peers');
+  if (peersEl) {
+    peersEl.innerHTML = summary.machines.map(renderMachineRow).join('');
   }
 }
 
-async function handleMachineAction(machineId: string, action: string): Promise<void> {
+export async function refreshSwarmDiagnostics(): Promise<void> {
   try {
-    if (action === 'edit') {
-      openMachineModal(machineId);
-      return;
-    }
-
-    if (action === 'refresh') {
-      await refreshHubMachine(machineId);
-      await refreshHubState();
-      setStatus(t('settings.hub.refreshed'));
-      return;
-    }
-
-    if (action === 'pin') {
-      await pinHubMachine(machineId);
-      await refreshHubState();
-      setStatus(t('settings.hub.pinSaved'));
-      return;
-    }
-
-    if (action === 'clear-pin') {
-      await clearHubMachinePin(machineId);
-      await refreshHubState();
-      setStatus(t('settings.hub.pinCleared'));
-      return;
-    }
-
-    if (action === 'create-session') {
-      await createRemoteSession(machineId);
-      await refreshHubState();
-      setStatus(t('settings.hub.remoteSessionCreated'));
-      return;
-    }
-
-    if (action === 'delete') {
-      const confirmed = await showConfirm(t('settings.hub.removeMachineConfirm'), {
-        title: t('settings.hub.removeMachine'),
-        confirmLabel: t('settings.hub.removeMachine'),
-        danger: true,
-      });
-      if (!confirmed) return;
-      await deleteHubMachine(machineId);
-      await refreshHubState();
-      setStatus(t('settings.hub.machineRemoved'));
-    }
-  } catch (error) {
-    await showAlert(error instanceof Error ? error.message : String(error), {
-      title: t('settings.hub.title'),
+    const resp = await fetch('/api/connect/v3/diagnostics', {
+      credentials: 'same-origin',
+      cache: 'no-store',
     });
+    if (!resp.ok) return;
+    renderDiagnostics((await resp.json()) as SwarmDiagnosticsSnapshot);
+  } catch {
+    // Ignore transient network errors while settings are closed.
   }
 }
 
-async function saveMachineFromModal(): Promise<void> {
-  const draft = buildDraft();
-  const request = toUpsertRequest(draft);
-
+async function handleUnlock(): Promise<void> {
   try {
-    if (draft.machineId) {
-      await updateHubMachine(draft.machineId, request);
-    } else {
-      await createHubMachine(request);
-    }
-
-    closeMachineModal();
-    await refreshHubState();
-    setStatus(t('settings.hub.machineSaved'));
-  } catch (error) {
-    await showAlert(error instanceof Error ? error.message : String(error), {
-      title: t('settings.hub.title'),
+    const pwEl = document.getElementById('swarm-unlock-password') as HTMLInputElement | null;
+    const password = pwEl?.value ?? '';
+    if (!password) throw new Error('Enter your local tlbx password.');
+    const resp = await fetch('/api/connect/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ password }),
     });
+    if (!resp.ok) throw new Error('Password confirmation failed.');
+    const data = (await resp.json()) as { unlockToken?: string; expiresIn?: number };
+    if (!data.unlockToken) throw new Error('Missing unlock token.');
+    unlockedToken = data.unlockToken;
+    unlockedUntil = Date.now() + (data.expiresIn ?? 600) * 1000;
+    if (pwEl) pwEl.value = '';
+    setActionStatus('');
+    updateLockUi(lastSnapshot?.enrolled ?? false);
+  } catch (err) {
+    setActionStatus(err instanceof Error ? err.message : 'Unlock failed.', true);
+  }
+}
+
+function handleLock(): void {
+  unlockedToken = null;
+  unlockedUntil = 0;
+  setActionStatus('');
+  updateLockUi(lastSnapshot?.enrolled ?? false);
+}
+
+async function handlePolicyChange(value: string): Promise<void> {
+  try {
+    if (!isUnlocked()) throw new Error('Unlock Link configuration first.');
+    const resp = await fetch('/api/connect/v3/policy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ peerMcpPolicy: value, unlockToken: unlockedToken }),
+    });
+    if (!resp.ok) throw new Error('Failed to update policy.');
+    renderDiagnostics((await resp.json()) as SwarmDiagnosticsSnapshot);
+    setActionStatus(`Peer MCP access set to ${formatPolicyLabel(value)}.`);
+  } catch (err) {
+    setActionStatus(err instanceof Error ? err.message : 'Policy update failed.', true);
+  }
+}
+
+async function handleJoinScope(): Promise<void> {
+  try {
+    if (!isUnlocked()) throw new Error('Unlock Link configuration first.');
+    const inviteToken = inputValue('swarm-join-invite');
+    if (!inviteToken) throw new Error('Paste an invite token from lnk.tlbx.ai first.');
+    setActionStatus('Connecting to Scope…');
+    const boxName = inputValue('swarm-box-name');
+    const resp = await fetch('/api/connect/v3/join', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        inviteToken,
+        boxName: boxName || undefined,
+        unlockToken: unlockedToken,
+      }),
+    });
+    if (!resp.ok) throw new Error(await resp.text());
+    const res = (await resp.json()) as { scopeName: string };
+    setActionStatus(`Connected to "${res.scopeName}".`);
+    const invInput = document.getElementById('swarm-join-invite') as HTMLInputElement | null;
+    if (invInput) invInput.value = '';
+    await refreshSwarmDiagnostics();
+  } catch (err) {
+    setActionStatus(err instanceof Error ? err.message : 'Connection failed.', true);
+  }
+}
+
+async function handleLeaveScope(): Promise<void> {
+  try {
+    if (!isUnlocked()) throw new Error('Unlock Link configuration first.');
+    const scopeName = lastSnapshot?.scopeName?.trim() || 'this Scope';
+    const confirmed = await showConfirm(
+      `Disconnect this machine from "${scopeName}"? Remote access via lnk.tlbx.ai will stop until you enroll it again.`,
+      {
+        title: 'Leave Scope',
+        confirmLabel: 'Leave Scope',
+      },
+    );
+    if (!confirmed) return;
+
+    setActionStatus('Disconnecting from Scope…');
+    const resp = await fetch('/api/connect/v3/disconnect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ unlockToken: unlockedToken }),
+    });
+    if (!resp.ok) throw new Error(await resp.text());
+    setActionStatus('Machine disconnected from Scope.');
+    await refreshSwarmDiagnostics();
+  } catch (err) {
+    setActionStatus(err instanceof Error ? err.message : 'Disconnect failed.', true);
   }
 }
 
 export function bindHubSettings(): void {
-  const openButton = document.getElementById('btn-hub-open-machine-modal');
-  const form = document.getElementById('hub-machine-form') as HTMLFormElement | null;
-  const cancelButton = document.getElementById('btn-cancel-hub-machine-modal');
-  const closeButton = document.getElementById('btn-close-hub-machine-modal');
-  const updateButton = document.getElementById('btn-hub-control-updates');
-  const modal = getMachineModal();
+  if (bound) return;
+  bound = true;
 
-  if (!openButton || !form || !cancelButton || !closeButton || !updateButton || !modal) {
-    return;
-  }
-
-  openButton.addEventListener('click', () => {
-    openMachineModal();
+  byId('btn-link-swarm')?.addEventListener('click', () => {
+    openSettings();
+    switchSettingsTab('link');
+    void refreshSwarmDiagnostics();
   });
 
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    void saveMachineFromModal();
+  byId('link-add-mobile')?.addEventListener('click', () => {
+    const target = mobilePairingTarget(lastSnapshot);
+    if (target) openMobilePairing(target.serverUrl, target.scopeId);
   });
 
-  cancelButton.addEventListener('click', () => {
-    closeMachineModal();
+  byId('btn-swarm-refresh')?.addEventListener('click', () => {
+    void refreshSwarmDiagnostics();
   });
 
-  closeButton.addEventListener('click', () => {
-    closeMachineModal();
+  byId('btn-swarm-unlock')?.addEventListener('click', () => {
+    void handleUnlock();
   });
 
-  modal.querySelector('.modal-backdrop')?.addEventListener('click', () => {
-    closeMachineModal();
+  byId('swarm-unlock-password')?.addEventListener('keydown', (evt) => {
+    if (evt.key === 'Enter') void handleUnlock();
   });
 
-  modal.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      closeMachineModal();
-    }
+  byId('btn-swarm-lock')?.addEventListener('click', handleLock);
+  byId('btn-swarm-lock-join')?.addEventListener('click', handleLock);
+
+  byId('swarm-peer-mcp-policy')?.addEventListener('change', (evt) => {
+    const select = evt.currentTarget as HTMLSelectElement;
+    void handlePolicyChange(select.value);
   });
 
-  updateButton.addEventListener('click', () => {
-    void (async () => {
-      try {
-        const result = await applyHubUpdates({
-          machineIds: getHubMachines().map((machine) => machine.machine.id),
-        });
-        const lines = result.results.map(
-          (item) => `${item.machineName}: ${item.status} - ${item.message}`,
-        );
-        await showAlert(lines.join('\n') || t('settings.hub.noMachinesConfigured'), {
-          title: t('settings.hub.controlUpdates'),
-        });
-        await refreshHubState();
-      } catch (error) {
-        await showAlert(error instanceof Error ? error.message : String(error), {
-          title: t('settings.hub.controlUpdates'),
-        });
-      }
-    })();
+  byId('btn-swarm-join')?.addEventListener('click', () => {
+    void handleJoinScope();
   });
 
-  void refreshHubState()
-    .then(renderHubMachines)
-    .catch(() => {});
+  byId('btn-swarm-leave')?.addEventListener('click', () => {
+    void handleLeaveScope();
+  });
+
+  void refreshSwarmDiagnostics();
+  window.setInterval(() => {
+    void refreshSwarmDiagnostics();
+  }, 15000);
 }
 
 export function renderHubSettings(): void {
-  setMachineModalTitle(getValue('hub-machine-id') || null);
-  renderHubMachines();
+  void refreshSwarmDiagnostics();
 }

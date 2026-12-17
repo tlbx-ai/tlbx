@@ -6,6 +6,7 @@
 
 import { login, getBootstrapLogin } from '../api/client';
 import { t, initI18n } from './i18n';
+import { wrapConnectWorkspaceUrl } from './web/connectPreview';
 
 const AUTH_RETURN_URL_KEY = 'midterm-auth-return-url';
 
@@ -17,17 +18,37 @@ export async function initLoginPage(): Promise<void> {
 
   if (!form || !passwordInput || !errorDiv || !loginBtn) return;
 
-  // Initialize i18n for login page (await so translations are applied before binding events)
-  await initI18n();
-
-  // Load version and insider info
+  // The browser's TLS viewer shows the workspace origin on Link. The
+  // loopback certificate is verified on the host, not by this browser.
+  const viaLink = window.location.pathname.startsWith('/remote/');
+  const certInfoDiv = document.getElementById('cert-info');
+  if (viaLink) {
+    certInfoDiv?.remove();
+    const host = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+    const tagline = document.querySelector<HTMLElement>('.login-tagline');
+    if (tagline && host?.content.startsWith('tlbx ')) {
+      tagline.removeAttribute('data-i18n');
+      tagline.textContent = host.content.slice(5);
+    }
+    // Never enable a password form when the workspace bridge failed.
+    if (wrapConnectWorkspaceUrl('/') === '/') {
+      errorDiv.dataset.i18n = 'auth.connectionError';
+      showError(errorDiv, t('auth.connectionError', 'Connection error. Please try again.'));
+      await initI18n();
+      return;
+    }
+  } else {
+    certInfoDiv?.classList.remove('hidden');
+  }
 
   form.addEventListener('submit', (e) => {
     void handleLoginSubmit(e, passwordInput, errorDiv, loginBtn);
   });
+  passwordInput.disabled = false;
+  loginBtn.disabled = false;
+  await initI18n();
+  if (viaLink) return;
 
-  // Keep verification reachable even if an older version hid the panel.
-  const certInfoDiv = document.getElementById('cert-info');
   if (certInfoDiv) void loadCertificateInfo(certInfoDiv);
   const copyButton = document.getElementById('cert-copy-btn');
   copyButton?.addEventListener('click', () => {
@@ -51,36 +72,45 @@ async function handleLoginSubmit(
   loginBtn: HTMLButtonElement,
 ): Promise<void> {
   e.preventDefault();
+  if (loginBtn.disabled) return;
 
   const password = passwordInput.value;
   if (!password) {
-    showError(errorDiv, t('auth.passwordRequired'));
+    showError(errorDiv, t('auth.passwordRequired', 'Password required'));
     return;
   }
 
   loginBtn.disabled = true;
-  loginBtn.textContent = t('auth.loggingIn');
+  loginBtn.dataset.i18n = 'auth.loggingIn';
+  loginBtn.textContent = t('auth.loggingIn', 'Logging in...');
   errorDiv.classList.add('hidden');
 
   try {
     const { data, response } = await login(password);
 
     if (response.ok && data?.success) {
-      window.location.href = consumeAuthReturnUrl();
+      passwordInput.value = '';
+      window.location.replace(consumeAuthReturnUrl());
     } else {
-      showError(errorDiv, data?.error ?? t('auth.loginFailed'));
+      showError(errorDiv, data?.error ?? t('auth.loginFailed', 'Login failed'));
       passwordInput.value = '';
       passwordInput.focus();
     }
   } catch {
-    showError(errorDiv, t('auth.connectionError'));
+    passwordInput.value = '';
+    showError(errorDiv, t('auth.connectionError', 'Connection error. Please try again.'));
   } finally {
     loginBtn.disabled = false;
-    loginBtn.textContent = t('auth.login');
+    loginBtn.dataset.i18n = 'auth.login';
+    loginBtn.textContent = t('auth.login', 'Login');
   }
 }
 
 function consumeAuthReturnUrl(): string {
+  // A Link login always returns to this exact frame, even when another
+  // machine in the same workspace origin has also requested a login.
+  const workspace = wrapConnectWorkspaceUrl('/');
+  if (workspace !== '/') return workspace;
   try {
     const value = window.sessionStorage.getItem(AUTH_RETURN_URL_KEY);
     window.sessionStorage.removeItem(AUTH_RETURN_URL_KEY);

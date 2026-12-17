@@ -290,7 +290,11 @@ internal sealed class TlbxMcpApiInvoker(IEnumerable<EndpointDataSource> sources)
         context.SetEndpoint(endpoint);
         await using var output = new MemoryStream();
         context.Response.Body = output;
-        await endpoint.RequestDelegate(context).ConfigureAwait(false);
+        if (!context.Request.Path.StartsWithSegments("/api/android", StringComparison.OrdinalIgnoreCase) ||
+            !await Connect.ConnectV3PeerProxyMiddleware.TryForwardDeviceAsync(context, automation: true).ConfigureAwait(false))
+        {
+            await endpoint.RequestDelegate(context).ConfigureAwait(false);
+        }
         await context.Response.CompleteAsync().ConfigureAwait(false);
         var bytes = output.GetBuffer().AsSpan(0, checked((int)output.Length));
         JsonNode? data;
@@ -299,6 +303,21 @@ internal sealed class TlbxMcpApiInvoker(IEnumerable<EndpointDataSource> sources)
         else if (context.Response.ContentType?.StartsWith("application/octet-stream", StringComparison.OrdinalIgnoreCase) == true)
             data = new JsonObject { ["base64"] = Convert.ToBase64String(bytes), ["byteLength"] = bytes.Length };
         else data = JsonValue.Create(Encoding.UTF8.GetString(bytes));
+        List<(string Data, string MimeType)>? inlineImages = null;
+        if (data is JsonObject dataObj && dataObj.TryGetPropertyValue("_mcpImages", out var rawImages) && rawImages is JsonArray imgArray)
+        {
+            inlineImages = [];
+            foreach (var item in imgArray)
+            {
+                if (item is JsonObject imgObj &&
+                    imgObj["data"]?.GetValue<string>() is { Length: > 0 } b64 &&
+                    imgObj["mimeType"]?.GetValue<string>() is { Length: > 0 } mime)
+                {
+                    inlineImages.Add((b64, mime));
+                }
+            }
+            dataObj.Remove("_mcpImages");
+        }
         var payload = new JsonObject
         {
             ["statusCode"] = context.Response.StatusCode,
@@ -317,7 +336,7 @@ internal sealed class TlbxMcpApiInvoker(IEnumerable<EndpointDataSource> sources)
                 payload["_tlbxNotice"] = notice;
             }
         }
-        return McpApiResult.Structured(payload, context.Response.StatusCode >= 400);
+        return McpApiResult.Structured(payload, context.Response.StatusCode >= 400, inlineImages);
     }
 
     private sealed class BodyDetection(bool canHaveBody) : IHttpRequestBodyDetectionFeature
@@ -328,11 +347,21 @@ internal sealed class TlbxMcpApiInvoker(IEnumerable<EndpointDataSource> sources)
 
 internal static class McpApiResult
 {
-    internal static CallToolResult Structured(JsonObject value, bool error = false)
+    internal static CallToolResult Structured(
+        JsonObject value,
+        bool error = false,
+        IReadOnlyList<(string Data, string MimeType)>? inlineImages = null)
     {
         var data = JsonSerializer.SerializeToElement(value, McpJsonContext.Default.JsonObject);
-        return new CallToolResult { StructuredContent = data, IsError = error,
-            Content = [new TextContentBlock { Text = data.GetRawText() }] };
+        var blocks = new List<ContentBlock> { new TextContentBlock { Text = data.GetRawText() } };
+        if (inlineImages is { Count: > 0 })
+        {
+            foreach (var (b64, mime) in inlineImages)
+            {
+                blocks.Add(ImageContentBlock.FromBytes(Convert.FromBase64String(b64), mime));
+            }
+        }
+        return new CallToolResult { StructuredContent = data, IsError = error, Content = blocks };
     }
     internal static CallToolResult Error(string code, string message) => Structured(new JsonObject
     {

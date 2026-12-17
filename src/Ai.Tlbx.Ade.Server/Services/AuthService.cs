@@ -18,6 +18,7 @@ public sealed class AuthService
 {
     public const string SessionCookieName = "mm-session";
     public const string AuthRequiredHeaderName = "X-MidTerm-Auth-Required";
+    internal const string ExplicitSessionRefreshHeaderName = "X-Tlbx-Explicit-Session-Refresh";
 
     private const int Iterations = 600_000;
     public const int MinimumNewPasswordLength = 10;
@@ -240,7 +241,7 @@ public sealed class AuthService
         return TryValidateSessionToken(token, out expiresAtUtc, out _);
     }
 
-    private bool TryValidateSessionToken(
+    internal bool TryValidateSessionToken(
         string? token,
         out DateTimeOffset expiresAtUtc,
         out string sessionTokenId)
@@ -349,12 +350,26 @@ public sealed class AuthService
             return NoopDisposable.Instance;
         }
 
-        return new SessionWebSocketLease(
+        return new SessionLease(
             this,
-            webSocket,
+            reason => _ = CloseAuthenticationExpiredAsync(webSocket, reason),
             authentication.SessionTokenId,
             authentication.ExpiresAtUtc.Value,
             _timeProvider);
+    }
+
+    internal IDisposable TrackSessionLifetime(string token, Action onExpired)
+    {
+        if (!TryValidateSessionToken(token, out var expiry, out var id))
+        {
+            onExpired();
+            return NoopDisposable.Instance;
+        }
+
+        var lease = new SessionLease(this, _ => onExpired(), id, expiry, _timeProvider);
+        // Close the gap between validation and subscribing to revocations.
+        if (!ValidateSessionToken(token)) onExpired();
+        return lease;
     }
 
     /// <summary>
@@ -516,35 +531,60 @@ public sealed class AuthService
         }
     }
 
-    private sealed class SessionWebSocketLease : IDisposable
+    private static async Task CloseAuthenticationExpiredAsync(WebSocket socket, string reason)
+    {
+        try
+        {
+            if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+            {
+                await socket.CloseOutputAsync(
+                    (WebSocketCloseStatus)4401,
+                    reason,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            try
+            {
+                socket.Abort();
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private sealed class SessionLease : IDisposable
     {
         private readonly AuthService _owner;
-        private readonly WebSocket _webSocket;
+        private readonly Action<string> _onExpired;
         private readonly string _sessionTokenId;
         private readonly ITimer _expiryTimer;
         private int _closeStarted;
         private int _disposed;
 
-        public SessionWebSocketLease(
+        public SessionLease(
             AuthService owner,
-            WebSocket webSocket,
+            Action<string> onExpired,
             string sessionTokenId,
             DateTimeOffset expiresAtUtc,
             TimeProvider timeProvider)
         {
             _owner = owner;
-            _webSocket = webSocket;
+            _onExpired = onExpired;
             _sessionTokenId = sessionTokenId;
             _owner.SessionTokenRevoked += OnSessionTokenRevoked;
-            _owner.SessionTokenRenewed += OnSessionTokenRenewed;
             _owner.AllSessionTokensInvalidated += OnAllSessionTokensInvalidated;
 
             var delay = expiresAtUtc - timeProvider.GetUtcNow();
             _expiryTimer = timeProvider.CreateTimer(
-                static state => ((SessionWebSocketLease)state!).Expire("Authentication expired"),
+                static state => ((SessionLease)state!).Expire("Authentication expired"),
                 this,
                 delay > TimeSpan.Zero ? delay : TimeSpan.Zero,
                 Timeout.InfiniteTimeSpan);
+            // A concurrent workspace request can renew the token as soon as we subscribe.
+            _owner.SessionTokenRenewed += OnSessionTokenRenewed;
         }
 
         private void OnSessionTokenRevoked(string sessionTokenId)
@@ -586,31 +626,7 @@ public sealed class AuthService
                 return;
             }
 
-            _ = CloseAuthenticationExpiredAsync(reason);
-        }
-
-        private async Task CloseAuthenticationExpiredAsync(string reason)
-        {
-            try
-            {
-                if (_webSocket.State is WebSocketState.Open or WebSocketState.CloseReceived)
-                {
-                    await _webSocket.CloseOutputAsync(
-                        (WebSocketCloseStatus)4401,
-                        reason,
-                        CancellationToken.None).ConfigureAwait(false);
-                }
-            }
-            catch
-            {
-                try
-                {
-                    _webSocket.Abort();
-                }
-                catch
-                {
-                }
-            }
+            _onExpired(reason);
         }
 
         public void Dispose()

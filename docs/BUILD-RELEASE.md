@@ -352,7 +352,9 @@ attestations returned for a shared snapshot digest.
 Android/iOS already load the UI from the configured tlbx server. A server release
 does not build or publish their apps. Mobile verification selects each platform
 independently on source changes, with both checked on a manual or weekly run.
-Store publication remains manual through the dedicated `app-v...` workflows.
+The [mobile store scripts](../src/connectors/STORE_SETUP.md) and manual iOS and
+Android Release workflows separate signed exports from uploads. Play uploads
+are disabled by default. Review and rollout stay in the store consoles.
 Server, Android and tooling dependency auditing belongs to Tests (on demand).
 The tooling test selection retains npm-launcher contracts; ordinary mobile builds
 and lint remain independent.

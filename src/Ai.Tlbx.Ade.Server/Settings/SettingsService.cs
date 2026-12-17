@@ -355,47 +355,6 @@ public sealed class SettingsService
         settings.SessionSecret = _secretStorage.GetSecret(SecretKeys.SessionSecret);
         settings.PasswordHash = _secretStorage.GetSecret(SecretKeys.PasswordHash);
         settings.CertificatePassword = _secretStorage.GetSecret(SecretKeys.CertificatePassword);
-        LoadHubMachineSecrets(settings);
-    }
-
-    private void LoadHubMachineSecrets(MidTermSettings settings)
-    {
-        foreach (var machine in settings.HubMachines)
-        {
-            machine.ApiKey = null;
-            machine.Password = null;
-        }
-
-        var raw = _secretStorage.GetSecret(SecretKeys.HubMachineSecrets);
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return;
-        }
-
-        try
-        {
-            var secrets = JsonSerializer.Deserialize(raw, SettingsJsonContext.Default.HubMachineSecrets);
-            if (secrets is null)
-            {
-                return;
-            }
-
-            var lookup = secrets.Machines.ToDictionary(secret => secret.Id, StringComparer.Ordinal);
-            foreach (var machine in settings.HubMachines)
-            {
-                if (!lookup.TryGetValue(machine.Id, out var secret))
-                {
-                    continue;
-                }
-
-                machine.ApiKey = secret.ApiKey;
-                machine.Password = secret.Password;
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Warn(() => $"Failed to load hub machine secrets: {ex.Message}");
-        }
     }
 
     private static void ApplyMissingDefaults(MidTermSettings settings, string json)
@@ -435,6 +394,26 @@ public sealed class SettingsService
         if (!json.Contains("\"showBookmarks\"", StringComparison.OrdinalIgnoreCase))
         {
             settings.ShowBookmarks = true;
+        }
+
+        if (!json.Contains("\"agentWarmPoolEnabled\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.AgentWarmPoolEnabled = true;
+        }
+
+        if (!json.Contains("\"hideBackgroundImageOnMobile\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.HideBackgroundImageOnMobile = true;
+        }
+
+        if (!json.Contains("\"mobileKineticTerminalScroll\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.MobileKineticTerminalScroll = true;
+        }
+
+        if (!json.Contains("\"preserveTerminalCursorControl\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.PreserveTerminalCursorControl = true;
         }
 
         if (!json.Contains("\"allowAdHocSessionBookmarks\"", StringComparison.OrdinalIgnoreCase))
@@ -599,6 +578,7 @@ public sealed class SettingsService
         current.CodexDefaultAppServerControlModel = old.CodexDefaultAppServerControlModel;
         current.CodexEnvironmentVariables = old.CodexEnvironmentVariables;
         current.AgentWarmPoolEnabled = old.AgentWarmPoolEnabled;
+        current.AcpPromptSuggestionsViaAir = old.AcpPromptSuggestionsViaAir;
         current.FontSize = old.FontSize;
         current.FontFamily = old.FontFamily;
         current.CustomGlyphs = old.CustomGlyphs;
@@ -640,14 +620,13 @@ public sealed class SettingsService
         current.InputMode = old.InputMode;
         current.FileRadar = old.FileRadar;
         current.ShowSidebarSessionFilter = old.ShowSidebarSessionFilter;
-        current.ShowSpaces = old.ShowSpaces;
-        current.ShowBoards = old.ShowBoards;
         current.ManagerBarEnabled = old.ManagerBarEnabled;
         current.ManagerBarButtons = ManagerBarButton.NormalizeList(old.ManagerBarButtons);
         current.TmuxCompatibility = old.TmuxCompatibility;
         current.DevMode = old.DevMode;
         current.ShowChangelogAfterUpdate = old.ShowChangelogAfterUpdate;
         current.ShowUpdateNotification = old.ShowUpdateNotification;
+        current.ComputerUseEnabled = old.ComputerUseEnabled;
         current.UpdateChannel = old.UpdateChannel;
         current.Language = old.Language;
 
@@ -774,32 +753,6 @@ public sealed class SettingsService
         else
         {
             _secretStorage.DeleteSecret(SecretKeys.CertificatePassword);
-        }
-
-
-        var hubSecrets = new HubMachineSecrets
-        {
-            Machines = settings.HubMachines
-                .Where(machine =>
-                    !string.IsNullOrWhiteSpace(machine.ApiKey) ||
-                    !string.IsNullOrWhiteSpace(machine.Password))
-                .Select(machine => new HubMachineSecretSettings
-                {
-                    Id = machine.Id,
-                    ApiKey = machine.ApiKey,
-                    Password = machine.Password
-                })
-                .ToList()
-        };
-
-        if (hubSecrets.Machines.Count > 0)
-        {
-            var hubJson = JsonSerializer.Serialize(hubSecrets, SettingsJsonContext.Default.HubMachineSecrets);
-            _secretStorage.SetSecret(SecretKeys.HubMachineSecrets, hubJson);
-        }
-        else
-        {
-            _secretStorage.DeleteSecret(SecretKeys.HubMachineSecrets);
         }
     }
 

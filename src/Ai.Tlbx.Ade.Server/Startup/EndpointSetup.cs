@@ -20,7 +20,6 @@ using Ai.Tlbx.Ade.Server.Services.WebPreview;
 using Ai.Tlbx.Ade.Server.Services.WebSockets;
 using Ai.Tlbx.Ade.Server.Services.Certificates;
 using Ai.Tlbx.Ade.Server.Services.Security;
-using Ai.Tlbx.Ade.Server.Services.Hub;
 using Ai.Tlbx.Ade.Server.Models.Auth;
 using Ai.Tlbx.Ade.Server.Models.Certificates;
 using Ai.Tlbx.Ade.Server.Models.Files;
@@ -689,6 +688,7 @@ Start-Service -Name $serviceName -ErrorAction Stop
             {
                 var currentSettings = settingsService.Load();
                 var previousUpdateChannel = currentSettings.UpdateChannel;
+                var previousComputerUseEnabled = currentSettings.ComputerUseEnabled;
                 var currentPublicSettings = MidTermSettingsPublic.FromSettings(currentSettings);
                 var publicSettings = partial
                     ? MidTermSettingsPatch.Merge(currentPublicSettings, payload)
@@ -700,6 +700,10 @@ Start-Service -Name $serviceName -ErrorAction Stop
                         $"UpdateChannel changing via {method} /api/settings: {previousUpdateChannel} -> {currentSettings.UpdateChannel}");
                 }
                 settingsService.Save(currentSettings);
+                if (previousComputerUseEnabled != currentSettings.ComputerUseEnabled)
+                {
+                    app.Services.GetService<Services.ComputerUse.ComputerUseService>()?.NotifyGlobalSettingChanged();
+                }
                 if (!currentSettings.AgentWarmPoolEnabled)
                 {
                     _ = app.Services.GetService<SessionAppServerControlHostRuntimeService>()?.DrainWarmPoolAsync();
@@ -828,7 +832,9 @@ Start-Service -Name $serviceName -ErrorAction Stop
         TmuxLayoutBridge? tmuxLayoutBridge = null,
         BrowserUiBridge? browserUiBridge = null)
     {
-        var muxHandler = new MuxWebSocketHandler(sessionManager, muxManager, settingsService, authService, shareGrantService, shutdownService, terminalSizeControlService);
+        var connectV3Service = app.Services.GetService<Services.Connect.ConnectV3Service>();
+        var peerSessionService = app.Services.GetService<Services.Connect.ConnectV3PeerSessionService>();
+        var muxHandler = new MuxWebSocketHandler(sessionManager, muxManager, settingsService, authService, shareGrantService, shutdownService, terminalSizeControlService, connectV3Service, peerSessionService);
         var stateHandler = new StateWebSocketHandler(
             sessionManager,
             app.Services.GetRequiredService<SessionTelemetryService>(),
@@ -844,17 +850,23 @@ Start-Service -Name $serviceName -ErrorAction Stop
             terminalSizeControlService,
             sessionLayoutStateService,
             managerBarQueueService,
+            app.Services.GetRequiredService<SessionDraftSyncService>(),
             app.Services.GetRequiredService<TerminalNotificationDeliveryService>(),
             tmuxLayoutBridge,
-            browserUiBridge);
-        var appServerControlHandler = new AppServerControlWebSocketHandler(sessionManager, sessionSupervisor, app.Services.GetRequiredService<SessionAppServerControlRuntimeService>(), app.Services.GetRequiredService<SessionCodexHandoffService>(), app.Services.GetRequiredService<AiCliProfileService>(), authService, shutdownService);
-        var settingsHandler = new SettingsWebSocketHandler(settingsService, updateService, authService, shutdownService);
+            browserUiBridge,
+            app.Services.GetService<Services.ComputerUse.ComputerUseService>(),
+            connectV3Service,
+            peerSessionService);
+        var appServerControlHandler = new AppServerControlWebSocketHandler(sessionManager, sessionSupervisor, app.Services.GetRequiredService<SessionAppServerControlRuntimeService>(), app.Services.GetRequiredService<SessionCodexHandoffService>(), app.Services.GetRequiredService<AiCliProfileService>(), authService, shutdownService, connectV3Service, peerSessionService);
+        var settingsHandler = new SettingsWebSocketHandler(settingsService, updateService, app.Services.GetRequiredService<Services.Mods.ModStorageService>(), authService, shutdownService);
         var gitHandler = new GitWebSocketHandler(
             gitWatcher,
             settingsService,
             authService,
             shutdownService,
-            app.Services.GetRequiredService<SessionGitMetadataService>());
+            app.Services.GetRequiredService<SessionGitMetadataService>(),
+            connectV3Service,
+            peerSessionService);
         var browserHandler = new BrowserWebSocketHandler(
             browserCommandService,
             browserPreviewRegistry,
@@ -863,8 +875,6 @@ Start-Service -Name $serviceName -ErrorAction Stop
             authService,
             shutdownService,
             app.Services.GetRequiredService<WebPreviewStorageService>());
-        var hubMuxHandler = app.Services.GetRequiredService<HubMuxWebSocketHandler>();
-        var hubStateHandler = app.Services.GetRequiredService<HubStateWebSocketHandler>();
 
         app.Use(async (context, next) =>
         {
@@ -891,12 +901,6 @@ Start-Service -Name $serviceName -ErrorAction Stop
             if (path == "/ws/state")
             {
                 await stateHandler.HandleAsync(context);
-                return;
-            }
-
-            if (path == "/ws/boards")
-            {
-                await Services.Boards.BoardSocket.HandleAsync(context);
                 return;
             }
 
@@ -939,18 +943,6 @@ Start-Service -Name $serviceName -ErrorAction Stop
             if (path == "/ws/browser")
             {
                 await browserHandler.HandleAsync(context);
-                return;
-            }
-
-            if (path == "/ws/hub/mux")
-            {
-                await hubMuxHandler.HandleAsync(context);
-                return;
-            }
-
-            if (path == "/ws/hub/state")
-            {
-                await hubStateHandler.HandleAsync(context);
                 return;
             }
 

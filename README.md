@@ -34,7 +34,7 @@ Instead of splitting agent chats, terminal CLIs, diffs and app previews across s
 
 Open the same workspace from desktop, tablet or phone over a trusted LAN, private VPN or **[tlbx Link](https://lnk.tlbx.ai)** (encrypted WebRTC, no inbound port forwarding). Sessions stay alive on the host when the browser disconnects, while the host remains awake and online. Your agent provider's usual charges still apply.
 
-**[Install tlbx](https://tlbx.ai/install)** · **[Agent Controller & ACP](https://tlbx.ai/agent-controller)** · **[ADE guide](https://tlbx.ai/agentic-development-environment)** · **[Explore the features](https://tlbx.ai/features)** · **[How it works](https://tlbx.ai/architecture)** · **[tlbx vs T3 Code](https://tlbx.ai/t3code-alternative)**
+**[Install tlbx](https://tlbx.ai/install)** · **[Agent Controller & ACP](https://tlbx.ai/agent-controller)** · **[ADE guide](https://tlbx.ai/agentic-development-environment)** · **[Explore the features](https://tlbx.ai/features)** · **[How it works](https://tlbx.ai/architecture)**
 
 ## Product screenshots
 
@@ -127,11 +127,14 @@ These commands install the current stable release. Add `--dev` on macOS/Linux or
 
 **[tlbx Link — lnk.tlbx.ai](https://lnk.tlbx.ai)** opens your real tlbx workspace through encrypted WebRTC. A direct connection is preferred; relay fallback carries encrypted traffic when the networks prevent a direct path. The host needs no inbound port forwarding.
 
-1. On the host, open `https://localhost:<port>` and go to **Settings → Security & Access → tlbx Link**, or open `https://localhost:<port>/connect.html` directly. Confirm the installation password and generate the connection files.
-2. Open Link and upload the **public registration** file. Import the **private access** file in a trusted browser, then choose the saved computer.
-3. Return from the same browser profile or install Link as a PWA. Each computer has its own access key; the overview keeps your saved machines together.
+On a host with **Link v3**, use a separate invitation for each computer or device.
 
-Private access keys are saved as non-extractable WebCrypto keys in that browser profile, not uploaded to Link. Clearing browser data removes the saved access. Keep the private access file secure: it grants access until revoked or replaced locally on the host. Key generation requires direct HTTPS localhost access and a fresh installation-password confirmation; Link, LAN, preview and proxy requests cannot generate keys.
+1. In a trusted browser, open [Link](https://lnk.tlbx.ai) and create a scope. Store its recovery key securely.
+2. Choose **+ Add Machine**. On the host, open tlbx on localhost, unlock **Settings → Link** with the local password, paste the invitation and select **Connect to Scope**.
+3. To connect another browser or the [iPhone and iPad app](docs/IOS_SUPPORT.md), choose **+ Add Browser** in the trusted browser. Paste the new invitation on the device. For a QR code, use **Link → Add Mobile Device** on the host.
+4. Open the computer in Link and enter **that computer’s tlbx password**. Each paired browser or computer signs in separately. Reconnecting with a valid session skips this prompt.
+
+Invitations pair one device and expire after 15 minutes. Keep them private. Update every linked host to enforce password sign-in. Logging out, session expiry, a host restart or a password change can require signing in again. Revoke a lost device in Link.
 
 Link currently buffers HTTP request/response bodies up to 20 MiB; streaming HTTP responses such as server-sent events are not supported through the tunnel. Direct HTTPS remains available for those workflows.
 

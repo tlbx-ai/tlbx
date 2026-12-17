@@ -22,8 +22,6 @@ using Ai.Tlbx.Ade.Server.Services.Hosting;
 using Ai.Tlbx.Ade.Server.Services.Share;
 using Ai.Tlbx.Ade.Server.Services.Security;
 using Ai.Tlbx.Ade.Server.Services.Power;
-using Ai.Tlbx.Ade.Server.Services.Hub;
-using Ai.Tlbx.Ade.Server.Services.Spaces;
 using Microsoft.AspNetCore.ResponseCompression;
 
 namespace Ai.Tlbx.Ade.Server.Startup;
@@ -116,10 +114,11 @@ public static class ServerSetup
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default);
-            options.SerializerOptions.TypeInfoResolverChain.Insert(0, Services.Boards.BoardJsonContext.Default);
         });
 
         builder.Services.AddSingleton(settingsService);
+        builder.Services.AddSingleton(_ => new Services.Secrets.SecretVault(
+            settingsService.SettingsDirectory, settingsService.SecretStorage));
         Services.Mcp.TlbxMcpEndpoints.AddServices(builder.Services);
         builder.Services.AddSingleton(runtimeOptions);
         builder.Services.AddSingleton(runtimeOptions.ServiceIdentity);
@@ -149,6 +148,7 @@ public static class ServerSetup
                 : WindowsFirewallService.ManagedRuleName));
         builder.Services.AddSingleton<MainBrowserService>();
         builder.Services.AddSingleton<BackgroundImageService>();
+        builder.Services.AddSingleton<Services.Mods.ModStorageService>();
         builder.Services.AddSingleton<ClipboardService>();
         builder.Services.AddSingleton<SystemSleepInhibitorService>();
         builder.Services.AddSingleton<SessionControlStateService>();
@@ -158,6 +158,7 @@ public static class ServerSetup
         builder.Services.AddSingleton<SessionContextSnapshotService>();
         builder.Services.AddSingleton<Services.Android.IosMacDeviceService>();
         builder.Services.AddSingleton<Services.Android.AndroidDeviceService>();
+        builder.Services.AddSingleton<Services.ComputerUse.ComputerUseService>();
         builder.Services.AddSingleton<Services.Android.DeviceStreamWebSocketHandler>();
         builder.Services.AddSingleton<Ai.Tlbx.Ade.Server.Services.Mcp.McpSessionEnvironmentTracker>();
         builder.Services.AddSingleton<SessionLayoutStateService>();
@@ -165,10 +166,15 @@ public static class ServerSetup
         builder.Services.AddSingleton<SessionHeatService>();
         builder.Services.AddSingleton<IManagerBarQueueRuntime, ManagerBarQueueRuntime>();
         builder.Services.AddSingleton<ManagerBarQueueService>();
+        builder.Services.AddSingleton<SessionDraftSyncService>();
         builder.Services.AddSingleton<AiCliProfileService>();
         builder.Services.AddSingleton<AiCliCapabilityService>();
         builder.Services.AddSingleton<AcpAgentCatalogService>();
         builder.Services.AddSingleton<AgentControllerInstallationService>();
+        builder.Services.AddSingleton<SystemHealthService>();
+        builder.Services.AddSingleton<UsageHistoryService>();
+        builder.Services.AddSingleton<Services.Voice.AiProviderSettings>();
+        builder.Services.AddSingleton<AgentSideQuestionService>();
         builder.Services.AddSingleton<ConversationIndexService>();
         builder.Services.AddSingleton<SessionForegroundProcessService>();
         builder.Services.AddSingleton<SessionAgentFeedService>();
@@ -200,20 +206,17 @@ public static class ServerSetup
         builder.Services.AddSingleton<InputHistoryService>();
         builder.Services.AddSingleton<ControlPlaneService>();
         builder.Services.AddSingleton<ActionGraphService>();
-        builder.Services.AddSingleton<Services.Boards.BoardService>();
-        builder.Services.AddSingleton<SpaceService>();
         builder.Services.AddSingleton<SessionPathAllowlistService>();
         builder.Services.AddSingleton<GitWatcherService>();
         builder.Services.AddSingleton<SessionGitMetadataService>();
         builder.Services.AddSingleton<SessionCloseCleanupService>();
         builder.Services.AddSingleton<CommandService>();
         builder.Services.AddSingleton<ShutdownService>();
-        builder.Services.AddSingleton<HubService>();
-        builder.Services.AddSingleton<Services.Connect.ConnectService>();
+        builder.Services.AddSingleton<Services.Connect.ConnectV3Service>();
+        builder.Services.AddSingleton<Services.Connect.ConnectV3PeerSessionService>();
         builder.Services.AddSingleton<Services.Connect.ConnectProvisioningGate>();
-        builder.Services.AddHostedService(static services => services.GetRequiredService<Services.Connect.ConnectService>());
-        builder.Services.AddSingleton<HubMuxWebSocketHandler>();
-        builder.Services.AddSingleton<HubStateWebSocketHandler>();
+        builder.Services.AddHostedService(static services => services.GetRequiredService<Services.Connect.ConnectV3Service>());
+        builder.Services.AddHostedService(static services => services.GetRequiredService<Services.Connect.ConnectV3PeerSessionService>());
         builder.Services.AddSingleton(sp =>
         {
             return BrowserPreviewOriginService.Create(runtimeOptions.Port);
@@ -398,6 +401,10 @@ public static class ServerSetup
                 var stampedHtml = StaticAssetCacheHeaders.StampHtmlAssetUrls(
                     PwaManifest.WithServerNameHtml(html, Environment.MachineName),
                     sourceDevAssetVersion ?? "dev");
+                if (string.Equals(path, "/index.html", StringComparison.OrdinalIgnoreCase))
+                {
+                    stampedHtml = InjectModStylesheets(stampedHtml, app.Services.GetRequiredService<Services.Mods.ModStorageService>(), context.Request);
+                }
 
                 context.Response.StatusCode = StatusCodes.Status200OK;
                 context.Response.ContentType = "text/html; charset=utf-8";
@@ -424,11 +431,26 @@ public static class ServerSetup
                 await next();
                 return;
             }
+            var renderedHtml = PwaManifest.WithServerNameHtml(html, Environment.MachineName);
+            if (string.Equals(path, "/index.html", StringComparison.OrdinalIgnoreCase))
+            {
+                renderedHtml = InjectModStylesheets(renderedHtml, app.Services.GetRequiredService<Services.Mods.ModStorageService>(), context.Request);
+            }
+            var eTag = StaticAssetCacheHeaders.CreateContentETag(renderedHtml);
             context.Response.ContentType = "text/html; charset=utf-8";
             context.Response.Headers.CacheControl = "no-cache, must-revalidate";
+            context.Response.Headers.ETag = eTag;
+            var ifNoneMatch = context.Request.Headers.IfNoneMatch.ToString();
+            if (!string.IsNullOrEmpty(ifNoneMatch)
+                && (ifNoneMatch.Contains('*', StringComparison.Ordinal)
+                    || ifNoneMatch.Split(',').Any(tag => string.Equals(tag.Trim(), eTag, StringComparison.Ordinal))))
+            {
+                context.Response.StatusCode = StatusCodes.Status304NotModified;
+                return;
+            }
             if (HttpMethods.IsGet(context.Request.Method))
             {
-                await context.Response.WriteAsync(PwaManifest.WithServerNameHtml(html, Environment.MachineName), context.RequestAborted);
+                await context.Response.WriteAsync(renderedHtml, context.RequestAborted);
             }
         });
 
@@ -474,7 +496,7 @@ public static class ServerSetup
                     ctx.Context.Response.Headers.Pragma = "no-cache";
 #else
                     // Let StaticFileMiddleware keep its built-in per-file validators.
-                    ctx.Context.Response.Headers.CacheControl = StaticAssetCacheHeaders.GetCacheControl(path);
+                    ctx.Context.Response.Headers.CacheControl = StaticAssetCacheHeaders.GetCacheControl(path, ctx.Context.Request.QueryString.Value);
 #endif
                 }
             }
@@ -569,7 +591,7 @@ public static class ServerSetup
                $"script-src 'self' 'wasm-unsafe-eval'{devAssetSource}; " +
                "worker-src 'self' blob:; " +
                $"style-src 'self' 'unsafe-inline'{devAssetSource}; " +
-               "img-src 'self' data:; " +
+               "img-src 'self' data: blob:; " +
                $"font-src 'self' data:{devAssetSource}; " +
                "connect-src 'self' ws: wss: https://builds.tlbx.ai https://midterm.tlbx.ai; " +
                $"frame-src {string.Join(' ', frameSources)}; " +
@@ -588,6 +610,19 @@ public static class ServerSetup
         // The dev overlay must rewrite that HTML before ordinary compressed serving.
         using var reader = new StreamReader(compressed ? new BrotliStream(stream, CompressionMode.Decompress) : stream);
         return await reader.ReadToEndAsync(ct);
+    }
+
+    private static string InjectModStylesheets(string html, Services.Mods.ModStorageService modStorage, HttpRequest request)
+    {
+        var tags = modStorage.BuildHeadStylesheetTags(request);
+        if (string.IsNullOrEmpty(tags))
+        {
+            return html;
+        }
+
+        const string closingHead = "</head>";
+        var idx = html.IndexOf(closingHead, StringComparison.OrdinalIgnoreCase);
+        return idx < 0 ? html : html.Insert(idx, tags);
     }
 
     private static bool IsLocalDevAssetRequest(HttpRequest request) =>

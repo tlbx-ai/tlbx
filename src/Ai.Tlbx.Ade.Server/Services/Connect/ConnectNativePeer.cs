@@ -70,6 +70,12 @@ internal sealed class ConnectNativePeer : IAsyncDisposable
             {
                 if (transport._closed != 0) { transport._api.DeletePeer(peer); throw new IOException("Connect closed during initialization."); }
                 transport._peer = peer;
+                if (configuration.IsInitiator == true)
+                {
+                    var ch = transport._api.CreateDataChannel(peer, "tlbx", transport._ownerToken);
+                    Volatile.Write(ref transport._channel, ch);
+                    transport._api.StartOffer(peer);
+                }
             }
             return transport;
         }
@@ -96,6 +102,15 @@ internal sealed class ConnectNativePeer : IAsyncDisposable
                     throw new InvalidDataException("Exactly one bounded Connect offer is required.");
                 _offered = true;
                 _api.ApplyOffer(_peer, signal.Sdp);
+                foreach (var candidate in _pending) AddCandidate(candidate);
+                _pending.Clear();
+            }
+            else if (signal.Type == "answer")
+            {
+                if (_offered || string.IsNullOrEmpty(signal.Sdp) || signal.Sdp.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(signal.Sdp) > 65536)
+                    throw new InvalidDataException("Exactly one bounded Connect answer is required.");
+                _offered = true;
+                _api.ApplyAnswer(_peer, signal.Sdp);
                 foreach (var candidate in _pending) AddCandidate(candidate);
                 _pending.Clear();
             }
@@ -235,8 +250,9 @@ internal sealed class ConnectNativePeer : IAsyncDisposable
         var owner = Owner(token); if (owner is null) return;
         try
         {
-            if (Text(type, 16) != "answer") throw new InvalidDataException("Unexpected local Connect description.");
-            owner.Emit(new ConnectSignal { Type = "answer", Sdp = Text(sdp, 65536) });
+            var descType = Text(type, 16);
+            if (descType is not ("answer" or "offer")) throw new InvalidDataException("Unexpected local Connect description.");
+            owner.Emit(new ConnectSignal { Type = descType, Sdp = Text(sdp, 65536) });
         }
         catch (Exception) { owner.Fail(); }
     }

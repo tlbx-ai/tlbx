@@ -6,7 +6,7 @@ import {
   formatPercent,
   resolveTurnModelDisplayLabel,
 } from './runtimeStatsFormatting';
-import { createAttachmentControl } from './attachmentView';
+import { createAttachmentControl, inlineUserImagesAndFilterAttachments } from './attachmentView';
 import {
   createToolActivityDisclosure,
   localizeToolPresentationLabel,
@@ -542,11 +542,11 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
       article.appendChild(actions);
     }
 
-    const attachmentBlock = createHistoryAttachmentBlock(sessionId, entry.attachments);
-    if (attachmentBlock) {
-      article.appendChild(attachmentBlock);
-    }
-
+    const attachmentBlock = createHistoryAttachmentBlock(
+      sessionId,
+      inlineUserImagesAndFilterAttachments(article, sessionId, entry, showAgentTechnicalDetails()),
+    );
+    if (attachmentBlock) article.appendChild(attachmentBlock);
     if (entry.actions?.length) {
       article.appendChild(createHistoryActionBlock(sessionId, entry.actions));
     }
@@ -1225,15 +1225,9 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
     sessionId: string,
     attachments: readonly AppServerControlAttachmentReference[] | undefined,
   ): HTMLElement | null {
-    if (!attachments?.length) {
-      return null;
-    }
-
+    if (!attachments?.length) return null;
     const container = document.createElement('div');
     container.className = 'agent-history-attachments';
-    // Restored native images can live in a provider-owned cache outside cwd.
-    // Register these exact paths before loading; the file endpoint continues
-    // to enforce session access even if this request fails.
     const accessReady = registerFilePaths(
       sessionId,
       attachments.map((attachment) => attachment.path),

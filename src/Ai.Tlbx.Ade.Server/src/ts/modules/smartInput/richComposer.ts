@@ -48,6 +48,7 @@ import {
   moveRichTableCell,
   pasteRichSlice,
   replaceBookmarkedRichAttachment,
+  richComposerAttachmentCaretAnchors,
   richComposerOwnsShortcut,
   restoreRichComposerSelection,
   richComposerTrailingParagraph,
@@ -55,6 +56,8 @@ import {
 
 export interface RichComposerCallbacks {
   changed: (sessionId: string, draft: SmartInputComposerDraft, edited: boolean) => void;
+  suggestion?: (sessionId: string) => string | undefined;
+  dismissSuggestion?: (sessionId: string) => void;
   keydown: (event: KeyboardEvent) => boolean;
   focus: () => void;
   submissionChanged: () => void;
@@ -65,6 +68,14 @@ export interface RichComposerCallbacks {
     original?: AppServerControlComposerDraftAttachment,
     signal?: AbortSignal,
   ) => Promise<AppServerControlComposerDraftAttachment>;
+  stageFileOptimistic?: (
+    sessionId: string,
+    file: File,
+    signal?: AbortSignal,
+  ) => {
+    attachment: AppServerControlComposerDraftAttachment;
+    done: Promise<AppServerControlComposerDraftAttachment>;
+  };
   stageText: (
     sessionId: string,
     text: string,
@@ -97,6 +108,7 @@ export class RichComposer {
   private fileTarget: PendingBookmark | null = null;
   private selectingWithPointer = false;
   private readonly mount = document.createElement('div');
+  private readonly suggestionButton = document.createElement('button');
   private readonly error = document.createElement('span');
   private readonly retry = document.createElement('button');
   private readonly cancelPaste = document.createElement('button');
@@ -111,6 +123,16 @@ export class RichComposer {
 
   constructor(private readonly callbacks: RichComposerCallbacks) {
     this.mount.className = 'rich-composer-content';
+    this.suggestionButton.className = 'rich-composer-suggestion';
+    this.suggestionButton.type = 'button';
+    this.suggestionButton.hidden = true;
+    this.suggestionButton.textContent = 'Tab';
+    this.suggestionButton.setAttribute('aria-keyshortcuts', 'Tab');
+    this.suggestionButton.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+    });
+    this.suggestionButton.addEventListener('click', () => this.consumeSuggestion(true));
+    this.mount.append(this.suggestionButton);
     this.host.className = 'smart-input-rich-composer';
     this.host.hidden = true;
     this.toolbar.className = 'rich-composer-tools';
@@ -258,6 +280,7 @@ export class RichComposer {
       }),
       keymap(baseKeymap),
       richComposerTrailingParagraph(),
+      richComposerAttachmentCaretAnchors(),
       tableEditing(),
     ];
   }
@@ -300,6 +323,45 @@ export class RichComposer {
     this.renderError();
   }
 
+  refreshSuggestion(): void {
+    if (this.view) this.syncPlaceholder(this.view.state.doc);
+  }
+
+  private currentSuggestion(doc: ProseMirrorNode): string | undefined {
+    const id = this.sessionId;
+    if (
+      !id ||
+      !this.isActive(id) ||
+      this.isSubmitting(id) ||
+      doc.childCount !== 1 ||
+      doc.firstChild?.type.name !== 'paragraph' ||
+      doc.firstChild.content.size !== 0 ||
+      this.callbacks.attachments(id).length > 0
+    )
+      return;
+    return this.callbacks.suggestion?.(id);
+  }
+
+  private consumeSuggestion(accept: boolean): boolean {
+    const view = this.view;
+    if (!view?.editable || view.composing || !this.sessionId || this.suggestionButton.hidden)
+      return false;
+    const text = this.currentSuggestion(view.state.doc);
+    if (!text || text !== this.suggestionButton.title) return false;
+    this.callbacks.dismissSuggestion?.(this.sessionId);
+    if (accept) {
+      // Insert literal text via one undoable transaction, bypassing paste/attachment detection.
+      const tr = closeHistory(view.state.tr);
+      for (const [index, line] of text.split(/\r?\n/).entries()) {
+        if (index) tr.replaceSelectionWith(richNode('hard_break').create());
+        if (line) tr.insertText(line);
+      }
+      view.dispatch(tr.scrollIntoView());
+      view.focus();
+    } else this.refreshSuggestion();
+    return true;
+  }
+
   private syncPlaceholder(doc: ProseMirrorNode): void {
     const dom = this.view?.dom;
     if (!dom) return;
@@ -321,7 +383,13 @@ export class RichComposer {
       isCompactViewport ? 'smartInput.placeholderMobile' : 'smartInput.placeholder',
     );
     dom.dataset.empty = hasContent ? 'false' : 'true';
-    dom.dataset.placeholder = placeholder;
+    const suggestion = this.currentSuggestion(doc);
+    this.suggestionButton.hidden = !suggestion;
+    this.suggestionButton.title = suggestion ?? '';
+    this.suggestionButton.setAttribute('aria-label', t('smartInput.acceptSuggestion'));
+    dom.dataset.placeholder = suggestion ?? placeholder;
+    if (suggestion) dom.setAttribute('aria-description', suggestion);
+    else dom.removeAttribute('aria-description');
     dom.setAttribute('aria-label', placeholder);
   }
 
@@ -386,6 +454,19 @@ export class RichComposer {
           return true;
         }
         if (!richComposerOwnsShortcut(view.state, event, view.composing)) return false;
+        if (
+          (event.key === 'Tab' || event.key === 'Escape') &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.repeat &&
+          !event.defaultPrevented &&
+          this.consumeSuggestion(event.key === 'Tab')
+        ) {
+          event.preventDefault();
+          return true;
+        }
         return this.callbacks.keydown(event);
       },
       handleDOMEvents: {
@@ -674,6 +755,7 @@ export class RichComposer {
     if (this.sessionId === sessionId) {
       if (value) this.closePopups();
       this.host.inert = value;
+      this.refreshSuggestion();
       this.host.setAttribute('aria-busy', value ? 'true' : 'false');
       if (this.view?.editable === value) {
         this.view.setProps({ editable: () => !this.submitting.has(sessionId) });
@@ -769,7 +851,7 @@ export class RichComposer {
   }
   private open(id: string, position?: number): void {
     const attachment = this.resolve(id);
-    if (!attachment || !this.sessionId) return;
+    if (!attachment || !this.sessionId || !attachment.uploadedPath) return;
     const annotation =
       attachment.kind === 'image' && position !== undefined
         ? this.createImageAnnotationBinding(position, id, attachment)
@@ -781,6 +863,34 @@ export class RichComposer {
     if (!view || String(view.state.doc.nodeAt(position)?.attrs.referenceId) !== id) return;
     view.dispatch(closeHistory(view.state.tr).delete(position, position + 1));
     view.focus();
+  }
+  private removeAttachmentById(sessionId: string, id: string): void {
+    const saved = this.editors.get(sessionId);
+    if (!saved) return;
+    const positions: number[] = [];
+    saved.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'attachment' && String(node.attrs.referenceId) === id) {
+        positions.push(pos);
+      }
+    });
+    if (positions.length === 0) return;
+    const tr = closeHistory(saved.state.tr);
+    for (let i = positions.length - 1; i >= 0; i--) {
+      const pos = positions[i];
+      if (pos !== undefined) tr.delete(pos, pos + 1);
+    }
+    if (this.sessionId === sessionId && this.view) {
+      this.view.dispatch(tr);
+    } else {
+      const state = saved.state.apply(tr);
+      const draft = draftFromRichDocument(
+        saved.draft,
+        state.doc,
+        state.selection.toJSON() as Record<string, unknown>,
+      );
+      this.editors.set(sessionId, { state, draft, generation: saved.generation });
+      this.callbacks.changed(sessionId, draft, tr.docChanged);
+    }
   }
   private createImageAnnotationBinding(
     position: number,
@@ -883,7 +993,12 @@ export class RichComposer {
       : null;
   }
 
-  private pasteSlice(sessionId: string, slice: Slice, selection: Selection): void {
+  private pasteSlice(
+    sessionId: string,
+    slice: Slice,
+    selection: Selection,
+    insertedReferenceIds: readonly string[] = [],
+  ): void {
     const saved = this.editors.get(sessionId);
     if (!saved) throw new Error(t('smartInput.richTargetChanged'));
     pasteRichSlice(
@@ -899,6 +1014,37 @@ export class RichComposer {
       selection,
       slice,
     );
+    this.scrollInsertedIntoView(sessionId, insertedReferenceIds);
+  }
+
+  private scrollInsertedIntoView(sessionId: string, insertedReferenceIds: readonly string[]): void {
+    if (this.sessionId !== sessionId || !this.view) return;
+    const lastRefId = insertedReferenceIds[insertedReferenceIds.length - 1];
+    const scrollTarget = (): void => {
+      if (this.sessionId !== sessionId || !this.view) return;
+      const chip = lastRefId
+        ? this.mount.querySelector<HTMLElement>(`[data-staging-ref="${CSS.escape(lastRefId)}"]`)
+        : null;
+      if (chip) {
+        chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const img = chip.querySelector('img');
+        if (img && !img.complete) {
+          img.addEventListener(
+            'load',
+            () => {
+              chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            },
+            { once: true },
+          );
+        }
+        return;
+      }
+      const domPos = this.view.domAtPos(this.view.state.selection.head);
+      const node = domPos.node;
+      const el = node instanceof HTMLElement ? node : node.parentElement;
+      el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    requestAnimationFrame(scrollTarget);
   }
 
   private handlePaste(event: ClipboardEvent): boolean {
@@ -934,6 +1080,12 @@ export class RichComposer {
     if (!data.html && !data.text && !data.files.length) return;
     const saved = this.editors.get(sessionId);
     if (!saved) return;
+    const largeText =
+      !data.html && !data.files.length && shouldConvertPastedTextToSmartInputReference(data.text);
+    if (!largeText && this.callbacks.stageFileOptimistic) {
+      this.insertClipboardOptimistic(sessionId, data, selection);
+      return;
+    }
     const pending = {
       sessionId,
       bookmark: (selection ?? saved.state.selection).getBookmark(),
@@ -965,10 +1117,20 @@ export class RichComposer {
       resolvedData ??= largeText
         ? { html: '', text: '', files: [] }
         : materializeRichClipboardImages(data);
-      for (const file of resolvedData.files) {
+      const uniqueFiles = Array.from(new Set(resolvedData.files)).filter(
+        (file) => !uploaded.has(file),
+      );
+      if (uniqueFiles.length > 0) {
         assertTarget();
-        if (!uploaded.has(file))
-          uploaded.set(file, await this.callbacks.stageFile(sessionId, file, undefined, signal));
+        const stagedAttachments = await Promise.all(
+          uniqueFiles.map((file) => this.callbacks.stageFile(sessionId, file, undefined, signal)),
+        );
+        assertTarget();
+        for (let i = 0; i < uniqueFiles.length; i++) {
+          const f = uniqueFiles[i];
+          const att = stagedAttachments[i];
+          if (f && att) uploaded.set(f, att);
+        }
       }
       return {
         data: resolvedData,
@@ -990,7 +1152,7 @@ export class RichComposer {
         );
         const slice = richClipboardSlice(staged.data, staged.ids, valid);
         const selection = pending.bookmark.resolve(current.state.doc);
-        this.pasteSlice(sessionId, slice, selection);
+        this.pasteSlice(sessionId, slice, selection, staged.ids);
         this.failures.delete(pending);
         this.bookmarks.delete(pending);
         this.renderError();
@@ -1013,5 +1175,66 @@ export class RichComposer {
       }
     };
     void this.callbacks.pending(sessionId, action);
+  }
+
+  private insertClipboardOptimistic(
+    sessionId: string,
+    data: RichClipboardData,
+    selection?: Selection,
+  ): void {
+    const stageOptimistic = this.callbacks.stageFileOptimistic;
+    const saved = this.editors.get(sessionId);
+    const signal = this.lifetimes.get(sessionId)?.signal;
+    if (!stageOptimistic || !saved || !signal || signal.aborted) return;
+
+    const resolvedData = materializeRichClipboardImages(data);
+    const uniqueFiles = Array.from(new Set(resolvedData.files));
+    const stagedMap = new Map<File, AppServerControlComposerDraftAttachment>();
+    const backgroundUploads: Array<{
+      id: string;
+      done: Promise<AppServerControlComposerDraftAttachment>;
+    }> = [];
+    for (const file of uniqueFiles) {
+      const staged = stageOptimistic(sessionId, file, signal);
+      stagedMap.set(file, staged.attachment);
+      backgroundUploads.push({ id: staged.attachment.id, done: staged.done });
+    }
+
+    const ids = richClipboardReferenceIds(resolvedData, (file) => stagedMap.get(file)?.id ?? '');
+    const valid = new Set(this.callbacks.attachments(sessionId).map((a) => a.id));
+    const slice = richClipboardSlice(resolvedData, ids, valid);
+    const targetSelection = selection ?? saved.state.selection;
+    this.pasteSlice(sessionId, slice, targetSelection, ids);
+
+    if (backgroundUploads.length === 0) return;
+    const generation = saved.generation;
+    void this.callbacks.pending(sessionId, async () => {
+      const settled = await Promise.allSettled(
+        backgroundUploads.map(async ({ id, done }) => {
+          try {
+            await done;
+          } catch (error) {
+            if (!signal.aborted && this.editors.get(sessionId)?.generation === generation) {
+              this.removeAttachmentById(sessionId, id);
+            }
+            throw error;
+          } finally {
+            if (!signal.aborted && this.editors.get(sessionId)?.generation === generation) {
+              for (const refresh of this.refreshers) refresh();
+            }
+          }
+        }),
+      );
+      const firstError = settled.find(
+        (result): result is PromiseRejectedResult => result.status === 'rejected',
+      );
+      if (firstError && !signal.aborted && this.editors.get(sessionId)?.generation === generation) {
+        const message =
+          firstError.reason instanceof Error
+            ? firstError.reason.message
+            : t('smartInput.attachmentUploadFailed');
+        this.callbacks.notice(message);
+      }
+    });
   }
 }

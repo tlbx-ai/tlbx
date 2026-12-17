@@ -1,24 +1,48 @@
 import type {
   AppServerControlHistorySnapshot,
   AppServerControlUsageSummary,
+  UsageHistoryResponse,
 } from '../../api/types';
-import { getAppServerControlUsage } from '../../api/client';
+import { getAppServerControlUsage, getUsageHistory } from '../../api/client';
 import { $activeSessionId, getSession } from '../../stores';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
-import { t } from '../i18n';
-import { renderUsageView } from './usageView';
+import { getCurrentLocale, t } from '../i18n';
+import { renderUsageHistoryView, renderUsageView } from './usageView';
 
-export type SessionTool = 'status' | 'usage' | 'resume' | 'compact' | 'goal' | 'help' | 'handoff';
+export type SessionDetailsSection = 'status' | 'usage' | 'history' | 'help';
+export type SessionTool =
+  | 'status'
+  | 'usage'
+  | 'history'
+  | 'resume'
+  | 'compact'
+  | 'goal'
+  | 'help'
+  | 'handoff'
+  | 'fork'
+  | 'btw'
+  | 'rewind'
+  | 'rename'
+  | 'clear'
+  | 'model'
+  | 'effort'
+  | 'fast';
 export interface AgentCommand {
   name: string;
   description: string;
   inputHint?: string | null | undefined;
   local: boolean;
+  acceptsArgs?: boolean;
+  requiresArgs?: boolean;
 }
 interface SessionView {
   snapshot: AppServerControlHistorySnapshot;
   connected: boolean;
+  suggestion?: string | undefined;
+  dismissed?: boolean;
+  suggestionTurnId?: string | null | undefined;
+  activity?: AppServerControlUsageSummary['activity'];
   refreshing: boolean;
   error: string;
 }
@@ -29,13 +53,18 @@ interface DetailRow {
 }
 const views = new Map<string, SessionView>();
 const triggers = new Map<string, HTMLButtonElement>();
-let actionHandler: ((sessionId: string, action: SessionTool) => void | Promise<void>) | null = null;
+let actionHandler:
+  ((sessionId: string, action: SessionTool, args?: string) => void | Promise<void>) | null = null;
 let opened: {
   sessionId: string;
-  section: 'status' | 'usage' | 'help';
+  section: SessionDetailsSection;
   dialog: HTMLDialogElement;
   release: () => void;
 } | null = null;
+let historyDays = 30;
+let historyData: UsageHistoryResponse | null = null;
+let historyLoading = false;
+let historyError = '';
 
 export function sessionToolText(key: string): string {
   return t(`agentSession.${key}`);
@@ -63,6 +92,10 @@ export function selectOpenAgentSession(
   return false;
 }
 
+export function hasNativeMidTurnSteer(sessionId: string): boolean {
+  return views.get(sessionId)?.snapshot.session.supportsNativeMidTurnSteer === true;
+}
+
 export function getAgentSessionResumeCapability(sessionId: string): {
   supported: boolean;
   agentName: string | null;
@@ -79,52 +112,179 @@ export function getAgentSessionResumeCapability(sessionId: string): {
   return { supported, agentName };
 }
 
-export function getAgentSessionCommands(sessionId: string): AgentCommand[] {
-  const snapshot = views.get(sessionId)?.snapshot;
-  const commands: AgentCommand[] = ['status', 'usage', 'help', 'handoff'].map((name) => ({
-    name,
-    description: sessionToolText(`command.${name}`),
-    local: true,
-  }));
+function appendBuiltinProviderCommands(
+  commands: AgentCommand[],
+  sessionId: string,
+  snapshot: AppServerControlHistorySnapshot | undefined,
+): void {
   if (snapshot?.provider === 'codex' || snapshot?.provider === 'claude') {
-    for (const name of ['resume', 'compact', 'goal'])
-      commands.push({ name, description: sessionToolText(`command.${name}`), local: true });
-  } else if (getAgentSessionResumeCapability(sessionId).supported) {
+    commands.push(
+      { name: 'resume', description: sessionToolText('command.resume'), local: true },
+      {
+        name: 'compact',
+        description: sessionToolText('command.compact'),
+        inputHint: '[focus instructions]',
+        local: true,
+        acceptsArgs: true,
+      },
+      { name: 'goal', description: sessionToolText('command.goal'), local: true },
+    );
+    return;
+  }
+  if (getAgentSessionResumeCapability(sessionId).supported) {
     commands.push({
       name: 'resume',
       description: sessionToolText('command.resume'),
       local: true,
     });
   }
+  const supportsCompact =
+    snapshot?.provider === 'opencode' ||
+    Boolean(
+      snapshot?.session.availableCommands?.some(
+        (c) => c.name.replace(/^\/+/, '').toLowerCase() === 'compact',
+      ),
+    );
+  if (supportsCompact) {
+    commands.push({
+      name: 'compact',
+      description: sessionToolText('command.compact'),
+      inputHint: '[focus instructions]',
+      local: true,
+      acceptsArgs: true,
+    });
+  }
+}
+
+function appendProviderCommands(
+  commands: AgentCommand[],
+  sessionId: string,
+  snapshot: AppServerControlHistorySnapshot | undefined,
+): void {
+  appendBuiltinProviderCommands(commands, sessionId, snapshot);
   for (const command of snapshot?.session.availableCommands ?? []) {
     const name = command.name.replace(/^\/+/, '');
-    if (!commands.some((entry) => entry.name === name))
+    if (!commands.some((entry) => entry.name.toLowerCase() === name.toLowerCase())) {
       commands.push({
         name,
         description: command.description ?? '',
         inputHint: command.inputHint,
-        // Grok's /context is a TUI-only overlay that produces no ACP output; route it to tlbx's Usage panel.
         local: snapshot?.provider === 'grok' && name.toLowerCase() === 'context',
       });
+    }
   }
+}
+
+export function getAgentSessionCommands(sessionId: string): AgentCommand[] {
+  const snapshot = views.get(sessionId)?.snapshot;
+  const commands: AgentCommand[] = [
+    {
+      name: 'btw',
+      description: sessionToolText('command.btw'),
+      inputHint: '<question>',
+      local: true,
+      acceptsArgs: true,
+      requiresArgs: true,
+    },
+    {
+      name: 'fork',
+      description: sessionToolText('command.fork'),
+      inputHint: '[title]',
+      local: true,
+      acceptsArgs: true,
+    },
+    { name: 'usage', description: sessionToolText('command.usage'), local: true },
+    { name: 'history', description: sessionToolText('command.history'), local: true },
+    { name: 'status', description: sessionToolText('command.status'), local: true },
+    { name: 'help', description: sessionToolText('command.help'), local: true },
+    { name: 'handoff', description: sessionToolText('command.handoff'), local: true },
+    {
+      name: 'rename',
+      description: sessionToolText('command.rename'),
+      inputHint: '<title>',
+      local: true,
+      acceptsArgs: true,
+      requiresArgs: true,
+    },
+    { name: 'clear', description: sessionToolText('command.clear'), local: true },
+    {
+      name: 'rewind',
+      description: sessionToolText('command.rewind'),
+      inputHint: '[redo]',
+      local: true,
+      acceptsArgs: true,
+    },
+    {
+      name: 'model',
+      description: sessionToolText('command.model'),
+      inputHint: '[model]',
+      local: true,
+      acceptsArgs: true,
+    },
+    {
+      name: 'effort',
+      description: sessionToolText('command.effort'),
+      inputHint: '[low|medium|high|max]',
+      local: true,
+      acceptsArgs: true,
+    },
+    {
+      name: 'fast',
+      description: sessionToolText('command.fast'),
+      inputHint: '[on|off]',
+      local: true,
+      acceptsArgs: true,
+    },
+  ];
+  appendProviderCommands(commands, sessionId, snapshot);
   return commands;
+}
+
+let suggestionChanged: ((sessionId: string) => void) | undefined;
+
+export function onPromptSuggestionChanged(handler: (sessionId: string) => void): void {
+  suggestionChanged = handler;
+}
+
+export function getPromptSuggestion(sessionId: string): string | undefined {
+  const view = views.get(sessionId);
+  return view?.connected && !view.dismissed ? view.suggestion : undefined;
+}
+
+export function dismissPromptSuggestion(sessionId: string): void {
+  const view = views.get(sessionId);
+  if (view) view.dismissed = true;
 }
 
 export function syncAgentSessionTools(
   snapshot: AppServerControlHistorySnapshot,
   connected: boolean,
 ): void {
-  const view = views.get(snapshot.sessionId);
-  if (view) {
-    view.snapshot = snapshot;
-    view.connected = connected;
-  } else views.set(snapshot.sessionId, { snapshot, connected, refreshing: false, error: '' });
+  const id = snapshot.sessionId;
+  const previous = getPromptSuggestion(id);
+  const view: SessionView = views.get(id) ?? { snapshot, connected, refreshing: false, error: '' };
+  if (view.snapshot.thread.threadId !== snapshot.thread.threadId) view.activity = null;
+  view.snapshot = snapshot;
+  view.connected = connected;
+  const suggestion =
+    snapshot.session.state === 'ready' &&
+    snapshot.currentTurn.state !== 'running' &&
+    !snapshot.requests.some((request) => request.state === 'open')
+      ? snapshot.session.promptSuggestion?.trim() || undefined
+      : undefined;
+  if (suggestion !== view.suggestion || view.suggestionTurnId !== snapshot.currentTurn.turnId)
+    view.dismissed = false;
+  view.suggestion = suggestion;
+  view.suggestionTurnId = snapshot.currentTurn.turnId;
+  views.set(id, view);
+  if (previous !== getPromptSuggestion(id)) suggestionChanged?.(id);
   updateTrigger(snapshot.sessionId);
   if (opened?.sessionId === snapshot.sessionId) renderDetails();
 }
 
 export function removeAgentSessionTools(sessionId: string): void {
   views.delete(sessionId);
+  suggestionChanged?.(sessionId);
   triggers.get(sessionId)?.remove();
   triggers.delete(sessionId);
   if (opened?.sessionId === sessionId) closeAgentSessionDetails();
@@ -176,13 +336,14 @@ export function closeAgentSessionDetails(): void {
 
 export function openAgentSessionDetails(
   sessionId: string,
-  section: 'status' | 'usage' | 'help' = 'usage',
+  section: SessionDetailsSection = 'usage',
 ): void {
   if ($activeSessionId.get() !== sessionId || !views.has(sessionId)) return;
   if (opened?.sessionId === sessionId) {
     opened.section = section;
     renderDetails();
     if (section === 'usage') void refreshUsage(sessionId);
+    else if (section === 'history') void refreshUsageHistory();
     return;
   }
   closeAgentSessionDetails();
@@ -203,7 +364,7 @@ export function openAgentSessionDetails(
   const tabs = document.createElement('div');
   tabs.className = 'agent-session-tabs';
   tabs.setAttribute('role', 'tablist');
-  for (const tab of ['usage', 'status', 'help'] as const) {
+  for (const tab of ['usage', 'history', 'status', 'help'] as const) {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.section = tab;
@@ -252,7 +413,10 @@ export function openAgentSessionDetails(
   refresh.className = 'agent-session-refresh-btn';
   refresh.dataset.action = 'refresh';
   refresh.innerHTML = `<svg class="agent-session-refresh-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.67"/><path d="M13.5 2.5v3h-3"/></svg><span>${sessionToolText('refresh')}</span>`;
-  refresh.addEventListener('click', () => void refreshUsage(sessionId));
+  refresh.addEventListener('click', () => {
+    if (opened?.section === 'history') void refreshUsageHistory();
+    else void refreshUsage(sessionId);
+  });
   footer.append(footerMeta, refresh);
   dialog.append(header, tabs, content, footer);
   dialog.addEventListener('cancel', (event) => {
@@ -282,6 +446,22 @@ export function openAgentSessionDetails(
   updateTrigger(sessionId);
   tabs.querySelector<HTMLButtonElement>(`[data-section="${section}"]`)?.focus();
   if (section === 'usage') void refreshUsage(sessionId);
+  else if (section === 'history') void refreshUsageHistory();
+}
+
+async function refreshUsageHistory(): Promise<void> {
+  if (historyLoading) return;
+  historyLoading = true;
+  historyError = '';
+  renderDetails();
+  try {
+    historyData = await getUsageHistory(historyDays);
+  } catch (error) {
+    historyError = error instanceof Error ? error.message : String(error);
+  } finally {
+    historyLoading = false;
+    renderDetails();
+  }
 }
 
 async function refreshUsage(sessionId: string): Promise<void> {
@@ -294,6 +474,7 @@ async function refreshUsage(sessionId: string): Promise<void> {
   try {
     const usage = await getAppServerControlUsage(sessionId);
     if (views.get(sessionId) !== view || view.snapshot.thread.threadId !== threadId) return;
+    view.activity = usage.activity;
     view.snapshot = { ...view.snapshot, session: { ...view.snapshot.session, usage } };
     updateTrigger(sessionId);
   } catch (error) {
@@ -377,9 +558,45 @@ function syncUsageFooter(dialog: HTMLDialogElement, view: SessionView, isUsage: 
     footerMeta.hidden = !isUsage;
     footerMeta.textContent =
       isUsage && checkedAt
-        ? `${sessionToolText('checked')} · ${new Date(checkedAt).toLocaleTimeString()}`
+        ? `${sessionToolText('checked')} · ${new Date(checkedAt).toLocaleTimeString(getCurrentLocale())}`
         : '';
   }
+}
+
+function renderUsageOrHistory(
+  usageHost: HTMLElement,
+  section: SessionDetailsSection,
+  view: SessionView,
+): void {
+  if (section === 'usage') {
+    renderUsageView(
+      usageHost,
+      { ...view.snapshot.session.usage, activity: view.activity ?? null },
+      view.refreshing,
+      view.error,
+      sessionToolText,
+      view.snapshot.quickSettings,
+    );
+    return;
+  }
+  if (section === 'history') {
+    renderUsageHistoryView(
+      usageHost,
+      historyData,
+      historyLoading,
+      historyError,
+      historyDays,
+      (nextDays) => {
+        if (historyDays !== nextDays) {
+          historyDays = nextDays;
+          void refreshUsageHistory();
+        }
+      },
+      sessionToolText,
+    );
+    return;
+  }
+  usageHost.replaceChildren();
 }
 
 function renderDetails(): void {
@@ -403,9 +620,9 @@ function renderDetails(): void {
   const notice = dialog.querySelector<HTMLElement>('.agent-session-notice');
   if (!host || !usageHost || !commands || !notice) return;
 
-  const isUsage = section === 'usage';
+  const isUsageOrHistory = section === 'usage' || section === 'history';
   host.hidden = section !== 'status';
-  usageHost.hidden = !isUsage;
+  usageHost.hidden = !isUsageOrHistory;
   commands.hidden = section !== 'help';
 
   reconcileKeyedChildren(host, section === 'status' ? statusRows(view) : [], {
@@ -418,17 +635,7 @@ function renderDetails(): void {
     patch: patchDetailRow,
   });
 
-  if (isUsage) {
-    renderUsageView(
-      usageHost,
-      view.snapshot.session.usage,
-      view.refreshing,
-      view.error,
-      sessionToolText,
-    );
-  } else {
-    usageHost.replaceChildren();
-  }
+  renderUsageOrHistory(usageHost, section, view);
 
   reconcileKeyedChildren(commands, section === 'help' ? getAgentSessionCommands(sessionId) : [], {
     key: (command) => command.name,
@@ -437,13 +644,15 @@ function renderDetails(): void {
       button.type = 'button';
       button.addEventListener('click', () => {
         closeAgentSessionDetails();
-        if (command.local) void actionHandler?.(sessionId, command.name as SessionTool);
-        else
+        if (command.local && !command.requiresArgs) {
+          void actionHandler?.(sessionId, command.name as SessionTool);
+        } else {
           window.dispatchEvent(
             new CustomEvent('tlbx:insert-agent-command', {
               detail: { sessionId, text: `/${command.name} ` },
             }),
           );
+        }
       });
       return button;
     },
@@ -451,7 +660,7 @@ function renderDetails(): void {
       button.textContent = `/${command.name} — ${command.description}`;
     },
   });
-  syncUsageFooter(dialog, view, isUsage);
+  syncUsageFooter(dialog, view, isUsageOrHistory);
   notice.textContent = detailNotice(view, section);
 }
 

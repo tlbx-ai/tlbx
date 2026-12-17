@@ -5,7 +5,7 @@ terminal sessions, configuration, diagnostics, and API documentation. A missing
 password locks control access. The legacy `authenticationEnabled: false` setting
 does not disable this boundary, including on loopback.
 
-Before entering a password, obtain the host certificate's SHA-256 fingerprint
+For direct HTTPS access, obtain the host certificate's SHA-256 fingerprint
 directly on the host with `mt --fingerprint`, or from its administrator through
 an independently trusted channel. Compare it with the certificate actually
 presented in the browser's certificate viewer. The login and trust pages display
@@ -13,6 +13,23 @@ the complete fingerprint with a copy control, but page content alone cannot
 authenticate the server: an impersonator could also replace that content.
 For a private certificate, verify it before adding it to a device's trust store.
 The native connectors use platform certificate validation.
+
+## tlbx Link
+
+Pairing proves device membership. The destination host also checks its tlbx
+password before granting workspace, API, preview or WebSocket access. Update
+each host to enforce this rule. Use a trusted Link web client. Its browser
+certificate identifies the Link origin. The password travels inside the
+encrypted peer connection to the selected host, which validates its local
+HTTPS listener and retains the signed session in memory for that scope and
+device. Reconnects reuse a valid session after a fresh device proof. Logout,
+expiry, revocation, host restart or a password change ends the old session.
+
+Signing in to a remote computer from the sidebar passes the password through
+the current computer. Its authenticated users then share that computer’s
+access to the remote host. Only do this on computers you trust.
+
+## Local access
 
 The unauthenticated API exceptions are deliberately narrow:
 
@@ -29,7 +46,7 @@ preview credentials grant only their explicit scope. Preview route names and
 Referer headers are not credentials. tlbx authentication headers and cookies must
 not be forwarded to preview applications.
 
-New passwords must contain 15–1024 characters. Password hashing uses PBKDF2-HMAC-
+New passwords must contain 10–1024 characters. Password hashing uses PBKDF2-HMAC-
 SHA256 with 600,000 iterations; successful legacy logins upgrade older work factors.
 Failed password attempts accumulate across checks, with temporary lockouts.
 Password operations are serialized to bound concurrent hashing work. Browser

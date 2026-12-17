@@ -226,7 +226,6 @@ public sealed partial class SessionUpdateStateService
                 Order = dto?.Order ?? int.MaxValue,
                 Hidden = sessionManager.IsHidden(session.Id),
                 BookmarkId = dto?.BookmarkId,
-                SpaceId = dto?.SpaceId,
                 WorkspacePath = dto?.WorkspacePath,
                 Surface = dto?.Surface,
                 AgentControlled = dto?.AgentControlled ?? false,
@@ -1024,7 +1023,6 @@ public sealed partial class SessionUpdateStateService
                     decoration.AppServerControlResumeEffort,
                     decoration.AppServerControlResumeFastMode));
         }
-        sessionManager.SetSpaceId(targetSessionId, decoration.SpaceId);
         sessionManager.SetWorkspacePath(targetSessionId, decoration.WorkspacePath);
         sessionManager.SetSurface(targetSessionId, decoration.Surface);
 
@@ -1471,7 +1469,6 @@ public sealed class SessionDecorationState
     public int Order { get; set; } = int.MaxValue;
     public bool Hidden { get; set; }
     public string? BookmarkId { get; set; }
-    public string? SpaceId { get; set; }
     public string? WorkspacePath { get; set; }
     public string? Surface { get; set; }
     public bool AgentControlled { get; set; }

@@ -5,6 +5,7 @@
  * Replaces multiple individual API calls with a single request.
  */
 
+import { wrapConnectWorkspaceUrl } from '../web/connectPreview';
 import {
   getBootstrap,
   getBootstrapLogin,
@@ -63,7 +64,7 @@ export async function fetchBootstrap(): Promise<BootstrapResponse | null> {
     const { data, response } = await getBootstrap();
 
     if (response.status === 401) {
-      window.location.href = '/login.html';
+      window.location.replace(wrapConnectWorkspaceUrl('/login.html'));
       return null;
     }
 

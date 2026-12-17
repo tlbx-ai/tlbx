@@ -18,6 +18,7 @@ import type {
 import {
   formatAbsoluteTime,
   historyLabel,
+  isStaleSettledTurn,
   normalizeSnapshotHistoryKind,
   prettify,
   toneFromState,
@@ -797,36 +798,51 @@ function findCommittedOptimisticUser(
     : entries.find((entry) => turn.turnId !== null && entry.id === `user:${turn.turnId}`);
 }
 
+function isOptimisticAssistantCommitted(
+  snapshot: AppServerControlHistorySnapshot | null,
+  optimisticEntries: readonly AppServerControlHistoryEntry[],
+  turn: PendingAppServerControlTurn,
+): boolean {
+  const turnId = turn.turnId;
+  if (turnId === null) return false;
+  if (snapshot?.currentTurn.turnId === turnId) {
+    const turnState = (snapshot.currentTurn.state || '').toLowerCase();
+    const settled =
+      Boolean(snapshot.currentTurn.completedAt) ||
+      (turnState.length > 0 &&
+        !['running', 'in_progress', 'starting', 'submitted'].includes(turnState));
+    if (settled || snapshot.streams.assistantText.trim()) return true;
+  }
+  return optimisticEntries.some(
+    (entry) =>
+      entry.kind === 'assistant' &&
+      (entry.id === `assistant:${turnId}` || entry.sourceTurnId === turnId),
+  );
+}
+
 export function applyOptimisticAppServerControlTurns(
   snapshot: AppServerControlHistorySnapshot | null,
   entries: readonly AppServerControlHistoryEntry[],
   optimisticTurns: readonly PendingAppServerControlTurn[],
 ): { entries: AppServerControlHistoryEntry[]; optimisticTurns: PendingAppServerControlTurn[] } {
-  if (optimisticTurns.length === 0) {
-    return { entries: [...entries], optimisticTurns: [] };
-  }
+  if (optimisticTurns.length === 0) return { entries: [...entries], optimisticTurns: [] };
 
   const optimisticEntries = [...entries];
   const remainingTurns: PendingAppServerControlTurn[] = [];
-  let nextOrder =
-    optimisticEntries.reduce((maxOrder, entry) => Math.max(maxOrder, entry.order), 0) + 1;
+  let nextOrder = optimisticEntries.reduce((max, e) => Math.max(max, e.order), 0) + 1;
 
   const claimedUsers = new Set<string>();
   for (const turn of optimisticTurns) {
-    const knownUserIds = new Set(turn.knownUserIds ?? []);
-    const committedUser = findCommittedOptimisticUser(entries, turn, knownUserIds, claimedUsers);
+    const knownIds = new Set(turn.knownUserIds ?? []);
+    const committedUser = findCommittedOptimisticUser(entries, turn, knownIds, claimedUsers);
     if (committedUser) {
       claimedUsers.add(committedUser.id);
-      // Canonical user output owns the row even when it beats the HTTP acknowledgement.
-      // Its matching native turn also supplies the normal busy/assistant presentation.
       continue;
     }
-    const assistantCommitted =
-      (turn.turnId !== null &&
-        optimisticEntries.some((entry) => entry.id === `assistant:${turn.turnId}`)) ||
-      (turn.turnId !== null &&
-        snapshot?.currentTurn.turnId === turn.turnId &&
-        Boolean(snapshot.streams.assistantText.trim()));
+    const submittedMs = Date.parse(turn.submittedAt);
+    const elapsedMs = Number.isFinite(submittedMs) ? Math.max(0, Date.now() - submittedMs) : 0;
+    if (isStaleSettledTurn(snapshot, turn.status, elapsedMs)) continue;
+    const assistantCommitted = isOptimisticAssistantCommitted(snapshot, optimisticEntries, turn);
 
     optimisticEntries.push({
       id: `optimistic-user:${turn.optimisticId}`,
@@ -846,8 +862,6 @@ export function applyOptimisticAppServerControlTurns(
     });
 
     if (!assistantCommitted) {
-      const submittedMs = Date.parse(turn.submittedAt);
-      const elapsedMs = Number.isFinite(submittedMs) ? Math.max(0, Date.now() - submittedMs) : 0;
       optimisticEntries.push({
         id: `optimistic-assistant:${turn.optimisticId}`,
         order: nextOrder++,

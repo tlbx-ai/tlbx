@@ -11,6 +11,47 @@ namespace Ai.Tlbx.Ade.Server.UnitTests;
 
 public sealed class ConnectProtocolTests
 {
+    internal static ConnectPeerSession SignedInPeer(AuthService auth)
+    {
+        var session = new ConnectPeerSession(auth);
+        using var response = LoginResponse(auth.CreateSessionToken());
+        session.ObserveResponse("POST", "/api/auth/login", null, response);
+        Assert.NotNull(session.GetToken());
+        return session;
+    }
+
+    internal static HttpResponseMessage LoginResponse(string token)
+    {
+        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        response.Headers.Add("Set-Cookie", $"{AuthService.SessionCookieName}={Uri.EscapeDataString(token)}; path=/; secure; httponly");
+        return response;
+    }
+
+    [Theory]
+    [InlineData("http", "POST", "/api/auth/login", null, true)]
+    [InlineData("http", "GET", "/login.html", "main", true)]
+    [InlineData("http", "GET", "/js/terminal.min.js?v=fixture", null, true)]
+    [InlineData("http", "GET", "/api/bootstrap/login", null, true)]
+    [InlineData("http", "GET", "/api/bootstrap", null, false)]
+    [InlineData("http", "GET", "/shared", null, false)]
+    [InlineData("http", "GET", "/trust.html", null, false)]
+    [InlineData("http", "GET", "/api/certificate/info", null, false)]
+    [InlineData("http", "GET", "/sw.js", null, false)]
+    [InlineData("http", "POST", "/api/auth/refresh", null, false)]
+    [InlineData("http", "POST", "/api/auth/change-password", null, false)]
+    [InlineData("http", "GET", "/", "preview", false)]
+    [InlineData("http", "POST", "/api/auth/login", "preview", false)]
+    [InlineData("http", "GET", "/api/connect/v3/peers", null, false)]
+    [InlineData("ws-open", "GET", "/", null, false)]
+    public void OnlyLoginResourcesAreAvailableWithJustTheDeviceProof(
+        string type, string method, string path, string? surface, bool expected)
+    {
+        Assert.Equal(expected, ConnectRequestPolicy.IsLoginRequest(new ConnectEnvelope
+        {
+            Type = type, Method = method, Path = path, Surface = surface
+        }));
+    }
+
     [Fact]
     public void CookieFreePeerKeepsOneBrowserAcrossStateMuxAndHttpInput()
     {
@@ -165,6 +206,7 @@ public sealed class ConnectProtocolTests
 
     [Theory]
     [InlineData("Authorization")]
+    [InlineData("X-Api-Key")]
     [InlineData("COOKIE")]
     [InlineData("Host")]
     [InlineData("Origin")]

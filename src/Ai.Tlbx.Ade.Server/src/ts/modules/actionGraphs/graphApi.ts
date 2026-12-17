@@ -1,3 +1,4 @@
+import { requireNativeProviderConsent } from '../appServerControl/nativeAiConsent';
 /**
  * Fetch layer for agent-curated action graphs. Pure CRUD reads plus the two
  * existing launch APIs an action composes: worker bootstrap and prompt.
@@ -183,6 +184,7 @@ export async function saveGraphRefresh(
  * the state-aware prompt API.
  */
 export async function runGraphRefresh(graph: ActionGraph, defaultCwd?: string): Promise<string> {
+  await requireNativeProviderConsent();
   const bootstrapResponse = await fetch('/api/workers/bootstrap', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -356,6 +358,7 @@ export async function runNodeAction(
   action: ActionGraphNodeAction,
   defaultCwd?: string,
 ): Promise<string> {
+  await requireNativeProviderConsent(action.profile);
   const bootstrapResponse = await fetch('/api/workers/bootstrap', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

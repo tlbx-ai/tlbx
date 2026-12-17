@@ -616,9 +616,9 @@ export function setWebClickHandler(handler: () => void): void {
   webClickHandler = handler;
 }
 
-let deviceClickHandler: (() => void) | null = null;
+let deviceClickHandler: ((sessionId: string) => void) | null = null;
 
-export function setDeviceClickHandler(handler: () => void): void {
+export function setDeviceClickHandler(handler: (sessionId: string) => void): void {
   deviceClickHandler = handler;
 }
 
@@ -701,7 +701,7 @@ export function createTabBar(
     t('sessionTabs.device'),
     t('sessionTabs.device'),
     DEVICE_BUTTON_ICON,
-    () => deviceClickHandler?.(),
+    () => deviceClickHandler?.(sessionId),
   );
   actions.appendChild(deviceBtn);
 

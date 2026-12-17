@@ -25,6 +25,7 @@ internal sealed class ConnectSignal
     public string? ConnectionId { get; set; }
     public ConnectIceServer[]? IceServers { get; set; }
     public bool? RelayOnly { get; set; }
+    public bool? IsInitiator { get; set; }
     public string? Sdp { get; set; }
     public string? Candidate { get; set; }
     public string? SdpMid { get; set; }
@@ -43,6 +44,7 @@ internal sealed class ConnectEnvelope
     public Dictionary<string, string>? Headers { get; set; }
     public string? Body { get; set; }
     public string? AcceptBodyEncoding { get; set; }
+    public bool? AcceptStream { get; set; }
     public string? BodyEncoding { get; set; }
     public bool? BulkHttp { get; set; }
     public bool? BinaryFrames { get; set; }
@@ -52,6 +54,7 @@ internal sealed class ConnectEnvelope
     public bool? Binary { get; set; }
     public string? Data { get; set; }
     public string? Signature { get; set; }
+    public string? Mac { get; set; }
     public string? Nonce { get; set; }
     public int? Code { get; set; }
     public string? Reason { get; set; }

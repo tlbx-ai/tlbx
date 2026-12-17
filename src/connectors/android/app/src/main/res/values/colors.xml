@@ -5,9 +5,9 @@
     <color name="surface_elevated">#1F2630</color>
     <color name="border_subtle">#30363D</color>
     <color name="accent">#388BFD</color>
-    <color name="accent_pressed">#1F6FEB</color>
     <color name="status_online">#3FB950</color>
-    <color name="status_error">#F85149</color>
     <color name="text_primary">#E6EDF3</color>
-    <color name="text_secondary">#8B949E</color>
+    <color name="text_secondary">#A5AFBE</color>
+    <color name="action">#8EB5FF</color>
+    <color name="destructive">#FF9292</color>
 </resources>

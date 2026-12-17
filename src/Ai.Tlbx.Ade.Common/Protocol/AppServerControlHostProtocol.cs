@@ -41,6 +41,7 @@ public sealed class AppServerControlQuestion
     public bool MultiSelect { get; set; }
     public bool AllowCustomAnswer { get; set; }
     public bool IsSecret { get; set; }
+    public bool Optional { get; set; }
     public List<AppServerControlQuestionOption> Options { get; set; } = [];
 }
 
@@ -122,11 +123,18 @@ public sealed class AppServerControlSessionSummary
     public string? AgentName { get; set; }
     public AppServerControlUsageSummary? Usage { get; set; }
     public List<AppServerControlCommand> AvailableCommands { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PromptSuggestion { get; set; }
     public bool AvailableCommandsOmitted { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? SupportsSessionList { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SupportsNativeMidTurnSteer { get; set; }
     public bool? SupportsSessionResume { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SupportsSessionFork { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SupportsRewind { get; set; }
     public string State { get; set; } = string.Empty;
     public string StateLabel { get; set; } = string.Empty;
     public string? Reason { get; set; }
@@ -150,6 +158,9 @@ public sealed class AppServerControlUsageSummary
     public double? SecondaryRateLimitUsedPercent { get; set; }
 
     public string? AccountLabel { get; set; }
+    public decimal? CreditBalance { get; set; }
+    public bool? UnlimitedCredits { get; set; }
+    public AccountTokenActivity? Activity { get; set; }
     public string? AccountPlan { get; set; }
     public string? LimitsStatus { get; set; }
     public DateTimeOffset? LimitsCheckedAt { get; set; }
@@ -161,6 +172,16 @@ public sealed class AppServerControlUsageSummary
         copy.Limits = Limits.Select(static limit => limit.Clone()).ToList();
         return copy;
     }
+}
+
+public sealed class AccountTokenActivity
+{
+    public long? LifetimeTokens { get; init; }
+    public long? PeakDailyTokens { get; init; }
+    public long? LongestRunningTurnSec { get; init; }
+    public long? CurrentStreakDays { get; init; }
+    public long? LongestStreakDays { get; init; }
+    public Dictionary<string, long> Daily { get; init; } = new(StringComparer.Ordinal);
 }
 
 public sealed class AppServerControlUsageLimit
@@ -211,6 +232,7 @@ public static class AppServerControlQuickSettings
     public const string PlanModeOff = "off";
     public const string PlanModeOn = "on";
     public const string PermissionModeManual = "manual";
+    public const string PermissionModeAcceptEdits = "accept-edits";
     public const string PermissionModeAuto = "auto";
     public const string PermissionModeFullAccess = "full-access";
     public const string FastModeOff = "off";
@@ -227,6 +249,7 @@ public static class AppServerControlQuickSettings
     {
         return value?.Trim().ToLowerInvariant() switch
         {
+            PermissionModeAcceptEdits => PermissionModeAcceptEdits,
             PermissionModeAuto => PermissionModeAuto,
             PermissionModeFullAccess => PermissionModeFullAccess,
             _ => PermissionModeManual
@@ -764,8 +787,10 @@ public sealed class AppServerControlAttachRuntimeRequest
     public List<string> ExecutableArguments { get; set; } = [];
     public Dictionary<string, string?> EnvironmentVariables { get; set; } = new(StringComparer.Ordinal);
     public string? AuthenticationMethodId { get; set; }
+    public bool JetBrainsAir { get; set; }
     public string? UserProfileDirectory { get; set; }
     public string? ResumeThreadId { get; set; }
+    public bool ForkSession { get; set; }
     public List<string> AdditionalDirectories { get; set; } = [];
     public string? SystemPromptMode { get; set; }
     public string? SystemPromptText { get; set; }
@@ -814,11 +839,25 @@ public sealed class AppServerControlSessionForkRequest
 {
     public string? ProviderSessionId { get; set; }
     public string? CursorId { get; set; }
+    public string? TurnId { get; set; }
+    public string? Title { get; set; }
     public string? Cwd { get; set; }
     public List<string> AdditionalDirectories { get; set; } = [];
     public string? SystemPromptMode { get; set; }
     public string? SystemPromptText { get; set; }
     public Dictionary<string, JsonElement> ConfigOptions { get; set; } = new(StringComparer.Ordinal);
+}
+
+public sealed class AppServerControlCompactRequest
+{
+    public string? Instructions { get; set; }
+}
+
+public sealed class AppServerControlRewindRequest
+{
+    public string? TurnId { get; set; }
+    public string? MessageId { get; set; }
+    public bool Unrevert { get; set; }
 }
 
 public sealed class AppServerControlSessionForkResponse
@@ -893,6 +932,8 @@ public sealed class AppServerControlHostCommandEnvelope
     public AppServerControlSessionListRequest? ListSessions { get; set; }
     public AppServerControlSessionTargetRequest? SessionTarget { get; set; }
     public AppServerControlSessionForkRequest? ForkSession { get; set; }
+    public AppServerControlCompactRequest? Compact { get; set; }
+    public AppServerControlRewindRequest? Rewind { get; set; }
     public AppServerControlSessionTitleRequest? SessionTitle { get; set; }
     public AppServerControlProviderConfigRequest? ProviderConfig { get; set; }
     public AppServerControlMcpMessageRequest? McpMessage { get; set; }
@@ -1014,6 +1055,8 @@ public sealed class AppServerControlHostHistoryPatchEnvelope
 [JsonSerializable(typeof(AppServerControlSessionTargetRequest))]
 [JsonSerializable(typeof(AppServerControlSessionForkRequest))]
 [JsonSerializable(typeof(AppServerControlSessionForkResponse))]
+[JsonSerializable(typeof(AppServerControlCompactRequest))]
+[JsonSerializable(typeof(AppServerControlRewindRequest))]
 [JsonSerializable(typeof(AppServerControlSessionTitleRequest))]
 [JsonSerializable(typeof(AppServerControlProviderConfigRequest))]
 [JsonSerializable(typeof(AppServerControlMcpMessageRequest))]

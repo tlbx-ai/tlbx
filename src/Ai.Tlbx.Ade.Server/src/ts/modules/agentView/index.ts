@@ -1,3 +1,5 @@
+import { requireNativeAgentConsent } from '../appServerControl/nativeAiConsent';
+import { isRemoteSessionUnavailable } from '../sidebar/remotePeersState';
 import { retainHistoryWheelOverflow, resumeHistoryWheelMotion } from './historyWheel';
 import { syncAppServerControlGoal } from '../appServerControl/goals';
 /* eslint-disable max-lines -- AppServerControl activation/runtime orchestration remains consolidated here until the active path is split into smaller modules. */
@@ -138,7 +140,14 @@ import { invalidateHarnessCatalogCache } from '../smartInput/harnessModelPicker'
 import { showDropToast } from '../terminal/fileDrop';
 import { t } from '../i18n';
 import type { LayoutNode, Session } from '../../types';
-import { $activeSessionId, $focusedSessionId, $layout, getSession, setSession } from '../../stores';
+import {
+  $activeSessionId,
+  $focusedSessionId,
+  $layout,
+  $sessionList,
+  getSession,
+  setSession,
+} from '../../stores';
 import { clearAgentTileComposerDraft, syncAgentTileComposer } from './tileComposer';
 
 const log = createLogger('agentView');
@@ -658,6 +667,7 @@ export async function resumeAgentConversation(
   attachAgentViewResumingBanner(getTabPanel(sessionId, 'agent'));
   closeAppServerControlStream(sessionId);
   try {
+    await requireNativeAgentConsent(sessionId);
     const response = await fetch(
       `/api/sessions/${encodeURIComponent(sessionId)}/agent-control/resume`,
       {
@@ -963,6 +973,20 @@ function tryRestoreExistingAppServerControlHistory(
   return tryLoadReadonlyAppServerControlHistory(sessionId, state, activationRunId);
 }
 
+function doesAgentViewLookBusy(state: {
+  optimisticTurns: readonly unknown[];
+  snapshot: { currentTurn: { state?: string | null } } | null;
+}): boolean {
+  if (state.optimisticTurns.length > 0) return true;
+  const turnState = (state.snapshot?.currentTurn.state || '').toLowerCase();
+  return (
+    turnState === 'running' ||
+    turnState === 'in_progress' ||
+    turnState === 'starting' ||
+    turnState === 'submitted'
+  );
+}
+
 async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean): Promise<void> {
   const state = viewStates.get(sessionId);
   if (!state) {
@@ -974,17 +998,19 @@ async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean
     return;
   }
 
-  if (
-    state.snapshot &&
-    state.disconnectStream &&
-    state.streamConnected &&
-    !state.needsForegroundRefresh
-  ) {
-    renderCurrentAgentView(sessionId, { immediate: true });
-    if (state.historyAutoScrollPinned && state.snapshot.hasNewerHistory) {
-      void refreshAppServerControlSnapshot(sessionId, { latestWindow: true });
+  if (state.snapshot && state.disconnectStream) {
+    // Keep the composer intact while the existing Link subscription resumes.
+    if (isRemoteSessionUnavailable(getSession(sessionId))) return;
+    if (state.streamConnected && !state.needsForegroundRefresh) {
+      renderCurrentAgentView(sessionId, { immediate: true });
+      if (
+        (state.historyAutoScrollPinned && state.snapshot.hasNewerHistory) ||
+        doesAgentViewLookBusy(state)
+      ) {
+        void refreshAppServerControlSnapshot(sessionId, { latestWindow: true });
+      }
+      return;
     }
-    return;
   }
   state.needsForegroundRefresh = false;
 
@@ -1206,6 +1232,7 @@ async function resumeAppServerControlFromHistory(
       return;
     }
 
+    if (state.disconnectStream && isRemoteSessionUnavailable(getSession(sessionId))) return;
     log.warn(() => `Failed to resume AppServerControl for ${sessionId}: ${String(error)}`);
     state.activationError = describeError(error);
     state.activationIssue = classifyAppServerControlActivationIssue(error, true);
@@ -2406,6 +2433,21 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
 
   closeAppServerControlStream(sessionId);
   state.disconnectStream = connectAppServerControlHistoryStream(sessionId, state, afterSequence, {
+    onResubscribe: () => {
+      if (!getSession(sessionId)?.originPeerNodeId) return;
+      // A pinned viewport follows the newest turns, including those received
+      // while offline. A reader looking back keeps their original window.
+      const pinned = state.historyAutoScrollPinned;
+      updateAppServerControlHistoryStreamWindow(
+        sessionId,
+        pinned ? undefined : state.historyWindowStart,
+        pinned
+          ? Math.max(APP_SERVER_CONTROL_HISTORY_WINDOW_SIZE, state.historyWindowTargetCount)
+          : state.historyWindowCount,
+        issueHistoryWindowRevision(sessionId, state),
+        state.historyWindowViewportWidth ?? undefined,
+      );
+    },
     onOpen: () => {
       const current = viewStates.get(sessionId);
       if (!current) {
@@ -2439,21 +2481,21 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
     onHistoryWindow: (snapshot) => {
       const current = viewStates.get(sessionId);
       if (!current) {
-        return;
+        return false;
       }
 
       current.lastLiveUpdateAtMs = Date.now();
       const isNewerSequence = snapshot.latestSequence > (current.snapshot?.latestSequence ?? -1);
-      if (
-        applyFetchedAppServerControlHistoryWindow(sessionId, current, snapshot, {
-          requireRevisionMatch: !isNewerSequence,
-        })
-      ) {
+      const applied = applyFetchedAppServerControlHistoryWindow(sessionId, current, snapshot, {
+        requireRevisionMatch: !isNewerSequence,
+      });
+      if (applied) {
         current.needsForegroundRefresh = false;
         syncAppServerControlTurnExecutionState(sessionId, snapshot.currentTurn);
         traceAppServerControlHistoryFetch(sessionId, snapshot, 'stream-window');
         renderCurrentAgentView(sessionId);
       }
+      return applied;
     },
     onPatch: (delta) => {
       const current = viewStates.get(sessionId);
@@ -2614,6 +2656,7 @@ async function compactHiddenAppServerControlSessionHistory(
 const BUSY_STREAM_STALE_WATCHDOG_MS = 20_000;
 
 function handleBusyStreamStale(sessionId: string): void {
+  if (isRemoteSessionUnavailable(getSession(sessionId))) return;
   const state = viewStates.get(sessionId);
   if (!state || state.refreshInFlight || (typeof document !== 'undefined' && document.hidden)) {
     return;
@@ -2652,12 +2695,14 @@ async function refreshAppServerControlSnapshot(
   sessionId: string,
   options: { latestWindow?: boolean } = {},
 ): Promise<void> {
+  if (isRemoteSessionUnavailable(getSession(sessionId))) return;
   const state = viewStates.get(sessionId);
   if (!state || state.refreshInFlight) {
     return;
   }
 
   state.refreshInFlight = true;
+  const windowRevision = issueHistoryWindowRevision(sessionId, state);
   try {
     const desiredLatestWindowCount = resolveAppServerControlHistoryWindowTargetCount(
       state.historyViewport,
@@ -2667,7 +2712,6 @@ async function refreshAppServerControlSnapshot(
     if (options.latestWindow) {
       state.historyWindowTargetCount = desiredLatestWindowCount;
     }
-    const windowRevision = issueHistoryWindowRevision(sessionId, state);
     const nextSnapshot = options.latestWindow
       ? await requestAppServerControlHistoryWindow(
           sessionId,
@@ -2704,6 +2748,7 @@ async function refreshAppServerControlSnapshot(
       renderCurrentAgentView(sessionId);
     }
   } catch (error) {
+    if (state.historyWindowRevision !== windowRevision) return;
     log.warn(
       () => `Failed to refresh AppServerControl history window for ${sessionId}: ${String(error)}`,
     );
@@ -3244,11 +3289,32 @@ function bindActiveAppServerControlSessionRendering(): void {
     }
 
     const state = viewStates.get(sessionId);
-    if (!state || !state.renderDirty) {
+    if (!state) {
+      return;
+    }
+
+    if (doesAgentViewLookBusy(state)) {
+      void refreshAppServerControlSnapshot(sessionId, { latestWindow: true });
+    }
+
+    if (!state.renderDirty) {
       return;
     }
 
     renderCurrentAgentView(sessionId, { immediate: true });
+  });
+
+  // Reconcile stuck "working" agent views whenever StateWS reports the session is no longer busy-turn.
+  $sessionList.subscribe((sessions) => {
+    const now = Date.now();
+    for (const session of sessions) {
+      const state = viewStates.get(session.id);
+      if (!state || state.refreshInFlight) continue;
+      if (session.supervisor?.state === 'busy-turn') continue;
+      if (!doesAgentViewLookBusy(state)) continue;
+      if (now - state.lastLiveUpdateAtMs < 2000) continue;
+      void refreshAppServerControlSnapshot(session.id, { latestWindow: true });
+    }
   });
 
   const activateAllTiledAgentPanels = (): void => {

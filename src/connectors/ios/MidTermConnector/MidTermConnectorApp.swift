@@ -1,74 +1,89 @@
-import BackgroundTasks
-import Foundation
-import SwiftUI
+import UIKit
 
 @main
-struct TlbxApp: App {
-    @StateObject private var store = ServerStore()
-    @Environment(\.scenePhase) private var scenePhase
+final class TlbxApp: UIResponder, UIApplicationDelegate {
+    static let supportURL = URL(
+        string: "https://github.com/tlbx-ai/tlbx/blob/dev/docs/IOS_SUPPORT.md")!
 
-    var body: some Scene {
-        WindowGroup {
-            ConnectionManagerView(store: store)
-                .preferredColorScheme(.dark)
-        }
-        .onChange(of: scenePhase) { phase in
-            switch phase {
-            case .active:
-                store.reload()
-            case .background:
-                BackgroundRefresh.schedule()
-            default:
-                break
-            }
-        }
-        .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
-            await BackgroundRefresh.run()
-        }
+    func application(
+        _ application: UIApplication, configurationForConnecting session: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        config.delegateClass = LinkScene.self
+        return config
     }
 }
 
-enum BackgroundRefresh {
-    static let identifier = "ai.tlbx.app.refresh"
+final class LinkScene: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    private var showSettingsOnActivation = false
+    private let controller = LinkController()
+    private let appLock = AppLock()
+    private var pendingURL: URL?
 
-    static func schedule() {
-        let request = BGAppRefreshTaskRequest(identifier: identifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
-        try? BGTaskScheduler.shared.submit(request)
-    }
-
-    static func run() async {
-        schedule()
-        let servers = ServerStore.loadPersistedServers()
-        let refreshed = await withTaskGroup(of: UUID?.self, returning: Set<UUID>.self) { group in
-            for server in servers {
-                group.addTask { await probe(server) ? server.id : nil }
-            }
-            var ids = Set<UUID>()
-            for await id in group {
-                if let id { ids.insert(id) }
-            }
-            return ids
+    func scene(
+        _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
+    ) {
+        guard let scene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        self.window = window
+        window.makeKeyAndVisible()
+        appLock.obscure(scene)
+        if options.shortcutItem != nil {
+            showSettingsOnActivation = true
+        } else if let url = options.userActivities.first?.webpageURL {
+            pendingURL = url
         }
-        if !refreshed.isEmpty { ServerStore.markRefreshed(refreshed) }
     }
 
-    private static func probe(_ server: Server) async -> Bool {
-        guard var components = URLComponents(string: server.url) else { return false }
-        components.path = "/api/version"
-        components.query = nil
-        components.fragment = nil
-        guard let url = components.url else { return false }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 10
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("tlbx-app-background-refresh", forHTTPHeaderField: "User-Agent")
-        do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            return response is HTTPURLResponse
-        } catch {
-            return false
+    func windowScene(
+        _ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        if window?.isKeyWindow == true && window?.rootViewController === controller {
+            controller.settings()
+        } else {
+            showSettingsOnActivation = true
+        }
+        completionHandler(true)
+    }
+
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        if window?.isKeyWindow == true, window?.rootViewController === controller,
+            let url = userActivity.webpageURL
+        {
+            controller.open(url)
+        } else {
+            pendingURL = userActivity.webpageURL
+        }
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        appLock.obscure(scene)
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        appLock.background()
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        appLock.activate(scene) { [weak self] in
+            guard let self, let window = self.window else { return }
+            if window.rootViewController !== self.controller {
+                window.rootViewController = self.controller
+            }
+            window.makeKeyAndVisible()
+            if let url = self.pendingURL {
+                self.pendingURL = nil
+                self.controller.open(url)
+            }
+            if self.showSettingsOnActivation {
+                self.showSettingsOnActivation = false
+                self.controller.settings()
+            }
+            self.controller.resume()
         }
     }
 }

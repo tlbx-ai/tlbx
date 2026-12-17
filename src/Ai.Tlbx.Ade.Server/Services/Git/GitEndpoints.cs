@@ -205,7 +205,7 @@ public static class GitEndpoints
                     GitJsonContext.Default.GitRepoListResponse);
         });
 
-        app.MapGet("/api/git/status", async Task<IResult> (string? sessionId, string? repoRoot, CancellationToken ct) =>
+        app.MapGet("/api/git/status", async Task<IResult> (string? sessionId, string? repoRoot, int? maxFiles, bool? includeCommits, bool? refresh, CancellationToken ct) =>
         {
             if (string.IsNullOrEmpty(sessionId))
             {
@@ -226,10 +226,27 @@ public static class GitEndpoints
                 return Results.Json(new GitStatusResponse { ReadState = "no-repo" }, GitJsonContext.Default.GitStatusResponse);
             }
 
+            var cached = refresh == true ? null : gitWatcher.GetCachedStatus(sessionId, resolvedRepoRoot);
+            if (cached is not null && cached.ReadState == "ready")
+            {
+                if (cached.ReadAt is null || DateTimeOffset.UtcNow - cached.ReadAt.Value > TimeSpan.FromSeconds(2))
+                {
+                    _ = gitWatcher.RefreshStatusAsync(resolvedRepoRoot);
+                }
+                var projected = maxFiles.HasValue || includeCommits == false
+                    ? cached.ToBounded(maxFiles ?? int.MaxValue, includeCommits ?? true)
+                    : cached;
+                return Results.Json(projected, GitJsonContext.Default.GitStatusResponse);
+            }
+
             return await RunForGitCallerAsync(sessionId, sessionManager, settings, async () =>
             {
                 await gitWatcher.RefreshStatusAsync(resolvedRepoRoot).ConfigureAwait(false);
                 var status = gitWatcher.GetCachedStatus(sessionId, resolvedRepoRoot) ?? new GitStatusResponse { RepoRoot = resolvedRepoRoot, ReadState = "error", ErrorCode = "git_read_failed" };
+                if (maxFiles.HasValue || includeCommits == false)
+                {
+                    status = status.ToBounded(maxFiles ?? int.MaxValue, includeCommits ?? true);
+                }
                 return Results.Json(status, GitJsonContext.Default.GitStatusResponse);
             }).ConfigureAwait(false);
         });

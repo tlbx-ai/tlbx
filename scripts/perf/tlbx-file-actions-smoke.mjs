@@ -70,7 +70,7 @@ try {
   await invoke('duplicate'); await node('renamed (2).md').waitFor(); assert.equal(fs.readFileSync(path.join(fixtures, 'renamed (2).md'), 'utf8'), '# Draft before rename\n');
   result.cases.push('Duplicate action produces the actual copied bytes');
   await node('b.md').click({ modifiers: ['Control'] }); await node('c.md').click({ modifiers: ['Control'] });
-  await invoke('copy'); await node('created folder').dblclick(); await page.waitForFunction(() => document.querySelector('.file-browser-address-form input')?.value.endsWith('created folder')); await actions.locator('[data-file-action="paste"]:enabled').waitFor({ state: 'attached' }); await invoke('paste');
+  await invoke('copy'); await node('created folder').dblclick(); await page.waitForFunction(() => document.querySelector('.file-browser-location input')?.value.endsWith('created folder')); await actions.locator('[data-file-action="paste"]:enabled').waitFor({ state: 'attached' }); await invoke('paste');
   await node('b.md').waitFor(); await node('c.md').waitFor(); assert.equal(fs.readFileSync(path.join(fixtures, 'created folder', 'b.md'), 'utf8'), '# Original b.md\n');
   result.cases.push('Multi-selection Copy/Paste writes the exact selected files into the navigated directory');
   await invoke('paste'); await dialog.waitFor(); await dialog.locator('[data-operation-choice="keepBoth"]').click(); await node('b (2).md').waitFor(); await node('c (2).md').waitFor();
@@ -81,7 +81,7 @@ try {
   await node('c.md').click({ button: 'right' }); const menu = page.locator('.file-context-menu'); await menu.waitFor();
   await menu.locator('[data-file-action="rename"]').click(); await apply('context-renamed.md'); await node('context-renamed.md').waitFor(); assert.ok(fs.existsSync(path.join(fixtures, 'created folder', 'context-renamed.md')));
   result.cases.push('Actual right-click context menu renames the selected entry');
-  await node('context-renamed.md').focus(); await page.keyboard.press('Control+x'); await wrapper.locator('[data-browser-navigation="up"]').click(); await page.waitForFunction(root => document.querySelector('.file-browser-address-form input')?.value === root, fixtures); await node('created folder').waitFor();
+  await node('context-renamed.md').focus(); await page.keyboard.press('Control+x'); await wrapper.locator('[data-browser-navigation="up"]').click(); await page.waitForFunction(root => document.querySelector('.file-browser-location input')?.value === root, fixtures); await node('created folder').waitFor();
   await node('created folder').focus(); await page.keyboard.press('Control+v'); await node('context-renamed.md').waitFor(); assert.ok(!fs.existsSync(path.join(fixtures, 'created folder', 'context-renamed.md')));
   result.cases.push('Keyboard Cut/Paste moves the file on disk');
   await node('context-renamed.md').click(); await invoke('delete'); await dialog.locator('[data-operation-choice="delete"]').click(); await node('context-renamed.md').waitFor({ state: 'hidden' });

@@ -67,8 +67,11 @@ public static class Program
         // This replaces the process with the shell via execvp() and never returns
         if (args.Length >= 5 && args[0] == "--pty-exec")
         {
-            int.TryParse(args[2], out var execCols);
-            int.TryParse(args[3], out var execRows);
+            if (!int.TryParse(args[2], CultureInfo.InvariantCulture, out var execCols) ||
+                !int.TryParse(args[3], CultureInfo.InvariantCulture, out var execRows))
+            {
+                return 1;
+            }
             return PtyExec.Execute(args[1], execCols, execRows, args[4..]);
         }
 #endif
@@ -99,9 +102,9 @@ public static class Program
 
 #if !WINDOWS
         // Register Unix signal handlers for graceful shutdown
-        PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnSignal);
-        PosixSignalRegistration.Create(PosixSignal.SIGINT, OnSignal);
-        PosixSignalRegistration.Create(PosixSignal.SIGHUP, OnSignal);
+        using var termRegistration = PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnSignal);
+        using var intRegistration = PosixSignalRegistration.Create(PosixSignal.SIGINT, OnSignal);
+        using var hupRegistration = PosixSignalRegistration.Create(PosixSignal.SIGHUP, OnSignal);
         // SIGPIPE: Ignore to prevent crash when client disconnects mid-write
         // (not available in PosixSignal enum, use native signal())
         signal(SIGPIPE, SIG_IGN);

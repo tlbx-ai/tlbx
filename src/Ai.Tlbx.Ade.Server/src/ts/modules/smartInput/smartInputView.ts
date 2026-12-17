@@ -488,6 +488,9 @@ export function localizeEffortLabel(value: string | null | undefined): string {
     xhigh: 'smartInput.effortXHigh',
   };
   const key = map[normalized];
+  if (['max', 'ultra', 'persistent'].includes(normalized)) {
+    return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+  }
   return key ? t(key) : (value ?? '').trim();
 }
 
@@ -509,7 +512,15 @@ export function formatAppServerControlQuickSettingsSummary(
     modelValue ||
     t('smartInput.effortDefault');
   const parts = [modelLabel, localizeEffortLabel(draft.effort)];
-  if (provider === 'antigravity') {
+  if (provider === 'codex') {
+    parts.push(
+      t(
+        draft.permissionMode === 'auto'
+          ? 'smartInput.permissionFullAccess'
+          : 'smartInput.codexWorkspace',
+      ),
+    );
+  } else if (provider === 'antigravity') {
     if (draft.permissionMode === 'full-access') {
       parts.push(t('smartInput.permissionFullAccess'));
     } else if (draft.permissionMode === 'auto') {
@@ -590,6 +601,7 @@ function createAppServerControlQuickSettingsField(
   const field = document.createElement('div');
   field.className = 'smart-input-appServerControl-field';
   field.title = labelText;
+  field.dataset.settingName = labelText;
 
   if (iconKind) {
     const label = document.createElement('span');
@@ -600,6 +612,13 @@ function createAppServerControlQuickSettingsField(
   }
 
   field.appendChild(control);
+  const icon = field.querySelector('.smart-input-appServerControl-label-icon');
+  if (icon) {
+    const name = document.createElement('span');
+    name.className = 'smart-input-setting-name';
+    name.textContent = labelText;
+    icon.append(name);
+  }
   return field;
 }
 
@@ -642,6 +661,8 @@ function createAppServerControlQuickSettingsDropdown(
 
   const menu = document.createElement('div');
   menu.className = 'manager-bar-action-popover smart-input-appServerControl-dropdown-menu hidden';
+
+  if (iconKind === 'effort') menu.classList.add('smart-input-effort-menu');
 
   const closeMenu = (): void => {
     menu.classList.add('hidden');
@@ -686,7 +707,7 @@ function createAppServerControlQuickSettingsDropdown(
     menu.style.right = 'auto';
     menu.style.bottom = 'auto';
     menu.style.width = 'max-content';
-    menu.style.minWidth = `${Math.min(Math.max(148, triggerRect.width), usableWidth)}px`;
+    menu.style.minWidth = `${Math.min(Math.max(iconKind === 'effort' ? 120 : 148, triggerRect.width), usableWidth)}px`;
     menu.style.maxWidth = `${usableWidth}px`;
     menu.style.maxHeight = `${Math.min(usableHeight, Math.max(88, availableBelow, availableAbove))}px`;
     const menuRect = menu.getBoundingClientRect();

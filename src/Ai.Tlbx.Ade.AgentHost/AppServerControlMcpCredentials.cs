@@ -111,7 +111,7 @@ internal sealed class AppServerControlMcpCredentials : IDisposable
 
     public void Dispose()
     {
-        try { File.Delete(FilePath); Directory.Delete(_directory); }
+        try { Directory.Delete(_directory, recursive: true); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }

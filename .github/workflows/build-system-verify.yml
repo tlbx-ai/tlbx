@@ -6,7 +6,7 @@ on:
         description: Test suite to run against the selected branch or tag
         type: choice
         default: all
-        options: [all, frontend, server, runtime, installers, build, distribution, native, platform, tooling, security]
+        options: [all, frontend, files, server, runtime, installers, build, distribution, native, platform, tooling, security]
 permissions:
   contents: read
 env:
@@ -42,7 +42,7 @@ jobs:
           cmdline-tools-version: '16111833'
       - name: Install Android dependency resolution SDK
         run: |
-          android --sdk "$ANDROID_HOME" sdk install 'platforms/android-36'
+          android --sdk "$ANDROID_HOME" sdk install 'platforms/android-37.0'
           android --sdk "$ANDROID_HOME" sdk install 'build-tools/37.0.0'
       - name: Audit server, tooling and Android dependencies
         shell: pwsh
@@ -114,7 +114,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
   tests:
-    if: contains(fromJSON('["all","frontend","server","runtime","build"]'), inputs.suite)
+    if: contains(fromJSON('["all","frontend","files","server","runtime","build"]'), inputs.suite)
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -133,13 +133,25 @@ jobs:
       - name: Install frontend test dependencies
         working-directory: src/Ai.Tlbx.Ade.Server
         run: npm ci --include=dev --prefer-offline --no-audit --no-fund
+      - name: Verify file address interactions in Chrome
+        if: inputs.suite == 'frontend' || inputs.suite == 'files' || inputs.suite == 'all'
+        shell: pwsh
+        run: |
+          npm ci --prefix docs/marketing/ScreenshotAutomation --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/perf/file-address-browser.mjs
+      - name: Run Files and launcher tests
+        if: inputs.suite == 'files'
+        working-directory: src/Ai.Tlbx.Ade.Server
+        run: npx --no-install vitest run src/ts/modules/filePaths.test.ts src/ts/modules/fileBrowser src/ts/modules/fileViewer src/ts/modules/sessionLauncher
       - name: Prepare application assets for integration and AOT tests
-        if: inputs.suite != 'frontend'
+        if: inputs.suite != 'frontend' && inputs.suite != 'files'
         shell: pwsh
         run: |
           $version = (Get-Content src/version.json | ConvertFrom-Json).web
           ./src/Ai.Tlbx.Ade.Server/frontend-build.ps1 -Publish -SkipVerify -Version $version
       - name: Run explicitly selected test clusters
+        if: inputs.suite != 'files'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -235,7 +247,7 @@ jobs:
           PY
   native-url-stdlib:
     name: Native URL parser (libc++)
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     needs: native-linux
     timeout-minutes: 5
     steps:
@@ -253,7 +265,7 @@ jobs:
   macos-context:
     if: inputs.suite == 'all' || inputs.suite == 'native'
     name: macOS CLI and MCP process identity
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -299,10 +311,10 @@ jobs:
           - os: ubuntu-24.04-arm
             rid: linux-arm64
             architecture: arm64
-          - os: macos-15-intel
+          - os: macos-26-intel
             rid: osx-x64
             architecture: x64
-          - os: macos-15
+          - os: macos-26
             rid: osx-arm64
             architecture: arm64
     runs-on: ${{ matrix.os }}
@@ -319,3 +331,8 @@ jobs:
       - name: Compile and execute with both SDKs and runtimes
         shell: pwsh
         run: ./scripts/verify-dotnet-sdks.ps1 -Architecture '${{ matrix.architecture }}'
+      - name: Exercise native filesystem navigation
+        if: matrix.architecture == 'x64'
+        run: >-
+          dotnet test --project src/Ai.Tlbx.Ade.Server.UnitTests/Ai.Tlbx.Ade.Server.UnitTests.csproj
+          -p:SkipFrontendBuild=true --filter-class Ai.Tlbx.Ade.Server.UnitTests.FileExplorerTests

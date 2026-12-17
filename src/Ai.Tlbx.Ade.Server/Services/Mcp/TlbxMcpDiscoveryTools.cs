@@ -24,11 +24,13 @@ internal sealed class TlbxMcpCatalog
         "repos",
         "browser",
         "android",
-        "boards",
+        "computer",
+        "mods",
         "control_plane",
         "queue",
         "history",
         "artifacts",
+        "secrets",
         "local",
         "updates",
         "workflows",
@@ -128,12 +130,14 @@ internal sealed class TlbxMcpCatalog
         if (name.StartsWith("repo_", StringComparison.Ordinal) || name.StartsWith("repos_", StringComparison.Ordinal)) return "repos";
         if (name.StartsWith("browser_", StringComparison.Ordinal)) return "browser";
         if (name.StartsWith("android_", StringComparison.Ordinal)) return "android";
-        if (name.StartsWith("board_", StringComparison.Ordinal) || name.StartsWith("boards_", StringComparison.Ordinal)) return "boards";
+        if (name.StartsWith("computer_", StringComparison.Ordinal)) return "computer";
+        if (name.StartsWith("mods_", StringComparison.Ordinal)) return "mods";
         if (name.StartsWith("control_", StringComparison.Ordinal) || name.StartsWith("work_", StringComparison.Ordinal)
             || name.StartsWith("status_", StringComparison.Ordinal) || name.StartsWith("checkpoint", StringComparison.Ordinal)
             || name.StartsWith("notification_", StringComparison.Ordinal)) return "control_plane";
         if (name.StartsWith("queue_", StringComparison.Ordinal)) return "queue";
         if (name.StartsWith("input_history_", StringComparison.Ordinal)) return "history";
+        if (name.StartsWith("secrets_", StringComparison.Ordinal)) return "secrets";
         if (name.StartsWith("artifact", StringComparison.Ordinal)) return "artifacts";
         if (name.StartsWith("process_", StringComparison.Ordinal) || name is TlbxMcpFileCallTool.ToolName or TlbxMcpOutputFileTool.ToolName) return "local";
         if (name.StartsWith("update_", StringComparison.Ordinal)) return "updates";

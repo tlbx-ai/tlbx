@@ -82,7 +82,10 @@ try {
   await wrapper.locator('.tree-name').filter({ hasText: /^child$/ }).waitFor({ timeout: 2500 });
   const firstPaint = Math.round(performance.now() - started);
   result.timings.push({ name: 'Folders while optional roots remain blocked', ms: firstPaint });
+  assert.equal(treeRequests.length, 1, 'No duplicate listing on watcher connection');
+  await wrapper.locator('.file-locations-menu summary').click();
   await enrichmentStarted;
+  await wrapper.locator('.file-locations-menu summary').click();
   assert.ok(treeRequests.every(request => request.path === fixture && request.depth === '1'));
   assert.equal(await wrapper.locator('.tree-name').filter({ hasText: /^nested.txt$/ }).count(), 0);
   result.cases.push('Initial folders paint within 2.5s while optional root discovery is indefinitely blocked');
@@ -95,7 +98,7 @@ try {
     return nav?.getAttribute('aria-busy') === 'false' && nav.querySelector('input').value === child;
   }, { id: session, child });
   await sleep(200);
-  assert.equal(await wrapper.locator('.file-browser-address-form input').inputValue(), child);
+  assert.equal(await wrapper.locator('.file-browser-location input').inputValue(), child);
   result.cases.push('Navigation continues during slow root discovery; stale root responses cannot restore the previous location');
   for (let i = 0; i < 3; i++) {
     await page.reload();

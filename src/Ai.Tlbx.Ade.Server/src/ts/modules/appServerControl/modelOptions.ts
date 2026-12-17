@@ -223,13 +223,23 @@ export function supportsAppServerControlFastMode(
   provider: string | null | undefined,
   model: string | null | undefined,
   options: readonly AppServerControlModelOption[] | undefined,
+  configOptions?: readonly unknown[],
 ): boolean {
   if (provider === 'codex') return true;
-  if (provider !== 'claude') return false;
-  return (
-    options?.some(
-      (option) =>
-        (model ? option.value === model : option.isDefault) && option.supportsFastMode === true,
-    ) ?? false
-  );
+  if (provider === 'claude') {
+    return (
+      options?.some(
+        (option) =>
+          (model ? option.value === model : option.isDefault) && option.supportsFastMode === true,
+      ) ?? false
+    );
+  }
+  if (Array.isArray(configOptions)) {
+    return configOptions.some((entry) => {
+      if (!entry || typeof entry !== 'object') return false;
+      const rec = entry as Record<string, unknown>;
+      return rec.id === 'speed' || rec.category === 'speed';
+    });
+  }
+  return false;
 }

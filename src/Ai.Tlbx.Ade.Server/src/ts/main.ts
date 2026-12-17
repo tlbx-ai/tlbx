@@ -1,5 +1,4 @@
 import { recoverSettingsAfterBrowserResume } from './modules/comms/settingsChannel';
-import { initBoards, initDetachedBoard } from './modules/boards';
 import { initGlobalHistoryView } from './modules/globalHistory';
 import { initMobileFullscreen } from './modules/fullscreen';
 /**
@@ -9,10 +8,11 @@ import { initMobileFullscreen } from './modules/fullscreen';
  * Main entry point - wires together all modules.
  */
 
-import { initLoginPage } from './modules/login';
 import { initShortcuts } from './modules/shortcuts';
+import { initSystemHealth } from './modules/systemHealth';
 import { initTrustPage } from './modules/trust';
 import { initThemeFromBrowserCache } from './modules/theming';
+import { initModRuntime } from './modules/mods';
 import { initAuthSessionLifetime } from './modules/auth/sessionLifetime';
 import { createLogger, initLogConcerns } from './modules/logging';
 import {
@@ -100,7 +100,6 @@ import {
 import { initDiagnosticsPanel } from './modules/diagnostics';
 import {
   animateBookmarkSaveSuccess,
-  closeHistoryDropdown,
   getBookmarkSurfaceType,
   initHistoryDropdown,
   initSessionInputHistoryMenus,
@@ -181,6 +180,7 @@ import {
   showSharedSessionError,
 } from './modules/share';
 import { initDockState } from './modules/dockState';
+import { initFoldLayout } from './modules/layout/foldLayout';
 import {
   initSmartInput,
   setAppServerControlHandoffHandler,
@@ -192,8 +192,6 @@ import {
   openContextHandoff,
 } from './modules/appServerControl/contextHandoff';
 import { openProviderResumePicker, type ResumeProvider } from './modules/providerResume';
-import { initSpacesDropdown, toggleSpacesDropdown } from './modules/spaces';
-import { initSpacesRuntime, type SpaceSurface } from './modules/spaces/runtime';
 import { initOperatorView } from './modules/operator';
 import { initActionGraphsView } from './modules/actionGraphs';
 import { createMidtermPerfDebugApi } from './modules/perf/midtermPerfDebug';
@@ -208,7 +206,6 @@ import {
 } from './state';
 import {
   $activeSessionId,
-  $boardsOpen,
   $globalHistoryOpen,
   $settingsOpen,
   $operatorOpen,
@@ -346,9 +343,7 @@ clearPendingAppRefreshMarker();
 
 document.addEventListener('DOMContentLoaded', () => {
   const path = window.location.pathname;
-  if (path === '/login' || path === '/login.html') {
-    void initLoginPage();
-  } else if (path === '/trust' || path === '/trust.html') {
+  if (path === '/trust' || path === '/trust.html') {
     void initTrustPage();
   } else if (isSharedSessionRoute()) {
     void initShared();
@@ -360,6 +355,7 @@ document.addEventListener('DOMContentLoaded', () => {
 async function init(): Promise<void> {
   initAuthSessionLifetime();
   initLogConcerns();
+  initModRuntime();
   log.info(() => 'tlbx frontend initializing');
   initBackButtonGuard();
 
@@ -368,8 +364,6 @@ async function init(): Promise<void> {
   // still loading. Capture that one-shot event before the first await.
   initPwaInstall();
   await initI18n();
-  if (await initDetachedBoard()) return;
-  initBoards(selectSession);
   initGlobalHistoryView(selectSession, activateNewAppServerControlSession);
   initUpdateUi();
   initUpdateRuntime();
@@ -387,6 +381,7 @@ async function init(): Promise<void> {
   initSessionDrag();
   initLayoutRenderer();
   initLayoutPersistence();
+  initFoldLayout(renderSessionList);
   initDockOverlay();
   syncSidebarNavButtons($currentSettings.get());
   initHistoryDropdown(
@@ -403,46 +398,6 @@ async function init(): Promise<void> {
   initSessionInputHistoryMenus();
   initOperatorView({ onSelectSession: selectSession });
   initActionGraphsView({ onSelectSession: selectSession });
-  const spacesRuntimeOptions = {
-    resolveLaunchDimensions: resolveNewSessionDimensions,
-    resolveShell: resolveLauncherShell,
-    onOpenLocalSession: (session: Session, surface: SpaceSurface) => {
-      setSession(session);
-      newlyCreatedSessions.add(session.id);
-      if (surface !== 'terminal') {
-        setSessionAppServerControlAvailability(session.id, true);
-      }
-
-      selectSession(session.id);
-      if (surface !== 'terminal') {
-        requestAnimationFrame(() => {
-          switchTab(session.id, 'agent');
-        });
-      }
-    },
-    onOpenRemoteSession: async (machineId: string, sessionId: string, surface: SpaceSurface) => {
-      await refreshHubState();
-      const compositeId = toHubCompositeId(machineId, sessionId);
-      newlyCreatedSessions.add(compositeId);
-      selectSession(compositeId);
-      if (surface !== 'terminal') {
-        requestAnimationFrame(() => {
-          switchTab(compositeId, 'agent');
-        });
-      }
-    },
-    onSelectLocalSession: (sessionId: string) => {
-      selectSession(sessionId);
-    },
-    onSelectRemoteSession: (machineId: string, sessionId: string) => {
-      selectSession(toHubCompositeId(machineId, sessionId));
-    },
-    onLaunchRecent: (machineId: string | null, entry: LaunchEntry) => {
-      void spawnFromHistory(entry, machineId);
-    },
-  };
-  initSpacesRuntime(spacesRuntimeOptions);
-  initSpacesDropdown(spacesRuntimeOptions);
   $currentSettings.subscribe((settings) => {
     syncSidebarNavButtons(settings);
   });
@@ -496,6 +451,7 @@ async function init(): Promise<void> {
     bookmarkSession: pinSessionToHistory,
     toggleSidebar,
   });
+  initSystemHealth();
   initSmartInput();
   initDevSoftKeyboardSimulator();
   initManagerBar();
@@ -503,7 +459,9 @@ async function init(): Promise<void> {
   gitModule.connectGitWebSocket();
   initCommandsPanel();
   initWebPreview();
-  initAndroidDeviceDock();
+  initAndroidDeviceDock((id) => {
+    selectSession(id, { userInitiated: true, focusTerminal: false });
+  });
   initSessionShareButton();
   initDockState();
   initHubRuntime();
@@ -597,7 +555,7 @@ async function initShared(): Promise<void> {
 }
 
 function getVisibleTerminalSessionIds(): string[] {
-  if ($settingsOpen.get() || $operatorOpen.get() || $boardsOpen.get() || $globalHistoryOpen.get()) {
+  if ($settingsOpen.get() || $operatorOpen.get() || $globalHistoryOpen.get()) {
     return [];
   }
 
@@ -655,7 +613,6 @@ function bindTerminalVisibilitySync(): void {
 
   $settingsOpen.subscribe(syncMuxTerminalVisibility);
   $operatorOpen.subscribe(syncMuxTerminalVisibility);
-  $boardsOpen.subscribe(syncMuxTerminalVisibility);
   $globalHistoryOpen.subscribe(syncMuxTerminalVisibility);
 
   let lastResumeMode = $currentSettings.get()?.resumeMode ?? null;
@@ -840,6 +797,12 @@ const {
 });
 setAppServerControlResumeConversationHandler(resumeAppServerControlConversationFromCommandBay);
 setAppServerControlHandoffHandler(handoffSessionContext);
+window.addEventListener('tlbx:activate-agent-session', (event) => {
+  const detail = (
+    event as CustomEvent<{ session?: Parameters<typeof activateNewAppServerControlSession>[0] }>
+  ).detail;
+  if (detail.session) activateNewAppServerControlSession(detail.session);
+});
 
 function handoffSessionContext(sessionId: string): void {
   const source = getSession(sessionId);
@@ -857,19 +820,29 @@ function handoffSessionContext(sessionId: string): void {
   });
 }
 
-async function createSession(): Promise<void> {
-  await runCreateSessionFlow({
-    resolveNewSessionDimensions,
-    waitForApiReachability,
-    resolveLauncherShell,
-    toHubCompositeId,
-    newlyCreatedSessions,
-    selectSession,
-    activateNewAppServerControlSession,
-    logError: (msg) => {
-      log.error(msg);
+document.addEventListener('tlbx-session-here', (event) => {
+  void createSession((event as CustomEvent<string>).detail);
+});
+
+async function createSession(preset?: string): Promise<void> {
+  await runCreateSessionFlow(
+    {
+      resolveNewSessionDimensions,
+      waitForApiReachability,
+      resolveLauncherShell,
+      toHubCompositeId,
+      newlyCreatedSessions,
+      selectSession,
+      activateNewAppServerControlSession,
+      launchFromBookmark: (entry) => {
+        void spawnFromHistory(entry);
+      },
+      logError: (msg) => {
+        log.error(msg);
+      },
     },
-  });
+    preset,
+  );
 }
 
 // eslint-disable-next-line complexity -- bookmark launch owns local, remote, and Agent Controller reconciliation in one guarded lifecycle.
@@ -1237,7 +1210,6 @@ function bindEvents(): void {
   bindClick('update-btn', handlePrimaryUpdateAction);
   bindClick('btn-check-updates', checkForUpdates);
   bindClick('btn-full-update', () => void applyFullUpdate());
-  bindClick('btn-apply-update', handlePrimaryUpdateAction);
   bindClick('btn-show-changelog', () => {
     showChangelog();
   });
@@ -1256,9 +1228,4 @@ function bindEvents(): void {
   if (changelogBackdrop) {
     changelogBackdrop.addEventListener('click', closeChangelog);
   }
-
-  bindClick('btn-spaces', () => {
-    closeHistoryDropdown();
-    toggleSpacesDropdown();
-  });
 }

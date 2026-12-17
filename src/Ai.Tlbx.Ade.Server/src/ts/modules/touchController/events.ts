@@ -1,3 +1,4 @@
+import { isNativeWorkspace } from '../nativeWorkspace';
 /**
  * Touch Event Handlers
  *
@@ -42,10 +43,24 @@ const KEY_ALTERNATES: Record<string, string[]> = {
   ctrlz: ['ctrlc', 'ctrld'],
 };
 
-/**
- * Initialize event handlers for touch controller
- */
+function handleNativeTerminalKey(event: Event): void {
+  if (
+    !isNativeWorkspace() ||
+    !document.activeElement?.matches(
+      'textarea.xterm-helper-textarea, html:is([data-tlbx-android], [data-tlbx-fold-keys]) textarea.tlbx-terminal-input-proxy',
+    ) ||
+    !(event instanceof CustomEvent) ||
+    typeof event.detail !== 'string' ||
+    !['esc', 'tab', 'ctrlc', 'left', 'up', 'down', 'right'].includes(event.detail)
+  ) {
+    return;
+  }
+  handleKeyPress(event.detail);
+}
+
 export function initEvents(container: HTMLElement): void {
+  document.documentElement.dataset.tlbxKeys = '1';
+  window.addEventListener('tlbx:terminal-key', handleNativeTerminalKey);
   controllerElement = container;
 
   container.addEventListener('touchstart', handleTouchStart, { passive: false });
@@ -58,6 +73,8 @@ export function initEvents(container: HTMLElement): void {
  * Clean up event handlers
  */
 export function teardownEvents(): void {
+  delete document.documentElement.dataset.tlbxKeys;
+  window.removeEventListener('tlbx:terminal-key', handleNativeTerminalKey);
   if (controllerElement) {
     controllerElement.removeEventListener('touchstart', handleTouchStart);
     controllerElement.removeEventListener('touchend', handleTouchEnd);

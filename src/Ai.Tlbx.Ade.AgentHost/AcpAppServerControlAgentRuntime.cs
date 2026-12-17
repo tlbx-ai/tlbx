@@ -43,6 +43,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
     private string? _userProfileDirectory;
     private Dictionary<string, string?> _environmentVariables = new(StringComparer.Ordinal);
     private string? _authenticationMethodId;
+    private bool _jetBrainsAir;
     private string? _providerThreadId;
     private string? _activeTurnId;
     private string? _antigravityBackgroundReplyId;
@@ -60,6 +61,9 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
     private string? _planModeId;
     private string? _defaultModeId;
     private bool _supportsLegacyModels;
+    private bool _supportsNativeMidTurnSteer;
+    // agy may leave an older prompt open after a steer. Only the newest request owns completion.
+    private readonly List<string> _antigravityPrompts = [];
     private bool _supportsImagePrompts;
     private bool _supportsAudioPrompts;
     private bool _supportsResourceLinkPrompts;
@@ -142,6 +146,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                 "providers.disable" => await DisableProviderAsync(command, ct).ConfigureAwait(false),
                 "mcp.message" => await SendMcpMessageAsync(command, ct).ConfigureAwait(false),
                 "thread.compact" => await CompactViaNativeCommandAsync(command, ct).ConfigureAwait(false),
+                "thread.rewind" => await RewindViaNativeCommandAsync(command, ct).ConfigureAwait(false),
                 "request.resolve" => await ResolvePermissionRequestAsync(command, ct).ConfigureAwait(false),
                 "user-input.resolve" => await ResolveUserInputAsync(command, ct).ConfigureAwait(false),
                 _ => throw new InvalidOperationException($"Unsupported ACP command '{command.Type}' for {_agentName}.")
@@ -151,6 +156,23 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         {
             _gate.Release();
         }
+    }
+
+    private void WriteAirCapabilities(Utf8JsonWriter writer)
+    {
+        if (!_jetBrainsAir) return;
+
+        // codex-acp gates suggestions on the AIR envelope. Opt into no optional
+        // extensions and keep tlbx as the client identity in both ACP versions.
+        writer.WriteStartObject("_meta");
+        writer.WriteStartObject("jetbrains");
+        writer.WriteStartObject("air");
+        writer.WriteNumber("version", 1);
+        writer.WriteStartArray("capabilities");
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+        writer.WriteEndObject();
     }
 
     private async Task<HostCommandOutcome> AttachAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)
@@ -190,6 +212,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
 
             // mt reconnects to this persistent host after a web-server restart.
             // Its ownership handshake must not create another provider conversation.
+            // Keep the AIR capabilities negotiated at initialize until this process exits.
             return Accepted(command.CommandId, command.SessionId);
         }
 
@@ -209,6 +232,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         _userProfileDirectory = attach.UserProfileDirectory;
         _environmentVariables = new Dictionary<string, string?>(attach.EnvironmentVariables, StringComparer.Ordinal);
         _authenticationMethodId = attach.AuthenticationMethodId;
+        _jetBrainsAir = attach.JetBrainsAir;
         _additionalDirectories = attach.AdditionalDirectories.Where(static d => !string.IsNullOrWhiteSpace(d)).Select(static d => d.Trim()).ToList();
         _systemPromptMode = attach.SystemPromptMode;
         _systemPromptText = attach.SystemPromptText;
@@ -228,8 +252,12 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                     {
                         writer.WriteStartObject();
                         writer.WriteNumber("protocolVersion", 2);
-                        writer.WritePropertyName("capabilities");
-                        writer.WriteStartObject();
+                        writer.WriteStartObject("capabilities");
+                        WriteAirCapabilities(writer);
+                        writer.WriteStartObject("session");
+                        writer.WriteStartObject("promptSuggestions");
+                        writer.WriteEndObject();
+                        writer.WriteEndObject();
                         writer.WritePropertyName("elicitation");
                         writer.WriteStartObject();
                         writer.WritePropertyName("form");
@@ -246,8 +274,8 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                         writer.WriteString("title", "tlbx");
                         writer.WriteString("version", clientVersion);
                         writer.WriteEndObject();
-                        writer.WritePropertyName("clientCapabilities");
-                        writer.WriteStartObject();
+                        writer.WriteStartObject("clientCapabilities");
+                        WriteAirCapabilities(writer);
                         writer.WritePropertyName("elicitation");
                         writer.WriteStartObject();
                         writer.WritePropertyName("form");
@@ -259,6 +287,8 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                         writer.WriteEndObject();
                         writer.WritePropertyName("session");
                         writer.WriteStartObject();
+                        writer.WriteStartObject("promptSuggestions");
+                        writer.WriteEndObject();
                         writer.WritePropertyName("configOptions");
                         writer.WriteStartObject();
                         writer.WriteBoolean("boolean", true);
@@ -283,6 +313,9 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                     ct)
                 .ConfigureAwait(false);
             _protocolGeneration = ResolveProtocolGeneration(initializeResult);
+            _supportsNativeMidTurnSteer = SupportsAntigravityBackgroundReplies &&
+                Version.TryParse(GetString(initializeResult, "agentInfo", "version"), out var version) &&
+                version >= new Version(1, 5, 0);
             CaptureSessionCapabilities(initializeResult);
             CaptureUnstableCapabilities(initializeResult);
             if (_mcpServer is not null && _protocolGeneration == 2 &&
@@ -319,6 +352,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                         AgentName = _agentName,
                         AvailableCommands = AppServerControlCommand.CloneMany(_availableCommands),
                         SupportsSessionList = _supportsSessionList,
+                        SupportsNativeMidTurnSteer = _supportsNativeMidTurnSteer,
                         SupportsSessionResume = _supportsSessionResume
                     };
                 }),
@@ -341,7 +375,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                     };
                 })
         };
-            AppendLoadedHistory(events);
+            AppendLoadedHistory(events, resumeThreadId is null);
             await AppendLoadedRequestsAsync(events, ct).ConfigureAwait(false);
             lock (_replayGate)
             {
@@ -408,7 +442,14 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         if (_protocolGeneration == 1 && !SupportsAntigravityBackgroundReplies) _tools.Clear();
 
         var requestId = NextRequestId();
-        _pendingPromptTurns[requestId] = turnId;
+        if (_supportsNativeMidTurnSteer)
+        {
+            lock (_antigravityPrompts) _antigravityPrompts.Add(requestId);
+        }
+        else
+        {
+            _pendingPromptTurns[requestId] = turnId;
+        }
         foreach (var appServerControlEvent in CreateTurnStartEvents(request))
         {
             _emit(appServerControlEvent);
@@ -416,19 +457,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
 
         try
         {
-            await WriteJsonRpcRequestAsync(
-                    requestId,
-                    "session/prompt",
-                    writer =>
-                    {
-                        writer.WriteStartObject();
-                        writer.WriteString("sessionId", _providerThreadId);
-                        writer.WritePropertyName("prompt");
-                        WritePromptBlocks(writer, promptBlocks);
-                        writer.WriteEndObject();
-                    },
-                    ct)
-                .ConfigureAwait(false);
+            await SendPromptAsync(requestId, promptBlocks, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -509,10 +538,39 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
     {
         if (!_availableCommands.Any(native => native.Name.TrimStart('/').Equals("compact", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException($"{_agentName} does not advertise a native /compact command.");
+        var instructions = command.Compact?.Instructions?.Trim();
+        var text = string.IsNullOrWhiteSpace(instructions) ? "/compact" : $"/compact {instructions}";
         return StartTurnAsync(new AppServerControlHostCommandEnvelope
         {
             CommandId = command.CommandId, SessionId = command.SessionId, Type = "turn.start",
-            StartTurn = new AppServerControlTurnRequest { Text = "/compact" }
+            StartTurn = new AppServerControlTurnRequest { Text = text }
+        }, ct);
+    }
+
+    private Task<HostCommandOutcome> RewindViaNativeCommandAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)
+    {
+        var rewindCmd = _availableCommands.FirstOrDefault(native =>
+            native.Name.TrimStart('/').Equals("rewind", StringComparison.OrdinalIgnoreCase) ||
+            native.Name.TrimStart('/').Equals("undo", StringComparison.OrdinalIgnoreCase));
+        if (rewindCmd is null)
+            throw new InvalidOperationException($"{_agentName} does not advertise a native /rewind command.");
+        var cmdName = rewindCmd.Name.TrimStart('/');
+        return StartTurnAsync(new AppServerControlHostCommandEnvelope
+        {
+            CommandId = command.CommandId, SessionId = command.SessionId, Type = "turn.start",
+            StartTurn = new AppServerControlTurnRequest { Text = "/" + cmdName }
+        }, ct);
+    }
+
+    private Task SendPromptAsync(string requestId, IReadOnlyList<AcpPromptBlock> promptBlocks, CancellationToken ct)
+    {
+        return WriteJsonRpcRequestAsync(requestId, "session/prompt", writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteString("sessionId", _providerThreadId);
+            writer.WritePropertyName("prompt");
+            WritePromptBlocks(writer, promptBlocks);
+            writer.WriteEndObject();
         }, ct);
     }
 
@@ -531,11 +589,39 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
             Text = request.Text,
             Attachments = request.Attachments
         };
-        // Validate input before stopping useful work. ACP v1 steering is an explicit
-        // cancel-and-reprompt within the same provider conversation, not a native steer RPC.
-        if (BuildPromptBlocks(replacement, _quickSettings.PlanMode).Count == 0)
+        var blocks = BuildPromptBlocks(replacement,
+            _planModeId is null ? _quickSettings.PlanMode : AppServerControlQuickSettings.PlanModeOff);
+        if (blocks.Count == 0)
         {
             throw new InvalidOperationException("ACP steer input must include text or attachments.");
+        }
+
+        if (_supportsNativeMidTurnSteer)
+        {
+            var id = NextRequestId();
+            lock (_antigravityPrompts)
+            {
+                if (_antigravityPrompts.Count == 0 || request.ExpectedTurnId != _activeTurnId || _cancellingTurnId is not null)
+                    throw new InvalidOperationException("The Antigravity turn is already ending.");
+                _antigravityPrompts.Add(id);
+            }
+
+            try
+            {
+                await SendPromptAsync(id, blocks, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                FinishAntigravityPrompt(id, failed: true, out var failedTurn);
+                if (failedTurn is not null)
+                    CompleteTurn(failedTurn, "failed", "Failed", "send_failed", "Could not send Antigravity steer.", string.Empty);
+                throw;
+            }
+
+            return Accepted(command.CommandId, command.SessionId, new AppServerControlCommandAcceptedResponse
+            {
+                SessionId = command.SessionId, Status = "accepted", TurnId = request.ExpectedTurnId
+            });
         }
 
         await InterruptTurnAsync(new AppServerControlHostCommandEnvelope
@@ -850,6 +936,24 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         }
     }
 
+    private bool FinishAntigravityPrompt(string id, bool failed, out string? turnId)
+    {
+        turnId = null;
+        lock (_antigravityPrompts)
+        {
+            var index = _antigravityPrompts.IndexOf(id);
+            if (index < 0) return false;
+            _antigravityPrompts.RemoveAt(index);
+            // A rejected steer leaves the previous prompt in charge if it is still running.
+            if (index == _antigravityPrompts.Count && (!failed || index == 0))
+            {
+                _antigravityPrompts.Clear();
+                turnId = _activeTurnId;
+            }
+            return true;
+        }
+    }
+
     private void HandleJsonRpcResponse(string id, JsonElement root, string rawLine)
     {
         if (_pendingRequests.TryRemove(id, out var pending))
@@ -864,24 +968,34 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
             return;
         }
 
-        if (_pendingPromptTurns.TryRemove(id, out var turnId))
+        string? turnId;
+        if (_supportsNativeMidTurnSteer)
         {
-            if (_protocolGeneration == 2)
+            var failed = root.TryGetProperty("error", out var promptError);
+            if (!FinishAntigravityPrompt(id, failed, out turnId)) return;
+            if (turnId is null)
             {
-                HandleV2PromptResponse(turnId, root, rawLine);
+                if (failed) EmitRuntimeMessage("runtime.error", ReadErrorMessage(promptError), null);
                 return;
             }
-            if (root.TryGetProperty("error", out var error))
-            {
-                CompleteTurn(turnId, "failed", "Failed", "error", ReadErrorMessage(error), rawLine);
-                return;
-            }
-
-            var stopReason = GetString(root, "result", "stopReason") ?? "end_turn";
-            var state = string.Equals(stopReason, "cancelled", StringComparison.OrdinalIgnoreCase) ? "interrupted" : "completed";
-            var stateLabel = state == "interrupted" ? "Interrupted" : "Completed";
-            CompleteTurn(turnId, state, stateLabel, stopReason, null, rawLine);
         }
+        else if (!_pendingPromptTurns.TryRemove(id, out turnId)) return;
+
+        if (_protocolGeneration == 2)
+        {
+            HandleV2PromptResponse(turnId, root, rawLine);
+            return;
+        }
+        if (root.TryGetProperty("error", out var responseError))
+        {
+            CompleteTurn(turnId, "failed", "Failed", "error", ReadErrorMessage(responseError), rawLine);
+            return;
+        }
+
+        var stopReason = GetString(root, "result", "stopReason") ?? "end_turn";
+        var state = string.Equals(stopReason, "cancelled", StringComparison.OrdinalIgnoreCase) ? "interrupted" : "completed";
+        var stateLabel = state == "interrupted" ? "Interrupted" : "Completed";
+        CompleteTurn(turnId, state, stateLabel, stopReason, null, rawLine);
     }
 
     private void HandleSessionUpdate(JsonElement root, string rawLine)
@@ -939,6 +1053,8 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                 }
                 return;
             case "usage_update":
+                if (_supportsNativeMidTurnSteer && turnId is not null)
+                    CloseOpenAssistantSegment(turnId, updateType, root, rawLine);
                 FinishAntigravityBackgroundReply(root, rawLine);
                 HandleUsageUpdate(updateElement, root, rawLine);
                 return;
@@ -1634,6 +1750,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
 
         _pendingRequests.Clear();
         _pendingPromptTurns.Clear();
+        lock (_antigravityPrompts) _antigravityPrompts.Clear();
         _pendingPermissions.Clear();
         _antigravityFullAccess = false;
         _pendingUserInputs.Clear();
@@ -2884,6 +3001,10 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
     {
         var completion = _activeTurnCompletion;
         _activeTurnCompletion = null;
+        if (_supportsNativeMidTurnSteer)
+        {
+            lock (_antigravityPrompts) _antigravityPrompts.Clear();
+        }
         var previousTurnId = _activeTurnId;
         _activeTurnId = null;
         if (!string.IsNullOrWhiteSpace(previousTurnId))

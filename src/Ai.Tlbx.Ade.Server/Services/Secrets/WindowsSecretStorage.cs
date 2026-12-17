@@ -24,6 +24,37 @@ public sealed class WindowsSecretStorage : ISecretStorage
         _scope = isServiceMode ? DataProtectionScope.LocalMachine : DataProtectionScope.CurrentUser;
     }
 
+    // Keep the long-lived vault key out of the mutable secrets.bin cache. A concurrent
+    // settings writer with an older cache must never be able to discard this key.
+    internal byte[] OpenVaultKey(Guid id, bool create)
+    {
+        var directory = Path.Combine(Path.GetDirectoryName(_secretsPath)!, "vault-keys");
+        var path = Path.Combine(directory, $"{id:N}.dpapi");
+        var entropy = id.ToByteArray();
+        if (create)
+        {
+            // In service mode DPAPI uses machine scope. Restrict key access to the
+            // service identity and administrators even if settings are broadly readable.
+            FileRecoveryStorage.EnsurePrivate(directory);
+            var key = RandomNumberGenerator.GetBytes(32);
+            try
+            {
+                var blob = ProtectedData.Protect(key, entropy, _scope);
+                using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                output.Write(blob);
+                output.Flush(flushToDisk: true);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(key);
+            }
+        }
+
+        var result = ProtectedData.Unprotect(File.ReadAllBytes(path), entropy, _scope);
+        if (result.Length != 32) throw new CryptographicException("Invalid vault key.");
+        return result;
+    }
+
     public string? GetSecret(string key)
     {
         lock (_lock)

@@ -58,11 +58,11 @@ try {
 
     $DebugWebOutputDir = Join-Path $testRoot 'normal bin'
     $DevWebRoot = Join-Path $testRoot 'shadow mt'
-    $WebProjectFile = Join-Path $testRoot 'mt.csproj'
-    $TmuxShimProjectFile = Join-Path $testRoot 'shim project/mttmux.csproj'
+    $WebProjectFile = Join-Path $testRoot 'tlbx-server.csproj'
+    $TmuxShimProjectFile = Join-Path $testRoot 'shim project/tlbx-tmux.csproj'
     $shimOutput = Join-Path (Split-Path -Parent $TmuxShimProjectFile) 'bin/Debug/net11.0'
     New-Item -ItemType Directory -Path $shimOutput -Force | Out-Null
-    $shimNames = @('mttmux', 'mttmux.exe', 'mttmux.dll', 'mttmux.deps.json', 'mttmux.runtimeconfig.json', 'mttmux.pdb')
+    $shimNames = @('tlbx-tmux', 'tlbx-tmux.exe', 'tlbx-tmux.dll', 'tlbx-tmux.deps.json', 'tlbx-tmux.runtimeconfig.json', 'tlbx-tmux.pdb')
     foreach ($name in $shimNames) { [IO.File]::WriteAllText((Join-Path $shimOutput $name), "shim payload: $name") }
     [IO.File]::WriteAllText((Join-Path $shimOutput 'Ai.Tlbx.Ade.Common.dll'), 'must not overwrite the new web dependency')
     New-Item -ItemType Directory -Path $DebugWebOutputDir -Force | Out-Null
@@ -78,22 +78,22 @@ try {
             $destination = if ($index -ge 0) { [string]$arguments[$index + 1] } else { $DebugWebOutputDir }
             [IO.Directory]::CreateDirectory($destination) | Out-Null
             [IO.File]::WriteAllText((Join-Path $destination 'Ai.Tlbx.Ade.Common.dll'), 'new shared runtime')
-            [IO.File]::WriteAllText((Join-Path $destination 'mt.dll'), 'compiler fixture')
+            [IO.File]::WriteAllText((Join-Path $destination 'tlbx-server.dll'), 'compiler fixture')
             $global:LASTEXITCODE = 0
         }
         Build-WebServer
         $first = $script:currentWebOutputDir
-        if (-not $first -or -not (Test-Path -LiteralPath (Join-Path $first 'mt.dll'))) { throw 'Web runtime output was not handed to the launcher' }
+        if (-not $first -or -not (Test-Path -LiteralPath (Join-Path $first 'tlbx-server.dll'))) { throw 'Web runtime output was not handed to the launcher' }
         foreach ($name in $shimNames) {
             if ([IO.File]::ReadAllText((Join-Path $first $name)) -ne "shim payload: $name") { throw "Missing or changed shim payload: $name" }
         }
         if ([IO.File]::ReadAllText((Join-Path $first 'Ai.Tlbx.Ade.Common.dll')) -ne 'new shared runtime') { throw 'Shim copy replaced a web dependency' }
-        [IO.File]::WriteAllText((Join-Path $shimOutput 'mttmux.dll'), 'next shim generation')
+        [IO.File]::WriteAllText((Join-Path $shimOutput 'tlbx-tmux.dll'), 'next shim generation')
         Build-WebServer
         if ($script:currentWebOutputDir -eq $first) { throw 'A later web build reused a live runtime generation' }
-        if (-not (Test-Path -LiteralPath (Join-Path $first 'mt.dll'))) { throw 'A later build removed a runtime still used by MCP' }
-        if ([IO.File]::ReadAllText((Join-Path $first 'mttmux.dll')) -ne 'shim payload: mttmux.dll') { throw 'A later build mutated a live shim generation' }
-        if ([IO.File]::ReadAllText((Join-Path $script:currentWebOutputDir 'mttmux.dll')) -ne 'next shim generation') { throw 'A later generation did not receive the current shim' }
+        if (-not (Test-Path -LiteralPath (Join-Path $first 'tlbx-server.dll'))) { throw 'A later build removed a runtime still used by MCP' }
+        if ([IO.File]::ReadAllText((Join-Path $first 'tlbx-tmux.dll')) -ne 'shim payload: tlbx-tmux.dll') { throw 'A later build mutated a live shim generation' }
+        if ([IO.File]::ReadAllText((Join-Path $script:currentWebOutputDir 'tlbx-tmux.dll')) -ne 'next shim generation') { throw 'A later generation did not receive the current shim' }
     }
     finally {
         $locked.Dispose()
@@ -110,8 +110,8 @@ try {
         $BindAddress = '127.0.0.1'
         $started = [datetime]::new(2026, 11, 9, 0, 0, 0, [DateTimeKind]::Utc).AddTicks(7)
         $created = $started.AddTicks(-7) # CIM's microsecond precision.
-        $normalDll = Join-Path $DebugWebOutputDir 'mt.dll'
-        $shadowDll = Join-Path $first 'mt.dll'
+        $normalDll = Join-Path $DebugWebOutputDir 'tlbx-server.dll'
+        $shadowDll = Join-Path $first 'tlbx-server.dll'
         $validNormal = '"C:\Program Files\dotnet\dotnet.exe" "{0}" --port 2182 --bind 127.0.0.1' -f $normalDll
         $validShadow = 'dotnet.exe "{0}" --port "2182" --bind "127.0.0.1"' -f $shadowDll
         $script:staleFixtures = @(
@@ -120,8 +120,8 @@ try {
             @{ CommandLine = $validNormal.Replace('2182', '21820'); Name = 'dotnet.exe'; CreationDate = $created },
             @{ CommandLine = $validNormal.Replace('127.0.0.1', '127.0.0.10'); Name = 'dotnet.exe'; CreationDate = $created },
             @{ CommandLine = $validNormal.Replace('2182', '2182suffix'); Name = 'dotnet.exe'; CreationDate = $created },
-            @{ CommandLine = $validNormal.Replace('mt.dll', 'mt.dll.bak'); Name = 'dotnet.exe'; CreationDate = $created },
-            @{ CommandLine = $validNormal.Replace($normalDll, ($normalDll + '\mt.dll')); Name = 'dotnet.exe'; CreationDate = $created },
+            @{ CommandLine = $validNormal.Replace('tlbx-server.dll', 'tlbx-server.dll.bak'); Name = 'dotnet.exe'; CreationDate = $created },
+            @{ CommandLine = $validNormal.Replace($normalDll, ($normalDll + '\tlbx-server.dll')); Name = 'dotnet.exe'; CreationDate = $created },
             @{ CommandLine = $validShadow.Replace($DevWebRoot, ($DevWebRoot + '-other')); Name = 'dotnet.exe'; CreationDate = $created },
             @{ CommandLine = ('dotnet.exe "{0}" mcp --stdio' -f $normalDll); Name = 'dotnet.exe'; CreationDate = $created },
             @{ CommandLine = $validNormal; Name = 'pwsh.exe'; CreationDate = $created },

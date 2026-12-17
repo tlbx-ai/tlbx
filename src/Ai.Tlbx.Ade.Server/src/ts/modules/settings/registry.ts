@@ -177,6 +177,18 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     validation: 'boolean',
     applyMode: 'immediate',
   }),
+  controlEntry(
+    'acpPromptSuggestionsViaAir',
+    'setting-acp-prompt-suggestions-via-air',
+    'checkbox',
+    false,
+    {
+      editable: true,
+      storage: 'settings.json',
+      validation: 'boolean',
+      applyMode: 'new-session',
+    },
+  ),
   controlEntry('agentImagePreviewWidth', 'setting-agent-image-preview-width', 'int', 520, {
     editable: true,
     storage: 'settings.json',
@@ -567,18 +579,6 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     validation: 'boolean',
     applyMode: 'lazy',
   }),
-  controlEntry('showSpaces', 'setting-show-spaces', 'checkbox', true, {
-    editable: true,
-    storage: 'settings.json',
-    validation: 'boolean',
-    applyMode: 'immediate',
-  }),
-  controlEntry('showBoards', 'setting-show-boards', 'checkbox', false, {
-    editable: true,
-    storage: 'settings.json',
-    validation: 'boolean',
-    applyMode: 'immediate',
-  }),
   controlEntry('showBookmarks', 'setting-show-bookmarks', 'checkbox', true, {
     editable: true,
     storage: 'settings.json',
@@ -689,6 +689,12 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     validation: 'boolean',
     applyMode: 'immediate',
   }),
+  controlEntry('computerUseEnabled', 'setting-computer-use-enabled', 'checkbox', false, {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'boolean',
+    applyMode: 'immediate',
+  }),
   controlEntry('updateChannel', 'setting-update-channel', 'select', 'stable', {
     editable: true,
     storage: 'settings.json',
@@ -731,12 +737,6 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     validation: 'installer / certificate setup managed path',
     applyMode: 'server-only',
     specialWriter: 'installer / certificate generation',
-  }),
-  readonlyEntry('hubMachines', {
-    storage: 'settings.json',
-    validation: 'hub machine records with secrets managed by hub endpoints',
-    applyMode: 'server-only',
-    specialWriter: 'hub endpoints',
   }),
 ] as const;
 

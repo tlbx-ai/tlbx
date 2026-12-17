@@ -2,8 +2,7 @@ import { t } from '../i18n';
 import { getCachedGitReposForSession } from '../git';
 import type { GitRepoBinding, GitStatusResponse } from '../git/types';
 import { getForegroundInfo } from '../process';
-import { getAgentSurfaceLabel, isAgentSurfaceSession } from '../sessionSurface';
-import { createForegroundIndicator } from './sessionList';
+import { isAgentSurfaceSession } from '../sessionSurface';
 
 const GIT_MONITOR_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">' +
@@ -28,27 +27,97 @@ export interface SpacesTreeSidebarSessionProcessEntry {
   };
 }
 
-function getForegroundDisplay(entry: SpacesTreeSidebarSessionProcessEntry): {
+interface ForegroundDisplayState {
+  isAgent: boolean;
   cwd: string | null;
   commandLine: string | null;
   processName: string;
   displayName: string | null;
-} {
+}
+
+function formatShellProcessName(shellType: string | null | undefined): string {
+  const trimmed = shellType?.trim();
+  if (!trimmed) return 'pwsh';
+  const lower = trimmed.toLowerCase();
+  if (lower === 'shell') return 'pwsh';
+  return lower;
+}
+
+function cleanTerminalToken(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'shell') return null;
+  return trimmed;
+}
+
+function getForegroundDisplay(entry: SpacesTreeSidebarSessionProcessEntry): ForegroundDisplayState {
+  const isAgent = isAgentSurfaceSession(entry.session);
   const foreground = getForegroundInfo(entry.id);
-  const fallbackName = isAgentSurfaceSession(entry.session)
-    ? getAgentSurfaceLabel(entry.session)
-    : entry.session.shellType || t('session.terminal');
+  const cwd =
+    foreground.cwd || entry.session.currentDirectory || entry.session.workspacePath || null;
+
+  if (isAgent) {
+    return {
+      isAgent: true,
+      cwd,
+      commandLine: null,
+      processName: '',
+      displayName: null,
+    };
+  }
+
   return {
-    cwd: foreground.cwd || entry.session.currentDirectory || entry.session.workspacePath || null,
-    commandLine: foreground.commandLine,
-    processName: foreground.name?.trim() || fallbackName,
-    displayName: foreground.displayName,
+    isAgent: false,
+    cwd,
+    commandLine: cleanTerminalToken(foreground.commandLine),
+    processName:
+      cleanTerminalToken(foreground.name) ?? formatShellProcessName(entry.session.shellType),
+    displayName: cleanTerminalToken(foreground.displayName),
   };
+}
+
+function normalizePathForCompare(path: string | null | undefined): string {
+  if (!path) return '';
+  const normalized = path.replace(/\\/g, '/').trim().replace(/\/+$/, '');
+  return normalized.toLowerCase();
+}
+
+function partitionGitRepos(
+  cwd: string | null,
+  repos: GitRepoBinding[],
+): { cwdRepo: GitRepoBinding | null; extraRepos: GitRepoBinding[] } {
+  if (repos.length === 0) {
+    return { cwdRepo: null, extraRepos: [] };
+  }
+
+  const normCwd = normalizePathForCompare(cwd);
+  let cwdRepoIndex = -1;
+
+  if (normCwd) {
+    cwdRepoIndex = repos.findIndex((r) => normalizePathForCompare(r.repoRoot) === normCwd);
+    if (cwdRepoIndex === -1) {
+      cwdRepoIndex = repos.findIndex((r) => {
+        const root = normalizePathForCompare(r.repoRoot);
+        return root !== '' && normCwd.startsWith(`${root}/`);
+      });
+    }
+  }
+  if (cwdRepoIndex === -1) {
+    cwdRepoIndex = repos.findIndex((r) => r.isPrimary);
+  }
+
+  if (cwdRepoIndex === -1) {
+    return { cwdRepo: null, extraRepos: repos };
+  }
+
+  const cwdRepo = repos[cwdRepoIndex] ?? null;
+  const extraRepos = repos.filter((_, idx) => idx !== cwdRepoIndex);
+  return { cwdRepo, extraRepos };
 }
 
 function getForegroundSignature(entry: SpacesTreeSidebarSessionProcessEntry): string {
   const display = getForegroundDisplay(entry);
   return [
+    display.isAgent ? 'agent' : 'tui',
     display.cwd ?? '',
     display.commandLine ?? '',
     display.processName,
@@ -92,6 +161,95 @@ function getExtraGitRepoStatusSignatureParts(
   ];
 }
 
+function createGitIconEl(): HTMLSpanElement {
+  const icon = document.createElement('span');
+  icon.className = 'session-extra-git-icon';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.innerHTML = GIT_MONITOR_ICON;
+  return icon;
+}
+
+function createInlineGitBranchEl(status: GitStatusResponse | null): HTMLSpanElement {
+  const gitInline = document.createElement('span');
+  gitInline.className = 'session-inline-git';
+
+  const separator = document.createElement('span');
+  separator.className = 'session-extra-git-separator';
+  separator.textContent = '-';
+
+  const branch = document.createElement('span');
+  branch.className = 'session-extra-git-branch';
+  branch.textContent = status?.branch || 'HEAD';
+
+  gitInline.append(separator, branch);
+  return gitInline;
+}
+
+function createCombinedRow(
+  display: ForegroundDisplayState,
+  cwdRepo: GitRepoBinding | null,
+): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'session-foreground session-cwd-git-row';
+
+  const status = cwdRepo?.status ?? null;
+  const cmdDisplay = display.isAgent
+    ? ''
+    : display.displayName || display.commandLine || display.processName;
+
+  const titleParts = [
+    display.cwd,
+    cmdDisplay ? (display.commandLine ?? display.processName) : null,
+    cwdRepo ? buildExtraGitRepoTitle(cwdRepo, status) : null,
+  ].filter((part): part is string => Boolean(part));
+  row.title = titleParts.join('\n');
+
+  if (cwdRepo) {
+    row.appendChild(createGitIconEl());
+  }
+
+  if (display.cwd) {
+    const cwdSpan = document.createElement('span');
+    cwdSpan.className = 'fg-cwd';
+    cwdSpan.textContent = display.cwd;
+    row.appendChild(cwdSpan);
+  }
+
+  if (cmdDisplay) {
+    if (display.cwd) {
+      const separator = document.createElement('span');
+      separator.className = 'fg-separator';
+      separator.textContent = '>';
+      row.appendChild(separator);
+    }
+    const processSpan = document.createElement('span');
+    processSpan.className = 'fg-process';
+    processSpan.textContent = cmdDisplay;
+    row.appendChild(processSpan);
+  }
+
+  if (cwdRepo) {
+    row.append(createInlineGitBranchEl(status), createGitStatsEl(status));
+  }
+
+  return row;
+}
+
+function createGitStatsEl(status: GitStatusResponse | null): HTMLSpanElement {
+  const additions = document.createElement('span');
+  additions.className = 'session-extra-git-stat-additions';
+  additions.textContent = `+${status?.totalAdditions ?? 0}`;
+
+  const deletions = document.createElement('span');
+  deletions.className = 'session-extra-git-stat-deletions';
+  deletions.textContent = `-${status?.totalDeletions ?? 0}`;
+
+  const stats = document.createElement('span');
+  stats.className = 'session-extra-git-stats';
+  stats.append(additions, deletions);
+  return stats;
+}
+
 export function syncSpacesTreeSidebarSessionProcessInfoElement(
   processInfo: HTMLElement,
   entry: SpacesTreeSidebarSessionProcessEntry,
@@ -102,21 +260,16 @@ export function syncSpacesTreeSidebarSessionProcessInfoElement(
   }
 
   const display = getForegroundDisplay(entry);
-  const children: HTMLElement[] = [
-    createForegroundIndicator(
-      display.cwd,
-      display.commandLine,
-      display.processName,
-      display.displayName,
-    ),
-  ];
-  children.push(...createExtraGitRepoLines(entry.id));
+  const repos = getCachedGitReposForSession(entry.id);
+  const { cwdRepo, extraRepos } = partitionGitRepos(display.cwd, repos);
+
+  const children: HTMLElement[] = [];
+  if (display.cwd || !display.isAgent || cwdRepo) {
+    children.push(createCombinedRow(display, cwdRepo));
+  }
+  children.push(...extraRepos.map(createExtraGitRepoLine));
   processInfo.dataset.foregroundSignature = signature;
   processInfo.replaceChildren(...children);
-}
-
-function createExtraGitRepoLines(sessionId: string): HTMLElement[] {
-  return getCachedGitReposForSession(sessionId).map(createExtraGitRepoLine);
 }
 
 function createExtraGitRepoLine(repo: GitRepoBinding): HTMLElement {
@@ -135,8 +288,6 @@ function createExtraGitRepoLine(repo: GitRepoBinding): HTMLElement {
 
   const repoName = document.createElement('span');
   repoName.className = 'session-extra-git-repo';
-  // Same display priority as the desktop tab-bar chip: the human label wins
-  // over the raw repo path, which stays available in the tooltip.
   appendMiddleEllipsizedPath(repoName, getExtraGitRepoDisplayName(repo, status));
 
   const branchSeparator = document.createElement('span');
@@ -147,20 +298,8 @@ function createExtraGitRepoLine(repo: GitRepoBinding): HTMLElement {
   branch.className = 'session-extra-git-branch';
   branch.textContent = status?.branch || 'HEAD';
 
-  const additions = document.createElement('span');
-  additions.className = 'session-extra-git-stat-additions';
-  additions.textContent = `+${status?.totalAdditions ?? 0}`;
-
-  const deletions = document.createElement('span');
-  deletions.className = 'session-extra-git-stat-deletions';
-  deletions.textContent = `-${status?.totalDeletions ?? 0}`;
-
-  const stats = document.createElement('span');
-  stats.className = 'session-extra-git-stats';
-  stats.append(additions, deletions);
-
   details.append(repoName, branchSeparator, branch);
-  line.append(icon, details, stats);
+  line.append(icon, details, createGitStatsEl(status));
   return line;
 }
 

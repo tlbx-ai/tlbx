@@ -30,12 +30,29 @@ $WwwRoot = Join-Path $PSScriptRoot "wwwroot"
 $TsSource = Join-Path $PSScriptRoot "src/ts"
 $StaticSource = Join-Path $PSScriptRoot "src/static"
 $MobileDeviceBridgeSource = Join-Path $PSScriptRoot "src/mobile-device-bridge"
-$OutFile = Join-Path $WwwRoot "js/terminal.min.js"
+$BundleDirectory = Join-Path $WwwRoot "js"
+$EntryBundles = @("terminal.min.js", "login.min.js")
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "../..")
 $NodeModulesRoot = Join-Path $PSScriptRoot "node_modules"
 # Resolve the locked project-local bundler independently of the caller's directory.
 $esbuildCommand = Join-Path $NodeModulesRoot $(if ($IsWindows) { ".bin/esbuild.cmd" } else { ".bin/esbuild" })
 $AssetVersionPlaceholder = "__MIDTERM_ASSET_VERSION__"
+
+# Validate before minification turns corrupted text into valid ASCII escapes.
+# UTF-8 bytes read as Windows-1252 and saved again are still valid UTF-8.
+$strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
+$badText = [regex]'\uFFFD|\u00C2[\u00A0\u00B7]|\u00C3\u2014|\u00E2[\u20AC\u2013\u2014\u201C\u02C6\u2020][\u0080-\u00BF\u0152\u0153\u0160\u0161\u0178\u017D\u017E\u0192\u02C6\u02DC\u2010-\u203A\u20AC]'
+foreach ($root in @($TsSource, $StaticSource)) {
+    foreach ($file in Get-ChildItem -LiteralPath $root -File -Recurse) {
+        if ($file.Extension -notin '.ts', '.js', '.css', '.html', '.json') { continue }
+        $sourceText = $strictUtf8.GetString([System.IO.File]::ReadAllBytes($file.FullName))
+        $badMatch = $badText.Match($sourceText)
+        if ($badMatch.Success) {
+            $line = 1 + [regex]::Matches($sourceText.Substring(0, $badMatch.Index), "\n").Count
+            throw "Suspected text encoding corruption in $($file.FullName) at line $line. Check the original UTF-8 source."
+        }
+    }
+}
 
 if ($StaticOnly -and $Publish) {
     throw "-StaticOnly is a source-dev operation and cannot be combined with -Publish."
@@ -63,6 +80,7 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+$officePackages = @('docx-preview', 'exceljs', '@meshesha/pptxjs', 'fflate')
 $requiredNodeDeps = @(
     @{ Name = "typescript"; Path = Join-Path $NodeModulesRoot "typescript/lib/tsc.js" },
     @{ Name = "typescript-compiler"; Path = Join-Path $NodeModulesRoot "typescript-compiler/bin/tsc" },
@@ -73,6 +91,10 @@ $requiredNodeDeps = @(
     @{ Name = "pdfjs-dist"; Path = Join-Path $NodeModulesRoot "pdfjs-dist/package.json" },
     @{ Name = "swagger-ui-dist"; Path = Join-Path $NodeModulesRoot "swagger-ui-dist/package.json" }
 )
+
+foreach ($package in $officePackages) {
+    $requiredNodeDeps += @{ Name = $package; Path = Join-Path $NodeModulesRoot "$package/package.json" }
+}
 
 function Get-MissingFrontendDeps {
     param([array]$Deps)
@@ -258,13 +280,14 @@ if (-not $StaticOnly) {
 Write-Host "Bundling with esbuild (version: $Version, assets: $AssetVersion)..." -ForegroundColor Cyan
 
 $mainTs = Join-Path $TsSource "main.ts"
+$loginTs = Join-Path $TsSource "login.ts"
 $includeSourceMap = -not $Publish
 $sourcemapArg = if ($includeSourceMap) { "--sourcemap=linked" } else { $null }
 # esbuild --define requires a valid JS expression. Use single quotes for the string
 # literal to avoid double-quote escaping issues across PowerShell + Windows cmd.exe.
 $defineVersionArg = "--define:BUILD_VERSION='$Version'"
 $defineAssetVersionArg = "--define:BUILD_ASSET_VERSION='$AssetVersion'"
-$esbuildArgs = @($mainTs, "--bundle", "--minify", "--outfile=$OutFile", "--target=es2020", $defineVersionArg, $defineAssetVersionArg)
+$esbuildArgs = @("terminal.min=$mainTs", "login.min=$loginTs", "--bundle", "--minify", "--outdir=$BundleDirectory", "--target=es2020", $defineVersionArg, $defineAssetVersionArg)
 if ($sourcemapArg) { $esbuildArgs += $sourcemapArg }
 & $esbuildCommand @esbuildArgs
 
@@ -273,8 +296,10 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-$jsSize = (Get-Item $OutFile).Length
-Write-Host "  terminal.min.js ($([math]::Round($jsSize/1KB, 1)) KB)" -ForegroundColor DarkGray
+foreach ($entry in $EntryBundles) {
+    $jsSize = (Get-Item -LiteralPath (Join-Path $BundleDirectory $entry)).Length
+    Write-Host "  $entry ($([math]::Round($jsSize/1KB, 1)) KB)" -ForegroundColor DarkGray
+}
 }
 
 # ===========================================
@@ -295,7 +320,7 @@ if ($StaticOnly) {
     $jsDir = Join-Path $WwwRoot 'js'
     if (Test-Path $jsDir) {
         Get-ChildItem -Path $jsDir -Filter '*.js' -File |
-            Where-Object { $_.Name -notin @('terminal.min.js', 'dom-capture.min.js') } |
+            Where-Object { $_.Name -notin $EntryBundles -and $_.Name -ne 'dom-capture.min.js' } |
             Remove-Item -Force
     }
 }
@@ -616,6 +641,23 @@ foreach ($asset in $swaggerTextAssets) {
     }
 }
 
+# Each sandbox loads only the renderer for the requested file type.
+$officeOutput = Join-Path $WwwRoot 'js/office'
+New-Item -ItemType Directory -Path $officeOutput -Force | Out-Null
+foreach ($format in @('docx', 'xlsx', 'pptx')) {
+    $bundle = Join-Path $officeOutput "$format.js"
+    & $esbuildCommand (Join-Path $TsSource "modules/fileViewer/$format.ts") --bundle --minify --target=es2020 "--outfile=$bundle"
+    if ($LASTEXITCODE -ne 0) { throw "Office viewer bundle failed: $format" }
+    if ($Publish) {
+        $null = Process-TextFile -Source $bundle -Destination $bundle -Compress $true
+    }
+}
+foreach ($package in $officePackages) {
+    $license = Join-Path $NodeModulesRoot "$package/LICENSE"
+    $target = Join-Path $officeOutput ((Split-Path $package -Leaf) + '-LICENSE.txt')
+    $null = Process-TextFile -Source $license -Destination $target -Compress $Publish
+}
+
 # PDF.js is bundled only into its isolated viewer, never the terminal bundle.
 $pdfRoot = Join-Path $NodeModulesRoot "pdfjs-dist"
 $pdfOutput = Join-Path $WwwRoot "pdf"
@@ -677,7 +719,12 @@ if ($Publish) {
     Write-Host "Compressing generated JavaScript..." -ForegroundColor Cyan
     Write-Host "::group::Compressing generated JavaScript"
 
-    @($OutFile, "$OutFile.map") | Where-Object { Test-Path $_ } | ForEach-Object {
+    $generatedFiles = foreach ($entry in $EntryBundles) {
+        $bundle = Join-Path $BundleDirectory $entry
+        $bundle
+        if (Test-Path -LiteralPath "$bundle.map") { "$bundle.map" }
+    }
+    $generatedFiles | ForEach-Object {
         $src = $_
         $dst = "$src.br"
         $srcStream = $null
@@ -710,8 +757,7 @@ if ($Publish) {
     }
 
     # Remove uncompressed JS files for publish (only .br embedded)
-    Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
-    Remove-Item "$OutFile.map" -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $generatedFiles -Force
     Write-Host "::endgroup::"
 
     Write-Host "  Total saved: $([math]::Round($totalSaved/1KB, 1)) KB" -ForegroundColor Green

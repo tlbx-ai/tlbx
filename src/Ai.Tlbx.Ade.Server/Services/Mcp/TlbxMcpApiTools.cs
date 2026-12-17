@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
-using Ai.Tlbx.Ade.Server.Services.Boards;
 using ModelContextProtocol.Server;
 
 namespace Ai.Tlbx.Ade.Server.Services.Mcp;
@@ -82,12 +81,16 @@ internal static partial class TlbxMcpApiTools
         }));
         yield return notification;
 
-        yield return Remote("control_plane_get", "/api/control-plane", "/api/hub/machines/{id}/control-plane", "Read explicitly published work, status and checkpoints locally or on a registered Hub machine.")
+        yield return D("control_plane_get", "GET", "/api/control-plane", "Read explicitly published work, status and checkpoints.")
             .With(Q("workLimit", "integer", "100"), Q("checkpointLimit", "integer", "30"));
-        yield return Remote("agent_capabilities", "/api/control-plane/capabilities", "/api/hub/machines/{id}/control-plane/capabilities", "Read exact product, installed Agent Controller providers, and per-session agent capabilities locally or on a registered Hub machine. Optionally filter sessions with targetSessionId.")
+        yield return D("agent_capabilities", "GET", "/api/control-plane/capabilities", "Read exact product, installed Agent Controller providers, and per-session agent capabilities. Optionally filter sessions with targetSessionId.")
             .With(SessionQuery(defaultSelf: false));
-        yield return Remote("control_events", "/api/control-plane/events", "/api/hub/machines/{id}/control-plane/events", "Read exact mutation events after a sequence, locally or on a registered Hub machine.")
+        yield return D("control_events", "GET", "/api/control-plane/events", "Read exact mutation events after a sequence.")
             .With(Q("after", "integer", "0"), Q("limit", "integer", "100"));
+        yield return D("swarm_diagnostics", "GET", "/api/connect/v3/diagnostics", "Read this box's Link v3 scope membership, signaling health, peer list within the same scope, peer MCP policy, and current swarm connectivity issues.");
+        yield return D("peer_list", "GET", "/api/connect/v3/peers", "List verified box peers in the current Link v3 scope (e.g. jomacneo, ATR57) with online status, OS, version, live session count, tunnel state, and embed URL.");
+        yield return D("peer_sessions_list", "GET", "/api/connect/v3/peers/{peer}/sessions", "List active sessions on a remote Link v3 scope box (e.g. peer='jomacneo') directly over an E2EE WebRTC tunnel without Computer Use.").Path("peer", "peer");
+        yield return Body("peer_request", "POST", "/api/connect/v3/peers/request", "Send an authenticated HTTP request directly over an E2EE Link v3 tunnel to any tlbx API endpoint on a remote scope box (e.g. peer='jomacneo', path='/api/sessions', '/api/android/devices', '/api/android/batch', '/api/control-plane/dispatch'). Enables direct remote control without Computer Use.", AppJsonContext.Default.ConnectV3PeerProxyRequest);
         yield return Body("agent_dispatch", "POST", "/api/control-plane/dispatch", "Explicit deterministic fan-out to one to 32 sessionIds. The complete structured turn supports attachments and provider options; no PTY meaning is inferred.", AppJsonContext.Default.ControlPlaneDispatchRequest);
         yield return D("work_list", "GET", "/api/control-plane/work-items", "List published work with optional state/kind/session/project filters.")
             .With(Q("state"), Q("kind"), SessionQuery(defaultSelf: false), Q("project"), Q("limit", "integer", "100"));
@@ -198,30 +201,36 @@ internal static partial class TlbxMcpApiTools
         yield return D("repo_remove", "DELETE", "/api/git/repos", "Remove an explicit watched repository binding from the target session.").With(SessionQuery(), Q("repoRoot", required: true));
         yield return ScopedBody("repo_refresh", "POST", "/api/git/repos/refresh", "Refresh repository state for the target session; optionally select one repoRoot. Returns Git counts by default; details:true includes full file lists and commit history.", AppJsonContext.Default.GitRepoRefreshRequest).With(Q("details", "boolean", "false"));
 
-        yield return D("boards_list", "GET", "/api/boards", "List boards and current revision tokens.");
-        yield return Board("board_get", "GET", "/api/boards/{id}", "Read a board and its current revision.");
-        yield return Body("board_create", "POST", "/api/boards", "Create a board with the full existing BoardPatch schema.", BoardJsonContext.Default.BoardPatch);
-        yield return Board("board_update", "PATCH", "/api/boards/{id}", "Update a board with expectedRevision conflict protection.", BoardJsonContext.Default.BoardPatch);
-        yield return Board("board_set_viewport", "PATCH", "/api/boards/{id}/viewport", "Set board canvas viewport using its native viewport schema.", BoardJsonContext.Default.BoardViewport);
-        yield return Board("board_delete", "DELETE", "/api/boards/{id}", "Delete a board using the current expectedRevision; read the board before deleting.").With(Q("expectedRevision", "integer", required: true));
-        yield return Board("board_item_add", "POST", "/api/boards/{id}/items", "Add an item with the full structured item and revision contract.", BoardJsonContext.Default.BoardItemWrite);
-        yield return BoardItem("board_item_get", "GET", "/api/boards/{id}/items/{itemId}", "Read an exact board item and revision.");
-        yield return BoardItem("board_item_write", "PUT", "/api/boards/{id}/items/{itemId}", "Write a board item using expectedRevision and the complete structured item payload.", BoardJsonContext.Default.BoardItemWrite);
-        yield return BoardItem("board_item_remove", "DELETE", "/api/boards/{id}/items/{itemId}", "Remove an exact board item with expectedRevision conflict protection.").With(Q("expectedRevision", "integer", required: true));
-        yield return BoardItem("board_browser_command", "POST", "/api/boards/{id}/items/{itemId}/browser-command", "Execute the existing typed board-browser command, retaining board scope and browser ownership.", AppJsonContext.Default.BrowserCommandRequest);
-        yield return BoardItem("board_launch", "POST", "/api/boards/{id}/items/{itemId}/launch", "Launch the item using exact requestId, expectedRevision, entry, workingDirectory, launchCommand and profile.", BoardJsonContext.Default.BoardLaunchRequest);
-        yield return Board("board_launches", "GET", "/api/boards/{id}/launches", "List board launches with itemId, limit and offset filters.").With(Q("itemId"), Q("limit", "integer"), Q("offset", "integer"));
-
         yield return D("update_status", "GET", "/api/update/check", "Check the existing update channel without applying an update.");
         yield return D("update_apply", "POST", "/api/update/apply", "Start the existing update workflow. The connection may restart; never replay an unobserved apply automatically. Inspect update_status after reconnection.")
             .With(Q("source"), Q("detached", "boolean", "true"), Q("forceFull", "boolean", "false"));
 
-        yield return D("android_devices", "GET", "/api/android/devices", "List connected Android ADB devices/emulators and whether each device is approved for this session.").With(SessionQuery());
-        yield return ScopedBody("android_batch", "POST", "/api/android/batch", "Execute a chained sequence of Android ADB actions (tap, swipe, text, key, wait, launch, force_stop) with per-step delayMs and optional screenshot (default true) and UI tree capture at the end for a tight single-call feedback loop. Requires one-time per-session approval in the TLBX Device tab.", AppJsonContext.Default.AndroidBatchRequest);
-        yield return D("android_screenshot", "POST", "/api/android/screenshot", "Capture a fresh PNG screenshot from an approved Android device/emulator and return its artifact URL, dimensions, and file path.").With(SessionQuery(), Q("serial"));
-        yield return D("android_ui_tree", "GET", "/api/android/ui-tree", "Dump the current Android UI hierarchy (uiautomator) as compact clickable/labeled nodes with bounds and centerX/centerY coordinates.").With(SessionQuery(), Q("serial"));
-        yield return ScopedBody("android_screenrecord", "POST", "/api/android/screenrecord", "Record a short MP4 screen video (1-30s) on an approved Android device and save it as a downloadable artifact.", AppJsonContext.Default.AndroidScreenrecordRequest);
-        yield return D("android_logcat", "GET", "/api/android/logcat", "Read recent Android logcat output, optionally filtered by package name or log tag.").With(SessionQuery(), Q("serial"), Q("package"), Q("tag"), Q("lines", "integer", "120"));
+        yield return D("android_devices", "GET", "/api/android/devices", "List Android ADB devices/emulators and macOS iOS devices/simulators (including available shutdown simulators, ios-sim:<udid>), session approval and controls. supportsHinge=true enables pose in android_batch for foldable Android emulators and iOS simulators. hasCoverDisplay=false excludes the closed preset.").With(SessionQuery());
+        yield return ScopedBody("android_batch", "POST", "/api/android/batch", "Run tap, swipe, text, key, wait, launch, force_stop, open_url with per-step delayMs, optional final screenshot (default true) and UI tree. macOS iOS simulators also support boot/shutdown and portrait/landscape (idb). Only when supportsHinge=true: action=pose alone reads the current state. Choose preset=book|laptop|flat|closed (closed requires a cover display), or orientation=PORTRAIT|PORTRAIT_UPSIDE_DOWN|LANDSCAPE_LEFT|LANDSCAPE_RIGHT. Android also accepts preset=auto to release the override and reports the active OS preset, not a sensor angle. iOS accepts angle=0..180 with optional orientation. results[].pose includes orientation, display and current pixel dimensions. With idb, tap supports durationMs (e.g. 800 on a Home Screen icon for the Split View menu). Use fresh screenshot pixels after a fold or turn. For iOS use ios-sim:<udid> and keys HOME, ENTER, BACKSPACE, FORWARD_DEL, TAB, ESC, LEFT, RIGHT, UP, DOWN. Select the device in the session’s Device tab first. Check supportsTouchControl, ok and results.", AppJsonContext.Default.AndroidBatchRequest);
+        yield return D("android_screenshot", "POST", "/api/android/screenshot", "Capture a fresh PNG screenshot from an approved Android device/emulator or macOS iOS Simulator and return its artifact URL, dimensions, and file path.").With(SessionQuery(), Q("serial"));
+        yield return D("android_ui_tree", "GET", "/api/android/ui-tree", "Dump the current mobile UI hierarchy (Android uiautomator or macOS iOS Simulator idb/Accessibility) as compact clickable/labeled nodes with bounds and centerX/centerY coordinates.").With(SessionQuery(), Q("serial"));
+        yield return ScopedBody("android_screenrecord", "POST", "/api/android/screenrecord", "Record a short MP4 screen video (1-30s) on an approved Android device or macOS iOS Simulator and save it as a downloadable artifact.", AppJsonContext.Default.AndroidScreenrecordRequest);
+        yield return D("android_logcat", "GET", "/api/android/logcat", "Read recent mobile device logs (Android logcat or macOS iOS Simulator unified log), optionally filtered by package/process name or log tag.").With(SessionQuery(), Q("serial"), Q("package"), Q("tag"), Q("lines", "integer", "120"));
+
+        yield return D("computer_status", "GET", "/api/computer/status", "Check Computer Use global opt-in, per-session user approval state, preferredMonitorIndex, protectSensitiveWindows, global kill hotkey (Ctrl+Alt+Esc), monitors, OS platform, and Tesseract OCR availability.").With(SessionQuery());
+        yield return D("computer_windows", "GET", "/api/computer/windows", "List visible desktop windows (id, title, processName, pid, bounds, monitorIndex, zOrder, isFocused, isMinimized, isMaximized, isProtected) across all monitors for window activation or window-scoped capture/input.").With(SessionQuery(), Q("titleContains"), Q("processName"), Q("includeMinimized", "boolean", "false"));
+        yield return ScopedBody("computer_capture", "POST", "/api/computer/capture", "Capture the full desktop, a specific monitor, an explicit region, a named section, a grid cell, or a specific window. Supports visual overlays (drawCursor, drawGrid, drawMarks for Set-of-Marks numbered UI controls), sensitive-window redaction, optional Tesseract OCR, and native MCP image output.", AppJsonContext.Default.ComputerCaptureRequest);
+        yield return ScopedBody("computer_ocr", "POST", "/api/computer/ocr", "Run Tesseract OCR (with automatic dark-UI inversion & upscaling) on the full screen, a monitor, a region, a section/grid, or a specific window, returning full text plus structured line and word bounding boxes with screen centerX/centerY coordinates.", AppJsonContext.Default.ComputerOcrRequest);
+        yield return ScopedBody("computer_ui_tree", "POST", "/api/computer/ui-tree", "Inspect interactive accessibility UI controls (buttons, inputs, text displays, checkboxes, tabs, menu items) via Windows UI Automation / macOS Accessibility, returning compactTree text plus numbered marks (1..N), values, bounds, canInvoke, and canSetValue.", AppJsonContext.Default.ComputerUiTreeRequest);
+        yield return ScopedBody("computer_clipboard", "POST", "/api/computer/clipboard", "Read or write text on the desktop clipboard (action: 'read' or 'write'). Useful for fast reliable text transfer without typing character-by-character.", AppJsonContext.Default.ComputerClipboardRequest);
+        yield return ScopedBody("computer_batch", "POST", "/api/computer/batch", "Execute a chained sequence of desktop actions (launch_app, activate_window, window_action [close|minimize|maximize|restore|wait_for_window], ui_tree, click_control, fill_control, read_control, click_mark, scroll_to_control, scroll_to_text, draw_path, click, double_click, right_click, middle_click, move, drag, mousewheel, text_input [mode: auto|type|paste], hotkey, clipboard_read, clipboard_write, ocr, click_text, wait_for_text, wait_for_screen_change, capture, wait) in one roundtrip. Supports optional:true steps, waitTimeoutMs retries, cursor-less UIA invoke/ValuePattern, onlyChanged diff-crop capture, uiTreeAfter/uiTreeDiffOnly compact text feedback, preferredMonitorIndex auto-move, restoreCursor/restoreFocus, human mouse-takeover abort, and Ctrl+Alt+Esc kill switch. Tip: for longer multi-step UI workflows, consider delegating to a smaller, faster model with lower reasoning effort (subagent or separate session) to reduce latency and token cost.", AppJsonContext.Default.ComputerBatchRequest);
+
+        yield return D("mods_spec", "GET", "/api/mods/spec", "Read the live UI modding contract: canonical CSS variables, named HTML mount slots (backdrop, overlay, header-left/right, sidebar-top/bottom, empty-state, terminal-chrome-top), stable DOM regions, xterm terminalTheme keys, setting types, and ModContext JS API/events. Call this before authoring a style override, effect JS, or mod pack.");
+        yield return D("mods_list", "GET", "/api/mods", "List all installed UI mod packs with their enabled state, order, revision, manifest, files, settings, and recent browser load/error reports.");
+        yield return D("mods_status", "GET", "/api/mods/status", "Read per-browser load health and any JavaScript runtime errors reported by connected UIs for active mods.");
+        yield return Body("mods_upsert", "PUT", "/api/mods/{id}", "Atomically create or update a UI mod pack (manifest + relative CSS/JS/HTML/asset files) and hot-reload all connected browsers immediately without dropping terminals. Use lowercase kebab-case id.", AppJsonContext.Default.ModUpsertRequest).Path("id", "modId");
+        yield return Body("mods_write_file", "PUT", "/api/mods/{id}/file", "Create or update a single file inside an existing mod pack and hot-reload connected browsers.", AppJsonContext.Default.ModWriteFileRequest).Path("id", "modId").With(Q("path", "string", required: true));
+        yield return D("mods_delete_file", "DELETE", "/api/mods/{id}/file", "Delete a file from an existing mod pack and hot-reload connected browsers.").Path("id", "modId").With(Q("path", "string", required: true));
+        yield return Body("mods_set_state", "PATCH", "/api/mods/{id}/state", "Enable/disable a mod, change its load order, or update its declared settings values with live hot-reload.", AppJsonContext.Default.ModStatePatchRequest).Path("id", "modId");
+        yield return Body("mods_config", "PATCH", "/api/mods/config", "Toggle global allowScriptMods setting for the tlbx instance.", AppJsonContext.Default.ModGlobalConfigPatchRequest);
+        yield return Body("mods_fetch_asset", "POST", "/api/mods/{id}/fetch-asset", "Download a remote HTTPS asset (font, image, audio, ESM library) once and host it locally inside the mod pack so the browser never makes external network calls.", AppJsonContext.Default.ModFetchAssetRequest).Path("id", "modId");
+        yield return Body("mods_import_path", "POST", "/api/mods/import-path", "Install a mod pack from a local directory containing mod.json or a .tlbxmod.zip archive.", AppJsonContext.Default.ModImportPathRequest);
+        yield return D("mods_delete", "DELETE", "/api/mods/{id}", "Uninstall a UI mod pack and hot-unload it from connected browsers.").Path("id", "modId");
     }
 
     private static McpApiOperation D(string name, string method, string path, string description) => new(name, method, path, description);
@@ -233,10 +242,6 @@ internal static partial class TlbxMcpApiTools
         new(name, method, path, description) { SessionBody = "sessionId", BodyType = type };
     private static McpApiOperation Remote(string name, string path, string remote, string description) =>
         new(name, "GET", path, description) { RemotePattern = remote };
-    private static McpApiOperation Board(string name, string method, string path, string description, JsonTypeInfo? type = null) =>
-        new McpApiOperation(name, method, path, description) { BodyType = type }.Path("id", "boardId");
-    private static McpApiOperation BoardItem(string name, string method, string path, string description, JsonTypeInfo? type = null) =>
-        Board(name, method, path, description, type).Path("itemId", "itemId");
     private static McpApiParameter Q(string name, string type = "string", string? defaultValue = null, bool required = false) =>
         new(name, name, new JsonObject { ["type"] = type }, required, defaultValue);
     private static McpApiParameter P(string name, string? query, JsonObject schema) => new(name, query, schema);

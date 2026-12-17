@@ -45,6 +45,8 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
     private bool _mcpBindingMustReload;
     private string? _providerThreadId;
     private string? _activeTurnId;
+    private string? _predictionTurnId;
+    private volatile bool _predictionUnavailable;
     private string? _remoteEndpoint;
     private AppServerControlQuickSettingsSummary _quickSettings = new();
     private long _sequence;
@@ -147,6 +149,8 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                 "turn.steer" => await SteerTurnAsync(command, ct).ConfigureAwait(false),
                 "turn.interrupt" => await InterruptTurnAsync(command, ct).ConfigureAwait(false),
                 "thread.compact" => await CompactThreadAsync(command, ct).ConfigureAwait(false),
+                "thread.rewind" => await RewindThreadAsync(command, ct).ConfigureAwait(false),
+                "session.fork" => await ForkSessionAsync(command, ct).ConfigureAwait(false),
                 "thread.goal.set" or "thread.goal.get" or "thread.goal.clear" => await ControlGoalAsync(command, ct).ConfigureAwait(false),
                 "request.resolve" => await ResolveRequestAsync(command, ct).ConfigureAwait(false),
                 "user-input.resolve" => await ResolveUserInputAsync(command, ct).ConfigureAwait(false),
@@ -250,6 +254,8 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
         }
 
         _providerThreadId = null;
+        _predictionTurnId = null;
+        _predictionUnavailable = false;
         _latestCodexGoal = null;
         _goalNotificationRevision = 0;
         _activeTurnId = null;
@@ -299,6 +305,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
         // model/list describes catalog defaults, not this opened thread's config.
         // Adopt the native start/resume readback before publishing ready controls.
         _quickSettings.Model = GetString(threadResult, "model") ?? _quickSettings.Model;
+        SyncCodexEffortOptions();
         if (threadResult.TryGetProperty("reasoningEffort", out var openedEffort))
             _quickSettings.Effort = openedEffort.GetString();
         // thread/start and thread/resume both return the effective serviceTier; only resume returns collaborationMode.
@@ -311,6 +318,11 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             _quickSettings.PlanMode = GetString(openedCollaboration, "mode") == "plan"
                 ? AppServerControlQuickSettings.PlanModeOn
                 : AppServerControlQuickSettings.PlanModeOff;
+        ApplyPermissionReadback(threadResult, "sandbox");
+        if (threadResult.TryGetProperty("approvalsReviewer", out var openedReviewer) &&
+            openedReviewer.ValueKind == JsonValueKind.String)
+            _approvalsReviewer = openedReviewer.GetString() ?? _approvalsReviewer;
+        SyncCodexNativeConfigOptions();
         if (resumedExistingThread)
         {
             await ReadCodexThreadHistoryAsync(providerThreadId, ct).ConfigureAwait(false);
@@ -407,6 +419,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
         }
 
         _quickSettings = quickSettings;
+        SyncCodexEffortOptions();
         var acknowledgedTurnId = GetString(turnResult, "turn", "id");
         _activeTurnId = acknowledgedTurnId;
         _mcpTurnStartPending = false;
@@ -523,6 +536,76 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             "thread/compact/start",
             id => BuildCodexThreadCompactRequest(id, _providerThreadId!),
             ct).ConfigureAwait(false);
+        return Accepted(command.CommandId, command.SessionId);
+    }
+
+    private async Task<HostCommandOutcome> ForkSessionAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)
+    {
+        EnsureAttached();
+        var request = command.ForkSession ?? new AppServerControlSessionForkRequest();
+        var sourceThreadId = string.IsNullOrWhiteSpace(request.ProviderSessionId)
+            ? _providerThreadId!
+            : request.ProviderSessionId.Trim();
+        var result = await SendCodexRequestAsync(
+            "thread/fork",
+            id => BuildJsonString(writer =>
+            {
+                writer.WriteStartObject();
+                writer.WriteString("jsonrpc", "2.0");
+                writer.WriteString("id", id);
+                writer.WriteString("method", "thread/fork");
+                writer.WriteStartObject("params");
+                writer.WriteString("threadId", sourceThreadId);
+                writer.WriteBoolean("excludeTurns", true);
+                if (!string.IsNullOrWhiteSpace(request.Cwd))
+                    writer.WriteString("cwd", request.Cwd.Trim());
+                if (!string.IsNullOrWhiteSpace(request.TurnId))
+                    writer.WriteString("lastTurnId", request.TurnId.Trim());
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }),
+            ct).ConfigureAwait(false);
+        var forkedId = GetString(result, "thread", "id") ?? GetString(result, "threadId");
+        if (string.IsNullOrWhiteSpace(forkedId))
+            throw new InvalidOperationException("Codex thread/fork did not return a forked thread ID.");
+        return new HostCommandOutcome
+        {
+            Result = new AppServerControlHostCommandResultEnvelope
+            {
+                CommandId = command.CommandId,
+                SessionId = command.SessionId,
+                Status = "accepted",
+                ForkedSession = new AppServerControlSessionForkResponse { SessionId = forkedId }
+            }
+        };
+    }
+
+    private async Task<HostCommandOutcome> RewindThreadAsync(AppServerControlHostCommandEnvelope command, CancellationToken ct)
+    {
+        EnsureAttached();
+        if (!string.IsNullOrWhiteSpace(_activeTurnId))
+            throw new InvalidOperationException("Wait for the active Codex turn to finish before rewinding.");
+        var beforeTurnId = !string.IsNullOrWhiteSpace(command.Rewind?.TurnId)
+            ? command.Rewind.TurnId.Trim()
+            : _lastCompletedTurnId;
+        if (string.IsNullOrWhiteSpace(beforeTurnId))
+            throw new InvalidOperationException("No completed Codex turn is available to rewind.");
+        await SendCodexRequestAsync(
+            "thread/revert",
+            id => BuildJsonString(writer =>
+            {
+                writer.WriteStartObject();
+                writer.WriteString("jsonrpc", "2.0");
+                writer.WriteString("id", id);
+                writer.WriteString("method", "thread/revert");
+                writer.WriteStartObject("params");
+                writer.WriteString("threadId", _providerThreadId!);
+                writer.WriteString("beforeTurnId", beforeTurnId);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }),
+            ct).ConfigureAwait(false);
+        await ReadCodexThreadHistoryAsync(_providerThreadId!, ct).ConfigureAwait(false);
         return Accepted(command.CommandId, command.SessionId);
     }
 
@@ -752,6 +835,9 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                     pending.TrySetResult(new JsonRpcReply
                     {
                         IsError = true,
+                        MethodNotFound = errorElement.ValueKind == JsonValueKind.Object &&
+                            errorElement.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number &&
+                            code.TryGetInt32(out var errorCode) && errorCode == -32601,
                         ErrorMessage = GetString(errorElement, "message") ?? errorElement.ToString()
                     });
                 }
@@ -989,8 +1075,20 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                 PublishCodexGoal(null, method, payload, notification: true);
                 break;
 
+            case "thread/prediction/updated":
+            {
+                var sourceTurn = GetString(payload, "sourceTurnId");
+                if (threadId is null || _activeTurnId is not null || sourceTurn is null || sourceTurn != _predictionTurnId) break;
+                _predictionTurnId = null;
+                var text = GetString(payload, "result", "type") == "completed" ? GetString(payload, "result", "text")?.Trim() : null;
+                _emit(CreateEvent("agent.metadata.updated", sourceTurn, null, null, "codex.app-server.notification", method, payload,
+                    e => e.AgentMetadataUpdated = new AppServerControlProviderAgentMetadataPayload { PromptSuggestion = text ?? string.Empty }));
+                break;
+            }
+
             case "turn/started":
             {
+                _predictionTurnId = null;
                 var turnId = ResolveTurnId(payload);
                 _activeTurnId = turnId;
                 _emit(CreateEvent("session.state.changed", turnId, null, null, "codex.app-server.notification", method, payload, appServerControlEvent =>
@@ -1018,6 +1116,10 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                 var turnState = GetString(payload, "turn", "status") ?? "completed";
                 var errorMessage = GetString(payload, "turn", "error", "message");
                 var turnId = ResolveTurnId(payload);
+                if (!string.IsNullOrWhiteSpace(turnId))
+                {
+                    _lastCompletedTurnId = turnId;
+                }
                 DiscardCodexPendingRequests(turnId);
                 if (string.IsNullOrWhiteSpace(turnId) || string.Equals(_activeTurnId, turnId, StringComparison.Ordinal))
                 {
@@ -1042,6 +1144,11 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                         Reason = errorMessage ?? $"Codex turn {turnState}."
                     };
                 }));
+                if (turnState == "completed" && turnId is not null && _activeTurnId is null && threadId is not null)
+                {
+                    _predictionTurnId = turnId;
+                    if (!_predictionUnavailable) _ = RequestPredictionAsync(threadId, turnId);
+                }
                 if (_providerThreadId is { } goalThreadId) _ = RefreshCodexGoalAfterTurnAsync(goalThreadId);
                 break;
             }
@@ -1049,6 +1156,10 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             case "turn/aborted":
             {
                 var turnId = ResolveTurnId(payload);
+                if (!string.IsNullOrWhiteSpace(turnId))
+                {
+                    _lastCompletedTurnId = turnId;
+                }
                 DiscardCodexPendingRequests(turnId);
                 if (string.IsNullOrWhiteSpace(turnId) || string.Equals(_activeTurnId, turnId, StringComparison.Ordinal))
                 {
@@ -1958,6 +2069,30 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
         }
     }
 
+    private async Task RequestPredictionAsync(string threadId, string turnId)
+    {
+        try
+        {
+            // Optional experimental RPC. The result arrives separately on the notification reader.
+            await SendCodexRequestAsync("thread/prediction/request", id => BuildJsonString(writer =>
+            {
+                writer.WriteStartObject();
+                writer.WriteString("jsonrpc", "2.0");
+                writer.WriteString("id", id);
+                writer.WriteString("method", "thread/prediction/request");
+                writer.WriteStartObject("params");
+                writer.WriteString("threadId", threadId);
+                writer.WriteString("sourceTurnId", turnId);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }), _shutdown.Token, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException or WebSocketException)
+        {
+            // A missing method or disconnected runtime must never fail a completed turn.
+        }
+    }
+
     private async Task<JsonElement> SendCodexRequestAsync(
         string method,
         Func<string, string> messageFactory,
@@ -1978,6 +2113,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             var reply = await pending.Task.ConfigureAwait(false);
             if (reply.IsError)
             {
+                if (reply.MethodNotFound && method == "thread/prediction/request") _predictionUnavailable = true;
                 throw new InvalidOperationException(reply.ErrorMessage ?? $"{method} failed.");
             }
 
@@ -2206,7 +2342,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
     {
         try
         {
-            var pages = new List<JsonElement>();
+            var pageCount = 0;
             var modelOptions = new List<AppServerControlQuickSettingsOption>();
             var seenModels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var seenCursors = new HashSet<string>(StringComparer.Ordinal);
@@ -2218,7 +2354,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                     id => BuildCodexModelListRequest(id, cursor),
                     ct,
                     TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-                pages.Add(result.Clone());
+                pageCount++;
                 foreach (var option in ReadCodexModelOptions(result))
                 {
                     if (seenModels.Add(option.Value))
@@ -2229,7 +2365,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
 
                 cursor = AppServerControlQuickSettings.NormalizeOptionalValue(GetString(result, "nextCursor"));
             }
-            while (cursor is not null && seenCursors.Add(cursor) && pages.Count < 100);
+            while (cursor is not null && seenCursors.Add(cursor) && pageCount < 100);
 
             if (modelOptions.Count == 0)
             {
@@ -2239,15 +2375,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
             _quickSettings.ModelOptions = modelOptions;
             var defaultModel = modelOptions.FirstOrDefault(static option => option.IsDefault)?.Value;
             _quickSettings.Model ??= defaultModel;
-            var effortCatalogPage = pages.FirstOrDefault(page =>
-                ContainsCodexModel(page, _quickSettings.Model ?? defaultModel));
-            if (effortCatalogPage.ValueKind != JsonValueKind.Undefined)
-            {
-                _quickSettings.EffortOptions = ReadCodexEffortOptions(
-                    effortCatalogPage,
-                    _quickSettings.Model,
-                    defaultModel);
-            }
+            SyncCodexEffortOptions();
         }
         catch
         {
@@ -2256,29 +2384,11 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
         }
     }
 
-    private static bool ContainsCodexModel(JsonElement result, string? selectedModel)
+    private void SyncCodexEffortOptions()
     {
-        if (string.IsNullOrWhiteSpace(selectedModel) ||
-            !result.TryGetProperty("data", out var data) ||
-            data.ValueKind != JsonValueKind.Array)
-        {
-            return false;
-        }
-
-        using var models = data.EnumerateArray();
-        while (models.MoveNext())
-        {
-            var model = models.Current;
-            if (string.Equals(
-                    GetString(model, "id") ?? GetString(model, "model"),
-                    selectedModel,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        var selected = _quickSettings.ModelOptions.FirstOrDefault(option =>
+            string.Equals(option.Value, _quickSettings.Model, StringComparison.OrdinalIgnoreCase));
+        _quickSettings.EffortOptions = AppServerControlQuickSettings.CloneOptions(selected?.EffortOptions);
     }
 
     private static List<AppServerControlQuickSettingsOption> ReadCodexModelOptions(JsonElement result)
@@ -2319,7 +2429,8 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
                     Label = string.IsNullOrWhiteSpace(label) ? canonicalValue : label.Trim(),
                     Description = AppServerControlQuickSettings.NormalizeOptionalValue(description),
                     Hidden = false,
-                    IsDefault = GetBoolean(model, "isDefault") == true
+                    IsDefault = GetBoolean(model, "isDefault") == true,
+                    EffortOptions = ReadCodexEffortOptions(model)
                 });
             }
         }
@@ -2327,47 +2438,9 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
         return options;
     }
 
-    private static List<AppServerControlQuickSettingsOption> ReadCodexEffortOptions(
-        JsonElement result,
-        string? selectedModel,
-        string? defaultModel)
+    private static List<AppServerControlQuickSettingsOption> ReadCodexEffortOptions(JsonElement model)
     {
-        if (!result.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
-        {
-            return [];
-        }
-
-        JsonElement? selected = null;
-        using (var models = data.EnumerateArray())
-        {
-            while (models.MoveNext())
-            {
-                var model = models.Current;
-                var value = GetString(model, "id") ?? GetString(model, "model");
-                if (!string.IsNullOrWhiteSpace(selectedModel) &&
-                    string.Equals(value, selectedModel, StringComparison.OrdinalIgnoreCase))
-                {
-                    selected = model;
-                    break;
-                }
-
-                if (selected is null && !string.IsNullOrWhiteSpace(defaultModel) &&
-                    string.Equals(value, defaultModel, StringComparison.OrdinalIgnoreCase))
-                {
-                    selected = model;
-                }
-
-                if (selected is null && GetBoolean(model, "isDefault") == true)
-                {
-                    selected = model;
-                }
-
-                selected ??= model;
-            }
-        }
-
-        if (selected is not { } selectedModelElement ||
-            !selectedModelElement.TryGetProperty("supportedReasoningEfforts", out var efforts) ||
+        if (!model.TryGetProperty("supportedReasoningEfforts", out var efforts) ||
             efforts.ValueKind != JsonValueKind.Array)
         {
             return [];
@@ -4253,6 +4326,7 @@ internal sealed partial class CodexAppServerControlAgentRuntime : IAppServerCont
     private sealed class JsonRpcReply
     {
         public bool IsError { get; set; }
+        public bool MethodNotFound { get; set; }
         public string? ErrorMessage { get; set; }
         public JsonElement Payload { get; set; }
     }

@@ -444,11 +444,14 @@ export type VoiceSettingsTab =
   | 'updates'
   | 'sessions'
   | 'appearance'
+  | 'mods'
   | 'workflow'
   | 'terminal'
   | 'ai-agents'
   | 'ai-voice'
+  | 'link'
   | 'security'
+  | 'secrets'
   | 'connected-hosts'
   | 'advanced';
 

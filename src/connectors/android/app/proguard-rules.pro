@@ -4,12 +4,8 @@
 -overloadaggressively
 -mergeinterfacesaggressively
 
-# Keep only Activity constructors and the JS provisioning bridge method
+# Android instantiates the launcher activity.
 -keep class ai.tlbx.app.MainActivity { <init>(); }
--keep class ai.tlbx.app.SetupActivity { <init>(); }
--keepclassmembers class ai.tlbx.app.MainActivity$KeyProvisionBridge {
-    @android.webkit.JavascriptInterface <methods>;
-}
 
 # Strip debug logging and Kotlin runtime assertions
 -dontwarn kotlin.**

@@ -1,6 +1,5 @@
 using System.Text.Json.Serialization;
 using Ai.Tlbx.Ade.Common.Shells;
-using Ai.Tlbx.Ade.Server.Models.Hub;
 
 namespace Ai.Tlbx.Ade.Server.Settings;
 
@@ -33,6 +32,7 @@ public sealed class MidTermSettings
     public bool ShowAgentMessageTimestamps { get; set; } = false;
     public bool ShowAgentTechnicalDetails { get; set; } = false;
     public bool AgentWarmPoolEnabled { get; set; } = true;
+    public bool AcpPromptSuggestionsViaAir { get; set; }
     public int ToolCallOutputLines { get; set; } = 5;
     public int AgentImagePreviewWidth { get; set; } = 520;
     public int AgentChatFontScale { get; set; } = 100;
@@ -114,8 +114,6 @@ public sealed class MidTermSettings
 
     // Controls whether the bookmarks UI is visible in the sidebar
     public bool ShowBookmarks { get; set; } = true;
-    public bool ShowSpaces { get; set; } = true;
-    public bool ShowBoards { get; set; } = false;
 
     // Restores bookmark pinning for local ad-hoc sessions only
     public bool AllowAdHocSessionBookmarks { get; set; } = true;
@@ -205,9 +203,10 @@ public sealed class MidTermSettings
     // Without this, runtime detection of IsSystem can fail for non-LocalSystem services.
     public bool IsServiceInstall { get; set; } = false;
 
+    // Computer Use MCP framework (global opt-in, default false; still requires per-session approval)
+    public bool ComputerUseEnabled { get; set; } = false;
+
     // Update channel: "stable" (default) or "dev" (prereleases)
     public string UpdateChannel { get; set; } = "stable";
 
-    // Hub configuration for monitoring and controlling remote MidTerm instances
-    public List<HubMachineSettings> HubMachines { get; set; } = [];
 }

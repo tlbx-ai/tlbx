@@ -104,8 +104,14 @@ __pycache__/
 
 # Gradle local state
 .gradle/
+src/connectors/android/.kotlin/
 src/connectors/android/build/
 src/connectors/android/app/build/
+
+# Mobile store signing keys
+*.jks
+*.keystore
+*.p8
 
 # Marketing generated output
 docs/marketing/output/

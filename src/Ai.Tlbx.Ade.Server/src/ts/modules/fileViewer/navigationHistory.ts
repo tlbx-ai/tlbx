@@ -1,3 +1,5 @@
+import { normalizeLauncherPathKey } from '../filePaths';
+
 export interface FileVisit {
   path: string;
   scrollTop: number;
@@ -31,7 +33,13 @@ export class FileNavigationHistory {
   }
 
   public push(path: string): void {
-    if (path === this.current?.path) return;
+    if (
+      this.current &&
+      normalizeLauncherPathKey(path) === normalizeLauncherPathKey(this.current.path)
+    ) {
+      this.current.path = path;
+      return;
+    }
     this.visits.splice(this.index + 1);
     this.visits.push({ path, scrollTop: 0, selectedPaths: [], selectionAnchor: null });
     this.index = this.visits.length - 1;

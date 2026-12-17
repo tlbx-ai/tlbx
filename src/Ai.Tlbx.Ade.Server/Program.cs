@@ -18,9 +18,7 @@ using Ai.Tlbx.Ade.Server.Services.WebPreview;
 using Ai.Tlbx.Ade.Server.Services.Share;
 using Ai.Tlbx.Ade.Server.Services.Security;
 using Ai.Tlbx.Ade.Server.Services.Power;
-using Ai.Tlbx.Ade.Server.Services.Hub;
 using Ai.Tlbx.Ade.Server.Services.Hosting;
-using Ai.Tlbx.Ade.Server.Services.Spaces;
 namespace Ai.Tlbx.Ade.Server;
 
 public class Program
@@ -81,13 +79,15 @@ public class Program
     public static async Task Main(string[] args)
     {
         var isPreflightStartup = args.Any(static a => string.Equals(a, "--preflight-startup", StringComparison.OrdinalIgnoreCase));
+        var isCliSubcommand = args.Length > 0 && args[0] is "mcp" or "mcp-process-worker" or "connect-worker" or "computer-use-helper" or "computer-use-worker";
+        var skipEventLog = isPreflightStartup || isCliSubcommand;
         try
         {
-            if (!isPreflightStartup)
+            if (!skipEventLog)
             {
                 WriteEventLog("Main: Starting");
             }
-            await MainCore(args, isPreflightStartup);
+            await MainCore(args, isPreflightStartup, skipEventLog);
         }
         catch (Exception ex)
         {
@@ -98,14 +98,17 @@ public class Program
                 Environment.Exit(1);
                 return;
             }
-            WriteEventLog($"Main: FATAL ERROR - {ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}", DiagLogLevel.Error);
+            if (!isCliSubcommand)
+            {
+                WriteEventLog($"Main: FATAL ERROR - {ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}", DiagLogLevel.Error);
+            }
             throw;
         }
     }
 
-    private static async Task MainCore(string[] args, bool isPreflightStartup = false)
+    private static async Task MainCore(string[] args, bool isPreflightStartup = false, bool skipEventLog = false)
     {
-        if (!isPreflightStartup)
+        if (!skipEventLog)
         {
             WriteEventLog("MainCore: Checking special commands");
         }
@@ -270,10 +273,12 @@ public class Program
             }
             await next(context);
         });
+        Services.Connect.ConnectV3PeerProxyMiddleware.UseConnectV3PeerProxy(app);
         var layoutStateService = app.Services.GetRequiredService<SessionLayoutStateService>();
         var muxManager = app.Services.GetRequiredService<TtyHostMuxConnectionManager>();
         var sessionTelemetry = app.Services.GetRequiredService<SessionTelemetryService>();
         var managerBarQueueService = app.Services.GetRequiredService<ManagerBarQueueService>();
+        var sessionDraftSyncService = app.Services.GetRequiredService<SessionDraftSyncService>();
         var agentFeed = app.Services.GetRequiredService<SessionAgentFeedService>();
         var sessionSupervisor = app.Services.GetRequiredService<SessionSupervisorService>();
         var aiCliProfileService = app.Services.GetRequiredService<AiCliProfileService>();
@@ -283,7 +288,6 @@ public class Program
         var inputHistoryService = app.Services.GetRequiredService<InputHistoryService>();
         var controlPlaneService = app.Services.GetRequiredService<ControlPlaneService>();
         var actionGraphService = app.Services.GetRequiredService<ActionGraphService>();
-        var spaceService = app.Services.GetRequiredService<SpaceService>();
         var sessionPathAllowlistService = app.Services.GetRequiredService<SessionPathAllowlistService>();
         var gitWatcher = app.Services.GetRequiredService<GitWatcherService>();
         gitWatcher.ConfigureSessionValidator(sessionId => sessionManager.GetSession(sessionId) is not null);
@@ -390,6 +394,7 @@ public class Program
             shareGrantService.RevokeBySession(sessionId);
             sessionTelemetry.ClearSession(sessionId);
             managerBarQueueService.RemoveSession(sessionId);
+            sessionDraftSyncService.RemoveSession(sessionId);
             workerSessionRegistry.Forget(sessionId);
             agentFeed.Forget(sessionId);
             webPreviewService.ClearSession(sessionId);
@@ -447,6 +452,7 @@ public class Program
         _ = EndpointSetup.DetectGitAsync();
         EndpointSetup.DetectCodeSigning();
 
+        Services.Secrets.VaultEndpoints.Map(app, settingsService, authService);
         AuthEndpoints.MapAuthEndpoints(app, settingsService, authService);
         Services.Connect.ConnectEndpoints.MapConnectEndpoints(app);
         Services.Voice.VoiceEndpoints.MapVoiceEndpoints(app, settingsService);
@@ -454,6 +460,10 @@ public class Program
         EndpointSetup.MapBootstrapEndpoints(app, sessionManager, updateService, settingsService, version);
         EndpointSetup.MapSystemEndpoints(app, sessionManager, updateService, settingsService, version);
         AgentControllerInstallationEndpoints.MapAgentControllerInstallationEndpoints(app, agentControllerInstallations);
+        var systemHealthService = app.Services.GetRequiredService<SystemHealthService>();
+        systemHealthService.ConfigureRuntime(port, version);
+        SystemHealthEndpoints.MapSystemHealthEndpoints(app, systemHealthService);
+        SessionDraftEndpoints.MapSessionDraftEndpoints(app, sessionDraftSyncService, sessionManager);
         ShareEndpoints.MapShareEndpoints(app, shareGrantService, sessionManager, settingsService);
         var clipboardService = app.Services.GetRequiredService<ClipboardService>();
         var appServerControlRuntime = app.Services.GetRequiredService<SessionAppServerControlRuntimeService>();
@@ -480,15 +490,6 @@ public class Program
             workerSessionRegistry,
             muxManager,
             inputHistoryService,
-            terminalSizeControlService);
-        SpaceEndpoints.MapSpaceEndpoints(
-            app,
-            spaceService,
-            sessionManager,
-            agentFeed,
-            sessionSupervisor,
-            appServerControlRuntime,
-            workerSessionRegistry,
             terminalSizeControlService);
         SessionLayoutEndpoints.MapSessionLayoutEndpoints(app, sessionManager, layoutStateService);
         SessionWorkspaceEndpoints.MapSessionWorkspaceEndpoints(app, sessionManager, gitWatcher, settingsService);
@@ -517,11 +518,10 @@ public class Program
             managerBarQueueService,
             inputHistoryService);
         ActionGraphEndpoints.MapActionGraphEndpoints(app, actionGraphService);
-        Services.Boards.BoardEndpoints.MapBoardEndpoints(app, app.Services.GetRequiredService<Services.Boards.BoardService>());
+        Services.Mods.ModEndpoints.MapModEndpoints(app, app.Services.GetRequiredService<Services.Mods.ModStorageService>());
         FileEndpoints.MapFileEndpoints(app, sessionManager, sessionPathAllowlistService, settingsService, gitWatcher);
         GitEndpoints.MapGitEndpoints(app, gitWatcher, sessionManager, sessionGitMetadata);
         CommandEndpoints.MapCommandEndpoints(app, commandService, sessionManager);
-        HubEndpoints.MapHubEndpoints(app, app.Services.GetRequiredService<HubService>());
         WebPreviewEndpoints.MapWebPreviewEndpoints(
             app,
             webPreviewService,
@@ -540,6 +540,7 @@ public class Program
             webPreviewService,
             browserUiBridge);
         Ai.Tlbx.Ade.Server.Services.Android.AndroidDeviceEndpoints.Map(app);
+        Ai.Tlbx.Ade.Server.Services.ComputerUse.ComputerUseEndpoints.Map(app);
         var mainBrowserService = app.Services.GetRequiredService<MainBrowserService>();
         EndpointSetup.MapWebSocketMiddleware(
             app,
@@ -641,7 +642,6 @@ public class Program
         await sessionUpdateStateService.RestoreAsync(sessionManager, gitWatcher, layoutStateService, shutdownService.Token);
         app.Services.GetRequiredService<SessionControlStateService>()
             .PrunePreviewsToValidSessions(sessionManager.GetAllSessions().Select(session => session.Id));
-        await spaceService.ReconcileSessionBindingsAsync(sessionManager, shutdownService.Token);
         managerBarQueueService.PruneToValidSessions(sessionManager.GetAllSessions().Select(s => s.Id));
         managerBarQueueService.Start();
         var layoutSnapshot = layoutStateService.PruneToValidSessions(sessionManager.GetAllSessions().Select(s => s.Id));

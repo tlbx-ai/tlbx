@@ -5281,12 +5281,6 @@
               "string"
             ]
           },
-          "spaceId": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
           "workspacePath": {
             "type": [
               "null",
@@ -6253,51 +6247,6 @@
           }
         }
       },
-      "HubMachineInfo": {
-        "required": [
-          "id",
-          "name",
-          "baseUrl",
-          "enabled",
-          "hasApiKey",
-          "hasPassword",
-          "lastFingerprint",
-          "pinnedFingerprint"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "baseUrl": {
-            "type": "string"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "hasApiKey": {
-            "type": "boolean"
-          },
-          "hasPassword": {
-            "type": "boolean"
-          },
-          "lastFingerprint": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "pinnedFingerprint": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        }
-      },
       "IFormFile": {
         "type": "string",
         "format": "binary"
@@ -6819,6 +6768,7 @@
           "showAgentMessageTimestamps",
           "showAgentTechnicalDetails",
           "agentWarmPoolEnabled",
+          "acpPromptSuggestionsViaAir",
           "toolCallOutputLines",
           "agentImagePreviewWidth",
           "agentChatFontScale",
@@ -6877,8 +6827,6 @@
           "inputMode",
           "fileRadar",
           "showBookmarks",
-          "showSpaces",
-          "showBoards",
           "allowAdHocSessionBookmarks",
           "showSidebarSessionFilter",
           "worktreeRootDirectory",
@@ -6893,14 +6841,14 @@
           "codexLocalEchoEnabled",
           "showChangelogAfterUpdate",
           "showUpdateNotification",
+          "computerUseEnabled",
           "updateChannel",
           "language",
           "managerBarButtons",
           "runAsUser",
           "runAsUserSid",
           "authenticationEnabled",
-          "certificatePath",
-          "hubMachines"
+          "certificatePath"
         ],
         "type": "object",
         "properties": {
@@ -6950,6 +6898,9 @@
             "type": "boolean"
           },
           "agentWarmPoolEnabled": {
+            "type": "boolean"
+          },
+          "acpPromptSuggestionsViaAir": {
             "type": "boolean"
           },
           "toolCallOutputLines": {
@@ -7161,12 +7112,6 @@
           "showBookmarks": {
             "type": "boolean"
           },
-          "showSpaces": {
-            "type": "boolean"
-          },
-          "showBoards": {
-            "type": "boolean"
-          },
           "allowAdHocSessionBookmarks": {
             "type": "boolean"
           },
@@ -7210,6 +7155,9 @@
           "showUpdateNotification": {
             "type": "boolean"
           },
+          "computerUseEnabled": {
+            "type": "boolean"
+          },
           "updateChannel": {
             "type": [
               "null",
@@ -7245,12 +7193,6 @@
               "null",
               "string"
             ]
-          },
-          "hubMachines": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/HubMachineInfo"
-            }
           }
         }
       },
@@ -7645,7 +7587,6 @@
           "order",
           "parentSessionId",
           "bookmarkId",
-          "spaceId",
           "workspacePath",
           "surface",
           "isAdHoc",
@@ -7659,7 +7600,10 @@
           "backgroundState",
           "backgroundSummary",
           "backgroundQuestion",
-          "supervisor"
+          "supervisor",
+          "originPeerName",
+          "originPeerNodeId",
+          "originPeerPlatform"
         ],
         "type": "object",
         "properties": {
@@ -7785,12 +7729,6 @@
               "string"
             ]
           },
-          "spaceId": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
           "workspacePath": {
             "type": [
               "null",
@@ -7862,6 +7800,24 @@
               {
                 "$ref": "#/components/schemas/SessionSupervisorInfoDto"
               }
+            ]
+          },
+          "originPeerName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "originPeerNodeId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "originPeerPlatform": {
+            "type": [
+              "null",
+              "string"
             ]
           }
         }
@@ -8369,6 +8325,7 @@
       "StateUpdate": {
         "required": [
           "sessions",
+          "peerRevision",
           "update",
           "layout",
           "managerBarQueue",
@@ -8385,6 +8342,13 @@
                 "$ref": "#/components/schemas/SessionListDto"
               }
             ]
+          },
+          "peerRevision": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
           },
           "update": {
             "oneOf": [
@@ -9622,12 +9586,6 @@
             "type": "boolean"
           },
           "launchCommand": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "spaceId": {
             "type": [
               "null",
               "string"

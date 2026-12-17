@@ -262,7 +262,13 @@ export function setupBrowserLifecycleRecovery(
     scheduleForegroundRecovery();
   };
 
+  let windowBlurredAtMs = 0;
+
   const handleFocus = (): void => {
+    if (windowBlurredAtMs > 0 && Date.now() - windowBlurredAtMs >= 15_000) {
+      resumeFromBackgroundPending = true;
+    }
+    windowBlurredAtMs = 0;
     scheduleForegroundRecovery();
   };
 
@@ -287,6 +293,9 @@ export function setupBrowserLifecycleRecovery(
   };
 
   const handleBlur = (): void => {
+    if (windowBlurredAtMs === 0) {
+      windowBlurredAtMs = Date.now();
+    }
     reportBrowserActivity(false);
   };
 

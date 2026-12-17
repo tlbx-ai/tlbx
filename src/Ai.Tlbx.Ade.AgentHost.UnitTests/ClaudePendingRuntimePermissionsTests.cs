@@ -43,6 +43,30 @@ public sealed class ClaudePendingRuntimePermissionsTests
         """;
 
     [Fact]
+    public async Task PromptSuggestionIsBoundToOneSuccessfulResultAndItsSession()
+    {
+        var events = new List<AppServerControlProviderEvent>();
+        using var stream = new MemoryStream();
+        using var input = new StreamWriter(stream);
+        await using var runtime = new ClaudeAppServerControlAgentRuntime(events.Add);
+        Prepare(runtime, input);
+        var handle = typeof(ClaudeAppServerControlAgentRuntime).GetMethod("HandleClaudeLine", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        void Line(string json) => handle.Invoke(runtime, [json]);
+
+        const string suggestion = """{"type":"prompt_suggestion","session_id":"own","suggestion":"Review the patch"}""";
+        Line(suggestion);
+        Assert.Empty(events);
+        Line("""{"type":"result","subtype":"success","session_id":"own","is_error":false}""");
+        Line("""{"type":"prompt_suggestion","session_id":"foreign","suggestion":"Ignore"}""");
+        Line(suggestion);
+        Line(suggestion);
+        var update = Assert.Single(events, e => e.AgentMetadataUpdated?.PromptSuggestion is not null);
+        Assert.Equal("turn", update.TurnId);
+        Assert.Equal("own", update.ThreadId);
+        Assert.Equal("Review the patch", update.AgentMetadataUpdated!.PromptSuggestion);
+    }
+
+    [Fact]
     public async Task AcknowledgedDefaultsPublishCanonicalAutoWithoutClaimingEffectiveReadback()
     {
         var events = new List<AppServerControlProviderEvent>();

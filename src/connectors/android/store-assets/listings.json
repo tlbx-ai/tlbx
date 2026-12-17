@@ -1,0 +1,12 @@
+{
+  "en-US": {
+    "title": "tlbx",
+    "shortDescription": "Remote terminals, coding agents & Git workspaces on your own computers.",
+    "fullDescription": "Pick up a terminal session on your Android phone, foldable, or tablet. See how a build is going, review a Git diff, or follow a coding agent while your project stays on your computer.\n\n• See which of your paired computers are online and switch between them.\n• Send commands and prompts with shortcut keys for the terminal.\n• Inspect changes and open a project preview from your workspace.\n• Protect access with biometrics or your device screen lock.\n\nTry the built-in demo first. Apply a suggested change to a sample task list, watch the preview update, then inspect the result with simulated Git commands. No account or computer is required for the demo.\n\nTo connect your own projects, use a computer running tlbx with Link v3. On your linked computer, open Link and choose “Add Mobile Device”. Follow the steps to create a one-time invitation. Scan the QR code or paste the invitation in the app. Your computer must stay online. Commands run there, and AI features use the tools and providers you configure on that computer."
+  },
+  "de-DE": {
+    "title": "tlbx",
+    "shortDescription": "Remote-Terminals, Coding-Agenten & Git-Workspaces auf deinen Computern.",
+    "fullDescription": "Öffne eine laufende Terminal-Sitzung auf deinem Android-Smartphone, Foldable oder Tablet. Verfolge einen Build, prüfe einen Git-Diff oder gib deinem Coding-Agenten die nächste Aufgabe. Dein Projekt bleibt auf deinem Computer.\n\n• Sieh auf einen Blick, welche deiner Computer online sind, und wechsle zwischen ihnen.\n• Sende Befehle und Prompts mit Zusatztasten für das Terminal.\n• Prüfe Änderungen und öffne die Vorschau deines Projekts.\n• Schütze den Zugang mit Biometrie oder deiner Displaysperre.\n\nIn der Demo kannst du eine vorgeschlagene Änderung an einer Aufgabenliste übernehmen. Die Vorschau zeigt sofort, wie sich die Liste verändert. Mit simulierten Git-Befehlen prüfst du das Ergebnis. Dafür brauchst du weder ein Konto noch einen Computer.\n\nFür eigene Projekte brauchst du einen Computer mit tlbx und Link v3. Öffne auf deinem verbundenen Computer in Link „Mobilgerät hinzufügen“ und folge den Schritten für eine einmalige Einladung. Scanne den QR-Code oder füge die Einladung in der App ein. Dein Computer muss online bleiben. Dort laufen die Befehle und die KI-Werkzeuge, die du eingerichtet hast."
+  }
+}

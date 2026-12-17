@@ -13,7 +13,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
     private bool _supportsAuthStatus;
     private bool _supportsProviders;
     private bool _supportsMcpAcp;
-    private readonly List<string> _promptSuggestions = [];
+    private bool _usesStandardPromptSuggestions;
     private string? _latestCursorId;
     private JsonElement? _latestAuthStatus;
 
@@ -27,7 +27,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime
         _supportsAuthStatus = false;
         _supportsProviders = false;
         _supportsMcpAcp = false;
-        _promptSuggestions.Clear();
+        _usesStandardPromptSuggestions = false;
         _latestCursorId = null;
         _latestAuthStatus = null;
     }
@@ -60,36 +60,51 @@ internal sealed partial class AcpAppServerControlAgentRuntime
         }
     }
 
-    private void HandlePromptSuggestionsUpdate(JsonElement update, JsonElement root, string rawLine)
+    private void HandlePromptSuggestionsUpdate(JsonElement update, JsonElement root, string rawLine, bool fromAir = false)
     {
-        _promptSuggestions.Clear();
-        if (Traverse(update, "suggestions") is { ValueKind: JsonValueKind.Array } array)
+        if (_applyingHistoryReplay || _providerThreadId is null || GetString(root, "params", "sessionId") != _providerThreadId ||
+            Traverse(update, "suggestions") is not { ValueKind: JsonValueKind.Array } array) return;
+
+        if (fromAir)
         {
-            using var enumerator = array.EnumerateArray();
-            while (enumerator.MoveNext())
-            {
-                var item = enumerator.Current;
-                var text = item.ValueKind == JsonValueKind.String
-                    ? item.GetString()
-                    : GetString(item, "label") ?? GetString(item, "text") ?? GetString(item, "prompt");
-                if (!string.IsNullOrWhiteSpace(text))
-                {
-                    _promptSuggestions.Add(text.Trim());
-                }
-            }
+            // AIR predictions arrive after completion and lack a turn id. A prediction
+            // received during a new turn belongs to the previous prompt.
+            if (!_jetBrainsAir || _usesStandardPromptSuggestions ||
+                (_activeTurnId is not null && array.GetArrayLength() > 0)) return;
+        }
+        else
+        {
+            // A standard update (including a clear) takes priority for this session.
+            _usesStandardPromptSuggestions = true;
         }
 
-        EmitRuntimeMessage(
-            "agent.state",
-            _promptSuggestions.Count == 0
-                ? $"{_agentName} cleared prompt suggestions."
-                : $"{_agentName} prompt suggestions: {FormatNamePreview(_promptSuggestions)}.",
-            rawLine,
-            "acp",
-            "prompt_suggestions_update",
-            root,
-            rawLine,
-            timelineVisible: false);
+        // The inline composer offers the first usable prompt. Links stay editable text,
+        // never an instruction to fetch a resource or stage a local attachment.
+        var suggestion = string.Empty;
+        using var items = array.EnumerateArray();
+        while (items.MoveNext())
+        {
+            var item = items.Current;
+            var prompt = fromAir ? null : Traverse(item, "prompt");
+            if (prompt is { ValueKind: JsonValueKind.Array } blocks)
+            {
+                using var parts = blocks.EnumerateArray();
+                var supported = true;
+                while (parts.MoveNext())
+                    if (GetString(parts.Current, "type") is not ("text" or "resource_link")) supported = false;
+                if (!supported) continue;
+            }
+            var text = fromAir ? GetString(item, "text")
+                : item.ValueKind == JsonValueKind.String ? item.GetString()
+                : prompt is not null ? ExtractText(prompt) : GetString(item, "text") ?? GetString(item, "label");
+            if (string.IsNullOrWhiteSpace(text) || text.Length > 4096) continue;
+            suggestion = text.Trim();
+            break;
+        }
+
+        var method = fromAir ? "session_info_update" : "prompt_suggestions_update";
+        _emit(CreateEvent("agent.metadata.updated", null, null, null, "acp", method, root,
+            e => e.AgentMetadataUpdated = new AppServerControlProviderAgentMetadataPayload { PromptSuggestion = suggestion }, rawLine));
     }
 
     private void HandleCursorUpdate(JsonElement update, JsonElement root, string rawLine)

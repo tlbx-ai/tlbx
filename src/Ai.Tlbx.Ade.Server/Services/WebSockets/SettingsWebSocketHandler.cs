@@ -2,7 +2,9 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using Ai.Tlbx.Ade.Server.Models;
+using Ai.Tlbx.Ade.Server.Models.Mods;
 using Ai.Tlbx.Ade.Server.Models.Update;
+using Ai.Tlbx.Ade.Server.Services.Mods;
 using Ai.Tlbx.Ade.Server.Settings;
 
 using Ai.Tlbx.Ade.Server.Services.Updates;
@@ -18,17 +20,20 @@ public sealed class SettingsWebSocketHandler
 {
     private readonly SettingsService _settingsService;
     private readonly UpdateService _updateService;
+    private readonly ModStorageService _modStorageService;
     private readonly AuthService _authService;
     private readonly ShutdownService _shutdownService;
 
     public SettingsWebSocketHandler(
         SettingsService settingsService,
         UpdateService updateService,
+        ModStorageService modStorageService,
         AuthService authService,
         ShutdownService shutdownService)
     {
         _settingsService = settingsService;
         _updateService = updateService;
+        _modStorageService = modStorageService;
         _authService = authService;
         _shutdownService = shutdownService;
     }
@@ -94,8 +99,15 @@ public sealed class SettingsWebSocketHandler
             Update = u
         });
 
+        void OnModsChange(ModRuntimeSnapshot snapshot) => _ = SendMessageAsync(new SettingsWsMessage
+        {
+            Type = "mods",
+            Mods = snapshot
+        });
+
         var settingsListenerId = _settingsService.AddSettingsListener(OnSettingsChange);
         var updateListenerId = _updateService.AddUpdateListener(OnUpdateChange);
+        var modsListenerId = _modStorageService.AddModsListener(OnModsChange);
 
         try
         {
@@ -103,6 +115,12 @@ public sealed class SettingsWebSocketHandler
             {
                 Type = "settings",
                 Settings = MidTermSettingsPublic.FromSettings(_settingsService.Load())
+            });
+
+            await SendMessageAsync(new SettingsWsMessage
+            {
+                Type = "mods",
+                Mods = _modStorageService.GetRuntimeSnapshot()
             });
 
             var latestUpdate = _updateService.LatestUpdate;
@@ -151,6 +169,7 @@ public sealed class SettingsWebSocketHandler
         {
             _settingsService.RemoveSettingsListener(settingsListenerId);
             _updateService.RemoveUpdateListener(updateListenerId);
+            _modStorageService.RemoveModsListener(modsListenerId);
             sendLock.Dispose();
 
             if (ws.State == WebSocketState.Open)

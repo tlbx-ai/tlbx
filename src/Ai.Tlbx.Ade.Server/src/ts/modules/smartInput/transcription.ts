@@ -5,6 +5,7 @@
  * to the tlbx /api/ai/transcribe endpoint.
  */
 
+import { requireNativeAudioConsent } from '../appServerControl/nativeAiConsent';
 import { createLogger } from '../logging';
 
 const log = createLogger('transcription');
@@ -101,6 +102,7 @@ export async function stopHistoryion(): Promise<void> {
   log.info(() => `Sending ${pcmData.byteLength} bytes for transcription`);
 
   try {
+    await requireNativeAudioConsent();
     const headers: Record<string, string> = {
       'Content-Type': 'application/octet-stream',
     };

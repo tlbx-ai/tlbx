@@ -36,8 +36,8 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime
                     throw new InvalidOperationException("planMode must be on or off.");
                 if (key == "fastMode" && value.GetString() is not ("on" or "off"))
                     throw new InvalidOperationException("fastMode must be on or off.");
-                if (key == "permissionMode" && value.GetString() is not ("auto" or "manual"))
-                    throw new InvalidOperationException("permissionMode must be auto or manual.");
+                if (key == "permissionMode" && value.GetString() is not ("auto" or "manual" or "accept-edits"))
+                    throw new InvalidOperationException("permissionMode must be auto, accept-edits, or manual.");
                 settings[key] = value;
             }
             else response.UnconfirmedFields.Add(key);

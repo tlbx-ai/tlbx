@@ -1,13 +1,13 @@
-# tlbx mobile app: manual store handoff
+# tlbx mobile app distribution
 
-The source is ready for the manual signing and store-account steps below. The native app is a connection manager for multiple user-configured tlbx instances. It keeps the selected WebView and browser session in memory while the operating system permits, performs best-effort background health refreshes, and reconnects the page when the app returns to the foreground.
+Android and iOS open tlbx Link v3. Use the Link Settings shortcut on the app icon to change servers or return to the scopes overview.
 
 ## Fixed application identity
 
 - Store name: `tlbx`
 - Android application ID: `ai.tlbx.app`
 - Apple bundle ID: `ai.tlbx.app`
-- Version: `1.0.0`
+- The iOS version defaults to the Xcode project setting. Pass the Android store version explicitly.
 - Minimum Android: API 26 (Android 8)
 - Android target/compile SDK: API 36 (Android 16)
 - Minimum Apple OS: iOS/iPadOS 16
@@ -16,115 +16,107 @@ The application identity is final for the first store publication. Do not create
 
 ## What the app does natively
 
-- saves, edits, removes, and switches between multiple tlbx instances;
-- opens the last-used instance automatically after initial setup;
-- isolates in-app navigation to the configured HTTPS origin and opens external links in the system browser;
-- allows private/self-signed TLS only after an explicit per-instance opt-in;
-- retains WebView cookies and local storage on the device;
-- requests a periodic network health refresh and actively reconnects the page on foreground return;
-- collects no analytics, advertising identifier, contacts, location, photos, or other native personal data.
+- Opens the last machine on the configured HTTPS Link server and preserves WebView data locally.
+- Uses the Link portal for invitations and scope keys. Reset removes all local WebView data after confirmation.
+- Opens external links outside the app and uses system TLS validation.
+- Requests camera and microphone access when needed and resumes Link on foreground return.
 
-Background execution is always best-effort. Android schedules periodic work no more often than every 15 minutes. iOS chooses whether and when to grant `BGAppRefreshTask` time. Neither store platform permits an ordinary WebView app to promise permanent background execution.
+The iOS workspace requires a service worker. For a self-hosted build, include the portal, workspace and preview hosts in `WKAppBoundDomains` before signing. Changing the server URL alone cannot grant service worker access to a new domain.
 
-## Google Play: manual path
+## Store commands
 
-### 1. Create the app record
+Run these commands from the repository root with Python 3.9 or newer. `plan` works offline without signing keys. `export` creates signed files. Only `upload` builds and delivers to a store.
 
-1. In Play Console, create an app named `tlbx` with default language English.
-2. Use package name `ai.tlbx.app`.
-3. Enable Play App Signing. Keep the upload key described below separate from Google's app-signing key.
-
-New submissions after 31 August 2026 must target API 36. The project already does.
-
-### 2. Generate and back up the upload key
-
-Run once in a private directory outside the repository:
-
-```powershell
-keytool -genkeypair -v -keystore tlbx-upload.jks -keyalg RSA -keysize 4096 -validity 10000 -alias upload -dname "CN=tlbx, O=tlbx.ai, C=DE"
+```sh
+python3 scripts/ios-appstore.py plan
+python3 scripts/android-playstore.py plan --version 1.0.0
 ```
 
-Back up the keystore and both passwords in the password manager. Never commit the keystore.
+Both scripts use the next number after `src/connectors/build-number`. Pass `--build N` to skip numbers consumed elsewhere. Upload requires a higher number (maximum 9999). Use `--version X.Y.Z` to override the iOS project version. Neither command edits the project settings.
 
-### 3. Build the signed Android artifacts
+A successful upload records the number locally. Commit the updated counter via PR before the next mobile upload. Avoid concurrent uploads from other checkouts or CI. After any interruption, check the store before retrying. Logs and the latest packages are under `.artifacts/ios-appstore/` and `.artifacts/android-playstore/`.
 
-From `src/connectors/android`:
+## Google Play
+
+### Prepare the signed Android bundle
+
+Use the existing tlbx upload key. Keep it and both passwords outside the repository. Set the Android SDK, JDK and signing variables in the build environment. The example uses PowerShell and assumes `KEYSTORE_PASSWORD` and `KEY_PASSWORD` are already provided by your secret manager.
 
 ```powershell
 $env:ANDROID_HOME = 'C:\Program Files (x86)\Android\android-sdk'
 $env:KEYSTORE_PATH = 'C:\private\tlbx-upload.jks'
-$env:KEYSTORE_PASSWORD = '<keystore password>'
 $env:KEY_ALIAS = 'upload'
-$env:KEY_PASSWORD = '<key password>'
-.\gradlew.bat clean assembleRelease bundleRelease --no-daemon
+python scripts/android-playstore.py export --version 1.0.0
 ```
 
-Outputs:
+The script uses the Gradle wrapper, platform 36 and build tools 37.0.0. It checks the release metadata and the AAB signature against the upload key. Use `tlbx.aab` for Play and `tlbx.apk` for direct installation. The debug key is unsuitable for Play.
 
-- Play upload: `app/build/outputs/bundle/release/app-release.aab`
-- Direct test install: `app/build/outputs/apk/release/app-release.apk`
+### Enable track uploads
 
-Upload the AAB to Internal testing first. Add at least one tester, install from the Play-generated link, and verify initial setup, instance switching, login persistence, external links, background/foreground return, rotation, and the software keyboard.
+1. `tlbx` (`ai.tlbx.app`) is configured in Play Console with Play App Signing and Closed Testing (`alpha`). Keep the upload key separate from Google's app-signing key.
+2. Google Play Developer API (`androidpublisher.googleapis.com`) is enabled on GCP project `jpa-agent` with service account `tlbx-play-publisher@jpa-agent.iam.gserviceaccount.com` (granted app-scoped testing-track release and store-presence permissions in Play Console). For local uploads, supply a short-lived `GOOGLE_PLAY_ACCESS_TOKEN` scoped to `https://www.googleapis.com/auth/androidpublisher`.
+3. Uploads are disabled by default. Only when ready, set `GOOGLE_PLAY_UPLOAD_ENABLED=true` in the process environment and run `python3 scripts/android-playstore.py upload --version 1.0.0 --track alpha --status draft` (optionally with `--sync-assets src/connectors/android/store-assets` to sync store listings and graphics).
 
-### 4. Complete Play Console declarations
+The script checks the bundle hash and version code returned by Google and creates a [closed-track (`alpha`) release](https://developers.google.com/android-publisher/tracks#draft_releases) by default (use `--track internal` or `--track beta` for other tracks, and `--status completed` when rolling out directly). It refuses to overwrite a pending release unless `--replace-draft` is passed, and never cancels an active review. Verify scope invitations, machine switching, login persistence, external links, background/foreground return, rotation and the keyboard before a wider rollout.
+
+### Complete Play Console declarations
 
 - App category: Tools
 - Ads: No
 - Target audience: adults/general productivity; do not target children
-- Data safety: the native layer has no analytics or ad SDK and stores instance addresses locally. It transmits WebView traffic only to the instance selected by the user. Recheck the declaration against the actual tlbx server features and privacy policy before submitting.
+- Data safety: the native layer has no analytics or ad SDK and stores the Link origin and machine path locally. Recheck the declaration against the actual tlbx server features and privacy policy before submitting.
 - App access: provide a reachable review instance and test credentials in the review instructions. A reviewer cannot validate a blank user-supplied URL without them.
 - Add the privacy-policy URL, support URL, screenshots, 512x512 icon, feature graphic, short description, full description, and content rating.
 
-## Apple App Store: manual path
+## Apple App Store
 
-Apple has required uploads to use Xcode 26 and the iOS 26 SDK since 28 April 2026.
+Use the existing [tlbx record](https://appstoreconnect.apple.com/apps/6846586314/distribution/ios/version/inflight) with SKU `tlbx-ios`, bundle ID `ai.tlbx.app` and team `FK7G5C74WH`.
 
-### 1. Register identity and signing
+### Build and upload on macOS
 
-1. In Certificates, Identifiers & Profiles, register explicit App ID `ai.tlbx.app` with display name `tlbx`.
-2. Open `src/connectors/ios/MidTermConnector.xcodeproj` in Xcode 26 or newer.
-3. Select the `MidTermConnector` target, then Signing & Capabilities.
-4. Select team `FK7G5C74WH` if it is still the correct developer team. Keep Automatically manage signing enabled for the shortest path.
-5. For manual signing instead, create an Apple Distribution certificate and an App Store distribution profile for `ai.tlbx.app`, install both on the Mac, disable automatic signing for Release, and select that profile.
+Sign in to the team in Xcode and run as the user with access to the login keychain. No GitHub secrets are required on that Mac.
 
-The project already contains the Background fetch mode, the permitted refresh-task identifier, the local-network usage description, and `PrivacyInfo.xcprivacy` for its local preferences access.
+```sh
+./scripts/ios-appstore.py export
+./scripts/ios-appstore.py upload
+```
 
-### 2. Archive and upload
+Xcode archives for generic iOS, checks the identity, privacy manifest and localized permission prompts, then signs for distribution. Export also verifies the signed `tlbx.ipa` and entitlements. Upload starts [App Store Connect processing](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/). Check TestFlight, resolve processing or export compliance messages, and select the intended build. Submission for review and release are separate actions.
 
-1. Select `Any iOS Device (arm64)`.
-2. Product -> Archive.
-3. In Organizer, run Validate App.
-4. Choose Distribute App -> App Store Connect -> Upload.
-5. Resolve signing, entitlement, privacy-manifest, or validation errors before continuing.
-
-### 3. Complete App Store Connect
+### App Store Connect
 
 - Name: `tlbx`
-- Subtitle: `Your tlbx connections`
-- Category: Developer Tools or Productivity
-- Privacy: the native layer does not track and declares no collected data. Recheck this against the reachable tlbx instance and published privacy policy.
-- Export compliance: answer for the standard HTTPS encryption used by WebKit; complete App Store Connect's current questionnaire rather than copying an old answer.
+- Subtitle: `Remote terminals, agents & Git`
+- Category: Developer Tools
+- Privacy policy URL: https://github.com/tlbx-ai/tlbx/blob/dev/docs/IOS_PRIVACY.md
+- Support URL: https://github.com/tlbx-ai/tlbx/blob/dev/docs/IOS_SUPPORT.md
+- Check that the linked desktop release supports Link v3. Machine and browser invitations serve different purposes. The iOS app uses a fresh browser invitation.
+- Verify Link metadata retention and subprocessors with the operator and reconcile the policy and App Privacy answers with WebKit traffic, hosting, provider access and any remote logs. The native privacy manifest alone does not determine the answers.
+- Export compliance: this client uses Apple-provided HTTPS, WebRTC and WebKit Web Crypto. It ships no additional cryptographic implementation. Revisit `ITSAppUsesNonExemptEncryption` if that changes.
 - EU distribution: complete the current DSA trader-status fields before submission.
 - Age rating: complete the current questionnaire.
 - App Review information: provide a reachable review instance, test credentials, and the notes below.
 
+Use an isolated, resettable review computer with a sample repository and no personal files, production credentials or network access to private machines. Provide a renewable pairing method in App Store Connect and verify it on a second clean device. A normal Add Browser invitation expires in 15 minutes and is single-use. Do not put an invitation in the review notes. If relying on a built-in demo in lieu of required demo credentials, obtain Apple’s approval in advance.
+
 Suggested review note:
 
-> tlbx is a native connection manager for user-owned tlbx terminal workspaces. The native UI stores and switches multiple HTTPS instances, constrains embedded navigation to the selected origin, manages private-certificate opt-in, preserves the authenticated WebView session, performs best-effort background health refresh, and reconnects on foreground return. Review URL and credentials are provided in App Review Information.
+> Open Explore demo workspace without an account. Apply or undo the suggested change, check the live preview, then switch to Terminal and try git status and git diff. The offline demo simulates these commands. For live access, select Connect a computer and use an invitation from Link on a computer you control. Scan the QR code or paste a fresh invitation, then choose the online computer. Terminal commands and agents run on that computer. The app displays workspace content, including device previews when enabled. The phone icon in the workspace sidebar opens Link Settings. Privacy, app lock and local data removal are available there.
 
-This native connection-management value is important for App Review guideline 4.2; do not describe the product as only a website wrapper.
+## Store assets and device checks
 
-## Store assets still requiring real devices
+Use clean devices or simulators with sample data for screenshots. Before submission, check the signed build on representative devices, including camera access and biometric unlock. Cover these scenarios with a dedicated workspace.
 
-Capture final screenshots only after the signed builds run on a representative Android phone, iPhone, and iPad. Show:
-
-1. the native multi-instance connection manager;
+1. the native Computers overview on iOS or the Link scopes overview on Android;
 2. a connected tlbx terminal;
-3. switching between two tlbx instances;
+3. switching between two machines;
 4. return from background with the session restored.
 
 Do not submit placeholder servers, dead URLs, or fabricated review credentials.
 
-## Optional CI automation later
+## Manual GitHub Actions
 
-The existing Android and iOS release workflows can automate signed uploads after the manual store records work. They require the keystore/certificate/profile and store API secrets. CI setup is optional and is not a prerequisite for the first manual archive/upload.
+Use **iOS Release** or **Android Release** on a protected branch that contains these scripts. Choose an explicit version, build and operation. The default `export` retains only the signed packages as Actions artifacts for seven days. `upload` sends them to the selected store. Neither operation creates a GitHub release or pushes commits. After a successful upload, transfer the build number from the run summary to `src/connectors/build-number` via PR.
+
+- iOS requires `APPSTORE_CONNECT_API_KEY_ID`, `APPSTORE_CONNECT_API_ISSUER_ID` and `APPSTORE_CONNECT_API_PRIVATE_KEY` (raw .p8 contents) with distribution signing access for this team. For local API key use, provide the first two variables and `APPSTORE_CONNECT_API_KEY_PATH` instead of the raw key.
+- Android signing uses `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Play upload additionally requires repository variable `GOOGLE_PLAY_UPLOAD_ENABLED` set to `true` and secret `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`. Grant the service account [permission to mint its own access tokens](https://github.com/google-github-actions/auth#inputs-service-account-key-json) and enable the IAM Service Account Credentials API. Leave the variable unset until activation.

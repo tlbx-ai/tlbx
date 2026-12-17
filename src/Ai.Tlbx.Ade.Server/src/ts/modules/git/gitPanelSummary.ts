@@ -1,6 +1,10 @@
 import type { GitStatusResponse } from './types';
 import { t } from '../i18n';
-import { escapeHtml } from '../../utils';
+
+interface PillSpec {
+  className: string;
+  text: string;
+}
 
 function summarySignature(s: GitStatusResponse): string {
   return [
@@ -27,68 +31,108 @@ export function hasSummaryChanged(
   return !current || summarySignature(current) !== summarySignature(summary);
 }
 
-function countWorktreeChanges(status: GitStatusResponse): number {
+export function getTotalChangeCount(status: GitStatusResponse): number {
   return (
-    status.conflicted.length +
-    status.staged.length +
-    status.modified.length +
-    status.untracked.length
+    (status.conflictedCount ?? status.conflicted.length) +
+    (status.stagedCount ?? status.staged.length) +
+    (status.modifiedCount ?? status.modified.length) +
+    (status.untrackedCount ?? status.untracked.length)
   );
 }
 
-export function renderPanelFill(mainText: string, hintText = '', className = ''): string {
-  return `<div class="git-panel-fill${className ? ' ' + className : ''}">
-    <div class="git-panel-empty-copy">
-      <p>${escapeHtml(mainText)}</p>
-      ${hintText ? `<p class="git-panel-hint">${escapeHtml(hintText)}</p>` : ''}
-    </div>
-  </div>`;
+function ensureSummaryNodes(summaryEl: HTMLElement): {
+  titleEl: HTMLElement;
+  pillsEl: HTMLElement;
+  subtitleEl: HTMLElement;
+} {
+  let titleRow = summaryEl.querySelector<HTMLElement>('.git-panel-summary-title-row');
+  let titleEl = summaryEl.querySelector<HTMLElement>('.git-panel-summary-title');
+  let pillsEl = summaryEl.querySelector<HTMLElement>('.git-panel-summary-pills');
+  let subtitleEl = summaryEl.querySelector<HTMLElement>('.git-panel-summary-subtitle');
+
+  if (!titleRow || !titleEl || !pillsEl || !subtitleEl) {
+    summaryEl.replaceChildren();
+    titleRow = document.createElement('div');
+    titleRow.className = 'git-panel-summary-title-row';
+
+    titleEl = document.createElement('span');
+    titleEl.className = 'git-panel-summary-title';
+
+    pillsEl = document.createElement('span');
+    pillsEl.className = 'git-panel-summary-pills';
+
+    titleRow.append(titleEl, pillsEl);
+
+    subtitleEl = document.createElement('div');
+    subtitleEl.className = 'git-panel-summary-subtitle';
+
+    summaryEl.append(titleRow, subtitleEl);
+  }
+
+  return { titleEl, pillsEl, subtitleEl };
 }
 
-export function renderSummary(status: GitStatusResponse): string {
-  const pills: string[] = [];
-  const changeCount = countWorktreeChanges(status);
+function buildSummaryPills(status: GitStatusResponse): PillSpec[] {
+  const conflictedCount = status.conflictedCount ?? status.conflicted.length;
+  const changeCount = getTotalChangeCount(status);
+  const pills: PillSpec[] = [];
 
-  if (status.conflicted.length > 0) {
-    pills.push(
-      `<span class="git-summary-pill git-summary-pill-danger">!${status.conflicted.length}</span>`,
-    );
+  if (conflictedCount > 0) {
+    pills.push({
+      className: 'git-summary-pill git-summary-pill-danger',
+      text: `!${conflictedCount}`,
+    });
   }
   if (changeCount > 0) {
-    pills.push(`<span class="git-summary-pill git-summary-pill-warn">~${changeCount}</span>`);
+    pills.push({ className: 'git-summary-pill git-summary-pill-warn', text: `~${changeCount}` });
   }
-  if (status.ahead > 0) {
-    pills.push(`<span class="git-summary-pill">↑${status.ahead}</span>`);
+  if (status.totalAdditions > 0 || status.totalDeletions > 0) {
+    pills.push({
+      className: 'git-summary-pill git-summary-pill-loc',
+      text: `+${status.totalAdditions} -${status.totalDeletions}`,
+    });
   }
-  if (status.behind > 0) {
-    pills.push(`<span class="git-summary-pill">↓${status.behind}</span>`);
-  }
+  if (status.ahead > 0) pills.push({ className: 'git-summary-pill', text: `↑${status.ahead}` });
+  if (status.behind > 0) pills.push({ className: 'git-summary-pill', text: `↓${status.behind}` });
   if (status.stashCount > 0) {
-    pills.push(
-      `<span class="git-summary-pill">${escapeHtml(t('git.stash'))} ${status.stashCount}</span>`,
-    );
+    pills.push({ className: 'git-summary-pill', text: `${t('git.stash')} ${status.stashCount}` });
   }
   if (pills.length === 0) {
-    pills.push(
-      `<span class="git-summary-pill git-summary-pill-clean">${escapeHtml(t('git.cleanShort'))}</span>`,
+    pills.push({ className: 'git-summary-pill git-summary-pill-clean', text: t('git.cleanShort') });
+  }
+  return pills;
+}
+
+export function patchSummaryElement(summaryEl: HTMLElement, status: GitStatusResponse): void {
+  const { titleEl, pillsEl, subtitleEl } = ensureSummaryNodes(summaryEl);
+
+  const branchText = status.branch || 'HEAD';
+  if (titleEl.textContent !== branchText) titleEl.textContent = branchText;
+  titleEl.title = branchText;
+
+  const pillSpecs = buildSummaryPills(status);
+  const pillsSignature = pillSpecs.map((p) => `${p.className}:${p.text}`).join('|');
+  if (pillsEl.dataset.signature !== pillsSignature) {
+    pillsEl.dataset.signature = pillsSignature;
+    pillsEl.replaceChildren(
+      ...pillSpecs.map((spec) => {
+        const span = document.createElement('span');
+        span.className = spec.className;
+        span.textContent = spec.text;
+        return span;
+      }),
     );
   }
 
-  const branch = escapeHtml(status.branch || 'HEAD');
-  const repoRoot = escapeHtml(status.repoRoot);
-  const normalized = status.repoRoot.replace(/\\/g, '/');
-  const repoName = escapeHtml(
-    status.label || normalized.slice(normalized.lastIndexOf('/') + 1) || status.repoRoot,
-  );
-  const repoSubtitle = status.repoRoot
-    ? `<div class="git-panel-summary-subtitle" title="${repoRoot}">${repoName}</div>`
-    : '';
-
-  return `<div class="git-panel-summary">
-    <div class="git-panel-summary-title-row">
-      <button class="git-panel-summary-title git-branch-button" data-action="git-workspace" title="${t('git.workspace')}" type="button">${branch}<span aria-hidden="true"> ▾</span></button>
-      <span class="git-panel-summary-pills">${pills.join('')}</span>
-    </div>
-    ${repoSubtitle}
-  </div>`;
+  if (status.repoRoot) {
+    const normalized = status.repoRoot.replace(/\\/g, '/');
+    const repoName =
+      status.label || normalized.slice(normalized.lastIndexOf('/') + 1) || status.repoRoot;
+    subtitleEl.hidden = false;
+    if (subtitleEl.textContent !== repoName) subtitleEl.textContent = repoName;
+    subtitleEl.title = status.repoRoot;
+  } else {
+    subtitleEl.hidden = true;
+    subtitleEl.textContent = '';
+  }
 }

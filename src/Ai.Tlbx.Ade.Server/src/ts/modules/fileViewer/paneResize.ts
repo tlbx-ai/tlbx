@@ -19,6 +19,7 @@ interface PaneResizeOptions {
 /** Owns only presentation width; session/PTY sizing stays in the existing layout pipeline. */
 export function resizeFilePane(options: PaneResizeOptions): {
   refresh: () => void;
+  setWidth: (width: number) => void;
   dispose: () => void;
 } {
   const { panel, grip } = options;
@@ -170,6 +171,12 @@ export function resizeFilePane(options: PaneResizeOptions): {
   refresh();
   return {
     refresh,
+    setWidth(width: number) {
+      if (!Number.isFinite(width) || width <= 0) return;
+      preferred = width;
+      hasPreference = true;
+      refresh();
+    },
     dispose() {
       finish(true);
       events.abort();

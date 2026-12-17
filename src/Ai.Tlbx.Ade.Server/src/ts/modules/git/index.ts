@@ -190,9 +190,30 @@ function notifyGitRepoCacheChanged(sessionId: string): void {
   }
 }
 
+function summarizeStatus(status: GitStatusResponse): GitStatusResponse {
+  if (status.filesOmitted) return status;
+  return {
+    ...status,
+    filesOmitted: true,
+    stagedCount: status.stagedCount ?? status.staged.length,
+    modifiedCount: status.modifiedCount ?? status.modified.length,
+    untrackedCount: status.untrackedCount ?? status.untracked.length,
+    conflictedCount: status.conflictedCount ?? status.conflicted.length,
+    recentCommitsCount: status.recentCommitsCount ?? status.recentCommits.length,
+    staged: [],
+    modified: [],
+    untracked: [],
+    conflicted: [],
+    recentCommits: [],
+  };
+}
+
 function cacheRepos(sessionId: string, repos: GitRepoBinding[]): void {
-  cachedRepos.set(sessionId, repos);
-  for (const repo of repos) {
+  const lightRepos = repos.map((repo) =>
+    repo.status ? { ...repo, status: summarizeStatus(repo.status) } : repo,
+  );
+  cachedRepos.set(sessionId, lightRepos);
+  for (const repo of lightRepos) {
     if (repo.status) {
       cachedStatuses.set(makeRepoStatusKey(sessionId, repo.repoRoot), repo.status);
       updateGitStatus(sessionId, repo.status);
@@ -209,21 +230,22 @@ function syncCachedRepoStatus(sessionId: string, status: GitStatusResponse): voi
     return;
   }
 
+  const lightStatus = summarizeStatus(status);
   const repos = cachedRepos.get(sessionId);
   if (!repos) {
-    cachedRepos.set(sessionId, [statusToRepoBinding(status)]);
+    cachedRepos.set(sessionId, [statusToRepoBinding(lightStatus)]);
     notifyGitRepoCacheChanged(sessionId);
     return;
   }
 
-  const index = repos.findIndex((repo) => repo.repoRoot === status.repoRoot);
+  const index = repos.findIndex((repo) => repo.repoRoot === lightStatus.repoRoot);
   if (index >= 0) {
     const existing = repos[index];
     if (existing) {
-      repos[index] = { ...existing, status };
+      repos[index] = { ...existing, status: lightStatus };
     }
   } else {
-    repos.push(statusToRepoBinding(status));
+    repos.push(statusToRepoBinding(lightStatus));
   }
   notifyGitRepoCacheChanged(sessionId);
 }

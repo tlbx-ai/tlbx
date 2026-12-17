@@ -37,14 +37,52 @@ export interface LauncherTargetRef {
   machineId?: string;
 }
 
+export interface ScopeBoxPeerInfo {
+  nodeId: string;
+  name: string;
+  os: string | null;
+  version: string | null;
+  online: boolean;
+  sessionCount: number;
+  needsAttention: boolean;
+  requiresLogin?: boolean | null;
+  connected: boolean;
+  linkUrl: string;
+}
+
+interface ScopeBoxPeersResponse {
+  enrolled: boolean;
+  scopeName: string | null;
+  serverUrl: string | null;
+  peers: ScopeBoxPeerInfo[];
+}
+
+export async function fetchScopeBoxPeers(): Promise<ScopeBoxPeerInfo[]> {
+  try {
+    const response = await fetch('/api/connect/v3/peers', { cache: 'no-store' });
+    if (!response.ok) return [];
+    const data = (await response.json()) as ScopeBoxPeersResponse;
+    if (!data.enrolled || !Array.isArray(data.peers)) return [];
+    return data.peers.filter((peer) => peer.online && !peer.requiresLogin);
+  } catch {
+    return [];
+  }
+}
+
 export function getLauncherApiBasePath(target: LauncherTargetRef): string {
   return target.kind === 'local'
     ? '/api/files/picker'
-    : `/api/hub/machines/${encodeURIComponent(target.machineId ?? '')}/files/picker`;
+    : `/api/connect/v3/peer-proxy/${encodeURIComponent(target.machineId ?? '')}/api/files/picker`;
 }
 
-export async function fetchAgentControllerInstallations(): Promise<AgentControllerInstallation[]> {
-  const response = await fetch('/api/agent-controller/installations', { cache: 'no-store' });
+export async function fetchAgentControllerInstallations(
+  target?: LauncherTargetRef,
+): Promise<AgentControllerInstallation[]> {
+  const url =
+    !target || target.kind === 'local'
+      ? '/api/agent-controller/installations'
+      : `/api/connect/v3/peer-proxy/${encodeURIComponent(target.machineId ?? '')}/api/agent-controller/installations`;
+  const response = await fetch(url, { cache: 'no-store' });
   if (!response.ok) {
     throw new Error(`Agent Controller installation discovery failed (${response.status})`);
   }
@@ -137,6 +175,31 @@ export async function fetchLauncherHistoryEntries(): Promise<LaunchEntry[]> {
     return await fetchHistory();
   } catch {
     return [];
+  }
+}
+
+export async function fetchPeerHistoryEntries(peerNodeId: string): Promise<LaunchEntry[]> {
+  try {
+    const response = await fetch(
+      `/api/connect/v3/peer-proxy/${encodeURIComponent(peerNodeId)}/api/history`,
+      { cache: 'no-store' },
+    );
+    if (!response.ok) return [];
+    const data = (await response.json()) as { entries?: LaunchEntry[] } | LaunchEntry[];
+    if (Array.isArray(data)) return data;
+    return Array.isArray(data.entries) ? data.entries : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function deletePeerHistoryEntry(peerNodeId: string, entryId: string): Promise<void> {
+  const response = await fetch(
+    `/api/connect/v3/peer-proxy/${encodeURIComponent(peerNodeId)}/api/history/${encodeURIComponent(entryId)}`,
+    { method: 'DELETE' },
+  );
+  if (!response.ok) {
+    throw new Error(`Failed to delete remote bookmark (${response.status})`);
   }
 }
 

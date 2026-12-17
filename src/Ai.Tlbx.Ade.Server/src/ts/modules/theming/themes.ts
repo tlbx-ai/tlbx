@@ -41,6 +41,17 @@ const LIGHT_TERMINAL_MINIMUM_CONTRAST_RATIO = 4.5;
 const LIGHT_TERMINAL_BACKGROUND_LUMINANCE = 0.55;
 const THEME_STORAGE_KEY = 'mm-theme';
 const UI_THEME_NAMES = new Set<ThemeName>(['dark', 'light', 'solarizedDark', 'solarizedLight']);
+let modTerminalThemeOverrides: Partial<TerminalTheme> | null = null;
+
+function applyModTerminalThemeOverrides(baseTheme: TerminalTheme): TerminalTheme {
+  return modTerminalThemeOverrides
+    ? Object.assign({}, baseTheme, modTerminalThemeOverrides)
+    : baseTheme;
+}
+
+export function setModTerminalThemeOverrides(overrides: Partial<TerminalTheme> | null): void {
+  modTerminalThemeOverrides = overrides;
+}
 
 type ResolvedTerminalTheme = {
   foregroundTheme: TerminalTheme;
@@ -149,7 +160,9 @@ function resolveEffectiveXtermTheme(settings: MidTermSettingsPublic | null): Res
   if (!fallbackTheme) {
     throw new Error("Theme 'dark' not found");
   }
-  const baseTheme = getTerminalThemeByName(settings, key) ?? fallbackTheme;
+  const baseTheme = applyModTerminalThemeOverrides(
+    getTerminalThemeByName(settings, key) ?? fallbackTheme,
+  );
   const textLightnessBoost = clamp(settings?.terminalThemeLightnessBoost ?? 0, 0, 100);
   const foregroundTheme =
     textLightnessBoost > 0

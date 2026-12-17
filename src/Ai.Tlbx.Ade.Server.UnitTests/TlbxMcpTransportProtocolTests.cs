@@ -841,6 +841,39 @@ public sealed class TlbxMcpTransportProtocolTests
         }
     }
 
+    [Theory]
+    [InlineData("https://localhost:2000/", false)]
+    [InlineData("https://127.0.0.1:2000/", false)]
+    [InlineData("https://[::1]:2000/", false)]
+    [InlineData("https://tlbx.example.com/", true)]
+    public void CreateHttpHandlerDisablesProxyForLoopbackOrigins(string url, bool expectedUseProxy)
+    {
+        var options = new McpStdioOptions { Origin = new Uri(url), BaseUrl = url.TrimEnd('/'), OperatorMode = expectedUseProxy };
+        using var handler = TlbxMcpStdioCommand.CreateHttpHandler(options, new CookieContainer());
+        Assert.Equal(expectedUseProxy, handler.UseProxy);
+    }
+
+    [Fact]
+    public void RunWritesStartupErrorBreadcrumbNextToCredentialsFileOnFailure()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "tlbx-mcp-err-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var missingCreds = Path.Combine(directory, "credentials.json");
+            var exitCode = TlbxMcpStdioCommand.Run(["--stdio", "--credentials-file", missingCreds]);
+            Assert.Equal(1, exitCode);
+            var errorFile = Path.Combine(directory, TlbxMcpStdioCommand.StartupErrorFileName);
+            Assert.True(File.Exists(errorFile));
+            var text = File.ReadAllText(errorFile);
+            Assert.False(string.IsNullOrWhiteSpace(text));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static List<TlbxMcpClientContextService.RuntimeRoot> Roots() => [new("first001", 11, 10, "terminal")];
     private static Dictionary<int, (int Parent, DateTime Started)> Processes() => new()
     { [100] = (11, Started), [11] = (10, Started), [10] = (1, Started) };

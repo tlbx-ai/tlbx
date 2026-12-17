@@ -22,11 +22,20 @@ import {
   createTreeView,
   destroyTreeView,
   getTreeSelection,
+  hasExpandedFolders,
   setTreeSelection,
   getTreeEntry,
   revealTreeFile,
 } from './treeView';
-import { renderPreview, clearPreview, openPreviewEditor } from './filePreview';
+import {
+  renderPreview,
+  renderGitDiffPreview,
+  clearPreview,
+  openPreviewEditor,
+  type GitDiffPreviewTarget,
+} from './filePreview';
+import { parsePathBreadcrumbs } from '../filePaths';
+import { repositoryFilePath } from '../fileViewer/pathDetails';
 import { $activeSessionId, $processStates } from '../../stores';
 import { confirmFileNavigation, filePathAffected } from '../fileViewer/editState';
 import { beginFileOpen, isFileOpenCurrent } from '../fileViewer/loadState';
@@ -54,6 +63,50 @@ export async function openFileInEditor(sessionId: string, path: string): Promise
   const preview = previewContainers.get(sessionId);
   if (!accepted || !preview) return false;
   openPreviewEditor(preview, preview.dataset.selectedPath ?? path);
+  return true;
+}
+
+/** Open a directory in the session's existing Files tab. */
+export async function openFolderInFileBrowser(sessionId: string, path: string): Promise<boolean> {
+  ensureSessionWrapper(sessionId);
+  const panel = getTabPanel(sessionId, 'files');
+  if (!panel) return false;
+  ensureFileBrowserForSession(sessionId, panel);
+  switchTab(sessionId, 'files', { forceHidden: true });
+  return (await navigators.get(sessionId)?.navigate(path)) ?? false;
+}
+
+/**
+ * Open the session's Files tab and show a lazy-loaded Git diff for the selected
+ * file without preloading or retaining diffs in the Git sidebar.
+ */
+export async function openGitDiffInFileBrowser(
+  sessionId: string,
+  target: GitDiffPreviewTarget,
+): Promise<boolean> {
+  ensureSessionWrapper(sessionId);
+  const panel = getTabPanel(sessionId, 'files');
+  if (!panel) return false;
+  ensureFileBrowserForSession(sessionId, panel);
+  switchTab(sessionId, 'files', { forceHidden: true });
+  const preview = previewContainers.get(sessionId);
+  if (!preview) return false;
+  const fullPath = repositoryFilePath(target.repoRoot, target.path);
+  if (!(await confirmFileNavigation(preview))) return false;
+  const browser = panel.querySelector<HTMLElement>('.file-browser');
+  preview.dataset.selectedPath = fullPath;
+  if (browser) browser.dataset.filePane = 'detail';
+  const layout = panel.querySelector<HTMLElement>('.file-browser-layout');
+  if (layout && layout.clientWidth > 768) {
+    paneResizers.get(sessionId)?.setWidth(Math.max(220, Math.round(layout.clientWidth * 0.4)));
+  }
+  renderGitDiffPreview(preview, target, sessionId, (editMode) => {
+    if (editMode) {
+      void openFileInEditor(sessionId, fullPath);
+    } else {
+      void navigators.get(sessionId)?.navigate(fullPath);
+    }
+  });
   return true;
 }
 
@@ -196,6 +249,13 @@ function ensureFileBrowserForSession(sessionId: string, panel: HTMLDivElement): 
     if (browser) {
       browser.dataset.filePane = 'tree';
       const navigation = new BrowserNavigation(sessionId, {
+        restoredExpansion: () => hasExpandedFolders(sessionId),
+        previewDirectory: () => {
+          const path = previewContainer.dataset.selectedPath;
+          if (!path || browser.dataset.filePane !== 'detail') return null;
+          const parts = parsePathBreadcrumbs(path);
+          return parts[parts.length - 2]?.fullPath ?? null;
+        },
         returnToFiles: () =>
           browser.querySelector<HTMLButtonElement>('.file-browser-back')?.click(),
         refilter: (path, data, signal) => applyTreeVisibility(sessionId, path, data, signal),
@@ -207,6 +267,9 @@ function ensureFileBrowserForSession(sessionId: string, panel: HTMLDivElement): 
         },
         apply: (path, data) => {
           applyTreeRoot(sessionId, path, data);
+          if (previewContainer.dataset.previewMode === 'git-diff') {
+            return;
+          }
           clearPreview(previewContainer);
           delete previewContainer.dataset.selectedPath;
           const selected = getTreeSelection(sessionId);
@@ -219,7 +282,10 @@ function ensureFileBrowserForSession(sessionId: string, panel: HTMLDivElement): 
         },
       });
       navigators.set(sessionId, navigation);
-      browser.prepend(navigation.root);
+      navigation.mount(browser);
+      browser.addEventListener('paste', (event) => {
+        navigation.pasteAddress(event);
+      });
 
       // Close open toolbar dropdowns when clicking elsewhere in the file browser or pressing Escape.
       browser.addEventListener('pointerdown', (event) => {
@@ -296,8 +362,8 @@ function setupTreeResize(panel: HTMLElement, tree: HTMLElement, sessionId: strin
       responsiveDefault: () => Math.round(layout.clientWidth * 0.44),
       direction: 1,
       bounds: () => ({
-        min: 320,
-        max: Math.max(320, Math.min(900, layout.clientWidth - 420)),
+        min: 220,
+        max: Math.max(220, Math.min(900, layout.clientWidth - 420)),
         enabled: layout.clientWidth > 768,
       }),
       observe: [layout, tree],
@@ -316,4 +382,11 @@ export function destroyFileBrowser(sessionId: string): void {
   destroyTreeView(sessionId);
   initializedSessions.delete(sessionId);
   sessionCwds.delete(sessionId);
+  try {
+    localStorage.removeItem(`tlbx-file-tree-width:${sessionId}`);
+    localStorage.removeItem(`tlbx-file-view:tree:${sessionId}`);
+    localStorage.removeItem(`tlbx-file-view:directory:${sessionId}`);
+  } catch {
+    /* Ignore storage cleanup errors. */
+  }
 }

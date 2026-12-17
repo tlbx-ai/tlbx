@@ -18,7 +18,8 @@ export async function configureRuntime(runtime, settings, state, onAutoPermissio
     let acknowledged = false;
     try {
       await runtime.setPermissionMode(nextPlan === "on" ? "plan" :
-        nextPermission === "auto" ? "bypassPermissions" : "default");
+        nextPermission === "auto" ? "bypassPermissions" :
+        nextPermission === "accept-edits" ? "acceptEdits" : "default");
       state.planMode = nextPlan;
       state.permissionMode = nextPermission;
       confirmed.planMode = nextPlan;
