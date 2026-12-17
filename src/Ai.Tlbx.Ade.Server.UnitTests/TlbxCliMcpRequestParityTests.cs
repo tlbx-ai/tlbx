@@ -14,6 +14,17 @@ namespace Ai.Tlbx.Ade.Server.UnitTests;
 public sealed partial class TlbxCliScriptWriterTests
 {
     [Theory]
+    [InlineData("control_events")]
+    [InlineData("control_plane_get")]
+    [InlineData("agent_capabilities")]
+    public void LocalControlPlaneRejectsLegacyMachineRouting(string tool)
+    {
+        var operation = TlbxMcpApiTools.Operations().Single(item => item.Name == tool);
+        var arguments = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"machineId":"machine 空"}""")!;
+        Assert.Throws<McpApiArgumentException>(() => operation.Bind(arguments, "abcdefgh"));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task GeneratedCliOptionsAndMcpReachTheSameEndpointWithEquivalentTypedPayloads(bool bash)
@@ -65,7 +76,7 @@ public sealed partial class TlbxCliScriptWriterTests
                 var values = QueryHelpers.ParseQuery(query);
                 if (item.Tool == "control_plane_get")
                 {
-                    // Both ControlPlaneEndpoints and HubEndpoints declare these
+                    // ControlPlaneEndpoints declares these
                     // defaults; CLI omits them while MCP sends them explicitly.
                     values.TryAdd("workLimit", "100");
                     values.TryAdd("checkpointLimit", "30");
@@ -118,7 +129,7 @@ public sealed partial class TlbxCliScriptWriterTests
         ("session_activity", """{"targetSessionId":"1234abcd","seconds":17,"bellLimit":3}""", "Mt-Activity 1234abcd 17 3", "mt_activity 1234abcd 17 3"),
         ("sessions_attention", """{"agentOnly":false}""", "Mt-Attention -AgentOnly $false", "mt_attention false"),
         ("notification_send", """{"targetSessionId":"1234abcd","body":"Grüße 東京","title":"Hinweis","priority":"important"}""", "Mt-Notify 'Grüße 東京' -Title Hinweis -Priority important -SessionId 1234abcd", "mt_notify --title Hinweis --priority important --session 1234abcd 'Grüße 東京'"),
-        ("control_events", """{"machineId":"machine 空","after":123,"limit":7}""", "Mt-Events -After 123 -Limit 7 -MachineId 'machine 空'", "mt_events 123 7 'machine 空'"),
+        ("control_events", """{"after":123,"limit":7}""", "Mt-Events -After 123 -Limit 7", "mt_events 123 7"),
         ("work_list", """{"state":"blocked","kind":"task","targetSessionId":"1234abcd","limit":7}""", "Mt-WorkList -State blocked -Kind task -SessionId 1234abcd -Limit 7", "mt_work_list blocked task 1234abcd 7"),
         ("work_update", """{"workId":"work-1","state":"blocked","summary":"","nextAction":"next","url":"","repositoryPath":"/repo mit 空"}""", "Mt-WorkUpdate -Id work-1 -State blocked -Summary '' -NextAction next -Url '' -RepositoryPath '/repo mit 空'", "mt_work_update work-1 blocked '' next '' '/repo mit 空'"),
         ("checkpoints_list", """{"targetSessionId":"1234abcd","kind":"note","limit":7}""", "Mt-Checkpoints -SessionId 1234abcd -Kind note -Limit 7", "mt_checkpoints 1234abcd note 7"),
@@ -144,8 +155,8 @@ public sealed partial class TlbxCliScriptWriterTests
         ("queue_list", """{"targetSessionId":"1234abcd"}""", "Mt-Queue 1234abcd", "mt_queue 1234abcd"),
         ("queue_cancel", """{"queueId":"queue-1"}""", "Mt-WakeCancel queue-1", "mt_wake_cancel queue-1"),
         ("session_inject_guidance", """{"targetSessionId":"1234abcd"}""", "Mt-Inject 1234abcd", "mt_inject 1234abcd"),
-        ("control_plane_get", """{"machineId":"machine 空"}""", "Mt-ControlPlane -MachineId 'machine 空'", "mt_control_plane 'machine 空'"),
-        ("agent_capabilities", """{"machineId":"machine 空"}""", "Mt-AgentCapabilities -MachineId 'machine 空'", "mt_agent_capabilities 'machine 空'"),
+        ("control_plane_get", """{}""", "Mt-ControlPlane", "mt_control_plane"),
+        ("agent_capabilities", """{}""", "Mt-AgentCapabilities", "mt_agent_capabilities"),
         ("agent_dispatch", """{"sessionIds":["1234abcd","5678abcd"],"turn":{"text":"Grüße 東京"}}""", "Mt-Dispatch -SessionId 1234abcd,5678abcd -Text 'Grüße 東京'", "mt_dispatch 1234abcd,5678abcd 'Grüße 東京'"),
         ("work_add", """{"targetSessionId":"1234abcd","kind":"task","title":"Grüße 東京","summary":"summary","nextAction":"next","priority":"high","project":"project","dedupeKey":"dedupe","url":"https://example.invalid/path","repositoryPath":"/repo mit 空"}""", "Mt-WorkAdd -Kind task -Title 'Grüße 東京' -Summary summary -NextAction next -Priority high -Project project -DedupeKey dedupe -SessionId 1234abcd -Url https://example.invalid/path -RepositoryPath '/repo mit 空'", "mt_work_add task 'Grüße 東京' summary next high project dedupe 1234abcd https://example.invalid/path '/repo mit 空'"),
         ("work_delete", """{"workId":"work-1"}""", "Mt-WorkDelete -Id work-1", "mt_work_delete work-1"),

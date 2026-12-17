@@ -2,7 +2,10 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using Ai.Tlbx.Ade.Server.Services.Mods;
+using Ai.Tlbx.Ade.Server.Settings;
 using Ai.Tlbx.Ade.Server.Startup;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.FileProviders;
@@ -41,6 +44,7 @@ public sealed class PwaInstallationTests
             }
             var builder = WebApplication.CreateBuilder();
             builder.Logging.ClearProviders();
+            builder.Services.AddSingleton(new ModStorageService(new SettingsService(directory)));
             builder.WebHost.UseSetting("urls", "http://127.0.0.1:0");
             await using var app = builder.Build();
             using var provider = new PhysicalFileProvider(directory);

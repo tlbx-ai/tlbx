@@ -1098,16 +1098,21 @@ describe('stateChannel browser-ui handling', () => {
     expect(stores.getSession('existing-session')).toBeDefined();
   });
 
-  it('does not close or deselect a remote Hub terminal when a local host snapshot arrives', async () => {
+  it('keeps the active Link peer terminal when local sessions disappear from the merged snapshot', async () => {
     const { stores } = await loadHarness();
-    const remoteId = 'hub:remote-host:session-a';
+    const remoteId = 'r123abcd';
+    const peer = {
+      id: remoteId, originPeerNodeId: 'remote-host', remoteSessionId: 'session-a',
+      cols: 110, rows: 32, appServerControlOnly: false,
+    } as any;
     const remoteState = { opened: true, serverCols: 110, serverRows: 32 } as any;
     state.sessionTerminals.set(remoteId, remoteState);
     stores.$activeSessionId.set(remoteId);
     handleStateUpdate([
+      peer,
       { id: 'local-session', cols: 80, rows: 24, appServerControlOnly: false } as any,
     ]);
-    handleStateUpdate([]);
+    handleStateUpdate([peer]);
     expect(mocks.destroyTerminalForSession).not.toHaveBeenCalledWith(remoteId);
     expect(mocks.handleSessionClosed).not.toHaveBeenCalledWith(remoteId);
     expect(state.sessionTerminals.get(remoteId)).toBe(remoteState);
