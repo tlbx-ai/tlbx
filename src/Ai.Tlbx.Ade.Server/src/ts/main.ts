@@ -1129,6 +1129,7 @@ function bindEvents(): void {
   bindClick('btn-hamburger', toggleSidebar);
   bindClick('btn-collapse-sidebar', collapseSidebar);
   bindClick('btn-expand-sidebar', expandSidebar);
+  bindClick('btn-expand-sidebar-empty', expandSidebar);
   bindMobileActionsMenu();
 
   if (dom.sidebarOverlay) {
