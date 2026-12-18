@@ -412,6 +412,7 @@
   "auth.password": "Contraseña",
   "auth.passwordRequired": "Se requiere contraseña",
   "auth.terminalMultiplexer": "Multiplexor de Terminal",
+  "auth.username": "Nombre de usuario",
   "auth.verifyCertificate": "Verificar certificado",
   "badges.overflow": "Desbordamiento de salida",
   "badges.pasting": "Pegando...",

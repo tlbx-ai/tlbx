@@ -29389,8 +29389,9 @@ button.tree-expand {
 }
 .desktop-workspace-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-height: 36px;
   padding: 4px 10px;
   border-bottom: 1px solid var(--border-color);
@@ -29402,7 +29403,7 @@ button.tree-expand {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 11rem;
 }
 .desktop-workspace-title {
   font-size: 12.5px;
@@ -29427,9 +29428,11 @@ button.tree-expand {
 }
 .desktop-workspace-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
+  margin-inline-start: auto;
   gap: 6px;
-  flex: 0 0 auto;
 }
 .desktop-workspace-bar button,
 .desktop-login input,

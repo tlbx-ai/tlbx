@@ -412,6 +412,7 @@
   "auth.password": "パスワード",
   "auth.passwordRequired": "パスワードが必要です",
   "auth.terminalMultiplexer": "ターミナルマルチプレクサ",
+  "auth.username": "ユーザー名",
   "auth.verifyCertificate": "証明書を確認",
   "badges.overflow": "出力オーバーフロー",
   "badges.pasting": "貼り付け中...",

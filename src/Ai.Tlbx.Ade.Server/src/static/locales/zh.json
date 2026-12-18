@@ -412,6 +412,7 @@
   "auth.password": "密码",
   "auth.passwordRequired": "需要密码",
   "auth.terminalMultiplexer": "终端多路复用器",
+  "auth.username": "用户名",
   "auth.verifyCertificate": "验证证书",
   "badges.overflow": "输出溢出",
   "badges.pasting": "粘贴中...",
