@@ -128,26 +128,12 @@ internal static class DesktopSocket
 
     private static async Task ToPeerAsync(WebSocket socket, ConnectOutgoingWebSocket peer, CancellationToken ct)
     {
+        var buffer = new byte[32768];
         while (true)
         {
-            var payload = await ReadMessageAsync(socket, MaxPeerMessageBytes, ct);
-            if (payload.Length == 0) return;
+            var (type, payload) = await WebSocketMessageReader.ReadAsync(socket, buffer, MaxPeerMessageBytes, ct);
+            if (type != WebSocketMessageType.Binary || payload.IsEmpty) return;
             await peer.SendAsync(payload, true, ct);
-        }
-    }
-
-    internal static async Task<byte[]> ReadMessageAsync(WebSocket socket, int maxBytes, CancellationToken ct)
-    {
-        var chunk = new byte[Math.Min(32768, maxBytes)];
-        using var stream = new MemoryStream();
-        while (true)
-        {
-            var part = await socket.ReceiveAsync(chunk.AsMemory(), ct);
-            if (part.MessageType != WebSocketMessageType.Binary) return [];
-            if (stream.Length + part.Count > maxBytes)
-                throw new InvalidDataException("Desktop frame exceeded size limit.");
-            if (part.Count > 0) stream.Write(chunk, 0, part.Count);
-            if (part.EndOfMessage) return stream.ToArray();
         }
     }
 

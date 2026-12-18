@@ -424,13 +424,13 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         var gzipSocket = string.Equals(message.AcceptBodyEncoding, "gzip", StringComparison.OrdinalIgnoreCase);
         var desktopFlowControl = message.DesktopFlowControl == true && preview is null
             && destination.AbsolutePath == "/ws/desktop";
-        var desktopWindow = desktopFlowControl ? ConnectWebSocketRelay.DesktopWindow : 0;
-        if (desktopFlowControl && OperatingSystem.IsMacOS() &&
-            destination.Query.StartsWith("?protocol=vnc&viewWidth=", StringComparison.Ordinal))
-            desktopWindow = ConnectWebSocketRelay.MacVncWindow;
+        var macVnc = desktopFlowControl && OperatingSystem.IsMacOS() &&
+            destination.Query.StartsWith("?protocol=vnc&viewWidth=", StringComparison.Ordinal);
+        var desktopWindow = macVnc ? ConnectWebSocketRelay.MacVncWindow :
+            desktopFlowControl ? ConnectWebSocketRelay.DesktopWindow : 0;
         var owner = new ConnectWebSocketRelay(socket, message.Id, SendEnvelopeAsync, MaximumBody,
             gzipOutbound: gzipSocket, sendBinary: _binaryFrames ? SendBinaryEnvelopeAsync : null,
-            desktopWindow: desktopWindow);
+            desktopWindow: desktopWindow, adaptiveGzip: macVnc);
         var registered = false;
         var started = false;
         try

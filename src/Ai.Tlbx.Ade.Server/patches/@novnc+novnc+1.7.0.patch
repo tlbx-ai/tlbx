@@ -1,0 +1,160 @@
+diff --git a/node_modules/@novnc/novnc/core/rfb.js b/node_modules/@novnc/novnc/core/rfb.js
+index 80011e4..f4021b0 100644
+--- a/node_modules/@novnc/novnc/core/rfb.js
++++ b/node_modules/@novnc/novnc/core/rfb.js
+@@ -143,6 +143,8 @@
+ 
+         this._supportsFence = false;
+ 
++        this._updatesPaused = false;
++        this._waitingForUpdateStop = false;
+         this._supportsContinuousUpdates = false;
+         this._enabledContinuousUpdates = false;
+ 
+@@ -353,6 +355,29 @@
+         this._updateScale();
+         if (!scale && this._clipViewport) {
+             this._updateClip();
++        }
++    }
++
++    // Pause framebuffer traffic only. Keep processing input, fences and
++    // authentication, including an update that was already in flight.
++    get updatesPaused() { return this._updatesPaused; }
++    set updatesPaused(paused) {
++        if (paused === this._updatesPaused) { return; }
++        this._updatesPaused = paused;
++        if (this._rfbConnectionState !== 'connected' || this._waitingForUpdateStop) { return; }
++        if (!paused) {
++            this._resumeUpdates();
++        } else if (this._enabledContinuousUpdates) {
++            this._waitingForUpdateStop = true;
++            RFB.messages.enableContinuousUpdates(this._sock, false, 0, 0, 0, 0);
++        }
++    }
++
++    _resumeUpdates() {
++        RFB.messages.fbUpdateRequest(this._sock, false, 0, 0, this._fbWidth, this._fbHeight);
++        if (this._supportsContinuousUpdates) {
++            this._enabledContinuousUpdates = true;
++            this._updateContinuousUpdates();
+         }
+     }
+ 
+@@ -2219,7 +2244,9 @@
+ 
+         RFB.messages.pixelFormat(this._sock, this._fbDepth, true);
+         this._sendEncodings();
+-        RFB.messages.fbUpdateRequest(this._sock, false, 0, 0, this._fbWidth, this._fbHeight);
++        if (!this._updatesPaused) {
++            this._resumeUpdates();
++        }
+ 
+         this._updateConnectionState('connected');
+         return true;
+@@ -2568,7 +2595,7 @@
+         switch (msgType) {
+             case 0:  // FramebufferUpdate
+                 ret = this._framebufferUpdate();
+-                if (ret && !this._enabledContinuousUpdates) {
++                if (ret && !this._updatesPaused && !this._enabledContinuousUpdates) {
+                     RFB.messages.fbUpdateRequest(this._sock, true, 0, 0,
+                                                  this._fbWidth, this._fbHeight);
+                 }
+@@ -2591,13 +2618,15 @@
+                 first = !this._supportsContinuousUpdates;
+                 this._supportsContinuousUpdates = true;
+                 this._enabledContinuousUpdates = false;
+-                if (first) {
++                // A tab can become visible before the stop reply arrives.
++                // Resume only after this reply has reset the protocol state.
++                if (this._waitingForUpdateStop) {
++                    this._waitingForUpdateStop = false;
++                    if (!this._updatesPaused) { this._resumeUpdates(); }
++                } else if (first && !this._updatesPaused) {
+                     this._enabledContinuousUpdates = true;
+                     this._updateContinuousUpdates();
+                     Log.Info("Enabling continuous updates.");
+-                } else {
+-                    // FIXME: We need to send a framebufferupdaterequest here
+-                    // if we add support for turning off continuous updates
+                 }
+                 return true;
+ 
+@@ -2993,7 +3022,7 @@
+     }
+ 
+     _updateContinuousUpdates() {
+-        if (!this._enabledContinuousUpdates) { return; }
++        if (!this._enabledContinuousUpdates || this._updatesPaused || this._waitingForUpdateStop) { return; }
+ 
+         RFB.messages.enableContinuousUpdates(this._sock, true, 0, 0,
+                                              this._fbWidth, this._fbHeight);
+diff --git a/node_modules/@novnc/novnc/core/display.js b/node_modules/@novnc/novnc/core/display.js
+index 4efd6f4..c8bcb4a 100644
+--- a/node_modules/@novnc/novnc/core/display.js
++++ b/node_modules/@novnc/novnc/core/display.js
+@@ -14,6 +14,7 @@
+     constructor(target) {
+         this._drawCtx = null;
+ 
++        this._decodeJpeg = typeof ImageDecoder !== "undefined";
+         this._renderQ = [];  // queue drawing actions for in-oder rendering
+         this._flushPromise = null;
+ 
+@@ -367,17 +368,44 @@
+             return;
+         }
+ 
+-        const img = new Image();
+-        img.src = "data: " + mime + ";base64," + Base64.encode(arr);
+-
+-        this._renderQPush({
+-            'type': 'img',
+-            'img': img,
+-            'x': x,
+-            'y': y,
+-            'width': width,
+-            'height': height
+-        });
++        const rect = { x, y, width, height };
++        if (this._decodeJpeg && mime === "image/jpeg") {
++            // Tight lends us a view of the receive queue. Keep just this
++            // rectangle for fallback, never transfer or retain the queue.
++            rect.type = 'frame';
++            rect.frame = { ready: false };
++            rect.frame.promise = this._jpegFrame(rect, arr.slice());
++        } else {
++            this._loadImage(rect, mime, arr);
++        }
++        this._renderQPush(rect);
++    }
++
++    _loadImage(rect, mime, data) {
++        rect.type = 'img';
++        rect.img = new Image();
++        rect.img.src = "data: " + mime + ";base64," + Base64.encode(data);
++    }
++
++    async _jpegFrame(rect, data) {
++        let decoder;
++        try {
++            decoder = new ImageDecoder({ type: "image/jpeg", data });
++            const { image } = await decoder.decode();
++            if (image.displayWidth !== rect.width || image.displayHeight !== rect.height) {
++                image.close();
++                throw new Error("Unexpected JPEG dimensions");
++            }
++            // The existing video frame queue draws in order and closes each frame.
++            rect.frame.frame = image;
++            rect.frame.ready = true;
++        } catch {
++            // Keep the same queue slot, including on an asynchronous failure.
++            this._decodeJpeg = false;
++            this._loadImage(rect, "image/jpeg", data);
++        } finally {
++            if (decoder) { decoder.close(); }
++        }
+     }
+ 
+     videoFrame(x, y, width, height, frame) {

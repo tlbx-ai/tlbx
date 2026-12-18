@@ -196,6 +196,61 @@ public sealed class ConnectWebSocketRelayTests
     }
 
     [Fact]
+    public async Task DesktopReaderReassemblesFragmentsAndAcceptsAnEmptyFinalFragmentAtTheLimit()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var socket = new FakeSocket();
+        socket.EnqueueData([1, 2], end: false);
+        socket.EnqueueData([3, 4], end: false);
+        socket.EnqueueData([5, 6], end: false);
+        socket.EnqueueData([], end: true);
+        socket.EnqueueData([7], end: true);
+        socket.EnqueueData([8, 9], end: false);
+        socket.EnqueueClose(WebSocketCloseStatus.NormalClosure);
+
+        var buffer = new byte[4];
+        var (type, full) = await WebSocketMessageReader.ReadAsync(socket, buffer, 6, ct);
+        Assert.Equal(WebSocketMessageType.Binary, type);
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6 }, full.ToArray());
+        var (_, next) = await WebSocketMessageReader.ReadAsync(socket, buffer, 6, ct);
+        Assert.Equal(new byte[] { 7 }, next.ToArray());
+        var (close, incomplete) = await WebSocketMessageReader.ReadAsync(socket, buffer, 6, ct);
+        Assert.Equal(WebSocketMessageType.Close, close);
+        Assert.True(incomplete.IsEmpty);
+    }
+
+    [Fact]
+    public async Task MacVncReprobesLargeMessagesAndStillCompressesSmallFlatUpdatesDuringBackoff()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var socket = new FakeSocket();
+        var noise = new byte[32 * 1024];
+        new Random(42).NextBytes(noise);
+        var flat = new byte[noise.Length];
+        socket.EnqueueData(noise, end: true);
+        socket.EnqueueData(flat, end: true);
+        socket.EnqueueData(new byte[4096], end: true);
+        for (var i = 0; i < 20; i++) socket.EnqueueData(flat, end: true);
+        socket.EnqueueClose(WebSocketCloseStatus.NormalClosure);
+
+        var compressed = new List<bool>();
+        await using var relay = new ConnectWebSocketRelay(socket, "desktop", (_, _) => Task.CompletedTask,
+            maximumBody: noise.Length, gzipOutbound: true, adaptiveGzip: true, sendBinary: (meta, data, _) =>
+            {
+                var index = compressed.Count;
+                compressed.Add(meta.BodyEncoding == "gzip");
+                if (meta.BodyEncoding is null) Assert.True(data.Span.SequenceEqual(index == 0 ? noise : flat));
+                return Task.CompletedTask;
+            });
+        await relay.ReceiveAsync(ct);
+        Assert.Equal(23, compressed.Count);
+        Assert.False(compressed[0]);
+        Assert.False(compressed[1]);
+        Assert.True(compressed[2]);
+        Assert.True(compressed[^1]);
+    }
+
+    [Fact]
     public async Task OversizedFragmentedLocalMessageClosesWith1009WithoutLeakingPartialData()
     {
         using var socket = new FakeSocket();

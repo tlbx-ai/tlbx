@@ -4,6 +4,7 @@ declare module '@novnc/novnc' {
     background: string;
     scaleViewport: boolean;
     showDotCursor: boolean;
+    updatesPaused: boolean;
     disconnect(): void;
     sendCredentials(credentials: { username: string; password: string }): void;
   }

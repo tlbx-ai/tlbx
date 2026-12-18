@@ -15,6 +15,23 @@ export const connect: DesktopClient = async ({
   // The Mac's raw framebuffer may omit the pointer. Keep a local cursor
   // visible until the server supplies its own cursor shape.
   viewer.showDotCursor = new URL(url, location.href).searchParams.has('viewWidth');
+  // Follow the rendered host, not keyboard focus. A split pane can stay
+  // visible while another session is active, and desktops can change parents.
+  const updateVisibility = (): void => {
+    viewer.updatesPaused = document.hidden || !host.clientWidth || !host.clientHeight;
+  };
+  const size = new ResizeObserver(updateVisibility);
+  size.observe(host);
+  document.addEventListener('visibilitychange', updateVisibility, { signal });
+  signal.addEventListener(
+    'abort',
+    () => {
+      size.disconnect();
+    },
+    { once: true },
+  );
+  updateVisibility();
+
   await new Promise<void>((resolve, reject) => {
     // noVNC retains and mutates the object it receives. Keep it separate from
     // the optional vault write and release the password when negotiation ends.
@@ -33,7 +50,7 @@ export const connect: DesktopClient = async ({
     signal.addEventListener('abort', abort, { once: true });
     viewer.addEventListener('connect', () => {
       clearCredentials();
-      connected();
+      connected({ updateVisibility });
     });
     viewer.addEventListener('disconnect', () => {
       clearCredentials();
