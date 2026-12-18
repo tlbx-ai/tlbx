@@ -116,7 +116,7 @@ export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
       action('RDP', () => {
         openDesktop(peer, 'rdp');
       });
-    if (/^linux\b/i.test(os))
+    if (/^(?:linux|macOS)\b/i.test(os))
       action('VNC', () => {
         openDesktop(peer, 'vnc');
       });

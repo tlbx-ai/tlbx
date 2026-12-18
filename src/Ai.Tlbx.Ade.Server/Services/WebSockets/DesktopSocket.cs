@@ -22,8 +22,10 @@ internal static class DesktopSocket
         var protocol = context.Request.Query["protocol"].ToString();
         var peerId = context.Request.Query["peer"].ToString();
         var rdp = protocol == "rdp";
-        if ((!rdp && protocol != "vnc") || (peerId.Length == 0 &&
-            !(rdp ? OperatingSystem.IsWindows() : OperatingSystem.IsLinux())))
+        var supportedLocally = rdp
+            ? OperatingSystem.IsWindows()
+            : OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
+        if ((!rdp && protocol != "vnc") || (peerId.Length == 0 && !supportedLocally))
         {
             context.Response.StatusCode = 400;
             return;

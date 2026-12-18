@@ -412,6 +412,7 @@
   "auth.password": "পাসওয়ার্ড",
   "auth.passwordRequired": "পাসওয়ার্ড প্রয়োজন",
   "auth.terminalMultiplexer": "টার্মিনাল মাল্টিপ্লেক্সার",
+  "auth.username": "ব্যবহারকারীর নাম",
   "auth.verifyCertificate": "সার্টিফিকেট যাচাই করুন",
   "badges.overflow": "আউটপুট ওভারফ্লো",
   "badges.pasting": "পেস্ট হচ্ছে...",

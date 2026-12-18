@@ -5,6 +5,7 @@ import { createWsUrl } from '../../utils/websocket';
 import { t } from '../i18n';
 import { getLayoutRoot, isLayoutActive } from '../layout';
 import { wrapConnectWorkspaceUrl } from '../web/connectPreview';
+import { closeSidebar } from './collapse';
 import type { SidebarRemotePeer } from './remotePeersState';
 
 export interface DesktopLogin {
@@ -22,6 +23,7 @@ export type DesktopClient = (options: {
   url: string;
   signal: AbortSignal;
   credentials: (user: boolean) => Promise<DesktopLogin>;
+  loginFailed: () => void;
   connected: (controls?: DesktopConnectedControls) => void;
 }) => Promise<void>;
 
@@ -269,7 +271,8 @@ function ensureWorkspace(): HTMLElement {
 
 function requestLogin(
   stage: HTMLElement,
-  user: boolean,
+  title: string,
+  usernameLabel: string | null,
   signal: AbortSignal,
 ): Promise<DesktopLogin> {
   return new Promise((resolve, reject) => {
@@ -279,14 +282,14 @@ function requestLogin(
 
     const heading = document.createElement('div');
     heading.className = 'desktop-login-title';
-    heading.textContent = user ? 'Remote Desktop Sign-In' : 'VNC Sign-In';
+    heading.textContent = title;
     form.append(heading);
 
     const name = document.createElement('input');
-    name.placeholder = 'User or DOMAIN\\User';
+    name.placeholder = usernameLabel ?? '';
     name.autocomplete = 'off';
     name.spellcheck = false;
-    name.required = user;
+    name.required = usernameLabel !== null;
     name.setAttribute('aria-label', name.placeholder);
     name.addEventListener('keydown', (event) => {
       event.stopPropagation();
@@ -307,7 +310,7 @@ function requestLogin(
     submit.type = 'submit';
     submit.className = 'desktop-login-submit';
 
-    if (user) form.append(name);
+    if (usernameLabel) form.append(name);
     form.append(password, submit);
 
     form.onsubmit = (event) => {
@@ -326,7 +329,7 @@ function requestLogin(
       { once: true },
     );
     stage.append(form);
-    (user ? name : password).focus();
+    (usernameLabel ? name : password).focus();
   });
 }
 
@@ -339,6 +342,7 @@ function extractSafeErrorMessage(err: unknown, protocol: DesktopProtocol): strin
 }
 
 export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol): void {
+  closeSidebar();
   const id = `${protocol}:${peer.nodeId}`;
   const existing = sessions.get(id);
   if (existing) {
@@ -441,18 +445,25 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
         url: createWsUrl('/ws/desktop?' + query.toString()),
         credentials: async (user) => {
           message.textContent = '';
-          entry.statusText = 'Sign in required';
+          entry.statusText = t('auth.login');
           syncToolbar();
-          const data = await requestLogin(stage, user, signal);
+          const windows = protocol === 'rdp';
+          const macAccount = !windows && user && /^macOS\b/i.test(peer.os ?? '');
+          const loginTitle = windows ? 'Remote Desktop Sign-In' : macAccount ? 'macOS' : 'VNC';
+          const username = windows ? 'User or DOMAIN\\User' : t('auth.username');
+          const data = await requestLogin(stage, loginTitle, user ? username : null, signal);
           entry.statusText = t('appServerControl.status.connecting');
           message.textContent = entry.statusText;
           syncToolbar();
           return data;
         },
+        loginFailed: () => {
+          failureReason = t('auth.loginFailed');
+        },
         connected: (controls) => {
           entry.connected = true;
           entry.controls = controls ?? null;
-          entry.statusText = 'Connected';
+          entry.statusText = t('agentSession.connected');
           message.textContent = '';
           syncToolbar();
           notifyListeners();
@@ -467,7 +478,7 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
         controller.abort();
         entry.connected = false;
         entry.controls = null;
-        entry.statusText = 'Disconnected';
+        entry.statusText = t('connect.sidebar.closed');
         host.replaceChildren();
         const text = document.createElement('span');
         text.textContent =

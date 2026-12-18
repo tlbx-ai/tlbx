@@ -412,6 +412,7 @@
   "auth.password": "पासवर्ड",
   "auth.passwordRequired": "पासवर्ड आवश्यक है",
   "auth.terminalMultiplexer": "टर्मिनल मल्टीप्लेक्सर",
+  "auth.username": "उपयोगकर्ता नाम",
   "auth.verifyCertificate": "प्रमाणपत्र सत्यापित करें",
   "badges.overflow": "आउटपुट ओवरफ्लो",
   "badges.pasting": "पेस्ट हो रहा है...",

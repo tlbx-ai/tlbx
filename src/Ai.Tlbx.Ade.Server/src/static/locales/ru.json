@@ -412,6 +412,7 @@
   "auth.password": "Пароль",
   "auth.passwordRequired": "Требуется пароль",
   "auth.terminalMultiplexer": "Мультиплексор терминала",
+  "auth.username": "Имя пользователя",
   "auth.verifyCertificate": "Проверить сертификат",
   "badges.overflow": "Переполнение вывода",
   "badges.pasting": "Вставка...",

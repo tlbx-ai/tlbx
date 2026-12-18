@@ -412,6 +412,7 @@
   "auth.password": "Password",
   "auth.passwordRequired": "Password required",
   "auth.terminalMultiplexer": "Terminal Multiplexer",
+  "auth.username": "Username",
   "auth.verifyCertificate": "Verify certificate",
   "badges.overflow": "Output overflow",
   "badges.pasting": "Pasting...",
