@@ -10,12 +10,6 @@ export interface VirtualizerIndexRange {
   end: number;
 }
 
-export interface VirtualizerViewportMetrics {
-  scrollTop: number;
-  clientHeight: number;
-  clientWidth: number;
-}
-
 export interface VirtualizerWindow {
   start: number;
   end: number;
@@ -356,164 +350,60 @@ export function resolveViewportDrivenWindowCount(args: {
   );
 }
 
-function resolveKernelAbsoluteIndex<TItem>(args: {
-  items: readonly TItem[];
-  relativeIndex: number;
-  retainedWindow: VirtualizerRetainedWindowDescriptor;
-  resolveAbsoluteIndex: ((item: TItem, relativeIndex: number) => number) | undefined;
-}): number {
-  const item = args.items[args.relativeIndex];
-  const fallback = args.retainedWindow.windowStart + args.relativeIndex;
-  const resolved =
-    item === undefined || !args.resolveAbsoluteIndex
-      ? fallback
-      : args.resolveAbsoluteIndex(item, args.relativeIndex);
-  return Number.isFinite(resolved)
-    ? Math.max(0, Math.min(args.retainedWindow.totalCount - 1, Math.round(resolved)))
-    : fallback;
-}
-
-function resolveKernelWindowEdges(args: {
-  retainedWindow: VirtualizerRetainedWindowDescriptor;
-  edgeDirection: 'earlier' | 'later' | null | undefined;
-  absoluteVisibleStart: number;
-  absoluteVisibleEnd: number;
-  marginItems: number;
-  navigationDirection?: 'earlier' | 'later' | null | undefined;
-}): { needsEarlierWindow: boolean; needsLaterWindow: boolean } {
-  const allowEarlier = args.navigationDirection !== 'later';
-  const allowLater = args.navigationDirection !== 'earlier';
-  return {
-    needsEarlierWindow:
-      allowEarlier &&
-      args.retainedWindow.windowStart > 0 &&
-      (args.edgeDirection === 'earlier' ||
-        args.absoluteVisibleStart < args.retainedWindow.windowStart + args.marginItems),
-    needsLaterWindow:
-      allowLater &&
-      args.retainedWindow.windowEnd < args.retainedWindow.totalCount &&
-      (args.edgeDirection === 'later' ||
-        args.absoluteVisibleEnd > args.retainedWindow.windowEnd - args.marginItems),
-  };
-}
-
-function resolveKernelWindowShiftDirection(args: {
-  edgeDirection: 'earlier' | 'later' | null | undefined;
-  navigationDirection?: 'earlier' | 'later' | null | undefined;
-  needsEarlierWindow: boolean;
-  needsLaterWindow: boolean;
-}): 'earlier' | 'later' | null | undefined {
-  if (args.navigationDirection === 'earlier' && args.needsEarlierWindow) {
-    return 'earlier';
-  }
-  if (args.navigationDirection === 'later' && args.needsLaterWindow) {
-    return 'later';
-  }
-  return args.edgeDirection;
+function resolveKernelBatchSize(budget: number, available: number, estimate: number): number {
+  const maxBatch = Math.max(1, Math.floor(budget / 3));
+  const minBatch = Math.min(80, maxBatch);
+  const batch = Math.min(maxBatch, Math.max(minBatch, Math.ceil(estimate)));
+  // Include a short tail in this read to avoid one more round trip.
+  return available - batch < minBatch ? available : batch;
 }
 
 /**
- * Resolves the next retained item window for a native, kernel-local pixel scroller.
- *
- * This function never maps local scroll pixels onto estimated off-window history.
- * The browser scrolls only the
- * currently retained kernel; crossing either kernel margin requests an overlapping
- * canonical index window and the caller restores a concrete visible item anchor.
+ * Page by the remaining native scroll distance. A group of hundreds of
+ * canonical tool events can occupy a single line in the projected list.
+ * Grow before evicting anything and keep the reader in the overlap.
  */
-export function resolveKernelWindowRequest<TItem>(args: {
-  items: readonly TItem[];
-  viewportMetrics: VirtualizerViewportMetrics;
+export function resolveKernelWindowRequest(args: {
+  viewport: Pick<HTMLElement, 'scrollTop' | 'clientHeight' | 'scrollHeight'>;
   retainedWindow: VirtualizerRetainedWindowDescriptor;
-  fetchAheadItems: number;
-  resolveItemSize: SizeResolver<TItem>;
-  layout?: LayoutModel | undefined;
-  resolveAbsoluteIndex?: (item: TItem, relativeIndex: number) => number;
-  edgeDirection?: 'earlier' | 'later' | null;
+  maxCount: number;
+  reserveScreens: number;
   navigationDirection?: 'earlier' | 'later' | null | undefined;
   anchorAbsoluteIndex?: number | null | undefined;
 }): { startIndex: number; count: number } | null {
-  const { items, viewportMetrics, retainedWindow, resolveItemSize } = args;
-  if (items.length === 0 || retainedWindow.totalCount <= 0) {
-    return null;
-  }
+  const { windowStart, windowEnd, totalCount } = args.retainedWindow;
+  const { scrollTop, scrollHeight, clientHeight } = args.viewport;
+  const count = windowEnd - windowStart;
+  if (count <= 0 || clientHeight <= 0 || count >= totalCount) return null;
+  const below = Math.max(0, scrollHeight - clientHeight - scrollTop);
+  const earlier = args.navigationDirection
+    ? args.navigationDirection === 'earlier'
+    : scrollTop < below;
+  const remaining = earlier ? scrollTop : below;
+  const reserve = clientHeight * args.reserveScreens;
+  if (remaining > reserve) return null;
 
-  const visibleRange = computeVisibleRange({
-    items,
-    layout: args.layout,
-    scrollTop: Math.max(0, viewportMetrics.scrollTop),
-    clientHeight: Math.max(1, viewportMetrics.clientHeight),
-    overscanItems: 0,
-    resolveItemSize,
-  });
-  const resolveAbsoluteIndex = (relativeIndex: number): number =>
-    resolveKernelAbsoluteIndex({
-      items,
-      relativeIndex,
-      retainedWindow,
-      resolveAbsoluteIndex: args.resolveAbsoluteIndex,
-    });
-  const absoluteVisibleStart = resolveAbsoluteIndex(visibleRange.start);
-  const absoluteVisibleEnd =
-    resolveAbsoluteIndex(Math.max(visibleRange.start, visibleRange.end - 1)) + 1;
-  const marginItems = Math.max(0, Math.floor(args.fetchAheadItems));
-  const { needsEarlierWindow, needsLaterWindow } = resolveKernelWindowEdges({
-    retainedWindow,
-    edgeDirection: args.edgeDirection,
-    absoluteVisibleStart,
-    absoluteVisibleEnd,
-    marginItems,
-    navigationDirection: args.navigationDirection,
-  });
-  if (!needsEarlierWindow && !needsLaterWindow) {
-    return null;
-  }
-
-  const currentCount = Math.max(1, retainedWindow.windowEnd - retainedWindow.windowStart);
-  const visibleCount = Math.max(1, absoluteVisibleEnd - absoluteVisibleStart);
-  const requestedCount = Math.min(
-    retainedWindow.totalCount,
-    Math.max(currentCount, visibleCount + marginItems * 2),
+  // Replenish the reserve at the current display density, bounded
+  // so a single sparse page cannot churn the entire retained interval.
+  const budget = args.maxCount;
+  const anchor = args.anchorAbsoluteIndex;
+  const available = earlier ? windowStart : totalCount - windowEnd;
+  const overlap = anchor == null ? 0 : earlier ? anchor - windowStart + 1 : windowEnd - anchor;
+  const desired = resolveKernelBatchSize(
+    budget,
+    available,
+    (count * reserve) / Math.max(1, scrollHeight),
   );
-  const visibleCenter = (absoluteVisibleStart + absoluteVisibleEnd) / 2;
-  let startIndex = Math.round(visibleCenter - requestedCount / 2);
-  startIndex = Math.max(0, Math.min(retainedWindow.totalCount - requestedCount, startIndex));
-
-  const overlapItems = Math.max(marginItems, Math.ceil(requestedCount / 3));
-  const edgeShiftItems = Math.max(1, requestedCount - overlapItems);
-  const shiftDirection = resolveKernelWindowShiftDirection({
-    edgeDirection: args.edgeDirection,
-    navigationDirection: args.navigationDirection,
-    needsEarlierWindow,
-    needsLaterWindow,
-  });
-  if (shiftDirection === 'earlier') {
-    startIndex = Math.min(startIndex, retainedWindow.windowStart - edgeShiftItems);
-  } else if (shiftDirection === 'later') {
-    startIndex = Math.max(startIndex, retainedWindow.windowStart + edgeShiftItems);
-  }
-  startIndex = Math.max(0, Math.min(retainedWindow.totalCount - requestedCount, startIndex));
-
-  const anchorAbsoluteIndex =
-    typeof args.anchorAbsoluteIndex === 'number' && Number.isFinite(args.anchorAbsoluteIndex)
-      ? Math.max(0, Math.min(retainedWindow.totalCount - 1, args.anchorAbsoluteIndex))
-      : null;
-  if (anchorAbsoluteIndex !== null) {
-    if (anchorAbsoluteIndex < startIndex) {
-      startIndex = anchorAbsoluteIndex;
-    } else if (anchorAbsoluteIndex >= startIndex + requestedCount) {
-      startIndex = anchorAbsoluteIndex - requestedCount + 1;
-    }
-    startIndex = Math.max(0, Math.min(retainedWindow.totalCount - requestedCount, startIndex));
-  }
-
-  if (
-    startIndex === retainedWindow.windowStart &&
-    requestedCount === retainedWindow.windowEnd - retainedWindow.windowStart
-  ) {
+  // When the reader still occupies the far edge, avoid fetching just
+  // a few rows on each successive frame.
+  const extra = Math.min(desired, budget - overlap);
+  if (extra <= 0 || (count >= budget && extra < desired && remaining > clientHeight * 2))
     return null;
-  }
-
-  return { startIndex, count: requestedCount };
+  const nextCount = Math.min(budget, count + extra);
+  return {
+    startIndex: earlier ? windowStart - extra : windowEnd + extra - nextCount,
+    count: nextCount,
+  };
 }
 
 export function syncViewportScrollPosition(

@@ -10,7 +10,6 @@ import {
   type LayoutModel,
   activateVirtualizerMeasurementBucket,
   recordMeasuredItemSize,
-  resolveRepresentativeItemSize,
   resolveVirtualizerMeasurementWidthBucket,
   resolveVirtualizerViewportWidth,
   type VirtualizerMeasurementState,
@@ -41,15 +40,24 @@ export function historyPositions(
     historyWindowEnd: number;
     history?: readonly { entryId: string; order?: number }[];
   } | null,
+  projected: readonly AppServerControlHistoryEntry[] = [],
 ) {
   const rows = snapshot?.history ?? [];
   const start = snapshot?.historyWindowStart ?? 0;
   const complete = rows.length === (snapshot?.historyWindowEnd ?? 0) - start;
-  return new Map(
-    rows.map(
-      (row, i) => [row.entryId, complete ? start + i + 1 : (row.order ?? start + i + 1)] as const,
-    ),
-  );
+  const positions = new Map<string, number>();
+  rows.forEach((row, i) => {
+    const position = start + i + 1;
+    positions.set(row.entryId, complete ? position : (row.order ?? position));
+  });
+  // A collapsed group has no row of its own in the server's ordered list.
+  // Its first call is the position used for paging and height compensation.
+  for (const entry of projected) {
+    const call = entry.toolActivityEntries?.[0];
+    const position = call && positions.get(call.id);
+    if (position !== undefined) positions.set(entry.id, position);
+  }
+  return positions;
 }
 
 export function historyLayout(
@@ -69,7 +77,7 @@ export function historyLayout(
       viewport && typeof getComputedStyle === 'function'
         ? parseFloat(getComputedStyle(viewport).paddingTop) || 0
         : 0,
-    orders: historyPositions(state.snapshot),
+    orders: historyPositions(state.snapshot, entries),
   };
   historyLayouts.set(state, layout);
   return layout;
@@ -174,12 +182,6 @@ export function retainHistoryMeasurementsAcrossWindowShift(
   // canonical row. Keep exact measurements across overlapping window shifts so revisiting a
   // variable-height row does not fall back to its estimate and move the reader again. The whole
   // measurement state is released when the Agent surface becomes inactive.
-}
-
-export function resolveRepresentativeHistoryEntryHeight(
-  observedHeights?: Iterable<number> | null,
-): number {
-  return resolveRepresentativeItemSize(observedHeights);
 }
 
 export function resolveHistoryEstimatedEntryHeight(

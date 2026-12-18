@@ -42,6 +42,10 @@ import {
 import {
   applyAppServerControlHistoryWindowState,
   collapseSnapshotToLatestWindow,
+  mergeHistorySlice,
+  missingHistorySlice,
+  previousHistorySlice,
+  type HistoryRange,
 } from './snapshotState';
 import {
   hasActiveAppServerControlSelectionInPanel,
@@ -65,11 +69,8 @@ import {
   resolveCanonicalHistoryCount,
   shouldRefreshHistoryNavigatorFromScroll,
 } from './historyNavigator';
-import {
-  DEFAULT_APP_SERVER_CONTROL_HISTORY_VIRTUALIZER_CONFIG,
-  resolveAppServerControlHistoryFetchAheadItems,
-  resolveAppServerControlHistoryWindowTargetCount,
-} from './historyVirtualizer';
+import { HISTORY_FETCH_AHEAD_SCREENS } from './historyWindowSizing';
+import { resolveAppServerControlHistoryWindowTargetCount } from './historyVirtualizer';
 import {
   applyFetchedAppServerControlHistoryWindow,
   applyLiveAppServerControlHistoryDelta,
@@ -380,6 +381,46 @@ function requestAppServerControlHistoryWindow(
         windowRevision,
         state.historyWindowViewportWidth,
       );
+}
+
+async function requestAdjacentHistoryWindow(
+  sessionId: string,
+  state: SessionAppServerControlViewState,
+  target: HistoryRange,
+  revision: string,
+  refresh = false,
+): Promise<AppServerControlHistorySnapshot | null> {
+  const read = async (range: HistoryRange) => {
+    const snapshot = await requestAppServerControlHistoryWindow(
+      sessionId,
+      state,
+      range.startIndex,
+      range.count,
+      revision,
+    );
+    traceAppServerControlHistoryFetch(sessionId, snapshot, 'scroll');
+    return snapshot;
+  };
+  const base = state.snapshot;
+  const width = state.historyWindowViewportWidth;
+  if (!base || refresh || width !== (resolveRequestedHistoryViewportWidth(state) ?? null)) {
+    return read(target);
+  }
+  const slice = missingHistorySlice(base, target);
+  if (!slice) return read(target);
+
+  const cacheWidth = state.streamConnected ? width : null;
+  const cached =
+    cacheWidth === null ? null : previousHistorySlice(base, slice, cacheWidth, revision);
+  const incoming = cached ?? (await read(slice));
+  if (
+    viewStates.get(sessionId) !== state ||
+    state.historyWindowRevision !== revision ||
+    !isAppServerControlViewVisible(sessionId)
+  )
+    return null;
+  if (base !== state.snapshot) return read(target);
+  return mergeHistorySlice(base, incoming, target, cacheWidth) ?? read(target);
 }
 
 function connectAppServerControlHistoryStream(
@@ -1396,25 +1437,6 @@ function resolveHistoryWheelDeltaYPx(event: WheelEvent, viewport: HTMLDivElement
   return event.deltaY;
 }
 
-export function shouldPrefetchHistoryWindowForWheel(args: {
-  deltaYPx: number;
-  scrollTop: number;
-  scrollHeight: number;
-  clientHeight: number;
-  hasOlderHistory: boolean;
-  hasNewerHistory: boolean;
-}): boolean {
-  const thresholdPx = Math.max(Math.max(1, args.clientHeight) * 1.5, Math.abs(args.deltaYPx) * 4);
-  if (args.deltaYPx < 0 && args.hasOlderHistory) {
-    return args.scrollTop <= thresholdPx;
-  }
-  if (args.deltaYPx > 0 && args.hasNewerHistory) {
-    const distanceFromBottom = Math.max(0, args.scrollHeight - args.clientHeight - args.scrollTop);
-    return distanceFromBottom <= thresholdPx;
-  }
-  return false;
-}
-
 function clearHistoryNavigatorPreviewTimer(state: SessionAppServerControlViewState): void {
   if (state.historyNavigatorPreviewHandle === null) {
     return;
@@ -1765,8 +1787,16 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
 
   viewport.dataset.appServerControlScrollBound = 'true';
   let lastTouchClientY: number | null = null;
-  let wheelPrefetchFrameQueued = false;
-  let wheelPrefetchDeltaPx = 0;
+  // Use one frame for the wheel input and the resulting native scroll.
+  // A clamped edge or a throttled iframe may never emit the scroll event.
+  let scrollFrame: number | null = null;
+  const queueViewportFrame = () => {
+    if (scrollFrame !== null) return;
+    scrollFrame = window.requestAnimationFrame(() => {
+      scrollFrame = null;
+      if (viewStates.get(sessionId)?.historyViewport === viewport) handleViewportScroll();
+    });
+  };
   const markUserScrollIntent = (direction: -1 | 0 | 1 = 0, releaseJump = true, wheel = false) => {
     const current = viewStates.get(sessionId);
     if (!current) {
@@ -1848,41 +1878,7 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
         currentViewport.scrollTop + deltaPx,
       ),
     );
-  };
-  const queueKernelEdgeWindowSync = (deltaYPx: number) => {
-    if (Math.sign(wheelPrefetchDeltaPx) !== Math.sign(deltaYPx)) wheelPrefetchDeltaPx = 0;
-    wheelPrefetchDeltaPx += deltaYPx;
-    if (wheelPrefetchFrameQueued) {
-      return;
-    }
-    wheelPrefetchFrameQueued = true;
-    window.requestAnimationFrame(() => {
-      wheelPrefetchFrameQueued = false;
-      const frameDeltaYPx = wheelPrefetchDeltaPx;
-      wheelPrefetchDeltaPx = 0;
-      const current = viewStates.get(sessionId);
-      const currentViewport = current?.historyViewport;
-      if (
-        !current ||
-        !currentViewport ||
-        current.historyAutoScrollPinned ||
-        typeof currentViewport.getBoundingClientRect !== 'function'
-      ) {
-        return;
-      }
-      if (
-        shouldPrefetchHistoryWindowForWheel({
-          deltaYPx: frameDeltaYPx,
-          scrollTop: currentViewport.scrollTop,
-          scrollHeight: currentViewport.scrollHeight,
-          clientHeight: currentViewport.clientHeight,
-          hasOlderHistory: current.snapshot?.hasOlderHistory ?? false,
-          hasNewerHistory: current.snapshot?.hasNewerHistory ?? false,
-        })
-      ) {
-        queueHistoryWindowViewportSync(sessionId, current);
-      }
-    });
+    queueViewportFrame();
   };
   viewport.addEventListener(
     'wheel',
@@ -1915,7 +1911,7 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
       if (deltaYPx < 0) {
         detachFollowForExplicitBrowseIntent();
       }
-      queueKernelEdgeWindowSync(deltaYPx);
+      queueViewportFrame();
     },
     { passive: true },
   );
@@ -2079,7 +2075,7 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
 
     // Start the independent read while concrete rows still cover several screens.
     // Waiting for the hard edge couples wheel motion to IPC and rich row creation.
-    const fetchMarginPx = currentViewport.clientHeight * 3;
+    const fetchMarginPx = currentViewport.clientHeight * HISTORY_FETCH_AHEAD_SCREENS;
     const reachedEarlierKernelEdge =
       currentViewport.scrollTop <= fetchMarginPx && current.snapshot?.hasOlderHistory;
     const reachedLaterKernelEdge =
@@ -2103,18 +2099,7 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
     }
   };
   /* eslint-enable complexity */
-  let scrollFrame: number | null = null;
-  viewport.addEventListener(
-    'scroll',
-    () => {
-      if (scrollFrame !== null) return;
-      scrollFrame = window.requestAnimationFrame(() => {
-        scrollFrame = null;
-        handleViewportScroll();
-      });
-    },
-    { passive: true },
-  );
+  viewport.addEventListener('scroll', queueViewportFrame, { passive: true });
 
   const progressNav = state.historyProgressNav;
   if (progressNav && progressNav.dataset.appServerControlProgressBound !== 'true') {
@@ -2922,6 +2907,17 @@ function flushPendingHistoryWindowViewportSync(
   }
 }
 
+// A whole retained window can collapse into a single tool group. Only
+// explicit motion beyond its physical edge may evict the last visible row.
+function blockedHistoryWheelDirection(state: SessionAppServerControlViewState): -1 | 0 | 1 {
+  const view = state.historyViewport;
+  const delta = state.historyPendingWheelDeltaPx;
+  if (!view || !delta) return 0;
+  if (delta < 0 && view.scrollTop <= 1) return -1;
+  if (delta > 0 && isScrollContainerNearBottom(view)) return 1;
+  return 0;
+}
+
 /* eslint-disable complexity -- viewport/window synchronization keeps both forced and anchored browse paths in one place while the index-scroll model settles. */
 async function syncHistoryWindowToViewport(
   sessionId: string,
@@ -2935,7 +2931,9 @@ async function syncHistoryWindowToViewport(
   }
 
   // Planning a fetch must not lock the reader while native scrolling continues.
-  const anchorAbsoluteIndex = historyRender.readHistoryReaderAnchor(state)?.absoluteIndex ?? null;
+  const anchorAbsoluteIndex = blockedHistoryWheelDirection(state)
+    ? null
+    : (historyRender.readHistoryReaderAnchor(state)?.absoluteIndex ?? null);
   const navigationDirection =
     Date.now() - state.historyLastUserScrollIntentAt <= USER_HISTORY_SCROLL_INTENT_WINDOW_MS
       ? state.historyLastUserScrollDirection < 0
@@ -2945,9 +2943,6 @@ async function syncHistoryWindowToViewport(
           : null
       : null;
   const requestedWindow = historyRender.getViewportCenteredHistoryWindowRequest(state, {
-    fetchAheadItems: resolveAppServerControlHistoryFetchAheadItems(
-      DEFAULT_APP_SERVER_CONTROL_HISTORY_VIRTUALIZER_CONFIG,
-    ),
     anchorAbsoluteIndex,
     navigationDirection,
   });
@@ -2988,44 +2983,7 @@ async function syncHistoryWindowToViewport(
     return;
   }
 
-  const isBackwardShift = requestedWindow.startIndex < state.historyWindowStart;
-  state.refreshInFlight = true;
-  try {
-    const windowRevision = issueHistoryWindowRevision(sessionId, state);
-    const nextSnapshot = await requestAppServerControlHistoryWindow(
-      sessionId,
-      state,
-      requestedWindow.startIndex,
-      requestedWindow.count,
-      windowRevision,
-    );
-    traceAppServerControlHistoryFetch(sessionId, nextSnapshot, 'scroll');
-    if (!isAppServerControlViewVisible(sessionId)) {
-      state.pendingHistoryPrependAnchor = null;
-      state.historyViewportSyncPending = false;
-      return;
-    }
-    // Keep the scrolling kernel intact until its next visual commit. Native
-    // input can continue between this transport response and requestAnimationFrame.
-    state.historyPendingViewportSnapshot = nextSnapshot;
-    state.historyViewportCommitPending = true;
-    renderCurrentAgentView(sessionId, { historyWindowOnly: true });
-  } catch (error) {
-    log.warn(
-      () =>
-        `Failed to sync viewport-centered AppServerControl history for ${sessionId} (${isBackwardShift ? 'backward' : 'forward'}): ${String(error)}`,
-    );
-  } finally {
-    state.refreshInFlight = false;
-    if (
-      !state.historyViewportCommitPending &&
-      !flushQueuedHistoryNavigatorRequest(sessionId, state)
-    ) {
-      if (!flushQueuedRefreshViewportSync(sessionId, state)) {
-        flushPendingHistoryWindowViewportSync(sessionId, state);
-      }
-    }
-  }
+  await loadAdjacentHistoryWindow(sessionId, state, requestedWindow, forceRequest);
 }
 /* eslint-enable complexity */
 
@@ -3036,40 +2994,55 @@ async function fillHistoryViewportIfNeeded(
   if (
     viewStates.get(sessionId) !== state ||
     state.refreshInFlight ||
+    state.historyViewportCommitPending ||
     state.debugScenarioActive ||
     !isAppServerControlViewVisible(sessionId)
   ) {
     return;
   }
   const request = historyRender.getUnderfilledHistoryWindowRequest(state);
-  if (!request) return;
+  if (request) await loadAdjacentHistoryWindow(sessionId, state, request);
+}
+
+async function loadAdjacentHistoryWindow(
+  sessionId: string,
+  state: SessionAppServerControlViewState,
+  target: HistoryRange,
+  forceRequest = false,
+): Promise<void> {
   state.refreshInFlight = true;
   try {
     const revision = issueHistoryWindowRevision(sessionId, state);
-    const snapshot = await requestAppServerControlHistoryWindow(
+    const snapshot = await requestAdjacentHistoryWindow(
       sessionId,
       state,
-      request.startIndex,
-      request.count,
+      target,
       revision,
+      forceRequest,
     );
-    if (viewStates.get(sessionId) !== state) return;
-    if (!state.historyAutoScrollPinned && state.historyPendingJumpTargetIndex === null) {
-      historyRender.captureHistoryViewportAnchor(state);
-    }
-    if (applyFetchedAppServerControlHistoryWindow(sessionId, state, snapshot)) {
-      renderCurrentAgentView(sessionId, { immediate: true });
-    } else state.pendingHistoryPrependAnchor = null;
+    if (
+      !snapshot ||
+      viewStates.get(sessionId) !== state ||
+      !isAppServerControlViewVisible(sessionId)
+    )
+      return;
+    // The user can scroll while a background fill or an edge read is in
+    // flight. Capture their latest anchor at the same frame as the swap.
+    state.historyPendingViewportSnapshot = snapshot;
+    state.historyViewportCommitPending = true;
+    renderCurrentAgentView(sessionId, { historyWindowOnly: true });
   } catch (error) {
     log.warn(
-      () => `Failed to fill AppServerControl history viewport for ${sessionId}: ${String(error)}`,
+      () => `Failed to load adjacent AppServerControl history for ${sessionId}: ${String(error)}`,
     );
   } finally {
     state.refreshInFlight = false;
-    if (!flushQueuedHistoryNavigatorRequest(sessionId, state)) {
-      if (!flushQueuedRefreshViewportSync(sessionId, state)) {
-        flushPendingHistoryWindowViewportSync(sessionId, state);
-      }
+    if (
+      !state.historyViewportCommitPending &&
+      !flushQueuedHistoryNavigatorRequest(sessionId, state) &&
+      !flushQueuedRefreshViewportSync(sessionId, state)
+    ) {
+      flushPendingHistoryWindowViewportSync(sessionId, state);
     }
   }
 }
@@ -3173,36 +3146,44 @@ function commitAgentViewRender(sessionId: string, force = false): void {
   completePendingHistoryViewportCommit(sessionId, state);
 }
 
+function windowKeepsReader(
+  state: SessionAppServerControlViewState,
+  next: AppServerControlHistorySnapshot,
+  index: number | undefined,
+): boolean {
+  if (index == null) return true;
+  if (index < next.historyWindowStart) return blockedHistoryWheelDirection(state) === 1;
+  if (index >= next.historyWindowEnd) return blockedHistoryWheelDirection(state) === -1;
+  return true;
+}
+
 function acceptPendingHistoryViewportSnapshot(
   sessionId: string,
   state: SessionAppServerControlViewState,
 ): void {
   const pendingWindow = state.historyPendingViewportSnapshot;
-  if (pendingWindow) {
-    state.historyPendingViewportSnapshot = null;
-    // A previous browse request can finish after the reader reached live.
-    if (state.historyAutoScrollPinned && pendingWindow.hasNewerHistory) return;
-    if (Date.now() - state.historyLastUserScrollIntentAt > USER_HISTORY_SCROLL_INTENT_WINDOW_MS)
-      state.historyPendingWheelDeltaPx = 0;
+  if (!pendingWindow) return;
+  state.historyPendingViewportSnapshot = null;
+  // A previous browse request can finish after the reader reached live.
+  if (state.historyAutoScrollPinned && pendingWindow.hasNewerHistory) return;
+  if (Date.now() - state.historyLastUserScrollIntentAt > USER_HISTORY_SCROLL_INTENT_WINDOW_MS)
+    state.historyPendingWheelDeltaPx = 0;
+  if (!state.historyAutoScrollPinned && state.historyPendingJumpTargetIndex === null) {
     historyRender.captureHistoryViewportAnchor(state);
-    const anchorIndex = state.pendingHistoryPrependAnchor?.absoluteIndex;
-    if (
-      anchorIndex != null &&
-      (anchorIndex < pendingWindow.historyWindowStart ||
-        anchorIndex >= pendingWindow.historyWindowEnd)
-    ) {
-      state.pendingHistoryPrependAnchor = null;
-      state.historyViewportSyncPending = true;
-    } else {
-      if (!applyFetchedAppServerControlHistoryWindow(sessionId, state, pendingWindow)) {
-        state.pendingHistoryPrependAnchor = null;
-        return;
-      }
-      if (anchorIndex != null && !state.historyAutoScrollPinned) {
-        setHistoryScrollMode(state, 'restore-anchor');
-        state.historyNavigatorMode = 'browse';
-      }
-    }
+  }
+  const anchorIndex = state.pendingHistoryPrependAnchor?.absoluteIndex;
+  if (!windowKeepsReader(state, pendingWindow, anchorIndex)) {
+    state.pendingHistoryPrependAnchor = null;
+    state.historyViewportSyncPending = true;
+    return;
+  }
+  if (!applyFetchedAppServerControlHistoryWindow(sessionId, state, pendingWindow)) {
+    state.pendingHistoryPrependAnchor = null;
+    return;
+  }
+  if (anchorIndex != null && !state.historyAutoScrollPinned) {
+    setHistoryScrollMode(state, 'restore-anchor');
+    state.historyNavigatorMode = 'browse';
   }
 }
 

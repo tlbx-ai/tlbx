@@ -263,8 +263,7 @@ export interface HistoryPlaceholderBlock {
 }
 
 export interface HistoryRenderPlan {
-  wheelScrollTopPx?: number;
-  remainingWheelDeltaPx?: number;
+  wheelAnchor?: HistoryViewportAnchor | null;
   contentHeightPx: number;
   virtualWindowKey: string | null;
   leadingPlaceholders: HistoryPlaceholderBlock[];

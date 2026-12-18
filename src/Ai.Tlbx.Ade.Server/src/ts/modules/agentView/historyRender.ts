@@ -4,7 +4,11 @@ import { syncQuestionAnswer } from '../smartInput/questionAnswer';
 import { t } from '../i18n';
 import { getHistoryImagePreviewToken } from './userHistoryReading';
 import { showAgentTechnicalDetails } from './historyVisibility';
-import { resolveUnderfilledHistoryWindowRequest } from './historyWindowSizing';
+import {
+  HISTORY_FETCH_AHEAD_SCREENS,
+  MAX_HISTORY_FILL_ITEMS,
+  resolveUnderfilledHistoryWindowRequest,
+} from './historyWindowSizing';
 import {
   alignHistoryJumpTarget,
   buildHistoryJumpVirtualWindow,
@@ -31,6 +35,7 @@ import {
   resolveHistoryViewportEntryHeight,
 } from './historyMeasurements';
 import {
+  rebindHistoryGroupAnchor,
   buildHistoryVirtualWindowKey,
   computeHistoryVirtualWindow,
   resolveHistoryRenderScrollTop,
@@ -720,9 +725,12 @@ function resolveAnchorAbsoluteIndex(
   state: SessionAppServerControlViewState,
   entryId: string,
 ): number {
+  const viewport = state.historyViewport;
+  const positions = viewport
+    ? historyLayout(state, resolveHistoryLayoutWidth(viewport, state)).orders
+    : historyPositions(state.snapshot, state.historyEntries);
   const entryOrder =
-    historyPositions(state.snapshot).get(entryId) ??
-    state.historyEntries.find((entry) => entry.id === entryId)?.order;
+    positions.get(entryId) ?? state.historyEntries.find((entry) => entry.id === entryId)?.order;
   if (typeof entryOrder === 'number' && Number.isFinite(entryOrder) && entryOrder > 0) {
     return clampHistoryAbsoluteIndex(
       Math.floor(entryOrder) - 1,
@@ -1420,14 +1428,13 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
         : null;
     if (state) {
       state.historyViewport = viewport;
+      if (renderAnchor) state.pendingHistoryLayoutAnchor = renderAnchor;
+      if (!viewportOnly) rebindHistoryGroupAnchor(state, entries);
       state.historyEntries = entries;
       state.historyLastScrollMetrics ??= readHistoryScrollMetrics(viewport, state);
       retainHistoryMeasurementsAcrossWindowShift(state);
       if (!viewportOnly) deps.pruneHistoryMarkdownCache(state, entries);
       renderScrollToBottomControl(panel, state);
-      if (renderAnchor) {
-        state.pendingHistoryLayoutAnchor = renderAnchor;
-      }
     }
 
     const metrics = readHistoryViewportMetrics(viewport, state);
@@ -1454,14 +1461,6 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     );
     const observerMeasurements =
       !hasStaleObservedRows && (viewportOnly || canUseObserverBeforeReconcile);
-    if (state && renderPlan.wheelScrollTopPx !== undefined) {
-      viewport.scrollTop = renderPlan.wheelScrollTopPx;
-      // A browser clamp after reflow is not new wheel input.
-      state.historyPendingWheelDeltaPx = renderPlan.remainingWheelDeltaPx ?? 0;
-      state.historyViewportSyncPending ||= state.historyPendingWheelDeltaPx !== 0;
-      state.historyViewportSyncSuppressUntil = 0;
-      state.historyReaderAnchor = null;
-    }
     const measurementChanged =
       state && !observerMeasurements
         ? measureRenderedHistoryHeights(
@@ -1483,6 +1482,9 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       });
     }
     if (state && (measurementChanged || hasStaleObservedRows)) syncPositionedHistoryRows(state);
+    if (state && renderPlan.wheelAnchor !== undefined) {
+      settleHistoryWheelMotion(viewport, state, renderPlan.wheelAnchor, postReconcileWidth);
+    }
     if (measurementChanged && isVirtualizedHistoryContext(state, entries.length)) {
       // Heights were just read from the concrete rows. Reconcile their updated
       // spacer estimates next frame instead of writing the DOM a second time and
@@ -1512,11 +1514,48 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       finalizeRenderedHistoryState(sessionId, panel, viewport, entries, state);
       syncHistoryProgressNavigatorUi(
         state,
-        renderPlan.wheelScrollTopPx !== undefined
+        renderPlan.wheelAnchor !== undefined
           ? { refreshAnchorFromViewport: true, refreshVisibleRange: true }
           : {},
       );
     }
+  }
+
+  // Estimates choose which rows to mount. Only the measured positions can
+  // tell how much of a wheel gesture the new page actually consumed.
+  function settleHistoryWheelMotion(
+    viewport: HTMLDivElement,
+    state: SessionAppServerControlViewState,
+    anchor: HistoryRenderPlan['wheelAnchor'],
+    width: number,
+  ): void {
+    const layout = historyLayout(state, width);
+    const deltaY = state.historyPendingWheelDeltaPx;
+    const hasMore = deltaY < 0 ? state.snapshot?.hasOlderHistory : state.snapshot?.hasNewerHistory;
+    const { scrollHeight, clientHeight } = viewport;
+    const origin = resolveHistoryRenderScrollTop(
+      layout.entries,
+      deltaY < 0 ? scrollHeight - clientHeight : 0,
+      anchor,
+      (entry) => resolveHistoryEntryHeight(entry, state, width),
+      layout.paddingTop,
+      layout,
+    );
+    const motion = resolveHistoryWheelMotion({
+      scrollTop: origin,
+      scrollHeight,
+      clientHeight,
+      deltaY,
+      hasMore: hasMore === true,
+    });
+    syncViewportScrollPosition(viewport, motion.scrollTop);
+    state.historyPendingWheelDeltaPx = scrollHeight > clientHeight ? motion.remainingDeltaPx : 0;
+    state.historyViewportSyncPending ||= state.historyPendingWheelDeltaPx !== 0;
+    state.historyViewportSyncSuppressUntil = 0;
+    state.historyReaderAnchor = null;
+    const follow = deltaY > 0 && !hasMore && motion.scrollTop >= scrollHeight - clientHeight - 1;
+    setHistoryScrollMode(state, follow ? 'follow' : 'browse');
+    if (follow) state.historyNavigatorMode = 'follow-live';
   }
 
   function buildHistoryRenderPlan(
@@ -1550,7 +1589,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     );
     const contentHeightPx =
       layout?.totalSize ?? sumHistoryEntryHeights(entries, 0, entries.length, resolveEntryHeight);
-    let wheelMotion: ReturnType<typeof resolveHistoryWheelMotion> | undefined;
+    let wheelAnchor: HistoryRenderPlan['wheelAnchor'];
     if (
       state?.historyViewportCommitPending &&
       !state.historyAutoScrollPinned &&
@@ -1561,7 +1600,8 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
         state.historyViewport && typeof getComputedStyle === 'function'
           ? Number.parseFloat(getComputedStyle(state.historyViewport).paddingBottom) || 0
           : 0;
-      wheelMotion = resolveHistoryWheelMotion({
+      wheelAnchor = anchor ?? null;
+      const wheelMotion = resolveHistoryWheelMotion({
         scrollTop: renderScrollTop,
         scrollHeight: contentHeightPx + paddingTop + paddingBottom,
         clientHeight: metrics.clientHeight,
@@ -1624,12 +1664,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     return {
       virtualWindowKey: buildHistoryVirtualWindowKey(renderedWindow),
       contentHeightPx,
-      ...(wheelMotion
-        ? {
-            wheelScrollTopPx: wheelMotion.scrollTop,
-            remainingWheelDeltaPx: wheelMotion.remainingDeltaPx,
-          }
-        : {}),
+      ...(wheelAnchor !== undefined ? { wheelAnchor } : {}),
       leadingPlaceholders,
       trailingPlaceholders,
       visibleEntries: buildVisibleHistoryEntries({
@@ -2308,49 +2343,28 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
   function getViewportCenteredHistoryWindowRequest(
     state: SessionAppServerControlViewState,
     options: {
-      fetchAheadItems: number;
       anchorAbsoluteIndex?: number | null;
       navigationDirection?: 'earlier' | 'later' | null | undefined;
     },
   ): { startIndex: number; count: number } | null {
     const viewport = state.historyViewport;
     const snapshot = state.snapshot;
-    if (!viewport || !snapshot || state.historyEntries.length === 0) {
+    if (
+      !viewport ||
+      !snapshot ||
+      (state.historyEntries.length === 0 && !state.historyPendingWheelDeltaPx)
+    ) {
       return null;
     }
 
-    const metrics = readHistoryViewportMetrics(viewport, state);
-    const resolveEntryHeight = (entry: AppServerControlHistoryEntry) =>
-      resolveHistoryEntryHeight(entry, state, metrics.clientWidth);
-    const retainedWindow = resolveHistoryRetainedWindowDescriptor(state.historyEntries, state);
-    const distanceFromBottom = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    const edgeDirection =
-      viewport.scrollTop <= 1 && snapshot.hasOlderHistory && options.navigationDirection !== 'later'
-        ? 'earlier'
-        : distanceFromBottom <= 1 && snapshot.hasNewerHistory
-          ? 'later'
-          : null;
-    const layout = historyLayout(state, metrics.clientWidth);
-    const request = resolveKernelWindowRequest({
-      items: state.historyEntries,
-      viewportMetrics: {
-        ...metrics,
-        scrollTop: Math.max(0, metrics.scrollTop - layout.paddingTop),
-      },
-      layout,
-      retainedWindow,
-      fetchAheadItems: options.fetchAheadItems,
-      resolveItemSize: (entry) => resolveEntryHeight(entry),
-      resolveAbsoluteIndex: (entry) =>
-        clampHistoryAbsoluteIndex(
-          (layout.orders.get(entry.id) ?? Math.floor(entry.order)) - 1,
-          retainedWindow.totalCount,
-        ),
-      edgeDirection,
+    return resolveKernelWindowRequest({
+      viewport,
+      retainedWindow: resolveHistoryRetainedWindowDescriptor(state.historyEntries, state),
+      maxCount: MAX_HISTORY_FILL_ITEMS,
+      reserveScreens: HISTORY_FETCH_AHEAD_SCREENS,
       navigationDirection: options.navigationDirection,
       anchorAbsoluteIndex: options.anchorAbsoluteIndex,
     });
-    return request;
   }
 
   function syncViewportOffset(
@@ -2369,12 +2383,31 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     const viewport = state.historyViewport;
     const snapshot = state.snapshot;
     if (!viewport || !snapshot || state.historyNavigatorMode === 'drag-preview') return null;
-    const rows = readHistoryNavigatorRows(state);
+    // Mounted rows are only the visible subset. Measure the retained
+    // canvas, otherwise virtualization itself keeps requesting larger pages.
+    if (
+      state.historyAutoScrollPinned &&
+      snapshot.hasOlderHistory &&
+      !snapshot.hasNewerHistory &&
+      state.historyCanvas &&
+      state.historyWindowCount < MAX_HISTORY_FILL_ITEMS
+    ) {
+      const earlier = getViewportCenteredHistoryWindowRequest(state, {
+        navigationDirection: 'earlier',
+        anchorAbsoluteIndex: snapshot.historyWindowEnd - 1,
+      });
+      if (earlier) return earlier;
+    }
+    const rows = state.historyCanvas ? [] : readHistoryNavigatorRows(state);
     const top = Math.min(...rows.map((row) => row.top));
     const bottom = Math.max(...rows.map((row) => row.bottom));
     return resolveUnderfilledHistoryWindowRequest({
       viewportHeight: viewport.clientHeight,
-      renderedHeight: rows.length > 0 ? bottom - top : 0,
+      renderedHeight: state.historyCanvas
+        ? state.historyCanvas.offsetHeight
+        : rows.length > 0
+          ? bottom - top
+          : 0,
       windowStart: snapshot.historyWindowStart,
       windowEnd: snapshot.historyWindowEnd,
       historyCount: snapshot.historyCount,
