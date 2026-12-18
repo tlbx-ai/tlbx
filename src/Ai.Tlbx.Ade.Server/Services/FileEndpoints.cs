@@ -25,7 +25,7 @@ public static class FileEndpoints
         FileOperationEndpoints.Map(app, fileService, settingsService);
         var readers = app.MapGroup("/api/files").AddEndpointFilter(new FileSessionIdentityFilter(fileService, settingsService));
 
-        app.MapGet("/api/files/events", async (HttpContext context, string path, string sessionId) =>
+        readers.MapGet("/events", async (HttpContext context, string path, string sessionId) =>
         {
             var (resolved, error) = await ResolveFileAccessAsync(path, sessionId, fileService);
             if (error is not null) { await error.ExecuteAsync(context); return; }
@@ -72,7 +72,23 @@ public static class FileEndpoints
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         });
 
-        app.MapGet("/api/files/picker/home", () =>
+        var picker = app.MapGroup("/api/files/picker");
+#if WINDOWS
+        if (settingsService.IsRunningAsService)
+        {
+            picker.AddEndpointFilter(async (context, next) =>
+            {
+                if (!OperatingSystem.IsWindows()) return await next(context);
+                var settings = settingsService.Load();
+                if (!TtyHostSpawner.TryGetUserToken(settings.RunAsUser, settings.RunAsUserSid, out var rawToken, out _))
+                    return Results.Problem("The Windows user session is unavailable.", statusCode: 503);
+
+                using var token = new Microsoft.Win32.SafeHandles.SafeAccessTokenHandle(rawToken);
+                return await System.Security.Principal.WindowsIdentity.RunImpersonatedAsync(token, () => next(context).AsTask());
+            });
+        }
+#endif
+        picker.MapGet("/home", () =>
         {
             var settings = settingsService.Load();
             var homePath = LauncherPathResolver.ResolveHomePath(settings);
@@ -87,7 +103,7 @@ public static class FileEndpoints
                 AppJsonContext.Default.LauncherPathResponse);
         });
 
-        app.MapGet("/api/files/picker/roots", () =>
+        picker.MapGet("/roots", () =>
         {
             var roots = GetLauncherRootEntries().ToArray();
             return Results.Json(
@@ -100,7 +116,7 @@ public static class FileEndpoints
                 AppJsonContext.Default.LauncherDirectoryListResponse);
         });
 
-        app.MapGet("/api/files/picker/directories", (string path) =>
+        picker.MapGet("/directories", (string path) =>
         {
             if (string.IsNullOrWhiteSpace(path))
             {
@@ -144,7 +160,7 @@ public static class FileEndpoints
             }
         });
 
-        app.MapGet("/api/files/picker/writable", (string path) =>
+        picker.MapGet("/writable", (string path) =>
         {
             if (!TryNormalizeExistingDirectory(path, out var fullPath, out var errorResult))
             {
@@ -160,7 +176,7 @@ public static class FileEndpoints
                 AppJsonContext.Default.LauncherDirectoryAccessResponse);
         });
 
-        app.MapPost("/api/files/picker/folders", (LauncherCreateDirectoryRequest request) =>
+        picker.MapPost("/folders", (LauncherCreateDirectoryRequest request) =>
         {
             if (!TryNormalizeExistingDirectory(request.ParentPath, out var parentPath, out var errorResult))
             {
@@ -212,7 +228,7 @@ public static class FileEndpoints
             }
         });
 
-        app.MapPost("/api/files/picker/clone", async (LauncherCloneRepositoryRequest request, CancellationToken ct) =>
+        picker.MapPost("/clone", async (LauncherCloneRepositoryRequest request, CancellationToken ct) =>
         {
             if (!TryNormalizeExistingDirectory(request.ParentPath, out var parentPath, out var errorResult))
             {
@@ -902,7 +918,7 @@ public static class FileEndpoints
     {
         if (OperatingSystem.IsWindows())
         {
-            return DriveInfo.GetDrives()
+            return WindowsFileDrives.Enumerate()
                 .Select(static drive => new LauncherDirectoryEntry
                 {
                     Name = drive.Name,

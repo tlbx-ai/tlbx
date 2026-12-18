@@ -2034,7 +2034,7 @@ public static class TtyHostSpawner
     }
 
     [SupportedOSPlatform("windows")]
-    private static bool TryGetUserToken(string? runAsUser, string? runAsUserSid, out IntPtr userToken, out uint sessionId)
+    internal static bool TryGetUserToken(string? runAsUser, string? runAsUserSid, out IntPtr userToken, out uint sessionId)
     {
         userToken = IntPtr.Zero;
         sessionId = 0;
