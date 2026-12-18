@@ -78,13 +78,17 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime
                 if (string.Equals(_goalStopTurnId, GetString(root, "turnId"), StringComparison.Ordinal)) _goalStopTurnId = null;
                 return true;
             case "bridge.goal.turn.started":
+            case "bridge.native.turn.started":
+                // Goal work and provider-started work (background task notification,
+                // ScheduleWakeup, Monitor) have no tlbx input but are ordinary turns.
+                var method = type == "bridge.goal.turn.started" ? "/goal/set" : "native-turn/" + (GetString(root, "origin") ?? "provider");
                 ResetTurnState();
                 _activeTurnId = GetString(root, "turnId");
                 _activeTurnModel = _quickSettings.Model; _activeTurnEffort = _quickSettings.Effort;
                 _turnStarted = true;
-                _emit(CreateEvent("turn.started", _activeTurnId, null, null, "claude.agent-sdk", "/goal/set", root,
+                _emit(CreateEvent("turn.started", _activeTurnId, null, null, "claude.agent-sdk", method, root,
                     e => e.TurnStarted = new() { Model = _activeTurnModel, Effort = _activeTurnEffort }));
-                _emit(CreateEvent("session.state.changed", _activeTurnId, null, null, "claude.agent-sdk", "/goal/set", root,
+                _emit(CreateEvent("session.state.changed", _activeTurnId, null, null, "claude.agent-sdk", method, root,
                     e => e.SessionState = new() { State = "running", StateLabel = "Running" }));
                 return true;
             default: return false;
