@@ -7,6 +7,7 @@ import { getLayoutRoot, isLayoutActive } from '../layout';
 import { wrapConnectWorkspaceUrl } from '../web/connectPreview';
 import { closeSidebar } from './collapse';
 import type { SidebarRemotePeer } from './remotePeersState';
+import { promptVncVault, vncProfile } from './vncVault';
 
 export interface DesktopLogin {
   username: string;
@@ -42,6 +43,7 @@ interface DesktopEntry {
   title: string;
   stage: HTMLElement;
   host: HTMLElement;
+  resolution: 'auto' | 'original' | null;
   connected: boolean;
   statusText: string;
   controls: DesktopConnectedControls | null;
@@ -59,6 +61,7 @@ let stagesEl: HTMLElement | null = null;
 let titleEl: HTMLElement | null = null;
 let statusEl: HTMLElement | null = null;
 let ctrlAltDelBtn: HTMLButtonElement | null = null;
+let resolutionBtn: HTMLButtonElement | null = null;
 
 function notifyListeners(): void {
   for (const listener of listeners) {
@@ -193,6 +196,12 @@ function syncToolbar(): void {
   if (ctrlAltDelBtn) {
     ctrlAltDelBtn.hidden = !(current.connected && current.controls?.ctrlAltDel);
   }
+  if (resolutionBtn) {
+    resolutionBtn.hidden = current.resolution === null;
+    resolutionBtn.textContent = t(
+      current.resolution === 'original' ? 'desktop.connectFit' : 'desktop.connectOriginal',
+    );
+  }
 }
 
 function ensureWorkspace(): HTMLElement {
@@ -256,7 +265,17 @@ function ensureWorkspace(): HTMLElement {
     'desktop-btn-close',
   );
 
-  actions.append(ctrlAltDelBtn, reconnectBtn, fullscreenBtn, closeBtn);
+  resolutionBtn = makeButton(
+    '',
+    () => {
+      const current = sessions.get(activeId);
+      if (!current?.resolution) return;
+      current.resolution = current.resolution === 'auto' ? 'original' : 'auto';
+      current.reconnect();
+    },
+    'desktop-resolution',
+  );
+  actions.append(ctrlAltDelBtn, reconnectBtn, resolutionBtn, fullscreenBtn, closeBtn);
   bar.append(expandBtn, meta, actions);
 
   stagesEl = document.createElement('div');
@@ -274,7 +293,9 @@ function requestLogin(
   title: string,
   usernameLabel: string | null,
   signal: AbortSignal,
-): Promise<DesktopLogin> {
+  saveLabel?: string,
+): Promise<{ login: DesktopLogin; remember: boolean }> {
+  signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const form = document.createElement('form');
     form.className = 'desktop-login';
@@ -311,26 +332,64 @@ function requestLogin(
     submit.className = 'desktop-login-submit';
 
     if (usernameLabel) form.append(name);
-    form.append(password, submit);
+    form.append(password);
+    const remember = document.createElement('input');
+    remember.type = 'checkbox';
+    if (saveLabel) {
+      const label = document.createElement('label');
+      label.className = 'desktop-remember';
+      label.append(remember, saveLabel);
+      form.append(label);
+    }
+    form.append(submit);
 
+    const abort = (): void => {
+      password.value = '';
+      form.remove();
+      reject(new Error('Closed'));
+    };
     form.onsubmit = (event) => {
       event.preventDefault();
-      resolve({ username: name.value.trim(), password: password.value });
+      signal.removeEventListener('abort', abort);
+      resolve({
+        login: { username: name.value.trim(), password: password.value },
+        remember: remember.checked,
+      });
       password.value = '';
       form.remove();
     };
-    signal.addEventListener(
-      'abort',
-      () => {
-        password.value = '';
-        form.remove();
-        reject(new Error('Closed'));
-      },
-      { once: true },
-    );
+    signal.addEventListener('abort', abort, { once: true });
     stage.append(form);
     (usernameLabel ? name : password).focus();
   });
+}
+
+async function requestVncLogin(
+  stage: HTMLElement,
+  peer: SidebarRemotePeer,
+  account: boolean,
+  signal: AbortSignal,
+): Promise<{ login: DesktopLogin; save?: () => void }> {
+  const profile = await vncProfile(peer, account, signal);
+  if (profile?.exists) {
+    const login = await promptVncVault(stage, profile, signal);
+    if (login) return { login };
+  }
+  const mac = account && /^macOS\b/i.test(peer.os ?? '');
+  const { login, remember } = await requestLogin(
+    stage,
+    mac ? 'macOS' : 'VNC',
+    account ? t(mac ? 'desktop.macUser' : 'auth.username') : null,
+    signal,
+    profile ? t(profile.exists ? 'desktop.updateLogin' : 'desktop.saveLogin') : undefined,
+  );
+  if (!remember || !profile) return { login };
+  return {
+    login,
+    save: () => {
+      void promptVncVault(stage, profile, signal, login);
+    },
+  };
 }
 
 function extractSafeErrorMessage(err: unknown, protocol: DesktopProtocol): string {
@@ -374,6 +433,7 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
     title,
     stage,
     host,
+    resolution: protocol === 'vnc' && /^macOS\b/i.test(peer.os ?? '') ? 'auto' : null,
     connected: false,
     statusText: t('appServerControl.status.connecting'),
     controls: null,
@@ -431,7 +491,13 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
     notifyListeners();
 
     const query = new URLSearchParams({ protocol, peer: peer.nodeId });
+    if (entry.resolution === 'auto' && host.clientWidth && host.clientHeight) {
+      const density = window.devicePixelRatio || 1;
+      query.set('viewWidth', String(Math.ceil(host.clientWidth * density)));
+      query.set('viewHeight', String(Math.ceil(host.clientHeight * density)));
+    }
     let failureReason: string | null = null;
+    let saveLogin: (() => void) | undefined;
     try {
       const client = (await import(
         wrapConnectWorkspaceUrl(
@@ -447,26 +513,36 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
           message.textContent = '';
           entry.statusText = t('auth.login');
           syncToolbar();
-          const windows = protocol === 'rdp';
-          const macAccount = !windows && user && /^macOS\b/i.test(peer.os ?? '');
-          const loginTitle = windows ? 'Remote Desktop Sign-In' : macAccount ? 'macOS' : 'VNC';
-          const username = windows ? 'User or DOMAIN\\User' : t('auth.username');
-          const data = await requestLogin(stage, loginTitle, user ? username : null, signal);
+          const result =
+            protocol === 'rdp'
+              ? await requestLogin(
+                  stage,
+                  'Remote Desktop Sign-In',
+                  user ? 'User or DOMAIN\\User' : null,
+                  signal,
+                )
+              : await requestVncLogin(stage, peer, user, signal);
+          signal.throwIfAborted();
+          saveLogin = 'save' in result ? result.save : undefined;
           entry.statusText = t('appServerControl.status.connecting');
           message.textContent = entry.statusText;
           syncToolbar();
-          return data;
+          return result.login;
         },
         loginFailed: () => {
           failureReason = t('auth.loginFailed');
         },
         connected: (controls) => {
+          if (signal.aborted) return;
           entry.connected = true;
+          if (protocol === 'vnc') failureReason = t('desktop.vncDisconnected');
           entry.controls = controls ?? null;
           entry.statusText = t('agentSession.connected');
           message.textContent = '';
           syncToolbar();
           notifyListeners();
+          saveLogin?.();
+          saveLogin = undefined;
         },
       });
     } catch (err) {

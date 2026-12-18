@@ -1,5 +1,5 @@
 import RFB from '@novnc/novnc';
-import type { DesktopClient } from './desktop';
+import type { DesktopClient, DesktopLogin } from './desktop';
 
 export const connect: DesktopClient = async ({
   host,
@@ -11,16 +11,31 @@ export const connect: DesktopClient = async ({
 }) => {
   const viewer = new RFB(host, url);
   viewer.scaleViewport = true;
+  // The Mac's raw framebuffer may omit the pointer. Keep a local cursor
+  // visible until the server supplies its own cursor shape.
+  viewer.showDotCursor = new URL(url, location.href).searchParams.has('viewWidth');
   await new Promise<void>((resolve, reject) => {
+    // noVNC retains and mutates the object it receives. Keep it separate from
+    // the optional vault write and release the password when negotiation ends.
+    let submitted: DesktopLogin | undefined;
+    const clearCredentials = (): void => {
+      if (!submitted) return;
+      submitted.username = '';
+      submitted.password = '';
+      submitted = undefined;
+    };
     const abort = (): void => {
+      clearCredentials();
       viewer.disconnect();
       resolve();
     };
     signal.addEventListener('abort', abort, { once: true });
     viewer.addEventListener('connect', () => {
+      clearCredentials();
       connected();
     });
     viewer.addEventListener('disconnect', () => {
+      clearCredentials();
       signal.removeEventListener('abort', abort);
       resolve();
     });
@@ -38,7 +53,9 @@ export const connect: DesktopClient = async ({
       void credentials(types.includes('username'))
         .then((data) => {
           credentialsPending = false;
-          if (!signal.aborted) viewer.sendCredentials(data);
+          if (signal.aborted) return;
+          submitted = { username: data.username, password: data.password };
+          viewer.sendCredentials(submitted);
         })
         .catch(reject);
     });

@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net.WebSockets;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading.Channels;
 
 namespace Ai.Tlbx.Ade.Server.Services.Connect;
 
@@ -8,6 +9,11 @@ namespace Ai.Tlbx.Ade.Server.Services.Connect;
 internal sealed class ConnectWebSocketRelay : IAsyncDisposable
 {
     internal const int CompressionThresholdBytes = 256;
+    internal const int DesktopChunkSize = 32 * 1024;
+    // At most four 32 KiB desktop reads may be ahead of the browser. Wait on
+    // this relay's send loop only, never on the shared Link reader.
+    internal const int DesktopWindow = 4;
+    private readonly Channel<byte>? _unacknowledged;
     private readonly WebSocket _socket;
     private readonly string _id;
     private readonly Func<ConnectEnvelope, CancellationToken, Task> _send;
@@ -22,12 +28,14 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
     // This class takes ownership of socket; its caller must not dispose it separately.
     public ConnectWebSocketRelay(WebSocket socket, string id,
         Func<ConnectEnvelope, CancellationToken, Task> send, int maximumBody, bool gzipOutbound = false,
-        Func<ConnectEnvelope, ReadOnlyMemory<byte>, CancellationToken, Task>? sendBinary = null)
+        Func<ConnectEnvelope, ReadOnlyMemory<byte>, CancellationToken, Task>? sendBinary = null,
+        bool desktopFlowControl = false)
     {
         _socket = socket;
         _id = id;
         _send = send;
         _sendBinary = sendBinary;
+        if (desktopFlowControl) _unacknowledged = Channel.CreateBounded<byte>(DesktopWindow);
         _maximumBody = maximumBody;
         _gzipOutbound = gzipOutbound;
     }
@@ -40,6 +48,7 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
 
     public void Abort()
     {
+        _unacknowledged?.Writer.TryComplete();
         if (Volatile.Read(ref _disposed) != 0) return;
         try { _socket.Abort(); } catch (ObjectDisposedException) { }
     }
@@ -68,6 +77,12 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
                         throw new InvalidDataException("Local WebSocket message exceeds the Connect transport limit.");
                     message.Write(buffer, 0, result.Count);
                 } while (!result.EndOfMessage);
+                if (_unacknowledged is not null && !_unacknowledged.Writer.TryWrite(0))
+                {
+                    // This loop is the only writer. Abort also wakes a full window.
+                    if (!await _unacknowledged.Writer.WaitToWriteAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(30), ct)
+                        || !_unacknowledged.Writer.TryWrite(0)) return;
+                }
                 var rawLength = checked((int)message.Length);
                 var payloadBuffer = message.GetBuffer();
                 string? bodyEncoding = null;
@@ -128,7 +143,7 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
             closeCode = 1001;
             closeReason = "Connection closed.";
         }
-        catch (Exception ex) when (ex is WebSocketException or IOException or ObjectDisposedException) { }
+        catch (Exception ex) when (ex is WebSocketException or IOException or ObjectDisposedException or TimeoutException) { }
         finally
         {
             await NotifyCloseAsync(closeCode, closeReason, ct);
@@ -140,6 +155,11 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
     public async Task DispatchAsync(ConnectEnvelope message, CancellationToken ct, ReadOnlyMemory<byte>? rawPayload = null)
     {
         // The companion's stdout reader dispatches incoming peer messages serially.
+        if (message.Type == "ws-ack")
+        {
+            _unacknowledged?.Reader.TryRead(out _);
+            return;
+        }
         if (message.Type == "ws-close")
         {
             // Claim the normal close before Abort wakes the receiver with an I/O error.

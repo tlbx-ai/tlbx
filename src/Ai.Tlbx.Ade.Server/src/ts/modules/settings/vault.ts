@@ -1,15 +1,12 @@
+import {
+  VaultError,
+  vaultFailure,
+  vaultRequest,
+  type VaultEntry,
+  type VaultSummary,
+} from '../../api/vault';
 import { t } from '../i18n';
 
-interface Summary {
-  name: string;
-  description: string;
-  tags: string[];
-  fields: string[];
-  binaryFields: string[];
-}
-interface Entry extends Omit<Summary, 'fields'> {
-  fields: Record<string, string>;
-}
 interface ImportResult {
   imported: number;
   skipped: number;
@@ -58,38 +55,6 @@ function labeled(caption: string, control: HTMLElement): HTMLLabelElement {
   const node = element('label', '', caption);
   node.append(control);
   return node;
-}
-
-class VaultError extends Error {}
-function failure(reason: unknown): string {
-  if (reason instanceof VaultError) return reason.message;
-  return reason instanceof SyntaxError ? label('invalid') : t('connect.setup.requestFailed');
-}
-
-async function request<T>(
-  action: string,
-  signal: AbortSignal,
-  data: object | string = {},
-): Promise<T> {
-  const response = await fetch('/api/vault/' + action, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    cache: 'no-store',
-    body: typeof data === 'string' ? data : JSON.stringify(data),
-    signal,
-  });
-  if (!response.ok) {
-    const errors: Record<number, string> = {
-      400: label('invalid'),
-      401: label('passwordError'),
-      403: label('passwordError'),
-      409: t('fileBrowser.nameConflict'),
-      429: label('retry'),
-    };
-    throw new VaultError(errors[response.status] ?? t('connect.setup.requestFailed'));
-  }
-  if (action === 'set' || action === 'delete') return undefined as T;
-  return (await response.json()) as T;
 }
 
 function download(archive: unknown): void {
@@ -157,7 +122,7 @@ function showList(root: HTMLElement, message = ''): void {
   }
   list.append(status);
 
-  void request<Summary[]>('list', signal)
+  void vaultRequest<VaultSummary[]>('list', signal)
     .then((entries) => {
       if (signal.aborted) return;
       const render = (): void => {
@@ -213,7 +178,7 @@ function showList(root: HTMLElement, message = ''): void {
 
 type Action = 'get' | 'set' | 'delete' | 'import' | 'export';
 
-function showForm(root: HTMLElement, action: Action, name?: string, entry?: Entry): void {
+function showForm(root: HTMLElement, action: Action, name?: string, entry?: VaultEntry): void {
   current?.abort();
   current = new AbortController();
   const { signal } = current;
@@ -294,12 +259,12 @@ function showForm(root: HTMLElement, action: Action, name?: string, entry?: Entr
     password.value = '';
     try {
       if (action === 'get') {
-        const value = await request<Entry>('get', signal, auth);
+        const value = await vaultRequest<VaultEntry>('get', signal, auth);
         if (!signal.aborted) showForm(root, 'set', name, value);
         return;
       }
       if (action === 'export') {
-        const value = await request<unknown>('export', signal, auth);
+        const value = await vaultRequest<unknown>('export', signal, auth);
         if (!signal.aborted) download(value);
       } else if (action === 'import') {
         const file = archive.files?.[0];
@@ -316,7 +281,7 @@ function showForm(root: HTMLElement, action: Action, name?: string, entry?: Entr
           ',"archive":' +
           raw +
           '}';
-        const result = await request<ImportResult>('import', signal, body);
+        const result = await vaultRequest<ImportResult>('import', signal, body);
         if (!signal.aborted)
           showList(
             root,
@@ -327,12 +292,12 @@ function showForm(root: HTMLElement, action: Action, name?: string, entry?: Entr
           );
         return;
       } else {
-        await request<unknown>(action, signal, { ...auth, entry: readEntry?.() });
+        await vaultRequest<unknown>(action, signal, { ...auth, entry: readEntry?.() });
       }
       if (!signal.aborted) close();
     } catch (reason) {
       if (signal.aborted) return;
-      error.textContent = failure(reason);
+      error.textContent = vaultFailure(reason);
       password.focus();
     } finally {
       submit.disabled = false;
@@ -344,7 +309,7 @@ function showForm(root: HTMLElement, action: Action, name?: string, entry?: Entr
   };
 }
 
-function editor(form: HTMLFormElement, error: HTMLElement, entry?: Entry): () => Entry {
+function editor(form: HTMLFormElement, error: HTMLElement, entry?: VaultEntry): () => VaultEntry {
   const name = input(t('settings.security.apiKeyName'), entry?.name);
   name.required = true;
   const description = input(label('description'), entry?.description);
