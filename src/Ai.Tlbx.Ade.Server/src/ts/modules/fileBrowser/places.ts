@@ -26,10 +26,9 @@ function loadPlaces(): Promise<unknown> {
       fetchHomePath(local).then((home) => {
         setCachedHomeDefaults(local.id, home);
       }),
-    getCachedTargetRoots(local.id) ??
-      fetchTargetRoots(local).then((roots) => {
-        setCachedTargetRoots(local.id, roots);
-      }),
+    fetchTargetRoots(local).then((roots) => {
+      setCachedTargetRoots(local.id, roots);
+    }),
   ]).finally(() => {
     pending = undefined;
   });

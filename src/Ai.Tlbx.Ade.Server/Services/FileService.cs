@@ -100,7 +100,7 @@ public sealed class FileService
         { Path = repo.RepoRoot, Name = repo.Label, Kind = "repo" }));
         if (OperatingSystem.IsWindows())
         {
-            foreach (var drive in DriveInfo.GetDrives())
+            foreach (var drive in WindowsFileDrives.Enumerate())
             {
                 try
                 {
