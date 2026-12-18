@@ -37,6 +37,7 @@ export interface DesktopLogin {
 export interface DesktopConnectedControls {
   ctrlAltDel?: () => void;
   resize?: () => void;
+  updateVisibility?: () => void;
 }
 
 export type DesktopClient = (options: {
@@ -72,7 +73,12 @@ const listeners = new Set<() => void>();
 let standalone: DesktopEntry | null = null;
 let selectDesktopTab: (id: string) => void;
 
+function updateDesktopVisibility(): void {
+  for (const entry of sessions.values()) entry.controls?.updateVisibility?.();
+}
+
 function notifyListeners(): void {
+  updateDesktopVisibility();
   for (const listener of listeners) {
     try {
       listener();
@@ -252,6 +258,8 @@ export function initDesktopTabs(select: (id: string) => void): void {
     }
   });
   $activeSessionId.subscribe((id) => {
+    // Let the session wrappers finish moving before checking their visibility.
+    if (sessions.size) queueMicrotask(updateDesktopVisibility);
     if (!id || getActiveTab(id) !== 'desktop') return;
     const target = getDesktopTarget(getSession(id));
     const entry = target && sessions.get(target.peer.nodeId);

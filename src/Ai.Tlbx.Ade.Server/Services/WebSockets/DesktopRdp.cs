@@ -19,8 +19,8 @@ internal static class DesktopRdp
 
     internal static async Task<SslStream> OpenAsync(Stream network, WebSocket socket, CancellationToken ct)
     {
-        var request = await DesktopSocket.ReadMessageAsync(socket, 64 * 1024, ct);
-        if (request.Length == 0)
+        var (type, request) = await WebSocketMessageReader.ReadAsync(socket, new byte[32768], 64 * 1024, ct);
+        if (type != WebSocketMessageType.Binary || request.IsEmpty)
             throw new InvalidDataException("Empty RDCleanPath negotiation request.");
 
         var negotiation = ReadNegotiation(request);

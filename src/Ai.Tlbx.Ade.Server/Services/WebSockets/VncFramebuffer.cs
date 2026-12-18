@@ -278,13 +278,21 @@ internal sealed class VncFramebuffer
 // so the Link window covers data instead of a handful of tiny WebSocket messages.
 internal sealed class VncUpdateWriter(WebSocket target)
 {
-    private readonly byte[] _buffer = new byte[Connect.ConnectWebSocketRelay.DesktopChunkSize];
+    // Leave room for the binary Link envelope so a full write still fits
+    // four fragments. Receivers continue to accept older 32 KiB writes.
+    private readonly byte[] _buffer = new byte[Connect.ConnectWebSocketRelay.DesktopChunkSize - 128];
     private int _used;
 
     internal async ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken ct)
     {
         while (!data.IsEmpty)
         {
+            if (_used == 0 && data.Length >= _buffer.Length)
+            {
+                await target.SendAsync(data[.._buffer.Length], WebSocketMessageType.Binary, true, ct);
+                data = data[_buffer.Length..];
+                continue;
+            }
             var count = Math.Min(_buffer.Length - _used, data.Length);
             data[..count].CopyTo(_buffer.AsMemory(_used));
             _used += count;

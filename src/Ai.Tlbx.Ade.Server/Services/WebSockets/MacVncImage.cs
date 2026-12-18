@@ -44,7 +44,7 @@ internal static unsafe partial class MacVncImage
     internal static int Jpeg(ReadOnlySpan<byte> pixels, int width, int height, double quality, ref byte[] buffer)
     {
         if (width <= 0 || height <= 0 || pixels.Length != width * 4L * height) return 0;
-        nint space = 0, context = 0, image = 0, data = 0, type = 0, destination = 0, options = 0, value = 0;
+        nint space = 0, provider = 0, image = 0, data = 0, type = 0, destination = 0, options = 0, value = 0;
         fixed (byte* src = pixels)
         {
             try
@@ -52,9 +52,12 @@ internal static unsafe partial class MacVncImage
                 space = CGColorSpaceCreateDeviceRGB();
                 if (space == 0) return 0;
                 const uint SkipLast = 5; // kCGImageAlphaNoneSkipLast
-                context = CGBitmapContextCreate(src, (nuint)width, (nuint)height, 8, (nuint)(width * 4), space, SkipLast);
-                if (context == 0) return 0;
-                image = CGBitmapContextCreateImage(context);
+                // ImageIO reads the pinned RGBX bytes directly, without a
+                // bitmap-context snapshot. Release every consumer before unpinning.
+                provider = CGDataProviderCreateWithData(0, src, (nuint)pixels.Length, 0);
+                if (provider == 0) return 0;
+                image = CGImageCreate((nuint)width, (nuint)height, 8, 32, (nuint)(width * 4),
+                    space, SkipLast, provider, 0, 0, 0);
                 data = CFDataCreateMutable(0, 0);
                 type = CFStringCreateWithCString(0, "public.jpeg", 0x08000100);
                 if (image == 0 || data == 0 || type == 0) return 0;
@@ -83,7 +86,7 @@ internal static unsafe partial class MacVncImage
                 if (type != 0) CFRelease(type);
                 if (data != 0) CFRelease(data);
                 if (image != 0) CFRelease(image);
-                if (context != 0) CFRelease(context);
+                if (provider != 0) CFRelease(provider);
                 if (space != 0) CFRelease(space);
             }
         }
@@ -99,10 +102,10 @@ internal static unsafe partial class MacVncImage
     [LibraryImport(Graphics)]
     private static partial nint CGColorSpaceCreateDeviceRGB();
     [LibraryImport(Graphics)]
-    private static partial nint CGBitmapContextCreate(byte* data, nuint width, nuint height, nuint bits,
-        nuint stride, nint space, uint info);
+    private static partial nint CGDataProviderCreateWithData(nint info, byte* data, nuint size, nint releaseData);
     [LibraryImport(Graphics)]
-    private static partial nint CGBitmapContextCreateImage(nint context);
+    private static partial nint CGImageCreate(nuint width, nuint height, nuint bitsPerComponent, nuint bitsPerPixel,
+        nuint stride, nint space, uint info, nint provider, nint decode, byte interpolate, uint intent);
     [LibraryImport(ImageIO)]
     private static partial nint CGImageDestinationCreateWithData(nint data, nint type, nuint count, nint options);
     [LibraryImport(ImageIO)]
