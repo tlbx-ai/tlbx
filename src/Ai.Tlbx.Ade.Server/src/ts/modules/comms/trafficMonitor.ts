@@ -150,23 +150,24 @@ function installWebSocketMonitor(): void {
   const OriginalWebSocket = window.WebSocket;
   if (typeof OriginalWebSocket !== 'function') return;
 
-  class TrackedWebSocket extends OriginalWebSocket {
-    constructor(url: string | URL, protocols?: string | string[]) {
-      super(url, protocols);
-      this.addEventListener('message', (event: MessageEvent<unknown>) => {
+  // Keep the transport's own prototype. noVNC inspects only the instance and its
+  // immediate prototype for channel members such as close and binaryType.
+  window.WebSocket = new Proxy(OriginalWebSocket, {
+    construct(target, args, newTarget) {
+      const socket = Reflect.construct(target, args, newTarget) as WebSocket;
+      socket.addEventListener('message', (event: MessageEvent<unknown>) => {
         const bytes = measurePayloadBytes(event.data);
         if (bytes > 0) addWsRxBytes(bytes + WS_FRAME_OVERHEAD_BYTES);
       });
-    }
-
-    override send(data: Parameters<WebSocket['send']>[0]): void {
-      super.send(data);
-      const bytes = measurePayloadBytes(data);
-      if (bytes > 0) addWsTxBytes(bytes + WS_FRAME_OVERHEAD_BYTES);
-    }
-  }
-
-  window.WebSocket = TrackedWebSocket;
+      const send = socket.send.bind(socket);
+      socket.send = (data) => {
+        send(data);
+        const bytes = measurePayloadBytes(data);
+        if (bytes > 0) addWsTxBytes(bytes + WS_FRAME_OVERHEAD_BYTES);
+      };
+      return socket;
+    },
+  });
 }
 
 function parseContentLength(response: Response): number {
