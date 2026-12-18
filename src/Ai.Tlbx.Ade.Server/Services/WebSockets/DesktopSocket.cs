@@ -73,7 +73,7 @@ internal static class DesktopSocket
             status = WebSocketCloseStatus.InternalServerError;
             closeReason = DescribeSafeError(ex, rdp, peerId.Length != 0);
             logger?.LogWarning(ex, "Desktop {Protocol} session failed (peer={HasPeer}): {Reason}",
-                protocol, peerId.Length != 0, closeReason);
+                rdp ? "rdp" : "vnc", peerId.Length != 0, closeReason);
         }
         if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
         {
