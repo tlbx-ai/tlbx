@@ -29435,7 +29435,7 @@ button.tree-expand {
   gap: 6px;
 }
 .desktop-workspace-bar button,
-.desktop-login input,
+.desktop-login input:not([type='checkbox']),
 .desktop-login button,
 .desktop-message button {
   padding: 5px 10px;
@@ -29460,6 +29460,10 @@ button.tree-expand {
 .desktop-workspace-bar .desktop-btn-close {
   color: var(--accent-red);
   border-color: color-mix(in srgb, var(--accent-red) 35%, transparent);
+}
+.desktop-workspace-bar .desktop-resolution {
+  max-width: 100%;
+  white-space: normal;
 }
 .desktop-stages {
   position: relative;
@@ -29496,6 +29500,8 @@ button.tree-expand {
 .desktop-login {
   display: grid;
   width: min(320px, 88%);
+  max-height: 94%;
+  overflow: auto;
   gap: 10px;
   padding: 18px;
   border-radius: 10px;
@@ -29507,6 +29513,31 @@ button.tree-expand {
 .desktop-login-title {
   font-size: 13.5px;
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.desktop-login > *,
+.desktop-login button {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.desktop-remember {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.desktop-remember input {
+  margin: 0;
+  accent-color: var(--btn-primary);
+}
+.desktop-vault [role='alert'] {
+  font-size: 12px;
+  color: var(--accent-red);
+}
+.desktop-vault [role='alert']:empty {
+  display: none;
 }
 .desktop-login-submit {
   background: var(--btn-primary) !important;

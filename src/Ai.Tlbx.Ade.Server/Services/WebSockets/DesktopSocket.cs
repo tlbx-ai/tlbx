@@ -22,6 +22,7 @@ internal static class DesktopSocket
         var protocol = context.Request.Query["protocol"].ToString();
         var peerId = context.Request.Query["peer"].ToString();
         var rdp = protocol == "rdp";
+        var viewport = rdp ? null : VncViewport.Parse(context.Request.Query);
         var supportedLocally = rdp
             ? OperatingSystem.IsWindows()
             : OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
@@ -44,7 +45,7 @@ internal static class DesktopSocket
             {
                 if (link is null) throw new InvalidOperationException("tlbx Link is not available.");
                 await using var peer = await link.OpenPeerWebSocketAsync(peerId,
-                    "/ws/desktop?protocol=" + protocol, null, ct);
+                    "/ws/desktop?protocol=" + protocol + viewport?.Query, null, ct);
                 await DuplexAsync(lifetime, FromPeerAsync(peer, socket, ct), ToPeerAsync(socket, peer, ct));
             }
             else
@@ -64,10 +65,17 @@ internal static class DesktopSocket
                 using Stream stream = rdp
                     ? await DesktopRdp.OpenAsync(client.GetStream(), socket, setup.Token)
                     : client.GetStream();
-                await DuplexAsync(lifetime, FromStreamAsync(stream, socket, ct), ToStreamAsync(socket, stream, ct));
+                var scaled = OperatingSystem.IsMacOS() && viewport is { } view
+                    ? await MacVncSession.TryStartAsync(stream, socket, view, ct)
+                    : null;
+                if (scaled is not null)
+                    await DuplexAsync(lifetime, scaled.FromServerAsync(ct), scaled.ToServerAsync(ct));
+                else
+                    await DuplexAsync(lifetime, FromStreamAsync(stream, socket, ct), ToStreamAsync(socket, stream, ct));
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (EndOfStreamException) when (socket.State == WebSocketState.CloseReceived) { }
         catch (Exception ex) when (ex is IOException or SocketException or WebSocketException or AuthenticationException
             or InvalidOperationException or ArgumentException or TimeoutException or OperationCanceledException
             or System.Formats.Asn1.AsnContentException or InvalidDataException or System.Security.Cryptography.CryptographicException)
@@ -112,7 +120,10 @@ internal static class DesktopSocket
     private static async Task FromPeerAsync(ConnectOutgoingWebSocket peer, WebSocket socket, CancellationToken ct)
     {
         await foreach (var message in peer.Incoming.ReadAllAsync(ct))
+        {
             await socket.SendAsync(message.Payload, WebSocketMessageType.Binary, true, ct);
+            await peer.AcknowledgeAsync(ct);
+        }
     }
 
     private static async Task ToPeerAsync(WebSocket socket, ConnectOutgoingWebSocket peer, CancellationToken ct)
@@ -142,7 +153,7 @@ internal static class DesktopSocket
 
     private static async Task FromStreamAsync(Stream stream, WebSocket socket, CancellationToken ct)
     {
-        var buffer = new byte[32768];
+        var buffer = new byte[ConnectWebSocketRelay.DesktopChunkSize];
         while (await stream.ReadAsync(buffer, ct) is var count && count > 0)
             await socket.SendAsync(buffer.AsMemory(0, count), WebSocketMessageType.Binary, true, ct);
     }

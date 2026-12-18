@@ -23,7 +23,11 @@ internal sealed class ConnectNativePeer : IAsyncDisposable
     private readonly CancellationTokenSource _lifetime;
     private readonly CancellationToken _token;
     private readonly Channel<ConnectSignal> _events = Channel.CreateBounded<ConnectSignal>(32);
-    private readonly Channel<byte[]> _frames = Channel.CreateBounded<byte[]>(32);
+    // The native callback cannot wait for the worker pipe. Budget bursts by bytes:
+    // 32 ordinary Link fragments covered only 256 KiB of a desktop refresh.
+    private const int MaximumPendingBytes = 8 * 1024 * 1024;
+    private readonly Channel<byte[]> _frames = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(2048) { SingleReader = true });
+    private int _pendingBytes;
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "ReleaseManagedResources disposes these gates after pending operations and callbacks have drained.")]
     private readonly SemaphoreSlim _sender = new(1, 1), _signals = new(1, 1), _bufferedLow = new(0, 1);
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "ReleaseManagedResources disposes these gates after pending operations and callbacks have drained.")]
@@ -216,7 +220,14 @@ internal sealed class ConnectNativePeer : IAsyncDisposable
     }
     private async Task RunFramesAsync()
     {
-        try { await foreach (var frame in _frames.Reader.ReadAllAsync(_token)) await _onFrame(frame); }
+        try
+        {
+            await foreach (var frame in _frames.Reader.ReadAllAsync(_token))
+            {
+                Interlocked.Add(ref _pendingBytes, -frame.Length);
+                await _onFrame(frame);
+            }
+        }
         catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
         catch (Exception) { Fail(); }
     }
@@ -325,8 +336,15 @@ internal sealed class ConnectNativePeer : IAsyncDisposable
         try
         {
             if (id != Volatile.Read(ref owner._channel) || size is <= 0 or > MaximumFrameSize || message is null) { owner.Fail(); return; }
-            // Native owns the callback buffer only until this callback returns.
-            if (!owner._frames.Writer.TryWrite(new ReadOnlySpan<byte>(message, size).ToArray())) owner.Fail();
+            // Native owns the buffer until this callback returns. Never skip a frame
+            // and continue with the next one on the same ordered encrypted channel.
+            if (Volatile.Read(ref owner._failed) != 0) return;
+            if (Interlocked.Add(ref owner._pendingBytes, size) > MaximumPendingBytes
+                || !owner._frames.Writer.TryWrite(new ReadOnlySpan<byte>(message, size).ToArray()))
+            {
+                Interlocked.Add(ref owner._pendingBytes, -size);
+                owner.Fail();
+            }
         }
         catch (Exception) { owner.Fail(); }
     }

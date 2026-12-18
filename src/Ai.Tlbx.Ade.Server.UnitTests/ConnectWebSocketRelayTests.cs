@@ -2,12 +2,70 @@ using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Threading.Channels;
 using Ai.Tlbx.Ade.Server.Services.Connect;
+using Ai.Tlbx.Ade.Server.Services.WebSockets;
 using Xunit;
 
 namespace Ai.Tlbx.Ade.Server.UnitTests;
 
 public sealed class ConnectWebSocketRelayTests
 {
+    [Fact]
+    public async Task ScaledVncRetainsNeighbouringSamplesAndMapsTheLastPixel()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var viewer = new FakeSocket();
+        var output = new VncUpdateWriter(viewer);
+        var screen = new VncFramebuffer(5, 3, 2);
+        byte[] full = [0, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, 0];
+        using var first = new MemoryStream(Enumerable.Repeat((byte)40, 5 * 3 * 4).ToArray());
+        await screen.SendRectangleAsync(first, full, output, true, ct);
+        Assert.Equal(new byte[] { 0, 3, 0, 2 }, full[4..8]);
+        Assert.Empty(viewer.LastSentBytes);
+
+        byte[] change = [0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0];
+        using var one = new MemoryStream([200, 80, 0, 0]);
+        await screen.SendRectangleAsync(one, change, output, true, ct);
+        await output.FlushAsync(ct);
+        Assert.Equal(new byte[] { 0, 0, 0, 0, 0, 1, 0, 1 }, change[..8]);
+        Assert.Equal(12 + 3 * 2 * 4 + 12 + 4, viewer.LastSentBytes.Length);
+        Assert.Equal(new byte[] { 80, 50, 30, 255 }, viewer.LastSentBytes[^4..]);
+
+        byte[] pointer = [0, 2, 0, 1];
+        screen.TranslatePointer(pointer);
+        Assert.Equal(new byte[] { 0, 4, 0, 2 }, pointer);
+    }
+
+    [Fact]
+    public async Task DesktopWindowResumesInOrderAndCloseUnblocksAStalledSender()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var socket = new FakeSocket();
+        for (var index = 0; index < ConnectWebSocketRelay.DesktopWindow + 2; index++)
+            socket.EnqueueData([(byte)index], end: true);
+
+        var messages = new ConcurrentQueue<ConnectEnvelope>();
+        var resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var relay = new ConnectWebSocketRelay(socket, "desktop", (message, _) =>
+        {
+            messages.Enqueue(message);
+            if (messages.Count == ConnectWebSocketRelay.DesktopWindow + 1) resumed.TrySetResult();
+            return Task.CompletedTask;
+        }, maximumBody: 1024, desktopFlowControl: true);
+
+        // All reads are already available. Only the negotiated window can stop the loop.
+        relay.ReceiveTask = relay.ReceiveAsync(ct);
+        Assert.Equal(ConnectWebSocketRelay.DesktopWindow, messages.Count);
+        await relay.DispatchAsync(new ConnectEnvelope { Type = "ws-ack", Id = "desktop" }, ct);
+        await resumed.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        await relay.DispatchAsync(new ConnectEnvelope { Type = "ws-close", Id = "desktop" }, ct);
+        await relay.ReceiveTask.WaitAsync(TimeSpan.FromSeconds(2), ct);
+
+        var data = messages.Where(message => message.Type == "ws-data")
+            .Select(message => Convert.FromBase64String(message.Data!)[0]);
+        Assert.Equal(Enumerable.Range(0, ConnectWebSocketRelay.DesktopWindow + 1).Select(i => (byte)i), data);
+        Assert.Equal(1000, Assert.Single(messages, message => message.Type == "ws-close").Code);
+    }
+
     [Fact]
     public async Task BrowserCloseReceivesOneNormalAcknowledgementEvenWhenAbortWakesReceiver()
     {

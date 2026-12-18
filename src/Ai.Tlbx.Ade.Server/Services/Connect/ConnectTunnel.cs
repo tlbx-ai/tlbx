@@ -124,7 +124,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
             await SendEnvelopeAsync(new ConnectEnvelope { Type = "pong", Id = message.Id }, _lifetime.Token);
             return;
         }
-        if (message.Type is "ws-data" or "ws-close")
+        if (message.Type is "ws-data" or "ws-close" or "ws-ack")
         {
             await DispatchSocketAsync(message, rawPayload, _lifetime.Token);
             return;
@@ -422,8 +422,11 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         var builder = new UriBuilder(destination) { Scheme = "wss" };
         var socket = new ClientWebSocket();
         var gzipSocket = string.Equals(message.AcceptBodyEncoding, "gzip", StringComparison.OrdinalIgnoreCase);
+        var desktopFlowControl = message.DesktopFlowControl == true && preview is null
+            && destination.AbsolutePath == "/ws/desktop";
         var owner = new ConnectWebSocketRelay(socket, message.Id, SendEnvelopeAsync, MaximumBody,
-            gzipOutbound: gzipSocket, sendBinary: _binaryFrames ? SendBinaryEnvelopeAsync : null);
+            gzipOutbound: gzipSocket, sendBinary: _binaryFrames ? SendBinaryEnvelopeAsync : null,
+            desktopFlowControl: desktopFlowControl);
         var registered = false;
         var started = false;
         try
@@ -451,7 +454,11 @@ internal sealed class ConnectTunnel : IAsyncDisposable
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
             await socket.ConnectAsync(builder.Uri, timeout.Token);
-            await SendEnvelopeAsync(new ConnectEnvelope { Type = "ws-opened", Id = message.Id, Protocol = socket.SubProtocol }, ct);
+            await SendEnvelopeAsync(new ConnectEnvelope
+            {
+                Type = "ws-opened", Id = message.Id, Protocol = socket.SubProtocol,
+                DesktopFlowControl = desktopFlowControl ? true : null
+            }, ct);
             owner.ReceiveTask = ReceiveSocketAsync(message.Id, owner, token);
             started = true;
         }
