@@ -221,6 +221,26 @@ test("cancelled normal input waiting for Goal readback never submits a late prom
   assert.deepEqual(prompts, ["fresh"]);
 });
 
+test("provider-started work after a background task notification is owned as a turn without an active goal", async (t) => {
+  const f = await fixture(t);
+  f.manager.noteInput({ uuid: "normal" }, "run it in the background", "own-turn");
+  f.manager.consume({ type: "stream_event", event: { type: "message_start" } });
+  f.manager.consume(result()); await flush();
+  f.start(); f.finish(emptyGoal); await flush();
+  assert.equal(f.manager.state.goal, null);
+  assert.equal(f.manager.consume({ type: "stream_event", event: { type: "message_start" } }), false);
+  const started = f.events.filter((event) => event.type === "bridge.native.turn.started");
+  assert.equal(started.length, 1);
+  assert.equal(started[0].origin, "provider");
+  assert.equal(f.manager.turnId, started[0].turnId);
+  assert.equal(f.manager.consume(assistant("The background search finished.")), false);
+  f.manager.consume({ type: "stream_event", event: { type: "message_start" } });
+  assert.equal(f.events.filter((event) => event.type === "bridge.native.turn.started").length, 1);
+  assert.equal(f.manager.consume(result()), false);
+  assert.equal(f.manager.turnId, null);
+  await flush(); assert.equal(f.inputs.at(-1).message.content, "/goal");
+});
+
 test("model text matching the native Set phrase cannot substitute for its missing local acknowledgement", async (t) => {
   const f = await fixture(t);
   f.command("set", { objective: "Keep" }); await flush(); f.start();
