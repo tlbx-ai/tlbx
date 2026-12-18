@@ -10,6 +10,7 @@ import { createPendingSession, clearPendingSession } from '../../pendingSession'
 import { $stateWsConnected, setSession } from '../../stores';
 import { showAlert } from '../../utils/dialog';
 import { t } from '../i18n';
+import { transferPendingComposerPrompts } from '../smartInput/pendingPromptBar';
 import { closeSidebar } from '../sidebar';
 import { setSessionAppServerControlAvailability, switchTab } from '../sessionTabs';
 import { openSessionLauncher, type SessionLauncherSelection } from '../sessionLauncher';
@@ -216,6 +217,7 @@ export async function runCreateSessionFlow<TShell>(
       switchTab(id, 'agent');
     },
     transferState: (from, to) => {
+      transferPendingComposerPrompts(from, to);
       transferAppServerControlQuickSettingsSession(from, to);
       transferOptimisticAgentViewState(from, to);
     },
