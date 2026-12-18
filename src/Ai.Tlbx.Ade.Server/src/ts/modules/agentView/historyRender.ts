@@ -24,6 +24,7 @@ import { resolveHistoryBadgeLabel } from './activationHelpers';
 import { resolveTurnModelDisplayLabel } from './runtimeStatsFormatting';
 import {
   historyLayout,
+  historyPositions,
   retainHistoryMeasurementsAcrossWindowShift,
   recordHistoryMeasuredHeight,
   resolveHistoryMeasurementWidthBucket,
@@ -190,7 +191,7 @@ function positionedReader(state: SessionAppServerControlViewState, viewport: HTM
   if (!entry || !state.historyRenderedNodes.has(entry.id)) return null;
   return {
     entryId: entry.id,
-    absoluteIndex: Math.max(0, entry.order - 1),
+    absoluteIndex: Math.max(0, (layout.orders.get(entry.id) ?? entry.order) - 1),
     topOffsetPx: (layout.prefixSizes[index] ?? 0) - top,
   };
 }
@@ -496,6 +497,7 @@ function collectHistoryMeasurementChanges(args: {
   const changes: VirtualizerMeasuredItemChange[] = [];
   const layoutWidth = resolveHistoryLayoutWidth(viewport, state);
 
+  const positions = historyLayout(state, layoutWidth).orders;
   for (const record of records) {
     const target = record.target as HTMLElement;
     const entryId = target.dataset.appServerControlEntryId;
@@ -520,7 +522,7 @@ function collectHistoryMeasurementChanges(args: {
 
     const nextSize = resolveHistoryViewportEntryHeight(entry, state, layoutWidth);
     changes.push({
-      absoluteIndex: Math.max(0, Math.round(entry.order) - 1),
+      absoluteIndex: Math.max(0, (positions.get(entryId) ?? Math.round(entry.order)) - 1),
       previousSize,
       nextSize,
     });
@@ -718,8 +720,9 @@ function resolveAnchorAbsoluteIndex(
   state: SessionAppServerControlViewState,
   entryId: string,
 ): number {
-  const relativeIndex = state.historyEntries.findIndex((entry) => entry.id === entryId);
-  const entryOrder = relativeIndex >= 0 ? state.historyEntries[relativeIndex]?.order : undefined;
+  const entryOrder =
+    historyPositions(state.snapshot).get(entryId) ??
+    state.historyEntries.find((entry) => entry.id === entryId)?.order;
   if (typeof entryOrder === 'number' && Number.isFinite(entryOrder) && entryOrder > 0) {
     return clampHistoryAbsoluteIndex(
       Math.floor(entryOrder) - 1,
@@ -876,10 +879,10 @@ function resolveCachedHistoryNavigatorAnchorIndex(
 ): number | null {
   if (state.historyPendingJumpTargetIndex != null) {
     const pinned = state.historyJumpTargetEntryId
-      ? state.snapshot?.history.find((entry) => entry.entryId === state.historyJumpTargetEntryId)
+      ? historyPositions(state.snapshot).get(state.historyJumpTargetEntryId)
       : null;
     return clampHistoryAbsoluteIndex(
-      pinned ? pinned.order - 1 : state.historyPendingJumpTargetIndex,
+      pinned ? pinned - 1 : state.historyPendingJumpTargetIndex,
       totalCount,
     );
   }
@@ -2154,20 +2157,16 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
   }
 
   function syncOrderedChildren(container: HTMLElement, nodes: readonly HTMLElement[]): void {
+    // Remove expired rows first. Moving every surviving row ahead of a
+    // stale first child interrupts selection and re-lays out rich content.
+    const retained = new Set<Node>(nodes);
+    for (const child of Array.from(container.childNodes)) {
+      if (!retained.has(child)) container.removeChild(child);
+    }
     let anchor = container.firstChild;
     for (const node of nodes) {
-      if (anchor !== node) {
-        container.insertBefore(node, anchor);
-      } else {
-        anchor = anchor.nextSibling;
-        continue;
-      }
-
-      anchor = node.nextSibling;
-    }
-
-    while (container.childNodes.length > nodes.length) {
-      container.removeChild(container.lastChild as ChildNode);
+      if (node === anchor) anchor = anchor.nextSibling;
+      else container.insertBefore(node, anchor);
     }
   }
 
@@ -2326,7 +2325,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     const retainedWindow = resolveHistoryRetainedWindowDescriptor(state.historyEntries, state);
     const distanceFromBottom = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
     const edgeDirection =
-      viewport.scrollTop <= 1 && snapshot.hasOlderHistory
+      viewport.scrollTop <= 1 && snapshot.hasOlderHistory && options.navigationDirection !== 'later'
         ? 'earlier'
         : distanceFromBottom <= 1 && snapshot.hasNewerHistory
           ? 'later'
@@ -2343,7 +2342,10 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       fetchAheadItems: options.fetchAheadItems,
       resolveItemSize: (entry) => resolveEntryHeight(entry),
       resolveAbsoluteIndex: (entry) =>
-        clampHistoryAbsoluteIndex(Math.floor(entry.order) - 1, retainedWindow.totalCount),
+        clampHistoryAbsoluteIndex(
+          (layout.orders.get(entry.id) ?? Math.floor(entry.order)) - 1,
+          retainedWindow.totalCount,
+        ),
       edgeDirection,
       navigationDirection: options.navigationDirection,
       anchorAbsoluteIndex: options.anchorAbsoluteIndex,

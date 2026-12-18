@@ -3,6 +3,7 @@ import type {
   HistoryVirtualWindow,
   SessionAppServerControlViewState,
 } from './types';
+import { historyPositions } from './historyMeasurements';
 import { syncViewportScrollPosition } from '../../utils/virtualizer';
 
 type JumpState = Pick<
@@ -33,7 +34,7 @@ export function alignHistoryJumpTarget(
 ): boolean | null {
   const target = state.historyPendingJumpTargetIndex;
   if (target == null || !state.snapshot) return null;
-  const canonicalIds = new Set(state.snapshot.history.map((entry) => entry.entryId));
+  const canonicalIds = historyPositions(state.snapshot);
   const stableIndex = state.historyJumpTargetEntryId
     ? state.historyEntries.findIndex(
         (entry) => entry.id === state.historyJumpTargetEntryId && canonicalIds.has(entry.id),
@@ -44,10 +45,10 @@ export function alignHistoryJumpTarget(
       ? stableIndex
       : resolveHistoryJumpEntryIndex(state.historyEntries, state.snapshot, target);
   const entry = state.historyEntries[index];
-  const node =
-    entry && canonicalIds.has(entry.id) ? state.historyRenderedNodes.get(entry.id)?.node : null;
+  const position = entry && canonicalIds.get(entry.id);
+  const node = entry ? state.historyRenderedNodes.get(entry.id)?.node : null;
   if (
-    !entry ||
+    !position ||
     !node ||
     typeof node.getBoundingClientRect !== 'function' ||
     typeof viewport.getBoundingClientRect !== 'function'
@@ -55,7 +56,7 @@ export function alignHistoryJumpTarget(
     return null;
   }
   state.historyJumpTargetEntryId = entry.id;
-  state.historyNavigatorAnchorIndex = Math.max(0, Math.round(entry.order) - 1);
+  state.historyNavigatorAnchorIndex = Math.max(0, position - 1);
   state.pendingHistoryPrependAnchor = null;
   state.pendingHistoryLayoutAnchor = null;
   const rect = node.getBoundingClientRect();
@@ -91,14 +92,14 @@ export function resolveHistoryJumpEntryIndex(
     return -1;
   }
 
-  const canonicalIds = snapshot.history
-    ? new Set(snapshot.history.map((entry) => entry.entryId))
-    : null;
+  const canonicalIds = snapshot.history ? historyPositions(snapshot) : null;
   let preceding = -1;
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index];
-    if (!entry || (canonicalIds && (!entry.id || !canonicalIds.has(entry.id)))) continue;
-    if (Math.round(entry.order) - 1 >= targetIndex) return index;
+    if (!entry) continue;
+    const position = canonicalIds ? canonicalIds.get(entry.id ?? '') : Math.round(entry.order);
+    if (position === undefined) continue;
+    if (position - 1 >= targetIndex) return index;
     preceding = index;
   }
   return preceding;
