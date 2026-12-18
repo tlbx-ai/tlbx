@@ -39,6 +39,7 @@ public sealed class StateWebSocketHandler
     private readonly SessionDraftSyncService _sessionDraftSyncService;
     private readonly Services.ComputerUse.ComputerUseService? _computerUseService;
     private readonly Services.Elevated.ElevatedExecutionService? _elevatedExecutionService;
+    private readonly Services.Secrets.SecretPromptService? _secretPromptService;
     private readonly Services.Connect.ConnectV3Service? _connectV3Service;
     private readonly Services.Connect.ConnectV3PeerSessionService? _peerSessionService;
     private readonly TerminalNotificationDeliveryService _terminalNotificationDeliveryService;
@@ -67,7 +68,8 @@ public sealed class StateWebSocketHandler
         Services.ComputerUse.ComputerUseService? computerUseService = null,
         Services.Connect.ConnectV3Service? connectV3Service = null,
         Services.Connect.ConnectV3PeerSessionService? peerSessionService = null,
-        Services.Elevated.ElevatedExecutionService? elevatedExecutionService = null)
+        Services.Elevated.ElevatedExecutionService? elevatedExecutionService = null,
+        Services.Secrets.SecretPromptService? secretPromptService = null)
     {
         _sessionManager = sessionManager;
         _telemetry = telemetry;
@@ -86,6 +88,7 @@ public sealed class StateWebSocketHandler
         _sessionDraftSyncService = sessionDraftSyncService;
         _computerUseService = computerUseService;
         _elevatedExecutionService = elevatedExecutionService;
+        _secretPromptService = secretPromptService;
         _connectV3Service = connectV3Service;
         _peerSessionService = peerSessionService;
         _terminalNotificationDeliveryService = terminalNotificationDeliveryService;
@@ -575,6 +578,19 @@ public sealed class StateWebSocketHandler
             SendMergedElevatedSnapshot();
         }
 
+        void SendSecretPromptSnapshot()
+        {
+            if (shareAccess is not null || isSizeControlOnly || _secretPromptService is null) return;
+            var spSnapshot = _secretPromptService.GetSnapshot();
+            _ = SendJsonAsync(spSnapshot, AppJsonContext.Default.SecretPromptSnapshotMessage);
+        }
+
+        void OnSecretPromptStateChanged(Services.Secrets.SecretPromptStateMessage msg)
+        {
+            if (shareAccess is not null || isSizeControlOnly) return;
+            _ = SendJsonAsync(msg, AppJsonContext.Default.SecretPromptStateMessage);
+        }
+
         if (shareAccess is null && !isSizeControlOnly)
         {
             _sessionDraftSyncService.OnDraftChanged += OnPromptDraftChanged;
@@ -585,6 +601,10 @@ public sealed class StateWebSocketHandler
             if (_elevatedExecutionService is not null)
             {
                 _elevatedExecutionService.OnStateChanged += OnElevatedStateChanged;
+            }
+            if (_secretPromptService is not null)
+            {
+                _secretPromptService.OnStateChanged += OnSecretPromptStateChanged;
             }
             if (_peerSessionService is not null)
             {
@@ -799,6 +819,10 @@ public sealed class StateWebSocketHandler
                     {
                         SendMergedElevatedSnapshot();
                     }
+                    if (_secretPromptService is not null)
+                    {
+                        SendSecretPromptSnapshot();
+                    }
                 }
             }
 
@@ -893,6 +917,10 @@ public sealed class StateWebSocketHandler
                 if (_elevatedExecutionService is not null)
                 {
                     _elevatedExecutionService.OnStateChanged -= OnElevatedStateChanged;
+                }
+                if (_secretPromptService is not null)
+                {
+                    _secretPromptService.OnStateChanged -= OnSecretPromptStateChanged;
                 }
                 if (_peerSessionService is not null)
                 {

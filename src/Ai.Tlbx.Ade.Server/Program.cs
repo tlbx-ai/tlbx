@@ -453,6 +453,7 @@ public class Program
         EndpointSetup.DetectCodeSigning();
 
         Services.Secrets.VaultEndpoints.Map(app, settingsService, authService);
+        Services.Secrets.SecretPromptEndpoints.Map(app);
         AuthEndpoints.MapAuthEndpoints(app, settingsService, authService);
         Services.Connect.ConnectEndpoints.MapConnectEndpoints(app);
         Services.Voice.VoiceEndpoints.MapVoiceEndpoints(app, settingsService);

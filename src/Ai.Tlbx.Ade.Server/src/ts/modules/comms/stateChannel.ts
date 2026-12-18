@@ -40,6 +40,7 @@ import {
   type ComputerUseWsMessage,
 } from '../smartInput/computerUseBar';
 import { tryHandleElevatedWsMessage, type ElevatedWsMessage } from '../smartInput/elevatedBar';
+import { tryHandleSecretPromptWsMessage } from '../smartInput/secretPromptBar';
 import { getRememberedActiveSessionId } from '../updating/appShellState';
 import { handleHiddenSessionClosed } from '../commands/commandsPanel';
 import { closeOverlay } from '../commands/outputPanel';
@@ -355,12 +356,11 @@ function handleDirectStateMessage(data: StateWsMessage): data is DirectStateMess
     handlePromptDraftWsMessage(data);
     return true;
   }
-
   if (data.type === 'computer-use-snapshot' || data.type === 'computer-use-state') {
     handleComputerUseWsMessage(data);
     return true;
   }
-  return tryHandleElevatedWsMessage(data);
+  return tryHandleElevatedWsMessage(data) || tryHandleSecretPromptWsMessage(data);
 }
 
 function enqueueBrowserUiCommand(msg: BrowserUiMessage): void {
@@ -369,9 +369,7 @@ function enqueueBrowserUiCommand(msg: BrowserUiMessage): void {
   const current = previous.catch(() => undefined).then(() => handleBrowserUiCommand(msg));
   browserUiCommandQueues.set(key, current);
   void current.finally(() => {
-    if (browserUiCommandQueues.get(key) === current) {
-      browserUiCommandQueues.delete(key);
-    }
+    if (browserUiCommandQueues.get(key) === current) browserUiCommandQueues.delete(key);
   });
 }
 

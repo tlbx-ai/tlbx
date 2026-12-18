@@ -1,61 +1,304 @@
 import { ASSET_VERSION } from '../../constants';
+import { dom } from '../../state';
 import { createWsUrl } from '../../utils/websocket';
 import { t } from '../i18n';
 import { wrapConnectWorkspaceUrl } from '../web/connectPreview';
 import type { SidebarRemotePeer } from './remotePeersState';
 
-interface Login {
+export interface DesktopLogin {
   username: string;
   password: string;
 }
+
+export interface DesktopConnectedControls {
+  ctrlAltDel?: () => void;
+  resize?: () => void;
+}
+
 export type DesktopClient = (options: {
   host: HTMLElement;
   url: string;
   signal: AbortSignal;
-  credentials: (user: boolean) => Promise<Login>;
-  connected: () => void;
+  credentials: (user: boolean) => Promise<DesktopLogin>;
+  connected: (controls?: DesktopConnectedControls) => void;
 }) => Promise<void>;
 
-type Protocol = 'rdp' | 'vnc';
-const tabs = new Map<string, { show: () => void; close: () => void }>();
-const panel = document.createElement('dialog');
-panel.className = 'desktop-panel';
-const bar = document.createElement('div');
-bar.className = 'desktop-bar';
-const strip = document.createElement('div');
-strip.className = 'desktop-tabs';
+export type DesktopProtocol = 'rdp' | 'vnc';
 
-function button(label: string, action: () => void): HTMLButtonElement {
+export interface ActiveDesktopInfo {
+  protocol: DesktopProtocol;
+  connected: boolean;
+  visible: boolean;
+}
+
+interface DesktopEntry {
+  id: string;
+  nodeId: string;
+  protocol: DesktopProtocol;
+  title: string;
+  stage: HTMLElement;
+  host: HTMLElement;
+  connected: boolean;
+  statusText: string;
+  controls: DesktopConnectedControls | null;
+  show: () => void;
+  reconnect: () => void;
+  close: () => void;
+}
+
+const sessions = new Map<string, DesktopEntry>();
+const listeners = new Set<() => void>();
+let activeId = '';
+let workspaceVisible = false;
+let workspaceEl: HTMLElement | null = null;
+let stagesEl: HTMLElement | null = null;
+let titleEl: HTMLElement | null = null;
+let statusEl: HTMLElement | null = null;
+let ctrlAltDelBtn: HTMLButtonElement | null = null;
+
+function notifyListeners(): void {
+  for (const listener of listeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+}
+
+export function onDesktopStateChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function isDesktopWorkspaceVisible(): boolean {
+  return workspaceVisible;
+}
+
+export function getActiveDesktopForPeer(nodeId: string): ActiveDesktopInfo | null {
+  for (const entry of sessions.values()) {
+    if (entry.nodeId === nodeId) {
+      return {
+        protocol: entry.protocol,
+        connected: entry.connected,
+        visible: workspaceVisible && activeId === entry.id,
+      };
+    }
+  }
+  return null;
+}
+
+export function activateDesktopForPeer(nodeId: string): boolean {
+  for (const entry of sessions.values()) {
+    if (entry.nodeId === nodeId) {
+      entry.show();
+      return true;
+    }
+  }
+  return false;
+}
+
+export function patchPeerHeaderDesktopBadge(header: HTMLButtonElement, nodeId: string): void {
+  const badge = header.querySelector<HTMLElement>('.sidebar-peer-desktop-badge');
+  const active = getActiveDesktopForPeer(nodeId);
+  header.classList.toggle('has-active-desktop', active !== null);
+  header.classList.toggle('desktop-visible', active?.visible === true);
+  if (!badge) return;
+  if (!active) {
+    badge.hidden = true;
+    badge.textContent = '';
+    badge.classList.remove('is-connected', 'is-visible');
+    return;
+  }
+  badge.hidden = false;
+  badge.textContent = active.protocol.toUpperCase();
+  badge.classList.toggle('is-connected', active.connected);
+  badge.classList.toggle('is-visible', active.visible);
+}
+
+export function tryActivatePeerDesktop(nodeId: string): boolean {
+  const desktop = getActiveDesktopForPeer(nodeId);
+  return desktop !== null && !desktop.visible && activateDesktopForPeer(nodeId);
+}
+
+export function hideDesktopWorkspace(): void {
+  if (!workspaceVisible) return;
+  workspaceVisible = false;
+  workspaceEl?.classList.add('hidden');
+  notifyListeners();
+}
+
+function makeButton(label: string, action: () => void, className?: string): HTMLButtonElement {
   const el = document.createElement('button');
   el.type = 'button';
+  if (className) el.className = className;
   el.textContent = label;
   el.onclick = action;
   return el;
 }
 
-function requestLogin(stage: HTMLElement, user: boolean, signal: AbortSignal): Promise<Login> {
+function hideOtherWorkspaceViews(): void {
+  const area = dom.terminalsArea;
+  if (!area) return;
+  area.querySelectorAll(':scope > .session-wrapper').forEach((el) => {
+    el.classList.add('hidden');
+  });
+  for (const id of ['empty-state', 'settings-view', 'operator-view', 'action-graphs-view']) {
+    document.getElementById(id)?.classList.add('hidden');
+  }
+}
+
+function restoreUnderlyingWorkspace(): void {
+  const area = dom.terminalsArea;
+  if (!area) return;
+  const activeWrapper = area.querySelector<HTMLElement>(':scope > .session-wrapper.active');
+  if (activeWrapper) {
+    activeWrapper.classList.remove('hidden');
+    return;
+  }
+  const anyWrapper = area.querySelector<HTMLElement>(':scope > .session-wrapper');
+  if (anyWrapper) {
+    anyWrapper.classList.remove('hidden');
+    return;
+  }
+  document.getElementById('empty-state')?.classList.remove('hidden');
+}
+
+function syncToolbar(): void {
+  const current = sessions.get(activeId);
+  if (!current) return;
+  if (titleEl) titleEl.textContent = current.title;
+  if (statusEl) {
+    statusEl.textContent = current.statusText;
+    statusEl.dataset.state = current.connected ? 'connected' : 'connecting';
+  }
+  if (ctrlAltDelBtn) {
+    ctrlAltDelBtn.hidden = !(current.connected && current.controls?.ctrlAltDel);
+  }
+}
+
+function ensureWorkspace(): HTMLElement {
+  if (workspaceEl && workspaceEl.isConnected) return workspaceEl;
+
+  const container = document.createElement('section');
+  container.id = 'desktop-workspace';
+  container.className = 'desktop-workspace hidden';
+  container.setAttribute('aria-label', 'Remote Desktop');
+
+  const bar = document.createElement('header');
+  bar.className = 'desktop-workspace-bar';
+
+  const expandBtn = document.createElement('button');
+  expandBtn.type = 'button';
+  expandBtn.className = 'session-tab-sidebar-expand desktop-sidebar-expand';
+  expandBtn.title = t('sidebar.show');
+  expandBtn.setAttribute('aria-label', t('sidebar.show'));
+  expandBtn.innerHTML =
+    '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="3" y="4" width="18" height="16" rx="2" /><line x1="9" y1="4" x2="9" y2="20" /><polyline points="13 9 16 12 13 15" /></svg>';
+  expandBtn.addEventListener('click', () => {
+    document.getElementById('btn-expand-sidebar')?.click();
+  });
+
+  const meta = document.createElement('div');
+  meta.className = 'desktop-workspace-meta';
+
+  titleEl = document.createElement('span');
+  titleEl.className = 'desktop-workspace-title';
+
+  statusEl = document.createElement('span');
+  statusEl.className = 'desktop-workspace-status';
+
+  meta.append(titleEl, statusEl);
+
+  const actions = document.createElement('div');
+  actions.className = 'desktop-workspace-actions';
+
+  ctrlAltDelBtn = makeButton('Ctrl+Alt+Del', () => {
+    sessions.get(activeId)?.controls?.ctrlAltDel?.();
+  });
+  ctrlAltDelBtn.hidden = true;
+
+  const reconnectBtn = makeButton(t('actionGraphs.connect'), () => {
+    sessions.get(activeId)?.reconnect();
+  });
+
+  const fullscreenBtn = makeButton(t('topbar.fullscreen'), () => {
+    void (
+      document.fullscreenElement ? document.exitFullscreen() : container.requestFullscreen()
+    ).catch(() => {});
+  });
+  fullscreenBtn.hidden = !document.fullscreenEnabled;
+
+  const closeBtn = makeButton(
+    t('dialog.close'),
+    () => {
+      sessions.get(activeId)?.close();
+    },
+    'desktop-btn-close',
+  );
+
+  actions.append(ctrlAltDelBtn, reconnectBtn, fullscreenBtn, closeBtn);
+  bar.append(expandBtn, meta, actions);
+
+  stagesEl = document.createElement('div');
+  stagesEl.className = 'desktop-stages';
+
+  container.append(bar, stagesEl);
+  const hostParent = dom.terminalsArea ?? document.body;
+  hostParent.appendChild(container);
+  workspaceEl = container;
+  return container;
+}
+
+function requestLogin(
+  stage: HTMLElement,
+  user: boolean,
+  signal: AbortSignal,
+): Promise<DesktopLogin> {
   return new Promise((resolve, reject) => {
     const form = document.createElement('form');
     form.className = 'desktop-login';
+    form.autocomplete = 'off';
+
+    const heading = document.createElement('div');
+    heading.className = 'desktop-login-title';
+    heading.textContent = user ? 'Remote Desktop Sign-In' : 'VNC Sign-In';
+    form.append(heading);
+
     const name = document.createElement('input');
-    name.placeholder = 'User / DOMAIN\\User';
+    name.placeholder = 'User or DOMAIN\\User';
     name.autocomplete = 'off';
+    name.spellcheck = false;
     name.required = user;
     name.setAttribute('aria-label', name.placeholder);
+    name.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+    });
+
     const password = document.createElement('input');
     password.type = 'password';
     password.required = true;
     password.autocomplete = 'off';
     password.placeholder = t('auth.password');
     password.setAttribute('aria-label', password.placeholder);
+    password.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+    });
+
     const submit = document.createElement('button');
     submit.textContent = t('auth.login');
     submit.type = 'submit';
+    submit.className = 'desktop-login-submit';
+
     if (user) form.append(name);
     form.append(password, submit);
+
     form.onsubmit = (event) => {
       event.preventDefault();
-      resolve({ username: name.value, password: password.value });
+      resolve({ username: name.value.trim(), password: password.value });
       password.value = '';
       form.remove();
     };
@@ -73,87 +316,104 @@ function requestLogin(stage: HTMLElement, user: boolean, signal: AbortSignal): P
   });
 }
 
-let active = '';
-const restore = button('', () => {
-  tabs.get(active)?.show();
-});
-restore.className = 'desktop-restore';
-restore.hidden = true;
-function initPanel(): void {
-  if (panel.isConnected) return;
-  const full = button(t('topbar.fullscreen'), () => {
-    void (
-      document.fullscreenElement
-        ? document.exitFullscreen()
-        : document.documentElement.requestFullscreen()
-    ).catch(() => {});
-  });
-  full.hidden = !document.fullscreenEnabled;
-  const minimize = button('−', () => {
-    restore.textContent = panel.getAttribute('aria-label') ?? 'Desktop';
-    restore.hidden = false;
-    panel.close();
-  });
-  minimize.title = 'tlbx';
-  bar.append(
-    strip,
-    full,
-    minimize,
-    button(t('dialog.close'), () => tabs.get(active)?.close()),
-  );
-  panel.append(bar);
-  panel.oncancel = (event) => {
-    event.preventDefault();
-  };
-  document.body.append(panel, restore);
+function extractSafeErrorMessage(err: unknown, protocol: DesktopProtocol): string {
+  const fallback = `${t('auth.connectionError')} · ${protocol.toUpperCase()} ${protocol === 'rdp' ? '3389' : '5900'}`;
+  if (!(err instanceof Error)) return fallback;
+  const msg = err.message.trim();
+  if (!msg || msg === 'Closed' || msg.length > 180) return fallback;
+  return msg;
 }
 
-export function openDesktop(peer: SidebarRemotePeer, protocol: Protocol): void {
-  const id = protocol + ':' + peer.nodeId;
-  const existing = tabs.get(id);
+export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol): void {
+  const id = `${protocol}:${peer.nodeId}`;
+  const existing = sessions.get(id);
   if (existing) {
     existing.show();
     return;
   }
-  initPanel();
-  const title =
-    protocol.toUpperCase() + ' · ' + (peer.name || t('sessionLauncher.localTargetTitle'));
-  const stage = document.createElement('section');
+
+  ensureWorkspace();
+  const title = `${protocol.toUpperCase()} · ${peer.name || t('sessionLauncher.localTargetTitle')}`;
+  const stage = document.createElement('div');
   stage.className = 'desktop-stage';
+
   const host = document.createElement('div');
   host.className = 'desktop-host';
+
   const message = document.createElement('div');
   message.className = 'desktop-message';
   message.setAttribute('role', 'status');
+
   stage.append(host, message);
-  panel.append(stage);
-  let controller: AbortController;
-  const tab = button(title, show);
-  strip.append(tab);
+  stagesEl?.appendChild(stage);
+
+  let controller = new AbortController();
+
+  const entry: DesktopEntry = {
+    id,
+    nodeId: peer.nodeId,
+    protocol,
+    title,
+    stage,
+    host,
+    connected: false,
+    statusText: t('appServerControl.status.connecting'),
+    controls: null,
+    show,
+    reconnect: () => {
+      controller.abort();
+      host.replaceChildren();
+      void start();
+    },
+    close,
+  };
+
   function show(): void {
-    active = id;
-    restore.hidden = true;
-    for (const item of strip.children) item.setAttribute('aria-pressed', String(item === tab));
-    for (const el of panel.querySelectorAll<HTMLElement>('.desktop-stage'))
-      el.hidden = el !== stage;
-    panel.setAttribute('aria-label', title);
-    if (!panel.open) panel.showModal();
-    stage.querySelector('input')?.focus();
+    activeId = id;
+    workspaceVisible = true;
+    hideOtherWorkspaceViews();
+    if (workspaceEl) workspaceEl.classList.remove('hidden');
+    if (stagesEl) {
+      for (const el of stagesEl.querySelectorAll<HTMLElement>('.desktop-stage')) {
+        el.hidden = el !== stage;
+      }
+    }
+    syncToolbar();
+    notifyListeners();
+    window.requestAnimationFrame(() => {
+      entry.controls?.resize?.();
+      stage.querySelector<HTMLInputElement>('input')?.focus();
+    });
   }
+
   function close(): void {
     controller.abort();
     stage.remove();
-    tab.remove();
-    tabs.delete(id);
-    const next = tabs.values().next().value;
-    if (next) next.show();
-    else panel.close();
+    sessions.delete(id);
+    const next = sessions.values().next().value;
+    if (next) {
+      next.show();
+    } else {
+      activeId = '';
+      workspaceVisible = false;
+      workspaceEl?.classList.add('hidden');
+      restoreUnderlyingWorkspace();
+      notifyListeners();
+    }
   }
+
   async function start(): Promise<void> {
     controller = new AbortController();
     const { signal } = controller;
-    message.textContent = t('appServerControl.status.connecting');
+    entry.connected = false;
+    entry.controls = null;
+    entry.statusText = t('appServerControl.status.connecting');
+    message.textContent = entry.statusText;
+    syncToolbar();
+    notifyListeners();
+
     const query = new URLSearchParams({ protocol, peer: peer.nodeId });
+    let failureReason: string | null = null;
     try {
       const client = (await import(
         wrapConnectWorkspaceUrl(
@@ -167,34 +427,51 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: Protocol): void {
         url: createWsUrl('/ws/desktop?' + query.toString()),
         credentials: async (user) => {
           message.textContent = '';
+          entry.statusText = 'Sign in required';
+          syncToolbar();
           const data = await requestLogin(stage, user, signal);
-          message.textContent = t('appServerControl.status.connecting');
+          entry.statusText = t('appServerControl.status.connecting');
+          message.textContent = entry.statusText;
+          syncToolbar();
           return data;
         },
-        connected: () => {
+        connected: (controls) => {
+          entry.connected = true;
+          entry.controls = controls ?? null;
+          entry.statusText = 'Connected';
           message.textContent = '';
+          syncToolbar();
+          notifyListeners();
         },
       });
-    } catch {
-      // Avoid displaying raw protocol exceptions or credential-bearing request data.
+    } catch (err) {
+      if (!signal.aborted) {
+        failureReason = extractSafeErrorMessage(err, protocol);
+      }
     } finally {
       if (!signal.aborted) {
         controller.abort();
+        entry.connected = false;
+        entry.controls = null;
+        entry.statusText = 'Disconnected';
         host.replaceChildren();
+        const text = document.createElement('span');
+        text.textContent =
+          failureReason ??
+          `${t('auth.connectionError')} · ${protocol.toUpperCase()} ${protocol === 'rdp' ? '3389' : '5900'}`;
         message.replaceChildren(
-          t('auth.connectionError') +
-            ' · ' +
-            protocol.toUpperCase() +
-            ' ' +
-            (protocol === 'rdp' ? '3389' : '5900'),
-          button(t('actionGraphs.connect'), () => {
+          text,
+          makeButton(t('actionGraphs.connect'), () => {
             void start();
           }),
         );
+        syncToolbar();
+        notifyListeners();
       }
     }
   }
-  tabs.set(id, { show, close });
+
+  sessions.set(id, entry);
   show();
   void start();
 }

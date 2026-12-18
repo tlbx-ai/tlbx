@@ -71,15 +71,41 @@ internal sealed class TlbxMcpVaultTools(Tool definition) : McpServerTool
         yield return new TlbxMcpClientLocalTool(Define("import",
             "Native stdio only. Create a new single-field secret from caller-local path OR executable stdout without returning the value. UTF-8 verbatim, binary=true for arbitrary bytes. 8 MiB limit.",
             import, new("name", "field")));
+        var fieldSpec = new JsonObject
+        {
+            ["type"] = "object",
+            ["additionalProperties"] = false,
+            ["required"] = new JsonArray("key"),
+            ["properties"] = new JsonObject
+            {
+                ["key"] = Text(),
+                ["label"] = Text(),
+                ["secret"] = new JsonObject { ["type"] = "boolean" },
+                ["placeholder"] = Text(),
+                ["required"] = new JsonObject { ["type"] = "boolean" }
+            }
+        };
+        yield return new TlbxMcpVaultTools(Define("prompt",
+            "Ask the user in the tlbx UI to securely enter credentials and save them directly into the encrypted Secret Vault without returning plaintext values to the agent. Defaults to username + password fields if fields is omitted. Use secrets_exec with the returned secret://<name>/<field> references for connection tests.",
+            new()
+            {
+                ["name"] = Text(),
+                ["purpose"] = Text(),
+                ["description"] = Text(),
+                ["tags"] = Strings(),
+                ["fields"] = new JsonObject { ["type"] = "array", ["items"] = fieldSpec },
+                ["overwrite"] = new JsonObject { ["type"] = "boolean" },
+                ["timeoutSeconds"] = new JsonObject { ["type"] = "integer", ["minimum"] = 15, ["maximum"] = 900 }
+            }, new("name", "purpose")));
     }
 
-    public override ValueTask<CallToolResult> InvokeAsync(RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default)
+    public override async ValueTask<CallToolResult> InvokeAsync(RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var services = request.Services!;
         var http = services.GetRequiredService<IHttpContextAccessor>().HttpContext;
         if (http is null || TlbxMcpEndpoints.Authorize(http, services.GetRequiredService<SessionCliContextService>()) is not null)
-            return ValueTask.FromResult(McpApiResult.Error("TLBX_MCP_CONTEXT_REQUIRED", "Verified vault access required."));
+            return McpApiResult.Error("TLBX_MCP_CONTEXT_REQUIRED", "Verified vault access required.");
         try
         {
             var vault = services.GetRequiredService<SecretVault>();
@@ -111,13 +137,40 @@ internal sealed class TlbxMcpVaultTools(Tool definition) : McpServerTool
                     vault.Delete(name ?? throw new ArgumentException("Invalid vault arguments."));
                     response = new() { ["deleted"] = true };
                     break;
+                case "secrets_prompt":
+                {
+                    var promptService = services.GetRequiredService<SecretPromptService>();
+                    var promptReq = new SecretPromptRequest
+                    {
+                        Name = name ?? string.Empty,
+                        Purpose = args.TryGetValue("purpose", out var purposeEl) ? purposeEl.GetString() ?? string.Empty : string.Empty,
+                        Description = args.TryGetValue("description", out var descEl) ? descEl.GetString() : null,
+                        Tags = args.TryGetValue("tags", out var tagsEl) ? tagsEl.Deserialize(json.StringArray) : null,
+                        Fields = args.TryGetValue("fields", out var fieldsEl) ? fieldsEl.Deserialize(AppJsonContext.Default.ListSecretPromptFieldSpec) : null,
+                        Overwrite = !args.TryGetValue("overwrite", out var ovEl) || ovEl.GetBoolean(),
+                        TimeoutSeconds = args.TryGetValue("timeoutSeconds", out var toEl) ? toEl.GetInt32() : null
+                    };
+                    var sessionId = http.Items.TryGetValue(TlbxMcpEndpoints.SessionItem, out var mcpSessionObj)
+                        && mcpSessionObj is string mcpSession && !string.IsNullOrWhiteSpace(mcpSession)
+                        ? mcpSession
+                        : http.Request.Headers["X-MidTerm-Session-Id"].FirstOrDefault();
+                    string? sessionLabel = null;
+                    if (!string.IsNullOrWhiteSpace(sessionId))
+                    {
+                        var session = services.GetService<TtyHostSessionManager>()?.GetSession(sessionId);
+                        sessionLabel = !string.IsNullOrWhiteSpace(session?.Topic) ? session.Topic : session?.Name;
+                    }
+                    var promptResult = await promptService.RequestAsync(promptReq, sessionId, sessionLabel, cancellationToken).ConfigureAwait(false);
+                    response = JsonSerializer.SerializeToNode(promptResult, AppJsonContext.Default.SecretPromptResult)!.AsObject();
+                    break;
+                }
                 default: throw new ArgumentException("Invalid vault arguments.");
             }
-            return ValueTask.FromResult(McpApiResult.Structured(response));
+            return McpApiResult.Structured(response);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return ValueTask.FromResult(Failure(ex));
+            return Failure(ex);
         }
     }
 

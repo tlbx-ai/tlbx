@@ -16,6 +16,13 @@ import {
 import { getHubSidebarSections } from '../hub/runtime';
 import { t } from '../i18n';
 import { bindPeerMenu, createPeerLogin, patchPeerMenu } from './remotePeerLogin';
+import {
+  getActiveDesktopForPeer,
+  isDesktopWorkspaceVisible,
+  onDesktopStateChange,
+  patchPeerHeaderDesktopBadge,
+  tryActivatePeerDesktop,
+} from './desktop';
 import { addProcessStateListener, getForegroundInfo } from '../process';
 import { addGitRepoCacheListener } from '../git';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
@@ -171,6 +178,9 @@ export function initializeSessionList(): void {
   initSidebarRemotePeers(() => {
     renderSessionList();
   });
+  onDesktopStateChange(() => {
+    renderSessionList();
+  });
 }
 
 export function setSessionListCallbacks(nextCallbacks: SessionListCallbacks): void {
@@ -199,7 +209,7 @@ export function updateEmptyState(): void {
     return;
   }
 
-  if ($settingsOpen.get()) {
+  if ($settingsOpen.get() || isDesktopWorkspaceVisible()) {
     dom.emptyState.classList.add('hidden');
     return;
   }
@@ -245,7 +255,7 @@ function getSidebarRootItems(): SidebarRootItem[] {
   const items: SidebarRootItem[] = [];
   const visibleSessions = getVisibleSessions();
   const localSessions = visibleSessions.filter((entry) => !entry.session.originPeerNodeId);
-  if (localSessions.length > 0) {
+  if (localSessions.length > 0 || getActiveDesktopForPeer('') !== null) {
     items.push({ kind: 'adhoc', sessions: localSessions });
   }
 
@@ -303,6 +313,7 @@ function createServerHeader(): HTMLButtonElement {
   header.innerHTML =
     '<span class="sidebar-peer-dot" aria-hidden="true"></span>' +
     '<span class="sidebar-peer-name"></span>' +
+    '<span class="sidebar-peer-desktop-badge" hidden></span>' +
     '<span class="sidebar-peer-meta"></span>';
   return header;
 }
@@ -315,7 +326,11 @@ function createRemotePeerCategorySection(nodeId: string): HTMLElement {
   const header = createServerHeader();
   bindPeerMenu(header, nodeId);
   header.addEventListener('click', () => {
-    const id = wrapper.dataset.peerNodeId;
+    const id = wrapper.dataset.peerNodeId ?? '';
+    if (tryActivatePeerDesktop(id)) {
+      callbacks?.onCloseSidebar();
+      return;
+    }
     if (id) toggleSidebarRemotePeer(id);
   });
   wrapper.appendChild(header);
@@ -366,8 +381,15 @@ function patchRemotePeerHeader(
   if (header) {
     header.setAttribute('aria-expanded', expanded ? 'true' : 'false');
     patchPeerMenu(header, peer);
+    patchPeerHeaderDesktopBadge(header, peer.nodeId);
+    const activeDesktop = getActiveDesktopForPeer(peer.nodeId);
     const osSuffix = peer.os ? ` (${peer.os})` : '';
-    const actionHint = expanded ? 'Click to collapse' : 'Click to show remote sessions';
+    const actionHint =
+      activeDesktop && !activeDesktop.visible
+        ? `Click to focus ${activeDesktop.protocol.toUpperCase()} session`
+        : expanded
+          ? 'Click to collapse'
+          : 'Click to show remote sessions';
     header.title = peer.online
       ? `${peer.name}${osSuffix} · ${actionHint}`
       : `${peer.name} (offline)`;
@@ -415,9 +437,7 @@ function patchRemotePeerStatus(
 }
 
 function setElementTextIfChanged(el: HTMLElement | null, text: string): void {
-  if (el && el.textContent !== text) {
-    el.textContent = text;
-  }
+  if (el && el.textContent !== text) el.textContent = text;
 }
 
 function getAllSidebarSessions(): SidebarSessionRef[] {
@@ -438,18 +458,15 @@ function getAllSidebarSessions(): SidebarSessionRef[] {
 
 function getVisibleSessions(): SidebarSessionRef[] {
   const all = getAllSidebarSessions();
-  if (getSearchValue() === '') {
-    return all;
-  }
-  return filterSessionsWithAncestors(all, matchesSidebarSessionSearch);
+  return getSearchValue() === ''
+    ? all
+    : filterSessionsWithAncestors(all, matchesSidebarSessionSearch);
 }
 
 function toggleParentSessionChildren(parentSessionId: string): void {
-  if (collapsedParentSessionIds.has(parentSessionId)) {
+  if (collapsedParentSessionIds.has(parentSessionId))
     collapsedParentSessionIds.delete(parentSessionId);
-  } else {
-    collapsedParentSessionIds.add(parentSessionId);
-  }
+  else collapsedParentSessionIds.add(parentSessionId);
   renderSessionList();
 }
 
@@ -1235,6 +1252,10 @@ function createAdHocSection(): HTMLElement {
   bindPeerMenu(header, '');
   header.querySelector('.sidebar-peer-dot')?.classList.add('online');
   header.addEventListener('click', () => {
+    if (tryActivatePeerDesktop('')) {
+      callbacks?.onCloseSidebar();
+      return;
+    }
     localSessionsExpanded = !localSessionsExpanded;
     renderSessionList();
   });
@@ -1248,20 +1269,22 @@ function createAdHocSection(): HTMLElement {
 
 function patchAdHocSection(section: HTMLElement, sessions: SidebarSessionRef[]): void {
   const hasRemotePeers = getSidebarRemotePeers().length > 0;
+  const hasLocalDesktop = getActiveDesktopForPeer('') !== null;
   section.className = 'spaces-tree-target spaces-tree-adhoc session-group session-group-flat';
   section.classList.toggle('expanded', localSessionsExpanded);
 
   const header = section.querySelector<HTMLButtonElement>('.sidebar-local-header');
   if (header) {
-    header.hidden = !hasRemotePeers;
+    header.hidden = !hasRemotePeers && !hasLocalDesktop;
     header.setAttribute('aria-expanded', localSessionsExpanded ? 'true' : 'false');
+    patchPeerHeaderDesktopBadge(header, '');
     const local = getSidebarLocalServer();
     const label = local.name
       ? `${local.name} (ui connected here)`
       : t('sessionLauncher.localTargetTitle');
     setElementTextIfChanged(header.querySelector<HTMLElement>('.sidebar-peer-name'), label);
     setElementTextIfChanged(header.querySelector<HTMLElement>('.sidebar-peer-meta'), local.os);
-    header.title = label;
+    header.title = hasLocalDesktop ? `${label} · Click to focus desktop session` : label;
   }
 
   const list = section.querySelector<HTMLElement>('.spaces-tree-adhoc-list');
@@ -1299,7 +1322,7 @@ function matchesSearchTokens(values: Array<string | null | undefined>): boolean 
 }
 
 function getSearchValue(): string {
-  return normalizeSearchValue(sessionFilterController.getFilterValue());
+  return sessionFilterController.getFilterValue().trim().toLowerCase();
 }
 
 function syncSearchControls(): void {
@@ -1307,7 +1330,6 @@ function syncSearchControls(): void {
     dom.sessionFilterInput.placeholder = t('sidebar.filterTerminals');
     dom.sessionFilterInput.setAttribute('aria-label', t('sidebar.filterTerminals'));
   }
-
   if (dom.sessionFilterClear) {
     dom.sessionFilterClear.title = t('sidebar.clearTerminalFilter');
     dom.sessionFilterClear.setAttribute('aria-label', t('sidebar.clearTerminalFilter'));
@@ -1317,14 +1339,12 @@ function syncSearchControls(): void {
 function flushQueuedSidebarSessionProcessInfoUpdates(): void {
   const sessionIds = Array.from(queuedProcessInfoSessionIds);
   queuedProcessInfoSessionIds.clear();
-
   if (isSessionFilterActive()) {
     renderSessionList();
     updateEmptyState();
     updateMobileTitle();
     return;
   }
-
   for (const sessionId of sessionIds) {
     if (!syncSidebarSessionProcessInfo(sessionId)) {
       renderSessionList();
@@ -1333,30 +1353,24 @@ function flushQueuedSidebarSessionProcessInfoUpdates(): void {
       return;
     }
   }
-
   updateMobileTitle();
 }
 
 function queueSidebarSessionProcessInfoUpdate(sessionId: string): void {
   queuedProcessInfoSessionIds.add(sessionId);
-  if (queuedRenderFrameId !== null) {
-    return;
-  }
-
+  if (queuedRenderFrameId !== null) return;
   queuedRenderFrameId = window.requestAnimationFrame(() => {
     queuedRenderFrameId = null;
     flushQueuedSidebarSessionProcessInfoUpdates();
   });
 }
 
-function normalizeSearchValue(value: string): string {
-  return value.trim().toLowerCase();
-}
-
+const HTML_ESCAPE: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+};
 function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return value.replace(/[&<>"]/g, (ch) => HTML_ESCAPE[ch] ?? ch);
 }

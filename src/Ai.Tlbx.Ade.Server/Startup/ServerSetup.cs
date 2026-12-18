@@ -119,6 +119,7 @@ public static class ServerSetup
         builder.Services.AddSingleton(settingsService);
         builder.Services.AddSingleton(_ => new Services.Secrets.SecretVault(
             settingsService.SettingsDirectory, settingsService.SecretStorage));
+        builder.Services.AddSingleton<Services.Secrets.SecretPromptService>();
         Services.Mcp.TlbxMcpEndpoints.AddServices(builder.Services);
         builder.Services.AddSingleton(runtimeOptions);
         builder.Services.AddSingleton(runtimeOptions.ServiceIdentity);
