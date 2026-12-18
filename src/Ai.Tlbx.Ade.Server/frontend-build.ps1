@@ -653,14 +653,20 @@ foreach ($protocol in @('rdp', 'vnc')) {
         if (!$inline.IsMatch($js)) { throw "Expected embedded IronRDP WASM" }
         [IO.File]::WriteAllText($bundle, $inline.Replace($js, 'Uint8Array.from(atob("$1"),c=>c.charCodeAt(0))'))
     }
-    if ($Publish) { $null = Process-TextFile -Source $bundle -Destination $bundle -Compress $true }
+    if ($Publish) {
+        $null = Process-TextFile -Source $bundle -Destination $bundle -Compress $true
+        Remove-Item -LiteralPath $bundle -Force
+    }
 }
 $vncLicense = Join-Path $BundleDirectory 'novnc-LICENSE.txt'
 $notices = foreach ($notice in @('LICENSE.txt', 'docs/LICENSE.MPL-2.0', 'docs/LICENSE.BSD-2-Clause', 'docs/LICENSE.BSD-3-Clause', 'vendor/pako/LICENSE')) {
     Get-Content -Raw -LiteralPath (Join-Path $NodeModulesRoot "@novnc/novnc/$notice")
 }
 [IO.File]::WriteAllText($vncLicense, ($notices -join [Environment]::NewLine))
-if ($Publish) { $null = Process-TextFile -Source $vncLicense -Destination $vncLicense -Compress $true }
+if ($Publish) {
+    $null = Process-TextFile -Source $vncLicense -Destination $vncLicense -Compress $true
+    Remove-Item -LiteralPath $vncLicense -Force
+}
 
 # Each sandbox loads only the renderer for the requested file type.
 $officeOutput = Join-Path $WwwRoot 'js/office'

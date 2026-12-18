@@ -13,7 +13,9 @@ export const connect: DesktopClient = async ({ host, url, signal, credentials, c
       },
       { once: true },
     );
-    viewer.addEventListener('connect', connected);
+    viewer.addEventListener('connect', () => {
+      connected();
+    });
     viewer.addEventListener('disconnect', () => {
       resolve();
     });

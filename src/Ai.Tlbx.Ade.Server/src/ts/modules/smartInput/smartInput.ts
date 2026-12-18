@@ -16,6 +16,7 @@ import {
 } from './questionAnswer';
 import { initializeComputerUseBar } from './computerUseBar';
 import { initializeElevatedBar } from './elevatedBar';
+import { initializeSecretPromptBar } from './secretPromptBar';
 import {
   enqueuePendingComposerPrompt,
   initializePendingPromptBar,
@@ -233,11 +234,13 @@ let activeTextarea: HTMLTextAreaElement | null = null;
 let syncQuestionAnswerBox: (() => void) | null = null;
 let computerUseVisible = false;
 let elevatedVisible = false;
+let secretPromptVisible = false;
 let syncComputerUseBar: (() => void) | null = null;
 let syncElevatedBar: (() => void) | null = null;
+let syncSecretPromptBar: (() => void) | null = null;
 
 function hasApprovalBarVisible(): boolean {
-  return computerUseVisible || elevatedVisible;
+  return computerUseVisible || elevatedVisible || secretPromptVisible;
 }
 let syncPendingPromptBar: (() => void) | null = null;
 let composerExpandBtn: HTMLButtonElement | null = null;
@@ -1658,6 +1661,16 @@ export function initSmartInput(): void {
       host: footerPrimaryHost,
       onVisibilityChange: (visible) => {
         elevatedVisible = visible;
+        syncSmartInputVisibility();
+      },
+    });
+  }
+
+  if (footerPrimaryHost && !syncSecretPromptBar) {
+    syncSecretPromptBar = initializeSecretPromptBar({
+      host: footerPrimaryHost,
+      onVisibilityChange: (visible) => {
+        secretPromptVisible = visible;
         syncSmartInputVisibility();
       },
     });
@@ -3973,6 +3986,7 @@ function syncDraftForActiveSession(): void {
   syncQuestionAnswerBox?.();
   syncComputerUseBar?.();
   syncElevatedBar?.();
+  syncSecretPromptBar?.();
   syncPendingPromptBar?.();
   const sessionId = $activeSessionId.get();
   applyDraftToTextarea(activeTextarea, sessionId);
