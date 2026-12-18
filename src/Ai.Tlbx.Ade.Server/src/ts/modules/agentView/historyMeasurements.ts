@@ -32,6 +32,26 @@ export function clearHistoryLayout(state: SessionAppServerControlViewState): voi
   historyLayouts.delete(state);
 }
 
+// The host slices the sorted collection by position. Its Order keys can
+// contain gaps after removals and replay. Only a partial snapshot needs
+// the supplied order to locate entries omitted from the response.
+export function historyPositions(
+  snapshot: {
+    historyWindowStart: number;
+    historyWindowEnd: number;
+    history?: readonly { entryId: string; order?: number }[];
+  } | null,
+) {
+  const rows = snapshot?.history ?? [];
+  const start = snapshot?.historyWindowStart ?? 0;
+  const complete = rows.length === (snapshot?.historyWindowEnd ?? 0) - start;
+  return new Map(
+    rows.map(
+      (row, i) => [row.entryId, complete ? start + i + 1 : (row.order ?? start + i + 1)] as const,
+    ),
+  );
+}
+
 export function historyLayout(
   state: SessionAppServerControlViewState,
   width: number,
@@ -49,9 +69,7 @@ export function historyLayout(
       viewport && typeof getComputedStyle === 'function'
         ? parseFloat(getComputedStyle(viewport).paddingTop) || 0
         : 0,
-    orders: new Map(
-      (state.snapshot?.history ?? []).map((row) => [row.entryId, row.order] as const),
-    ),
+    orders: historyPositions(state.snapshot),
   };
   historyLayouts.set(state, layout);
   return layout;

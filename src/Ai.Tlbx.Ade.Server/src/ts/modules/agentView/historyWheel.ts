@@ -27,9 +27,6 @@ export function retainHistoryWheelOverflow(
 ): void {
   const viewport = state.historyViewport;
   if (!viewport || !Number.isFinite(deltaY) || deltaY === 0) return;
-  if (Math.sign(state.historyPendingWheelDeltaPx) !== Math.sign(deltaY)) {
-    state.historyPendingWheelDeltaPx = 0;
-  }
   const hasMore = deltaY < 0 ? state.snapshot?.hasOlderHistory : state.snapshot?.hasNewerHistory;
   if (!hasMore) {
     state.historyPendingWheelDeltaPx = 0;
@@ -39,5 +36,8 @@ export function retainHistoryWheelOverflow(
     deltaY < 0
       ? Math.max(0, viewport.scrollTop)
       : Math.max(0, viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop);
-  state.historyPendingWheelDeltaPx += Math.sign(deltaY) * Math.max(0, Math.abs(deltaY) - available);
+  // Coalesce blocked events instead of accumulating several screens of
+  // movement while a slow page is in flight. Native scroll owns the rest.
+  state.historyPendingWheelDeltaPx =
+    Math.sign(deltaY) * Math.min(viewport.clientHeight, Math.max(0, Math.abs(deltaY) - available));
 }

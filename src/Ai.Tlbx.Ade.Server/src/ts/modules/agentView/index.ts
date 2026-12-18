@@ -3043,9 +3043,6 @@ async function fillHistoryViewportIfNeeded(
   }
   const request = historyRender.getUnderfilledHistoryWindowRequest(state);
   if (!request) return;
-  if (!state.historyAutoScrollPinned && state.historyPendingJumpTargetIndex === null) {
-    historyRender.captureHistoryViewportAnchor(state);
-  }
   state.refreshInFlight = true;
   try {
     const revision = issueHistoryWindowRevision(sessionId, state);
@@ -3056,12 +3053,13 @@ async function fillHistoryViewportIfNeeded(
       request.count,
       revision,
     );
-    if (
-      viewStates.get(sessionId) === state &&
-      applyFetchedAppServerControlHistoryWindow(sessionId, state, snapshot)
-    ) {
-      renderCurrentAgentView(sessionId, { immediate: true });
+    if (viewStates.get(sessionId) !== state) return;
+    if (!state.historyAutoScrollPinned && state.historyPendingJumpTargetIndex === null) {
+      historyRender.captureHistoryViewportAnchor(state);
     }
+    if (applyFetchedAppServerControlHistoryWindow(sessionId, state, snapshot)) {
+      renderCurrentAgentView(sessionId, { immediate: true });
+    } else state.pendingHistoryPrependAnchor = null;
   } catch (error) {
     log.warn(
       () => `Failed to fill AppServerControl history viewport for ${sessionId}: ${String(error)}`,
@@ -3182,6 +3180,8 @@ function acceptPendingHistoryViewportSnapshot(
   const pendingWindow = state.historyPendingViewportSnapshot;
   if (pendingWindow) {
     state.historyPendingViewportSnapshot = null;
+    // A previous browse request can finish after the reader reached live.
+    if (state.historyAutoScrollPinned && pendingWindow.hasNewerHistory) return;
     if (Date.now() - state.historyLastUserScrollIntentAt > USER_HISTORY_SCROLL_INTENT_WINDOW_MS)
       state.historyPendingWheelDeltaPx = 0;
     historyRender.captureHistoryViewportAnchor(state);
@@ -3194,11 +3194,14 @@ function acceptPendingHistoryViewportSnapshot(
       state.pendingHistoryPrependAnchor = null;
       state.historyViewportSyncPending = true;
     } else {
+      if (!applyFetchedAppServerControlHistoryWindow(sessionId, state, pendingWindow)) {
+        state.pendingHistoryPrependAnchor = null;
+        return;
+      }
       if (anchorIndex != null && !state.historyAutoScrollPinned) {
         setHistoryScrollMode(state, 'restore-anchor');
         state.historyNavigatorMode = 'browse';
       }
-      applyFetchedAppServerControlHistoryWindow(sessionId, state, pendingWindow);
     }
   }
 }
