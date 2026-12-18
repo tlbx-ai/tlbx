@@ -15176,6 +15176,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 }
 
 .session-tab-bar {
+  container: session-tabs / inline-size;
   display: flex;
   align-items: center;
   gap: 0;
@@ -15319,6 +15320,44 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   font-size: var(--fs-sm);
   font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+/* The sidebar, split panes and docks all reduce the space available for tabs. */
+@container session-tabs (width < 960px) {
+  .session-cwd {
+    display: none;
+  }
+
+  .session-tab,
+  .ide-bar-btn {
+    padding-inline: 8px;
+  }
+}
+
+@container session-tabs (width < 720px) {
+  .ide-bar-actions > .ide-bar-btn:not(.ide-bar-desktop) .ide-bar-btn-label {
+    display: none;
+  }
+}
+
+@container session-tabs (width < 480px) {
+  .session-tab-bar :is(.session-tab, .ide-bar-btn) {
+    padding-inline: 5px;
+  }
+
+  .ide-bar-actions {
+    gap: 0;
+  }
+
+  .ide-bar-desktop .ide-bar-btn-icon,
+  .git-indicator-meta,
+  .git-indicator-strip .git-indicator:nth-child(n + 2) {
+    display: none;
+  }
+
+  .session-tab-bar .ide-bar-desktop .ide-bar-btn-label {
+    display: inline-flex;
+  }
 }
 
 .feature-beta-badge {
@@ -29372,6 +29411,22 @@ button.tree-expand {
   line-height: 1.2;
 }
 
+body:has(
+  .session-wrapper:not(.hidden)[data-active-tab='desktop'],
+  .desktop-workspace:not(.hidden)
+) {
+  & #connection-status {
+    display: none;
+  }
+
+  @media (max-width: 768px) {
+    & .terminal-page {
+      padding-bottom: var(--safe-area-inset-bottom);
+      background-color: #000;
+    }
+  }
+}
+
 .desktop-workspace {
   position: relative;
   display: flex;
@@ -29381,60 +29436,12 @@ button.tree-expand {
   min-height: 0;
   width: 100%;
   height: 100%;
-  background: var(--bg-primary);
+  background: #000;
   color: var(--text-primary);
 }
 .desktop-workspace.hidden {
   display: none;
 }
-.desktop-workspace-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  min-height: 36px;
-  padding: 4px 10px;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  flex: 0 0 auto;
-}
-.desktop-workspace-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1 1 11rem;
-}
-.desktop-workspace-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.desktop-workspace-status {
-  font-size: 11px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  background: var(--bg-primary);
-  white-space: nowrap;
-}
-.desktop-workspace-status[data-state='connected'] {
-  color: var(--accent-green);
-  border-color: color-mix(in srgb, var(--accent-green) 40%, transparent);
-  background: var(--accent-green-15);
-}
-.desktop-workspace-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  margin-inline-start: auto;
-  gap: 6px;
-}
-.desktop-workspace-bar button,
 .desktop-login input:not([type='checkbox']),
 .desktop-login button,
 .desktop-message button {
@@ -29442,53 +29449,36 @@ button.tree-expand {
   color: inherit;
   font: inherit;
   font-size: 12px;
-  background: var(--bg-primary);
+  background: #000;
   border: 1px solid var(--border-color);
   border-radius: 5px;
   white-space: nowrap;
 }
-.desktop-workspace-bar button,
 .desktop-login button,
 .desktop-message button {
   cursor: pointer;
 }
-.desktop-workspace-bar button:hover,
 .desktop-login button:hover,
 .desktop-message button:hover {
   background: var(--bg-hover-opaque);
-}
-.desktop-workspace-bar .desktop-btn-close {
-  color: var(--accent-red);
-  border-color: color-mix(in srgb, var(--accent-red) 35%, transparent);
-}
-.desktop-workspace-bar .desktop-resolution {
-  max-width: 100%;
-  white-space: normal;
-}
-.desktop-stages {
-  position: relative;
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
 }
 .desktop-stage {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  background: #08090c;
+  background: #000;
   color: #eee;
-}
-.desktop-stage[hidden] {
-  display: none;
 }
 .desktop-host,
 .desktop-host iron-remote-desktop {
-  display: block;
+  background: #000;
   width: 100%;
   height: 100%;
   overflow: hidden;
+}
+.desktop-host iron-remote-desktop {
+  display: flex;
 }
 .desktop-login,
 .desktop-message {

@@ -1,9 +1,9 @@
-import { openDesktop } from './desktop';
+import { addDesktopActions, getActiveDesktopForPeer, openDesktop } from './desktop';
 import { showAlert } from '../../utils/dialog';
 import { t } from '../i18n';
 import {
-  getSidebarLocalServer,
-  getSidebarRemotePeers,
+  desktopProtocol,
+  getSidebarServer,
   updateRemotePeerLogin,
   type SidebarRemotePeer,
 } from './remotePeersState';
@@ -60,7 +60,10 @@ export function patchPeerMenu(header: HTMLButtonElement, peer: SidebarRemotePeer
   }
 }
 
-export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
+export function bindPeerMenu(
+  header: HTMLButtonElement,
+  target: string | (() => string | undefined),
+): void {
   let hold: number | undefined;
   let suppressClick = false;
   let originX = 0;
@@ -70,17 +73,11 @@ export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
     hold = undefined;
   };
 
-  const currentPeer = (): SidebarRemotePeer | undefined =>
-    !nodeId
-      ? {
-          ...getSidebarLocalServer(),
-          nodeId,
-          online: true,
-          version: null,
-          sessionCount: 0,
-          needsAttention: false,
-        }
-      : getSidebarRemotePeers().find((p) => p.nodeId === nodeId && canLogOut(p));
+  const onTab = typeof target === 'function';
+  const currentPeer = (): SidebarRemotePeer | undefined => {
+    const nodeId = onTab ? target() : target;
+    return nodeId === undefined ? undefined : getSidebarServer(nodeId);
+  };
 
   const open = (x: number, y: number): void => {
     cancelHold();
@@ -104,35 +101,35 @@ export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
       item.textContent = label;
       item.addEventListener('click', () => {
         menu.hidePopover();
-        if (currentPeer()) run();
+        if (currentPeer()?.nodeId === peer.nodeId) run();
       });
       menu.append(item);
     };
-    action(t('sidebar.newTerminal'), () => {
-      document.dispatchEvent(new CustomEvent('tlbx-new-session-on-device', { detail: nodeId }));
-    });
-    const os = peer.os ?? '';
-    if (/^win(?:dows|\d|\s)/i.test(os))
-      action('RDP', () => {
-        openDesktop(peer, 'rdp');
+    const { nodeId } = peer;
+    if (!onTab) {
+      action(t('sidebar.newTerminal'), () => {
+        document.dispatchEvent(new CustomEvent('tlbx-new-session-on-device', { detail: nodeId }));
       });
-    if (/^(?:linux|macOS)\b/i.test(os))
-      action('VNC', () => {
-        openDesktop(peer, 'vnc');
+    }
+    const protocol = desktopProtocol(peer);
+    const desktop = getActiveDesktopForPeer(nodeId);
+    if (protocol && !desktop?.visible) {
+      action(onTab ? t('actionGraphs.connect') : protocol.toUpperCase(), () => {
+        if (onTab) header.click();
+        else openDesktop(peer, protocol);
       });
-    const logout = document.createElement('button');
-    logout.type = 'button';
-    logout.setAttribute('role', 'menuitem');
-    logout.textContent = t('settings.security.logout');
-    logout.addEventListener('click', () => {
-      menu.hidePopover();
-      if (!currentPeer()) return;
-      void updateRemotePeerLogin(nodeId, null)
-        .catch(() => false)
-        .then(async (ok) => {
-          if (!ok) await showAlert(t('auth.connectionError'));
-        });
-    });
+    }
+    if (desktop) addDesktopActions(nodeId, action);
+    if (!onTab && nodeId) {
+      action(t('settings.security.logout'), () => {
+        void updateRemotePeerLogin(nodeId, null)
+          .catch(() => false)
+          .then(async (ok) => {
+            if (!ok) await showAlert(t('auth.connectionError'));
+          });
+      });
+    }
+    if (!menu.childElementCount) return;
     menu.addEventListener('keydown', (event) => {
       event.stopPropagation();
       if (event.key === 'Escape') {
@@ -148,7 +145,6 @@ export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
     menu.addEventListener('toggle', () => {
       if (!menu.matches(':popover-open')) menu.remove();
     });
-    if (nodeId) menu.append(logout);
     header.after(menu);
     menu.showPopover();
     const rect = menu.getBoundingClientRect();

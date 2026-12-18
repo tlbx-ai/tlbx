@@ -99,7 +99,7 @@ import { t } from './modules/i18n';
 import { closeOperatorView } from './modules/operator';
 import { closeActionGraphsView } from './modules/actionGraphs';
 import { closeGlobalHistoryView } from './modules/globalHistory';
-import { hideDesktopWorkspace } from './modules/sidebar/desktop';
+import { hideStandaloneDesktop } from './modules/sidebar/desktop';
 import { repairTerminalDisplay } from './modules/terminal/displayRepair';
 import { hasDirtySessionFiles, confirmSessionFileNavigation } from './modules/fileViewer/editState';
 
@@ -109,7 +109,8 @@ export interface SessionSelectionOptions {
   userInitiated?: boolean;
   closeSettingsPanel?: boolean;
   focusTerminal?: boolean;
-  returnFromFiles?: boolean;
+  returnToPrimary?: boolean;
+  openDesktop?: boolean;
 }
 
 interface SessionActionsDeps {
@@ -151,7 +152,7 @@ function closeOverlayViews(): void {
   closeOperatorView();
   closeActionGraphsView();
   closeGlobalHistoryView();
-  hideDesktopWorkspace();
+  hideStandaloneDesktop();
 }
 
 function revealStandaloneTerminal(
@@ -504,7 +505,11 @@ export function createSessionActionHandlers({
             applyTerminalScalingSync(state);
           }
         }
-        if (focusTerminal && activeTab !== 'agent') {
+        if (
+          focusTerminal &&
+          $activeSessionId.get() === sessionId &&
+          getActiveTab(sessionId) === 'terminal'
+        ) {
           state.terminal.focus();
         }
         if (isNewlyCreated || !isTerminalViewingScrollback(state)) {
@@ -527,18 +532,18 @@ export function createSessionActionHandlers({
       : 'terminal';
   }
 
-  function shouldLeaveFilesTab(sessionId: string, options?: SessionSelectionOptions): boolean {
+  function shouldReturnToPrimary(sessionId: string, options?: SessionSelectionOptions): boolean {
     return (
-      options?.returnFromFiles === true &&
+      options?.returnToPrimary === true &&
       !isHubSessionId(sessionId) &&
-      getActiveTab(sessionId) === 'files'
+      (getActiveTab(sessionId) === 'files' || getActiveTab(sessionId) === 'desktop')
     );
   }
 
   function confirmPendingFilesBeforeSelect(
     previous: string | null,
     sessionId: string,
-    leavingFilesTab: boolean,
+    returnToPrimary: boolean,
     options?: SessionSelectionOptions,
   ): boolean {
     if (previous && previous !== sessionId && hasDirtySessionFiles(previous)) {
@@ -547,7 +552,7 @@ export function createSessionActionHandlers({
       });
       return true;
     }
-    if (leavingFilesTab && hasDirtySessionFiles(sessionId)) {
+    if (returnToPrimary && getActiveTab(sessionId) === 'files' && hasDirtySessionFiles(sessionId)) {
       void confirmSessionFileNavigation(sessionId).then((accepted) => {
         if (accepted) selectSession(sessionId, options);
       });
@@ -558,8 +563,8 @@ export function createSessionActionHandlers({
 
   function selectSession(sessionId: string, options?: SessionSelectionOptions): void {
     const previous = $activeSessionId.get();
-    const leavingFilesTab = shouldLeaveFilesTab(sessionId, options);
-    if (confirmPendingFilesBeforeSelect(previous, sessionId, leavingFilesTab, options)) {
+    const returnToPrimary = shouldReturnToPrimary(sessionId, options);
+    if (confirmPendingFilesBeforeSelect(previous, sessionId, returnToPrimary, options)) {
       return;
     }
     closeOverlayViews();
@@ -575,17 +580,16 @@ export function createSessionActionHandlers({
       return;
     }
 
-    if (leavingFilesTab) {
+    if (returnToPrimary) {
       switchTab(sessionId, resolvePrimarySessionTab(sessionId));
     }
 
     detachHubChannel();
     if (options?.userInitiated) requestSizeControlForCurrentInput(sessionId);
-    if (selectLayoutSession(sessionId, focusTerminal)) {
-      return;
+    if (!selectLayoutSession(sessionId, focusTerminal)) {
+      selectStandaloneSession(sessionId, focusTerminal);
     }
-
-    selectStandaloneSession(sessionId, focusTerminal);
+    if (options?.openDesktop) switchTab(sessionId, 'desktop');
   }
 
   const closingSessions = new Set<string>();

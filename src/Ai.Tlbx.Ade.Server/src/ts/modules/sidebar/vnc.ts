@@ -10,6 +10,7 @@ export const connect: DesktopClient = async ({
   connected,
 }) => {
   const viewer = new RFB(host, url);
+  viewer.background = '#000';
   viewer.scaleViewport = true;
   // The Mac's raw framebuffer may omit the pointer. Keep a local cursor
   // visible until the server supplies its own cursor shape.

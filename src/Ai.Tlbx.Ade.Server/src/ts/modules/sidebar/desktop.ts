@@ -1,12 +1,32 @@
 import { ASSET_VERSION } from '../../constants';
 import { dom } from '../../state';
-import { $activeSessionId } from '../../stores';
+import { $activeSessionId, $sessionList, getSession } from '../../stores';
 import { createWsUrl } from '../../utils/websocket';
 import { t } from '../i18n';
 import { getLayoutRoot, isLayoutActive } from '../layout';
 import { wrapConnectWorkspaceUrl } from '../web/connectPreview';
 import { closeSidebar } from './collapse';
-import type { SidebarRemotePeer } from './remotePeersState';
+import {
+  createDesktopTab,
+  createTabBarShell,
+  setActiveTab,
+  setTabLabel,
+} from '../sessionTabs/tabBar';
+import {
+  getActiveTab,
+  onTabActivated,
+  onTabDeactivated,
+  refreshDesktopTabs,
+  returnFromDesktop,
+} from '../sessionTabs/tabManager';
+import {
+  desktopProtocol,
+  desktopTabTitle,
+  getDesktopTarget,
+  getSidebarServer,
+  type DesktopProtocol,
+  type SidebarRemotePeer,
+} from './remotePeersState';
 import { promptVncVault, vncProfile } from './vncVault';
 
 export interface DesktopLogin {
@@ -28,8 +48,6 @@ export type DesktopClient = (options: {
   connected: (controls?: DesktopConnectedControls) => void;
 }) => Promise<void>;
 
-export type DesktopProtocol = 'rdp' | 'vnc';
-
 export interface ActiveDesktopInfo {
   protocol: DesktopProtocol;
   connected: boolean;
@@ -37,31 +55,22 @@ export interface ActiveDesktopInfo {
 }
 
 interface DesktopEntry {
-  id: string;
   nodeId: string;
   protocol: DesktopProtocol;
-  title: string;
+  sessionId: string | null;
   stage: HTMLElement;
-  host: HTMLElement;
   resolution: 'auto' | 'original' | null;
   connected: boolean;
-  statusText: string;
   controls: DesktopConnectedControls | null;
-  show: () => void;
   reconnect: () => void;
   close: () => void;
 }
 
+// A desktop belongs to the computer. Its live client follows the tab that owns it.
 const sessions = new Map<string, DesktopEntry>();
 const listeners = new Set<() => void>();
-let activeId = '';
-let workspaceVisible = false;
-let workspaceEl: HTMLElement | null = null;
-let stagesEl: HTMLElement | null = null;
-let titleEl: HTMLElement | null = null;
-let statusEl: HTMLElement | null = null;
-let ctrlAltDelBtn: HTMLButtonElement | null = null;
-let resolutionBtn: HTMLButtonElement | null = null;
+let standalone: DesktopEntry | null = null;
+let selectDesktopTab: (id: string) => void;
 
 function notifyListeners(): void {
   for (const listener of listeners) {
@@ -81,30 +90,24 @@ export function onDesktopStateChange(listener: () => void): () => void {
 }
 
 export function isDesktopWorkspaceVisible(): boolean {
-  return workspaceVisible;
+  const id = $activeSessionId.get();
+  return !!standalone || (!!id && getActiveTab(id) === 'desktop');
+}
+
+function isVisible(entry: DesktopEntry): boolean {
+  if (standalone) return entry === standalone;
+  return (
+    !!entry.sessionId &&
+    entry.sessionId === $activeSessionId.get() &&
+    getActiveTab(entry.sessionId) === 'desktop'
+  );
 }
 
 export function getActiveDesktopForPeer(nodeId: string): ActiveDesktopInfo | null {
-  for (const entry of sessions.values()) {
-    if (entry.nodeId === nodeId) {
-      return {
-        protocol: entry.protocol,
-        connected: entry.connected,
-        visible: workspaceVisible && activeId === entry.id,
-      };
-    }
-  }
-  return null;
-}
-
-export function activateDesktopForPeer(nodeId: string): boolean {
-  for (const entry of sessions.values()) {
-    if (entry.nodeId === nodeId) {
-      entry.show();
-      return true;
-    }
-  }
-  return false;
+  const entry = sessions.get(nodeId);
+  return entry
+    ? { protocol: entry.protocol, connected: entry.connected, visible: isVisible(entry) }
+    : null;
 }
 
 export function patchPeerHeaderDesktopBadge(header: HTMLButtonElement, nodeId: string): void {
@@ -126,21 +129,36 @@ export function patchPeerHeaderDesktopBadge(header: HTMLButtonElement, nodeId: s
 }
 
 export function tryActivatePeerDesktop(nodeId: string): boolean {
-  const desktop = getActiveDesktopForPeer(nodeId);
-  return desktop !== null && !desktop.visible && activateDesktopForPeer(nodeId);
+  const entry = sessions.get(nodeId);
+  const peer = getSidebarServer(nodeId);
+  if (!entry || !peer || isVisible(entry)) return false;
+  openDesktop(peer, entry.protocol);
+  return true;
 }
 
-export function hideDesktopWorkspace(): void {
-  if (!workspaceVisible) return;
-  workspaceVisible = false;
-  workspaceEl?.classList.add('hidden');
+export function hideStandaloneDesktop(): void {
+  if (!standalone) return;
+  standalone.stage.parentElement?.classList.add('hidden');
+  standalone = null;
+  restoreUnderlyingWorkspace();
   notifyListeners();
 }
 
-function makeButton(label: string, action: () => void, className?: string): HTMLButtonElement {
+export function getStandaloneDesktop(): Pick<DesktopEntry, 'nodeId' | 'protocol'> | null {
+  return standalone;
+}
+
+export function refreshDesktopPeers(): void {
+  for (const entry of sessions.values()) {
+    const peer = getSidebarServer(entry.nodeId);
+    if (!peer || desktopProtocol(peer) !== entry.protocol) entry.close();
+  }
+  refreshDesktopTabs();
+}
+
+function makeButton(label: string, action: () => void): HTMLButtonElement {
   const el = document.createElement('button');
   el.type = 'button';
-  if (className) el.className = className;
   el.textContent = label;
   el.onclick = action;
   return el;
@@ -185,107 +203,69 @@ function restoreUnderlyingWorkspace(): void {
   document.getElementById('empty-state')?.classList.remove('hidden');
 }
 
-function syncToolbar(): void {
-  const current = sessions.get(activeId);
-  if (!current) return;
-  if (titleEl) titleEl.textContent = current.title;
-  if (statusEl) {
-    statusEl.textContent = current.statusText;
-    statusEl.dataset.state = current.connected ? 'connected' : 'connecting';
+export function addDesktopActions(
+  nodeId: string,
+  action: (label: string, run: () => void) => void,
+): void {
+  const entry = sessions.get(nodeId);
+  if (!entry) return;
+  if (!isVisible(entry)) {
+    action(entry.protocol.toUpperCase() + ' · ' + t('dialog.close'), entry.close);
+    return;
   }
-  if (ctrlAltDelBtn) {
-    ctrlAltDelBtn.hidden = !(current.connected && current.controls?.ctrlAltDel);
-  }
-  if (resolutionBtn) {
-    resolutionBtn.hidden = current.resolution === null;
-    resolutionBtn.textContent = t(
-      current.resolution === 'original' ? 'desktop.connectFit' : 'desktop.connectOriginal',
+  if (entry.controls?.ctrlAltDel) action('Ctrl+Alt+Del', entry.controls.ctrlAltDel);
+  action(t(entry.connected ? 'desktop.reconnect' : 'actionGraphs.connect'), entry.reconnect);
+  if (entry.resolution) {
+    action(
+      t(entry.resolution === 'original' ? 'desktop.connectFit' : 'desktop.connectOriginal'),
+      () => {
+        entry.resolution = entry.resolution === 'auto' ? 'original' : 'auto';
+        entry.reconnect();
+      },
     );
   }
+  if (document.fullscreenEnabled) {
+    action(t('topbar.fullscreen'), () => {
+      void entry.stage.requestFullscreen().catch(() => {});
+    });
+  }
+  action(t('dialog.close'), entry.close);
 }
 
-function ensureWorkspace(): HTMLElement {
-  if (workspaceEl && workspaceEl.isConnected) return workspaceEl;
-
-  const container = document.createElement('section');
-  container.id = 'desktop-workspace';
-  container.className = 'desktop-workspace hidden';
-  container.setAttribute('aria-label', 'Remote Desktop');
-
-  const bar = document.createElement('header');
-  bar.className = 'desktop-workspace-bar';
-
-  const expandBtn = document.createElement('button');
-  expandBtn.type = 'button';
-  expandBtn.className = 'session-tab-sidebar-expand desktop-sidebar-expand';
-  expandBtn.title = t('sidebar.show');
-  expandBtn.setAttribute('aria-label', t('sidebar.show'));
-  expandBtn.innerHTML =
-    '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<rect x="3" y="4" width="18" height="16" rx="2" /><line x1="9" y1="4" x2="9" y2="20" /><polyline points="13 9 16 12 13 15" /></svg>';
-  expandBtn.addEventListener('click', () => {
-    document.getElementById('btn-expand-sidebar')?.click();
+export function initDesktopTabs(select: (id: string) => void): void {
+  selectDesktopTab = select;
+  onTabActivated('desktop', (id, panel) => {
+    const target = getDesktopTarget(getSession(id));
+    if (!target) {
+      returnFromDesktop(id);
+      return;
+    }
+    showDesktop(target.peer, target.protocol, id, panel);
   });
-
-  const meta = document.createElement('div');
-  meta.className = 'desktop-workspace-meta';
-
-  titleEl = document.createElement('span');
-  titleEl.className = 'desktop-workspace-title';
-
-  statusEl = document.createElement('span');
-  statusEl.className = 'desktop-workspace-status';
-
-  meta.append(titleEl, statusEl);
-
-  const actions = document.createElement('div');
-  actions.className = 'desktop-workspace-actions';
-
-  ctrlAltDelBtn = makeButton('Ctrl+Alt+Del', () => {
-    sessions.get(activeId)?.controls?.ctrlAltDel?.();
+  // Deactivation callbacks run before the next tab is marked active.
+  onTabDeactivated('desktop', () => {
+    queueMicrotask(notifyListeners);
   });
-  ctrlAltDelBtn.hidden = true;
-
-  const reconnectBtn = makeButton(t('actionGraphs.connect'), () => {
-    sessions.get(activeId)?.reconnect();
+  $sessionList.subscribe(() => {
+    for (const entry of sessions.values()) {
+      if (entry.sessionId && !getSession(entry.sessionId)) entry.close();
+    }
   });
-
-  const fullscreenBtn = makeButton(t('topbar.fullscreen'), () => {
-    void (
-      document.fullscreenElement ? document.exitFullscreen() : container.requestFullscreen()
-    ).catch(() => {});
+  $activeSessionId.subscribe((id) => {
+    if (!id || getActiveTab(id) !== 'desktop') return;
+    const target = getDesktopTarget(getSession(id));
+    const entry = target && sessions.get(target.peer.nodeId);
+    if (entry) focusDesktop(entry);
   });
-  fullscreenBtn.hidden = !document.fullscreenEnabled;
+}
 
-  const closeBtn = makeButton(
-    t('dialog.close'),
-    () => {
-      sessions.get(activeId)?.close();
-    },
-    'desktop-btn-close',
-  );
-
-  resolutionBtn = makeButton(
-    '',
-    () => {
-      const current = sessions.get(activeId);
-      if (!current?.resolution) return;
-      current.resolution = current.resolution === 'auto' ? 'original' : 'auto';
-      current.reconnect();
-    },
-    'desktop-resolution',
-  );
-  actions.append(ctrlAltDelBtn, reconnectBtn, resolutionBtn, fullscreenBtn, closeBtn);
-  bar.append(expandBtn, meta, actions);
-
-  stagesEl = document.createElement('div');
-  stagesEl.className = 'desktop-stages';
-
-  container.append(bar, stagesEl);
-  const hostParent = dom.terminalsArea ?? document.body;
-  hostParent.appendChild(container);
-  workspaceEl = container;
-  return container;
+function focusDesktop(entry: DesktopEntry): void {
+  requestAnimationFrame(() => {
+    if (!isVisible(entry)) return;
+    entry.controls?.resize?.();
+    const target = entry.stage.querySelector('input') ?? entry.stage.querySelector('canvas');
+    target?.focus({ preventScroll: true });
+  });
 }
 
 function requestLogin(
@@ -293,6 +273,7 @@ function requestLogin(
   title: string,
   usernameLabel: string | null,
   signal: AbortSignal,
+  cancel: () => void,
   saveLabel?: string,
 ): Promise<{ login: DesktopLogin; remember: boolean }> {
   signal.throwIfAborted();
@@ -300,6 +281,13 @@ function requestLogin(
     const form = document.createElement('form');
     form.className = 'desktop-login';
     form.autocomplete = 'off';
+    form.onkeydown = (event) => {
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancel();
+      }
+    };
 
     const heading = document.createElement('div');
     heading.className = 'desktop-login-title';
@@ -312,9 +300,6 @@ function requestLogin(
     name.spellcheck = false;
     name.required = usernameLabel !== null;
     name.setAttribute('aria-label', name.placeholder);
-    name.addEventListener('keydown', (event) => {
-      event.stopPropagation();
-    });
 
     const password = document.createElement('input');
     password.type = 'password';
@@ -322,9 +307,6 @@ function requestLogin(
     password.autocomplete = 'off';
     password.placeholder = t('auth.password');
     password.setAttribute('aria-label', password.placeholder);
-    password.addEventListener('keydown', (event) => {
-      event.stopPropagation();
-    });
 
     const submit = document.createElement('button');
     submit.textContent = t('auth.login');
@@ -369,6 +351,7 @@ async function requestVncLogin(
   peer: SidebarRemotePeer,
   account: boolean,
   signal: AbortSignal,
+  cancel: () => void,
 ): Promise<{ login: DesktopLogin; save?: () => void }> {
   const profile = await vncProfile(peer, account, signal);
   if (profile?.exists) {
@@ -381,6 +364,7 @@ async function requestVncLogin(
     mac ? 'macOS' : 'VNC',
     account ? t(mac ? 'desktop.macUser' : 'auth.username') : null,
     signal,
+    cancel,
     profile ? t(profile.exists ? 'desktop.updateLogin' : 'desktop.saveLogin') : undefined,
   );
   if (!remember || !profile) return { login };
@@ -402,15 +386,62 @@ function extractSafeErrorMessage(err: unknown, protocol: DesktopProtocol): strin
 
 export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol): void {
   closeSidebar();
-  const id = `${protocol}:${peer.nodeId}`;
-  const existing = sessions.get(id);
-  if (existing) {
-    existing.show();
+  const entry = sessions.get(peer.nodeId);
+  const candidates = $sessionList
+    .get()
+    .filter((s) => s.id && (s.originPeerNodeId ?? '') === peer.nodeId);
+  const session =
+    candidates.find((s) => s.id === $activeSessionId.get()) ??
+    candidates.find((s) => s.id === entry?.sessionId) ??
+    candidates[0];
+  if (session?.id) {
+    selectDesktopTab(session.id);
     return;
   }
 
-  ensureWorkspace();
-  const title = `${protocol.toUpperCase()} · ${peer.name || t('sessionLauncher.localTargetTitle')}`;
+  // A computer header is also a launch point when there is no shell or agent session.
+  hideStandaloneDesktop();
+  hideOtherWorkspaceViews();
+  const workspace = document.createElement('section');
+  workspace.className = 'desktop-workspace';
+  const bar = createTabBarShell();
+  bar.append(
+    createDesktopTab(
+      () => peer.nodeId,
+      () => {
+        if (standalone) focusDesktop(standalone);
+      },
+    ),
+  );
+  setTabLabel(bar, 'desktop', protocol.toUpperCase(), desktopTabTitle(peer, protocol));
+  setActiveTab(bar, 'desktop');
+  workspace.append(bar);
+  dom.terminalsArea?.append(workspace);
+  showDesktop(peer, protocol, null, workspace);
+}
+
+function showDesktop(
+  peer: SidebarRemotePeer,
+  protocol: DesktopProtocol,
+  sessionId: string | null,
+  panel: HTMLElement,
+): void {
+  const existing = sessions.get(peer.nodeId);
+  const entry = existing ?? createDesktop(peer, protocol);
+  if (entry.sessionId && entry.sessionId !== sessionId) returnFromDesktop(entry.sessionId);
+  const previous = entry.stage.parentElement;
+  if (previous !== panel) {
+    panel.append(entry.stage);
+    if (previous?.classList.contains('desktop-workspace')) previous.remove();
+  }
+  entry.sessionId = sessionId;
+  if (!sessionId) standalone = entry;
+  notifyListeners();
+  if (!existing) entry.reconnect();
+  focusDesktop(entry);
+}
+
+function createDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol): DesktopEntry {
   const stage = document.createElement('div');
   stage.className = 'desktop-stage';
 
@@ -422,22 +453,17 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
   message.setAttribute('role', 'status');
 
   stage.append(host, message);
-  stagesEl?.appendChild(stage);
 
   let controller = new AbortController();
 
   const entry: DesktopEntry = {
-    id,
     nodeId: peer.nodeId,
     protocol,
-    title,
+    sessionId: null,
     stage,
-    host,
     resolution: protocol === 'vnc' && /^macOS\b/i.test(peer.os ?? '') ? 'auto' : null,
     connected: false,
-    statusText: t('appServerControl.status.connecting'),
     controls: null,
-    show,
     reconnect: () => {
       controller.abort();
       host.replaceChildren();
@@ -446,38 +472,14 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
     close,
   };
 
-  function show(): void {
-    activeId = id;
-    workspaceVisible = true;
-    hideOtherWorkspaceViews();
-    if (workspaceEl) workspaceEl.classList.remove('hidden');
-    if (stagesEl) {
-      for (const el of stagesEl.querySelectorAll<HTMLElement>('.desktop-stage')) {
-        el.hidden = el !== stage;
-      }
-    }
-    syncToolbar();
-    notifyListeners();
-    window.requestAnimationFrame(() => {
-      entry.controls?.resize?.();
-      stage.querySelector<HTMLInputElement>('input')?.focus();
-    });
-  }
-
   function close(): void {
     controller.abort();
+    sessions.delete(peer.nodeId);
+    if (standalone === entry) hideStandaloneDesktop();
+    if (entry.sessionId) returnFromDesktop(entry.sessionId);
+    else stage.parentElement?.remove();
     stage.remove();
-    sessions.delete(id);
-    const next = sessions.values().next().value;
-    if (next) {
-      next.show();
-    } else {
-      activeId = '';
-      workspaceVisible = false;
-      workspaceEl?.classList.add('hidden');
-      restoreUnderlyingWorkspace();
-      notifyListeners();
-    }
+    notifyListeners();
   }
 
   async function start(): Promise<void> {
@@ -485,9 +487,7 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
     const { signal } = controller;
     entry.connected = false;
     entry.controls = null;
-    entry.statusText = t('appServerControl.status.connecting');
-    message.textContent = entry.statusText;
-    syncToolbar();
+    message.textContent = t('appServerControl.status.connecting');
     notifyListeners();
 
     const query = new URLSearchParams({ protocol, peer: peer.nodeId });
@@ -511,8 +511,6 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
         url: createWsUrl('/ws/desktop?' + query.toString()),
         credentials: async (user) => {
           message.textContent = '';
-          entry.statusText = t('auth.login');
-          syncToolbar();
           const result =
             protocol === 'rdp'
               ? await requestLogin(
@@ -520,13 +518,12 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
                   'Remote Desktop Sign-In',
                   user ? 'User or DOMAIN\\User' : null,
                   signal,
+                  close,
                 )
-              : await requestVncLogin(stage, peer, user, signal);
+              : await requestVncLogin(stage, peer, user, signal, close);
           signal.throwIfAborted();
           saveLogin = 'save' in result ? result.save : undefined;
-          entry.statusText = t('appServerControl.status.connecting');
-          message.textContent = entry.statusText;
-          syncToolbar();
+          message.textContent = t('appServerControl.status.connecting');
           return result.login;
         },
         loginFailed: () => {
@@ -537,9 +534,7 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
           entry.connected = true;
           if (protocol === 'vnc') failureReason = t('desktop.vncDisconnected');
           entry.controls = controls ?? null;
-          entry.statusText = t('agentSession.connected');
           message.textContent = '';
-          syncToolbar();
           notifyListeners();
           saveLogin?.();
           saveLogin = undefined;
@@ -554,7 +549,6 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
         controller.abort();
         entry.connected = false;
         entry.controls = null;
-        entry.statusText = t('connect.sidebar.closed');
         host.replaceChildren();
         const text = document.createElement('span');
         text.textContent =
@@ -566,13 +560,11 @@ export function openDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol):
             void start();
           }),
         );
-        syncToolbar();
         notifyListeners();
       }
     }
   }
 
-  sessions.set(id, entry);
-  show();
-  void start();
+  sessions.set(peer.nodeId, entry);
+  return entry;
 }

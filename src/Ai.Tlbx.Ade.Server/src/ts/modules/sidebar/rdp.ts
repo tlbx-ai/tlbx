@@ -56,7 +56,7 @@ export const connect: DesktopClient = async ({ host, url, signal, credentials, c
   await ready;
   signal.throwIfAborted();
   const element = document.createElement('iron-remote-desktop');
-  Object.assign(element, { module: Backend });
+  Object.assign(element, { module: Backend, scale: 'fit', flexcenter: 'true' });
   const api = await new Promise<UserInteraction>((resolve, reject) => {
     signal.addEventListener(
       'abort',
@@ -103,24 +103,25 @@ export const connect: DesktopClient = async ({ host, url, signal, credentials, c
   let resizeTimer: number | undefined;
   let lastWidth = initialSize.width;
   let lastHeight = initialSize.height;
+  const resize = (): void => {
+    if (signal.aborted || host.clientWidth < 100 || host.clientHeight < 100) return;
+    // Refit the current frame even when the server keeps its original resolution.
+    api.setVisibility(true);
+    const next = clampDesktopSize(host);
+    if (next.width === lastWidth && next.height === lastHeight) return;
+    lastWidth = next.width;
+    lastHeight = next.height;
+    try {
+      api.resize(next.width, next.height);
+    } catch {
+      // The display control channel is optional.
+    }
+  };
   const observer =
     typeof ResizeObserver === 'function'
       ? new ResizeObserver(() => {
-          if (signal.aborted || host.clientWidth < 100 || host.clientHeight < 100) return;
           window.clearTimeout(resizeTimer);
-          resizeTimer = window.setTimeout(() => {
-            if (signal.aborted) return;
-            const next = clampDesktopSize(host);
-            if (next.width !== lastWidth || next.height !== lastHeight) {
-              lastWidth = next.width;
-              lastHeight = next.height;
-              try {
-                api.resize(next.width, next.height);
-              } catch {
-                // Ignore resize before session supports display control channel.
-              }
-            }
-          }, 250);
+          resizeTimer = window.setTimeout(resize, 250);
         })
       : null;
 
@@ -152,19 +153,7 @@ export const connect: DesktopClient = async ({ host, url, signal, credentials, c
       ctrlAltDel: () => {
         api.ctrlAltDel();
       },
-      resize: () => {
-        if (host.clientWidth < 100 || host.clientHeight < 100) return;
-        const next = clampDesktopSize(host);
-        if (next.width !== lastWidth || next.height !== lastHeight) {
-          lastWidth = next.width;
-          lastHeight = next.height;
-          try {
-            api.resize(next.width, next.height);
-          } catch {
-            // Ignore resize if display control channel is unavailable.
-          }
-        }
-      },
+      resize,
     });
     const termination = await session.run();
     const reason = termination.reason();

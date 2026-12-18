@@ -217,13 +217,13 @@ function moveSessionWrappersToLayout(): void {
 
     const state = sessionTerminals.get(sessionId);
     if (state) {
-      if (getActiveTab(sessionId) !== 'terminal') {
+      if (getActiveTab(sessionId) !== 'terminal' && getActiveTab(sessionId) !== 'desktop') {
         switchTab(sessionId, 'terminal');
       }
       reparentTerminalContainer(sessionId, state.container);
       state.container.classList.remove('hidden');
     } else if (resolveSessionSurfaceMode(getSession(sessionId)) === 'agent') {
-      if (getActiveTab(sessionId) !== 'agent') {
+      if (getActiveTab(sessionId) !== 'agent' && getActiveTab(sessionId) !== 'desktop') {
         switchTab(sessionId, 'agent');
       }
     }

@@ -3,65 +3,68 @@ import { t } from '../i18n';
 import { closeGlobalHistoryView } from '../globalHistory';
 import { getAgentSurfaceLabel, resolveSessionSurfaceMode } from '../sessionSurface';
 import { getActiveTab, getTabLabelForSession, isTabAvailable, switchTab } from './tabManager';
+import { getStandaloneDesktop, onDesktopStateChange } from '../sidebar/desktop';
+import { bindPeerMenu } from '../sidebar/remotePeerLogin';
+import { getDesktopTarget } from '../sidebar/remotePeersState';
+import type { SessionTabId } from './tabBar';
 
-type MobileSessionTab = 'terminal' | 'agent' | 'files';
+const mobileTabPrefixes = ['btn-mobile-tab-', 'btn-mobile-strip-'];
 
-export function syncMobileTabActionState(): void {
-  const activeSessionId = $activeSessionId.get();
-  const activeTab = activeSessionId ? getActiveTab(activeSessionId) : null;
-  const activeSession = activeSessionId ? getSession(activeSessionId) : null;
-  const agentVisible =
-    activeSessionId !== null &&
-    resolveSessionSurfaceMode(activeSession) === 'agent' &&
-    isTabAvailable(activeSessionId, 'agent');
+function setMobileTabsVisible(hasTabs: boolean): void {
   const strip = document.getElementById('mobile-tab-strip');
   const topbar = document.getElementById('mobile-topbar');
   const title = document.getElementById('mobile-title');
+  strip?.toggleAttribute('hidden', !hasTabs);
+  title?.toggleAttribute('hidden', hasTabs);
+  topbar?.classList.toggle('has-mobile-tabs', hasTabs);
+}
+
+export function syncMobileTabActionState(): void {
+  const standalone = getStandaloneDesktop();
+  const activeSessionId = standalone ? null : $activeSessionId.get();
+  const activeTab = standalone ? 'desktop' : activeSessionId ? getActiveTab(activeSessionId) : null;
+  const activeSession = activeSessionId ? getSession(activeSessionId) : null;
   const terminalLabel = activeSessionId
     ? getTabLabelForSession(activeSessionId, 'terminal')
     : t('session.terminal');
   const agentLabel = activeSession ? getAgentSurfaceLabel(activeSession) : t('sessionTabs.agent');
 
-  strip?.toggleAttribute('hidden', !activeSessionId);
-  title?.toggleAttribute('hidden', Boolean(activeSessionId));
-  topbar?.classList.toggle('has-mobile-tabs', Boolean(activeSessionId));
-  syncMobileActionButton('btn-mobile-tab-terminal', {
-    active: activeTab === 'terminal',
-    hidden: activeSessionId ? !isTabAvailable(activeSessionId, 'terminal') : true,
-    label: terminalLabel,
-  });
-  syncMobileActionButton('btn-mobile-tab-agent', {
-    active: activeTab === 'agent',
-    hidden: !agentVisible,
-    label: agentLabel,
-  });
-  syncMobileActionButton('btn-mobile-tab-files', {
-    active: activeTab === 'files',
-    label: t('sessionTabs.files'),
-  });
-  syncMobileActionButton('btn-mobile-strip-terminal', {
-    active: activeTab === 'terminal',
-    hidden: activeSessionId ? !isTabAvailable(activeSessionId, 'terminal') : true,
-    label: terminalLabel,
-  });
-  syncMobileActionButton('btn-mobile-strip-agent', {
-    active: activeTab === 'agent',
-    hidden: !agentVisible,
-    label: agentLabel,
-  });
-  syncMobileActionButton('btn-mobile-strip-files', {
-    active: activeTab === 'files',
-    label: t('sessionTabs.files'),
-  });
+  setMobileTabsVisible(!!activeSessionId || !!standalone);
+  const desktop = standalone ?? getDesktopTarget(activeSession);
+  for (const prefix of mobileTabPrefixes) {
+    syncMobileActionButton(prefix + 'terminal', {
+      active: activeTab === 'terminal',
+      hidden: !activeSessionId || !isTabAvailable(activeSessionId, 'terminal'),
+      label: terminalLabel,
+    });
+    syncMobileActionButton(prefix + 'agent', {
+      active: activeTab === 'agent',
+      hidden:
+        !activeSessionId ||
+        resolveSessionSurfaceMode(activeSession) !== 'agent' ||
+        !isTabAvailable(activeSessionId, 'agent'),
+      label: agentLabel,
+    });
+    syncMobileActionButton(prefix + 'files', {
+      active: activeTab === 'files',
+      hidden: !activeSessionId,
+      label: t('sessionTabs.files'),
+    });
+    syncMobileActionButton(prefix + 'desktop', {
+      active: activeTab === 'desktop',
+      hidden: !desktop,
+      label: desktop?.protocol.toUpperCase() ?? '',
+    });
+  }
 }
 
-export function activateMobileTab(tab: MobileSessionTab): void {
+export function activateMobileTab(tab: SessionTabId): void {
   const activeId = $activeSessionId.get();
-  if (!activeId) {
+  if (!activeId || getStandaloneDesktop()) {
     return;
   }
 
-  if (tab === 'agent' && !isTabAvailable(activeId, 'agent')) {
+  if (!isTabAvailable(activeId, tab)) {
     return;
   }
 
@@ -82,6 +85,18 @@ export function closeMobileActionsMenu(): void {
 }
 
 export function bindMobileActionsMenu(): void {
+  onDesktopStateChange(syncMobileTabActionState);
+  for (const prefix of mobileTabPrefixes) {
+    const button = document.getElementById(prefix + 'desktop');
+    if (button instanceof HTMLButtonElement) {
+      bindPeerMenu(button, () => {
+        const standalone = getStandaloneDesktop();
+        if (standalone) return standalone.nodeId;
+        const activeId = $activeSessionId.get();
+        return activeId ? getDesktopTarget(getSession(activeId))?.peer.nodeId : undefined;
+      });
+    }
+  }
   let previousSurface = '';
   $sessionList.subscribe((sessions) => {
     const activeId = $activeSessionId.get();
