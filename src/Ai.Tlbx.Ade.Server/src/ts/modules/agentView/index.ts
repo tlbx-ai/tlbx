@@ -1,6 +1,6 @@
 import { requireNativeAgentConsent } from '../appServerControl/nativeAiConsent';
 import { isRemoteSessionUnavailable } from '../sidebar/remotePeersState';
-import { retainHistoryWheelOverflow, resumeHistoryWheelMotion } from './historyWheel';
+import { retainHistoryWheelOverflow } from './historyWheel';
 import { syncAppServerControlGoal } from '../appServerControl/goals';
 /* eslint-disable max-lines -- AppServerControl activation/runtime orchestration remains consolidated here until the active path is split into smaller modules. */
 import { createLogger } from '../logging';
@@ -50,7 +50,7 @@ import {
   setHistoryScrollMode,
   stabilizeHistoryEntryOrder,
 } from './historyViewport';
-import { resolveHistoryWindowViewportWidth } from './historyMeasurements';
+import { clearHistoryLayout, resolveHistoryWindowViewportWidth } from './historyMeasurements';
 import { createAgentHistoryDom } from './historyDom';
 import { syncAgentSessionTools, removeAgentSessionTools } from './sessionTools';
 import { filterReadingHistory, showAgentTechnicalDetails } from './historyVisibility';
@@ -1773,8 +1773,13 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
       return;
     }
 
-    current.historyLastUserScrollIntentAt = Date.now();
-    if (!wheel) current.historyPendingWheelDeltaPx = 0;
+    const now = Date.now();
+    if (
+      !wheel ||
+      now - current.historyLastUserScrollIntentAt > USER_HISTORY_SCROLL_INTENT_WINDOW_MS
+    )
+      current.historyPendingWheelDeltaPx = 0;
+    current.historyLastUserScrollIntentAt = now;
     if (releaseJump) {
       clearHistoryJumpTarget(current);
       current.historyNavigatorDragMapping = null;
@@ -2555,6 +2560,7 @@ function releaseHiddenAppServerControlRenderState(state: SessionAppServerControl
   state.historyViewportCommitPending = false;
   state.historyWindowOnlyRenderPending = false;
   delete state.historyLastRenderedSequence;
+  clearHistoryLayout(state);
   state.historyEntries = [];
   state.historyMeasurementObserver?.disconnect();
   state.historyObservedNodes?.clear();
@@ -2928,10 +2934,8 @@ async function syncHistoryWindowToViewport(
     return;
   }
 
-  const hasAnchor = historyRender.captureHistoryViewportAnchor(state);
-  const anchorAbsoluteIndex = hasAnchor
-    ? (state.pendingHistoryPrependAnchor?.absoluteIndex ?? null)
-    : null;
+  // Planning a fetch must not lock the reader while native scrolling continues.
+  const anchorAbsoluteIndex = historyRender.readHistoryReaderAnchor(state)?.absoluteIndex ?? null;
   const navigationDirection =
     Date.now() - state.historyLastUserScrollIntentAt <= USER_HISTORY_SCROLL_INTENT_WINDOW_MS
       ? state.historyLastUserScrollDirection < 0
@@ -2985,13 +2989,6 @@ async function syncHistoryWindowToViewport(
   }
 
   const isBackwardShift = requestedWindow.startIndex < state.historyWindowStart;
-  const isWindowShift =
-    requestedWindow.startIndex !== state.historyWindowStart ||
-    requestedWindow.count !== state.historyWindowCount;
-  if (isWindowShift && hasAnchor && !state.historyAutoScrollPinned) {
-    setHistoryScrollMode(state, 'restore-anchor');
-    state.historyNavigatorMode = 'browse';
-  }
   state.refreshInFlight = true;
   try {
     const windowRevision = issueHistoryWindowRevision(sessionId, state);
@@ -3003,18 +3000,6 @@ async function syncHistoryWindowToViewport(
       windowRevision,
     );
     traceAppServerControlHistoryFetch(sessionId, nextSnapshot, 'scroll');
-    historyRender.captureHistoryViewportAnchor(state);
-    const latestAnchorIndex = state.pendingHistoryPrependAnchor?.absoluteIndex;
-    if (
-      latestAnchorIndex != null &&
-      (latestAnchorIndex < nextSnapshot.historyWindowStart ||
-        latestAnchorIndex >= nextSnapshot.historyWindowEnd)
-    ) {
-      // A direction change outran the requested overlap. Keep the current rows and request its new window.
-      state.pendingHistoryPrependAnchor = null;
-      state.historyViewportSyncPending = true;
-      return;
-    }
     if (!isAppServerControlViewVisible(sessionId)) {
       state.pendingHistoryPrependAnchor = null;
       state.historyViewportSyncPending = false;
@@ -3197,6 +3182,8 @@ function acceptPendingHistoryViewportSnapshot(
   const pendingWindow = state.historyPendingViewportSnapshot;
   if (pendingWindow) {
     state.historyPendingViewportSnapshot = null;
+    if (Date.now() - state.historyLastUserScrollIntentAt > USER_HISTORY_SCROLL_INTENT_WINDOW_MS)
+      state.historyPendingWheelDeltaPx = 0;
     historyRender.captureHistoryViewportAnchor(state);
     const anchorIndex = state.pendingHistoryPrependAnchor?.absoluteIndex;
     if (
@@ -3207,6 +3194,10 @@ function acceptPendingHistoryViewportSnapshot(
       state.pendingHistoryPrependAnchor = null;
       state.historyViewportSyncPending = true;
     } else {
+      if (anchorIndex != null && !state.historyAutoScrollPinned) {
+        setHistoryScrollMode(state, 'restore-anchor');
+        state.historyNavigatorMode = 'browse';
+      }
       applyFetchedAppServerControlHistoryWindow(sessionId, state, pendingWindow);
     }
   }
@@ -3218,13 +3209,6 @@ function completePendingHistoryViewportCommit(
 ): void {
   if (state.historyViewportCommitPending) {
     state.historyViewportCommitPending = false;
-    if (resumeHistoryWheelMotion(state)) {
-      scheduleHistoryRender(sessionId);
-      syncHistoryProgressNavigator(sessionId, {
-        refreshAnchorFromViewport: true,
-        refreshVisibleRange: true,
-      });
-    }
     if (
       !flushQueuedHistoryNavigatorRequest(sessionId, state) &&
       !flushQueuedRefreshViewportSync(sessionId, state)

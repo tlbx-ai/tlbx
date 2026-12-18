@@ -59,7 +59,7 @@ export interface VirtualizerMeasuredItemChange {
 
 type SizeResolver<TItem> = (item: TItem, index: number) => number;
 
-interface LayoutModel {
+export interface LayoutModel {
   prefixSizes: number[];
   totalSize: number;
 }
@@ -107,7 +107,7 @@ function resolveMedian(sample: readonly number[], fallback: number): number {
   return numericSample[Math.floor(numericSample.length / 2)] ?? fallback;
 }
 
-function buildLayoutModel<TItem>(
+export function buildLayoutModel<TItem>(
   items: ReadonlyArray<TItem>,
   resolveItemSize: SizeResolver<TItem>,
 ): LayoutModel {
@@ -126,7 +126,10 @@ function buildLayoutModel<TItem>(
   };
 }
 
-function findFirstIntersectingIndex(prefixSizes: readonly number[], targetTop: number): number {
+export function findFirstIntersectingIndex(
+  prefixSizes: readonly number[],
+  targetTop: number,
+): number {
   let low = 1;
   let high = prefixSizes.length - 1;
   while (low < high) {
@@ -266,13 +269,14 @@ export function computeVisibleRange<TItem>(args: {
   clientHeight: number;
   overscanItems?: number;
   resolveItemSize: SizeResolver<TItem>;
+  layout?: LayoutModel | undefined;
 }): VirtualizerIndexRange {
   const { items, scrollTop, clientHeight, overscanItems = 0, resolveItemSize } = args;
   if (items.length === 0) {
     return { start: 0, end: 0 };
   }
 
-  const layout = buildLayoutModel(items, resolveItemSize);
+  const layout = args.layout ?? buildLayoutModel(items, resolveItemSize);
   const visibleStart = findFirstIntersectingIndex(layout.prefixSizes, scrollTop);
   const visibleEnd = Math.max(
     visibleStart + 1,
@@ -292,11 +296,12 @@ export function computeVirtualWindow<TItem>(args: {
   overscanItems?: number;
   overscanPx?: number;
   resolveItemSize: SizeResolver<TItem>;
+  layout?: LayoutModel | undefined;
 }): VirtualizerWindow {
   const { items, resolveItemSize, scrollTop, clientHeight } = args;
   if (items.length === 0) return { start: 0, end: 0, topSpacerPx: 0, bottomSpacerPx: 0 };
   // Build once: range lookup and spacer geometry share the same prefix sums.
-  const layout = buildLayoutModel(items, resolveItemSize);
+  const layout = args.layout ?? buildLayoutModel(items, resolveItemSize);
   const visibleStart = findFirstIntersectingIndex(layout.prefixSizes, scrollTop);
   const visibleEnd = Math.max(
     visibleStart + 1,
@@ -421,6 +426,7 @@ export function resolveKernelWindowRequest<TItem>(args: {
   retainedWindow: VirtualizerRetainedWindowDescriptor;
   fetchAheadItems: number;
   resolveItemSize: SizeResolver<TItem>;
+  layout?: LayoutModel | undefined;
   resolveAbsoluteIndex?: (item: TItem, relativeIndex: number) => number;
   edgeDirection?: 'earlier' | 'later' | null;
   navigationDirection?: 'earlier' | 'later' | null | undefined;
@@ -433,6 +439,7 @@ export function resolveKernelWindowRequest<TItem>(args: {
 
   const visibleRange = computeVisibleRange({
     items,
+    layout: args.layout,
     scrollTop: Math.max(0, viewportMetrics.scrollTop),
     clientHeight: Math.max(1, viewportMetrics.clientHeight),
     overscanItems: 0,

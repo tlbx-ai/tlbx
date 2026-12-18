@@ -9,6 +9,7 @@ import type {
 import { DEFAULT_APP_SERVER_CONTROL_HISTORY_VIRTUALIZER_CONFIG } from './historyVirtualizer';
 import {
   buildVirtualizerWindowKey,
+  type LayoutModel,
   computeVirtualWindow as computeVirtualizerWindow,
 } from '../../utils/virtualizer';
 
@@ -119,13 +120,15 @@ export function computeHistoryVirtualWindow(
   clientHeight: number,
   clientWidth = typeof window === 'undefined' ? 960 : window.innerWidth,
   resolveEntryHeight?: HistoryHeightResolver,
+  layout?: LayoutModel,
 ): HistoryVirtualWindow {
   const resolveHeight =
     resolveEntryHeight ??
     ((entry: AppServerControlHistoryEntry) => estimateHistoryEntryHeight(entry, clientWidth));
   const smallWindowFits =
     entries.length <= HISTORY_VIRTUALIZE_AFTER &&
-    entries.reduce((height, entry, index) => height + resolveHeight(entry, index), 0) <=
+    (layout?.totalSize ??
+      entries.reduce((height, entry, index) => height + resolveHeight(entry, index), 0)) <=
       clientHeight * 4;
   if (smallWindowFits) {
     return {
@@ -138,6 +141,7 @@ export function computeHistoryVirtualWindow(
 
   return computeVirtualizerWindow({
     items: entries,
+    layout,
     scrollTop,
     clientHeight,
     overscanItems: APP_SERVER_CONTROL_HISTORY_OVERSCAN_ITEMS,
@@ -172,10 +176,13 @@ export function resolveHistoryRenderScrollTop(
   anchor: { entryId: string; topOffsetPx: number } | null | undefined,
   resolveHeight: HistoryHeightResolver,
   paddingTop = 0,
+  layout?: LayoutModel,
 ): number {
   if (!anchor) return scrollTop;
   const index = entries.findIndex((entry) => entry.id === anchor.entryId);
   if (index < 0) return scrollTop;
+  const offset = layout?.prefixSizes[index];
+  if (offset !== undefined) return Math.max(0, paddingTop + offset - anchor.topOffsetPx);
   let prefix = paddingTop;
   for (let i = 0; i < index; i++) {
     const entry = entries[i];

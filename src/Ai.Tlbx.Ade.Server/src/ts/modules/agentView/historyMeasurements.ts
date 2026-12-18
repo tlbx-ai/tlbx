@@ -1,7 +1,13 @@
 import { estimateHistoryEntryHeight, resolveHistoryBodyPresentation } from './historyContent';
 import { isFileChangeHistoryEntry } from './historyVisibility';
-import type { AppServerControlHistoryEntry, SessionAppServerControlViewState } from './types';
+import type {
+  HistoryVirtualWindow,
+  AppServerControlHistoryEntry,
+  SessionAppServerControlViewState,
+} from './types';
 import {
+  buildLayoutModel,
+  type LayoutModel,
   activateVirtualizerMeasurementBucket,
   recordMeasuredItemSize,
   resolveRepresentativeItemSize,
@@ -9,6 +15,47 @@ import {
   resolveVirtualizerViewportWidth,
   type VirtualizerMeasurementState,
 } from '../../utils/virtualizer';
+
+interface HistoryLayout extends LayoutModel {
+  mounted?: HistoryVirtualWindow;
+  entries: readonly AppServerControlHistoryEntry[];
+  width: number;
+  paddingTop: number;
+  orders: Map<string, number>;
+}
+
+// Only the current retained page is indexed. A new projection or measurement
+// replaces it; ordinary scroll frames and page requests share its prefix sums.
+const historyLayouts = new WeakMap<SessionAppServerControlViewState, HistoryLayout>();
+
+export function clearHistoryLayout(state: SessionAppServerControlViewState): void {
+  historyLayouts.delete(state);
+}
+
+export function historyLayout(
+  state: SessionAppServerControlViewState,
+  width: number,
+  refresh = false,
+): HistoryLayout {
+  const entries = state.historyEntries;
+  const cached = historyLayouts.get(state);
+  if (!refresh && cached?.entries === entries && cached.width === width) return cached;
+  const viewport = state.historyViewport;
+  const layout = {
+    ...buildLayoutModel(entries, (entry) => resolveHistoryViewportEntryHeight(entry, state, width)),
+    entries,
+    width,
+    paddingTop:
+      viewport && typeof getComputedStyle === 'function'
+        ? parseFloat(getComputedStyle(viewport).paddingTop) || 0
+        : 0,
+    orders: new Map(
+      (state.snapshot?.history ?? []).map((row) => [row.entryId, row.order] as const),
+    ),
+  };
+  historyLayouts.set(state, layout);
+  return layout;
+}
 
 function ensureMeasurementBucketState(state: SessionAppServerControlViewState): void {
   const mutableState = state as {
@@ -97,6 +144,7 @@ export function recordHistoryMeasuredHeight(
   const adapter = createMeasurementStateAdapter(state);
   const changed = recordMeasuredItemSize(adapter, entryId, measuredHeight, clientWidth);
   syncMeasurementStateAdapter(state, adapter);
+  if (changed) historyLayouts.delete(state);
   return changed;
 }
 
