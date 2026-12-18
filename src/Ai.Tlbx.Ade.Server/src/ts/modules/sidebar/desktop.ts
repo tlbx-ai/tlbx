@@ -1,7 +1,9 @@
 import { ASSET_VERSION } from '../../constants';
 import { dom } from '../../state';
+import { $activeSessionId } from '../../stores';
 import { createWsUrl } from '../../utils/websocket';
 import { t } from '../i18n';
+import { getLayoutRoot, isLayoutActive } from '../layout';
 import { wrapConnectWorkspaceUrl } from '../web/connectPreview';
 import type { SidebarRemotePeer } from './remotePeersState';
 
@@ -145,6 +147,9 @@ function hideOtherWorkspaceViews(): void {
   area.querySelectorAll(':scope > .session-wrapper').forEach((el) => {
     el.classList.add('hidden');
   });
+  if (isLayoutActive()) {
+    getLayoutRoot()?.classList.add('hidden');
+  }
   for (const id of ['empty-state', 'settings-view', 'operator-view', 'action-graphs-view']) {
     document.getElementById(id)?.classList.add('hidden');
   }
@@ -153,10 +158,19 @@ function hideOtherWorkspaceViews(): void {
 function restoreUnderlyingWorkspace(): void {
   const area = dom.terminalsArea;
   if (!area) return;
-  const activeWrapper = area.querySelector<HTMLElement>(':scope > .session-wrapper.active');
-  if (activeWrapper) {
-    activeWrapper.classList.remove('hidden');
+  if (isLayoutActive()) {
+    getLayoutRoot()?.classList.remove('hidden');
     return;
+  }
+  const activeSessionId = $activeSessionId.get();
+  if (activeSessionId) {
+    const wrappers = area.querySelectorAll<HTMLElement>(':scope > .session-wrapper');
+    for (const wrapper of wrappers) {
+      if (wrapper.getAttribute('data-session-id') === activeSessionId) {
+        wrapper.classList.remove('hidden');
+        return;
+      }
+    }
   }
   const anyWrapper = area.querySelector<HTMLElement>(':scope > .session-wrapper');
   if (anyWrapper) {

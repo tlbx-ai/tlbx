@@ -17,6 +17,7 @@ import {
 import { initializeComputerUseBar } from './computerUseBar';
 import { initializeElevatedBar } from './elevatedBar';
 import { initializeSecretPromptBar } from './secretPromptBar';
+import { isDesktopWorkspaceVisible, onDesktopStateChange } from '../sidebar/desktop';
 import {
   enqueuePendingComposerPrompt,
   initializePendingPromptBar,
@@ -441,6 +442,7 @@ function isFooterSuppressed(): boolean {
     $settingsOpen.get() ||
     $actionGraphsOpen.get() ||
     $globalHistoryOpen.get() ||
+    isDesktopWorkspaceVisible() ||
     Boolean($layout.get().root) ||
     (!!sessionId && getActiveTab(sessionId) === 'files')
   );
@@ -1687,6 +1689,9 @@ export function initSmartInput(): void {
 
   $layout.subscribe(() => {
     closeTiledPopovers();
+    syncSmartInputVisibility();
+  });
+  onDesktopStateChange(() => {
     syncSmartInputVisibility();
   });
 
