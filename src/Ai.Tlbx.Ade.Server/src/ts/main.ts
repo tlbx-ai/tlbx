@@ -145,6 +145,7 @@ import {
   suspendAppServerControlForBrowserBackground,
   showAppServerControlDebugScenario,
 } from './modules/agentView';
+import { initDesktopTabs } from './modules/sidebar/desktop';
 import {
   activateMobileTab,
   bindMobileActionsMenu,
@@ -409,6 +410,9 @@ async function init(): Promise<void> {
 
   registerCallbacks();
   initSessionTabs();
+  initDesktopTabs((id) => {
+    selectSession(id, { focusTerminal: false, openDesktop: true });
+  });
   bindBrowserSurfaceActivityReporting();
   initAgentView();
   initFileBrowser();
@@ -627,6 +631,7 @@ function bindTerminalVisibilitySync(): void {
 function bindBrowserSurfaceActivityReporting(): void {
   const reportActiveSurface = (sessionId: string): void => {
     if ($activeSessionId.get() === sessionId) {
+      syncMobileTabActionState();
       reportBrowserActivity(undefined, true);
     }
   };
@@ -634,6 +639,7 @@ function bindBrowserSurfaceActivityReporting(): void {
   onTabActivated('terminal', reportActiveSurface);
   onTabActivated('agent', reportActiveSurface);
   onTabActivated('files', reportActiveSurface);
+  onTabActivated('desktop', reportActiveSurface);
 }
 
 function bindTabIdentityCollisionRecovery(): void {
@@ -1186,6 +1192,12 @@ function bindEvents(): void {
   });
   bindClick('btn-mobile-strip-files', () => {
     activateMobileTab('files');
+  });
+  bindClick('btn-mobile-tab-desktop', () => {
+    activateMobileTab('desktop');
+  });
+  bindClick('btn-mobile-strip-desktop', () => {
+    activateMobileTab('desktop');
   });
   bindClick('btn-mobile-web', () => {
     // Sync the session's preview list first so opening the dock can reuse an

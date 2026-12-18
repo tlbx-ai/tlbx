@@ -1275,8 +1275,8 @@ function getCurrentActiveSurface(): string | null {
   }
 
   const activeTab = getActiveTab(sessionId);
-  if (activeTab === 'files') {
-    return 'files';
+  if (activeTab === 'files' || activeTab === 'desktop') {
+    return activeTab;
   }
 
   if (

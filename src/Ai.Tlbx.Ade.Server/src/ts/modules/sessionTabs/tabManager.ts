@@ -34,6 +34,7 @@ import {
   revealTerminalPresentation,
 } from '../terminal/scaling';
 import { t } from '../i18n';
+import { getDesktopTarget, desktopTabTitle } from '../sidebar/remotePeersState';
 import { getAgentSurfaceLabel, resolveSessionSurfaceMode } from '../sessionSurface';
 import {
   clearRememberedSessionState,
@@ -100,6 +101,7 @@ function resolvePrimaryTab(
 }
 
 function getTabDisplayLabel(session: Session | null | undefined, tab: SessionTabId): string {
+  if (tab === 'desktop') return getDesktopTarget(session)?.protocol.toUpperCase() ?? '';
   if (tab === 'agent') {
     return getAgentSurfaceLabel(session);
   }
@@ -173,7 +175,7 @@ export function ensureSessionWrapper(sessionId: string): SessionTabState {
   const panelsContainer = document.createElement('div');
   panelsContainer.className = 'session-tab-panels';
 
-  const tabs: SessionTabId[] = ['terminal', 'agent', 'files'];
+  const tabs: SessionTabId[] = ['terminal', 'agent', 'files', 'desktop'];
   const panels = {} as Record<SessionTabId, HTMLDivElement>;
 
   for (const tabId of tabs) {
@@ -271,6 +273,7 @@ export function getActiveTab(sessionId: string): SessionTabId {
  * current session is not supposed to expose.
  */
 export function isTabAvailable(sessionId: string, tab: SessionTabId): boolean {
+  if (tab === 'desktop') return !!getDesktopTarget(getSessionById(sessionId));
   const state = sessionTabStates.get(sessionId);
   if (!state) {
     if (tab === 'files') {
@@ -307,10 +310,38 @@ export function syncSessionTabCapabilities(
   setTabVisible(state.tabBar, 'terminal', primaryTab === 'terminal');
   setTabVisible(state.tabBar, 'agent', primaryTab === 'agent');
 
-  if (state.activeTab !== 'files' && state.activeTab !== primaryTab) {
+  const desktop = getDesktopTarget(session);
+  setTabVisible(state.tabBar, 'desktop', !!desktop);
+  if (desktop)
+    setTabLabel(
+      state.tabBar,
+      'desktop',
+      desktop.protocol.toUpperCase(),
+      desktopTabTitle(desktop.peer, desktop.protocol),
+    );
+  if (state.activeTab === 'desktop') {
+    if (!desktop) returnFromDesktop(sessionId);
+  } else if (state.activeTab !== 'files' && state.activeTab !== primaryTab) {
     switchTab(sessionId, primaryTab);
     return;
   }
+}
+
+export function refreshDesktopTabs(): void {
+  for (const session of $sessionList.get()) {
+    syncSessionTabCapabilities(session.id, session);
+  }
+}
+
+export function returnFromDesktop(sessionId: string): void {
+  if (getActiveTab(sessionId) !== 'desktop') return;
+  const session = getSessionById(sessionId);
+  // Remote agent sessions have no PTY whose teardown would remove the panel.
+  if (!session) {
+    destroySessionWrapper(sessionId);
+    return;
+  }
+  switchTab(sessionId, resolveInitialTab(sessionId, session));
 }
 
 /**
@@ -363,7 +394,8 @@ export function switchTab(
   state.wrapper.dataset.activeTab = tab;
   state.panels[tab].classList.add('active');
   setActiveTab(state.tabBar, tab);
-  persistSessionTab(sessionId, tab);
+  // Keep the return tab, and never initiate remote access on page reload.
+  if (tab !== 'desktop') persistSessionTab(sessionId, tab);
 
   invokeTabActivated(sessionId, tab, state.panels[tab]);
 
@@ -390,7 +422,9 @@ export function switchTab(
           applyTerminalScalingSync(termState);
         }
 
-        termState.terminal.focus();
+        if ($activeSessionId.get() === sessionId && state.activeTab === 'terminal') {
+          termState.terminal.focus();
+        }
       });
     }
   }

@@ -3,6 +3,7 @@ import {
   retryPendingAgentSubscription,
 } from '../../api/appServerControlWebSocket';
 import type { Session } from '../../types';
+import { t } from '../i18n';
 
 export interface SidebarRemotePeer {
   nodeId: string;
@@ -160,6 +161,39 @@ export function getSidebarLocalServer(): Readonly<typeof localServer> {
 
 export function getSidebarRemotePeers(): ReadonlyArray<SidebarRemotePeer> {
   return cachedPeers;
+}
+
+export function getSidebarServer(nodeId: string): SidebarRemotePeer | undefined {
+  if (nodeId)
+    return cachedPeers.find((p) => p.nodeId === nodeId && p.online && p.requiresLogin === false);
+  return {
+    ...localServer,
+    nodeId,
+    online: true,
+    version: null,
+    sessionCount: 0,
+    needsAttention: false,
+  };
+}
+
+export type DesktopProtocol = 'vnc' | 'rdp';
+
+export function desktopTabTitle(peer: SidebarRemotePeer, protocol: DesktopProtocol): string {
+  return [protocol.toUpperCase(), peer.name, t('desktop.tabMenu')].filter(Boolean).join(' · ');
+}
+
+export function desktopProtocol(peer: SidebarRemotePeer): DesktopProtocol | null {
+  const os = peer.os ?? '';
+  if (/^win(?:dows|\d|\s)/i.test(os)) return 'rdp';
+  if (/^(?:linux|macOS)\b/i.test(os)) return 'vnc';
+  return null;
+}
+
+export function getDesktopTarget(session: Session | null | undefined) {
+  if (!session) return null;
+  const peer = getSidebarServer(session.originPeerNodeId ?? '');
+  const protocol = peer && desktopProtocol(peer);
+  return peer && protocol ? { peer, protocol } : null;
 }
 
 export function isRemoteSessionUnavailable(session: Session | null | undefined): boolean {

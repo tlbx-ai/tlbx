@@ -15,12 +15,14 @@ import {
 } from '../../stores';
 import { getHubSidebarSections } from '../hub/runtime';
 import { t } from '../i18n';
+import { syncMobileTabActionState } from '../sessionTabs/mobileActions';
 import { bindPeerMenu, createPeerLogin, patchPeerMenu } from './remotePeerLogin';
 import {
   getActiveDesktopForPeer,
   isDesktopWorkspaceVisible,
   onDesktopStateChange,
   patchPeerHeaderDesktopBadge,
+  refreshDesktopPeers,
   tryActivatePeerDesktop,
 } from './desktop';
 import { addProcessStateListener, getForegroundInfo } from '../process';
@@ -172,15 +174,13 @@ export function initializeSessionList(): void {
   });
   window.addEventListener('resize', closeMobileSessionActionMenu);
   window.addEventListener('orientationchange', closeMobileSessionActionMenu);
-  $terminalSizeControls.subscribe(() => {
-    renderSessionList();
-  });
+  $terminalSizeControls.subscribe(renderSessionList);
   initSidebarRemotePeers(() => {
+    refreshDesktopPeers();
+    syncMobileTabActionState();
     renderSessionList();
   });
-  onDesktopStateChange(() => {
-    renderSessionList();
-  });
+  onDesktopStateChange(renderSessionList);
 }
 
 export function setSessionListCallbacks(nextCallbacks: SessionListCallbacks): void {
@@ -480,7 +480,7 @@ function createSidebarSessionNode(
   const item = document.createElement('div');
   configureSidebarSessionNode(item, entry, reorderScope, isReorderable);
   item.addEventListener('click', (event) => {
-    callbacks?.onSelect(entry.id, { userInitiated: event.isTrusted, returnFromFiles: true });
+    callbacks?.onSelect(entry.id, { userInitiated: event.isTrusted, returnToPrimary: true });
     callbacks?.onCloseSidebar();
   });
 

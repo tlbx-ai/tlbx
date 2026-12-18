@@ -243,7 +243,9 @@ let syncElevatedBar: (() => void) | null = null;
 let syncSecretPromptBar: (() => void) | null = null;
 
 function hasApprovalBarVisible(): boolean {
-  return computerUseVisible || elevatedVisible || secretPromptVisible;
+  return (
+    !isDesktopWorkspaceVisible() && (computerUseVisible || elevatedVisible || secretPromptVisible)
+  );
 }
 let syncPendingPromptBar: (() => void) | null = null;
 let composerExpandBtn: HTMLButtonElement | null = null;
