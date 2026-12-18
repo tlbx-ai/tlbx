@@ -1,6 +1,5 @@
 /**
- * Per-session Pending Prompt queue bar docked above the composer for harnesses
- * that do not support non-interrupting mid-turn steering in the active session.
+ * Per-session prompt queue for host startup and turns without native steering.
  *
  * Prompts submitted while a turn is running stay safely queued as pending and
  * auto-dispatch once the current turn finishes, while offering an explicit
@@ -8,6 +7,11 @@
  */
 
 import type { AppServerControlComposerDraftAttachment } from './appServerControlAttachments';
+import {
+  APP_SERVER_CONTROL_QUICK_SETTINGS_CHANGED_EVENT,
+  getAppServerControlStartupState,
+  type AppServerControlQuickSettingsChangedEventDetail,
+} from '../appServerControl/quickSettings';
 import type { SmartInputComposerDraft } from './smartInputComposerDraft';
 import {
   APP_SERVER_CONTROL_TURN_STATE_CHANGED_EVENT,
@@ -32,7 +36,7 @@ export interface PendingPromptBarArgs {
     sessionId: string,
     item: PendingComposerPrompt,
     options: PendingPromptDispatchOptions,
-  ) => void;
+  ) => Promise<void>;
   onEdit?: (sessionId: string, item: PendingComposerPrompt) => void;
 }
 
@@ -92,6 +96,14 @@ export function shiftPendingComposerPrompt(sessionId: string): PendingComposerPr
   return next;
 }
 
+export function transferPendingComposerPrompts(from: string, to: string): void {
+  const pending = queues.get(from);
+  if (!pending || from === to) return;
+  queues.delete(from);
+  queues.set(to, [...pending, ...(queues.get(to) ?? [])]);
+  notifyChanged(to);
+}
+
 export function clearPendingComposerPrompts(sessionId: string): void {
   if (queues.delete(sessionId)) notifyChanged(sessionId);
 }
@@ -141,7 +153,11 @@ function createPromptRow(
   const actions = document.createElement('div');
   actions.className = 'pending-prompt-actions';
 
-  if (index === 0) {
+  if (
+    index === 0 &&
+    getAppServerControlStartupState(sessionId) === 'ready' &&
+    hasInterruptibleAppServerControlTurnWork(sessionId)
+  ) {
     const sendNowBtn = document.createElement('button');
     sendNowBtn.type = 'button';
     sendNowBtn.className = 'agent-view-btn pending-prompt-send-now-btn';
@@ -149,7 +165,7 @@ function createPromptRow(
     sendNowBtn.title = 'Interrupt the currently running task and send this prompt immediately';
     sendNowBtn.addEventListener('click', () => {
       const removed = removePendingComposerPrompt(sessionId, item.id);
-      if (removed) args.onDispatch(sessionId, removed, { interruptActiveTurn: true });
+      if (removed) void args.onDispatch(sessionId, removed, { interruptActiveTurn: true });
     });
     actions.append(sendNowBtn);
   }
@@ -203,18 +219,15 @@ export function initializePendingPromptBar(args: PendingPromptBarArgs): () => vo
   };
 
   const flushIfIdle = (sessionId: string): void => {
-    if (!sessionId || dispatchingSessions.has(sessionId)) return;
+    if (!queues.has(sessionId) || dispatchingSessions.has(sessionId)) return;
+    if (getAppServerControlStartupState(sessionId) !== 'ready') return;
     if (hasInterruptibleAppServerControlTurnWork(sessionId)) return;
     const next = shiftPendingComposerPrompt(sessionId);
     if (!next) return;
     dispatchingSessions.add(sessionId);
-    try {
-      args.onDispatch(sessionId, next, { interruptActiveTurn: false });
-    } finally {
-      queueMicrotask(() => {
-        dispatchingSessions.delete(sessionId);
-      });
-    }
+    void args.onDispatch(sessionId, next, { interruptActiveTurn: false }).finally(() => {
+      dispatchingSessions.delete(sessionId);
+    });
   };
 
   const onTurnStateChanged = (event: Event): void => {
@@ -226,6 +239,21 @@ export function initializePendingPromptBar(args: PendingPromptBarArgs): () => vo
     sync();
   };
 
+  window.addEventListener(APP_SERVER_CONTROL_QUICK_SETTINGS_CHANGED_EVENT, (event) => {
+    const { sessionId, source } = (
+      event as CustomEvent<AppServerControlQuickSettingsChangedEventDetail>
+    ).detail;
+    if (!queues.has(sessionId)) return;
+    if (source === 'remove') {
+      clearPendingComposerPrompts(sessionId);
+      return;
+    }
+    // Let the history update finish binding the actual session and its turn before delivery.
+    queueMicrotask(() => {
+      flushIfIdle(sessionId);
+      sync();
+    });
+  });
   window.addEventListener(CHANGED_EVENT, sync);
   window.addEventListener(APP_SERVER_CONTROL_TURN_STATE_CHANGED_EVENT, onTurnStateChanged);
   sync();

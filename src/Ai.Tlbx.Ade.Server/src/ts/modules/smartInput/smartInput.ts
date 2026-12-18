@@ -19,7 +19,9 @@ import { initializeElevatedBar } from './elevatedBar';
 import { initializeSecretPromptBar } from './secretPromptBar';
 import { isDesktopWorkspaceVisible, onDesktopStateChange } from '../sidebar/desktop';
 import {
+  clearPendingComposerPrompts,
   enqueuePendingComposerPrompt,
+  getPendingComposerPrompts,
   initializePendingPromptBar,
   type PendingComposerPrompt,
 } from './pendingPromptBar';
@@ -887,14 +889,12 @@ function syncRichComposerInputLock(): void {
   const sessionId = $activeSessionId.get();
   const appServerActive = Boolean(sessionId && isAppServerControlActiveSession(sessionId));
   const startupState = sessionId ? getAppServerControlStartupState(sessionId) : 'loading';
-  const optimistic = canUseOptimisticAppServerControlSurface(sessionId, startupState);
   const resuming = appServerActive && startupState === 'resuming';
   const submitting = Boolean(
     sessionId && richComposer?.isActive(sessionId) && richComposer.isSubmitting(sessionId),
   );
   const locked = resuming || submitting;
-  if (sendBtn)
-    sendBtn.disabled = appServerActive && (locked || (startupState !== 'ready' && !optimistic));
+  if (sendBtn) sendBtn.disabled = appServerActive && (locked || startupState === 'failed');
   if (footerDock) footerDock.dataset.appServerControlResuming = resuming ? 'true' : 'false';
   setComposerMediaInputsDisabled(locked);
 }
@@ -2526,7 +2526,7 @@ function createDockedDOM(): void {
     host: dockedBar,
     activeSession: () => $activeSessionId.get(),
     onDispatch: (sessionId, item) => {
-      dispatchPreparedRichComposerTurn(sessionId, item, activeTextarea);
+      return dispatchPreparedRichComposerTurn(sessionId, item, activeTextarea);
     },
     onEdit: (sessionId, item) => {
       if ($activeSessionId.get() !== sessionId || !activeTextarea) return;
@@ -3807,7 +3807,7 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
   if (
     !editor ||
     editor.isSubmitting(sessionId) ||
-    (startupState !== 'ready' && !canUseOptimisticAppServerControlSurface(sessionId, startupState))
+    (startupState !== 'ready' && startupState !== 'loading')
   )
     return;
   let handledCommand = false;
@@ -3860,10 +3860,15 @@ function dispatchOrQueueRichComposerTurn(
     enqueuePendingComposerPrompt(sessionId, item);
     return;
   }
-  dispatchPreparedRichComposerTurn(sessionId, item, ta);
+  void dispatchPreparedRichComposerTurn(sessionId, item, ta);
 }
 
 function shouldQueuePendingPrompt(sessionId: string): boolean {
+  if (
+    getAppServerControlStartupState(sessionId) !== 'ready' ||
+    getPendingComposerPrompts(sessionId).length
+  )
+    return true;
   if (!hasInterruptibleAppServerControlTurnWork(sessionId)) return false;
   const provider =
     getAppServerControlActiveProvider(sessionId) ??
@@ -3875,7 +3880,7 @@ function dispatchPreparedRichComposerTurn(
   sessionId: string,
   item: PendingComposerPrompt,
   ta: HTMLTextAreaElement | null,
-): void {
+): Promise<void> {
   const { text, draft, attachments } = item;
   const optimisticAttachments = attachments
     .filter((attachment) => attachment.referenceKind !== 'text')
@@ -3892,14 +3897,14 @@ function dispatchPreparedRichComposerTurn(
   );
   const optimisticId = dispatchSubmittedAppServerControlTurn(sessionId, optimisticRequest);
 
-  void (async () => {
+  return (async () => {
     const liveSessionId = isPendingOrAttachingAcpSession(sessionId)
       ? await waitForAcpSessionReady(sessionId)
       : sessionId;
     if (getAppServerControlStartupState(liveSessionId) === 'loading') {
       await waitForAppServerControlSessionReady(liveSessionId);
     }
-    return submitAppServerControlComposerDraft({
+    const { submittedTurn } = await submitAppServerControlComposerDraft({
       sessionId: liveSessionId,
       draft,
       attachments,
@@ -3915,18 +3920,17 @@ function dispatchPreparedRichComposerTurn(
           optimisticId,
         ),
     });
-  })()
-    .then(({ submittedTurn }) => submittedTurn)
-    .catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : t('smartInput.attachmentSendFailed');
-      const liveId = resolveLiveAcpSessionId(sessionId);
-      failOptimisticAppServerControlTurn(liveId, optimisticId, optimisticRequest, message);
-      if (text && ta && !ta.value.trim() && $activeSessionId.get() === sessionId) {
-        ta.value = text;
-        ta.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-      showDropToast(message);
-    });
+    await submittedTurn;
+  })().catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : t('smartInput.attachmentSendFailed');
+    const liveId = resolveLiveAcpSessionId(sessionId);
+    failOptimisticAppServerControlTurn(liveId, optimisticId, optimisticRequest, message);
+    if (text && ta && !ta.value.trim() && $activeSessionId.get() === sessionId) {
+      ta.value = text;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    showDropToast(message);
+  });
 }
 
 function focusAfterComposerSend(sessionId: string, handledCommand: boolean): void {
@@ -4001,6 +4005,7 @@ function syncDraftForActiveSession(): void {
 
 export function removeSmartInputSessionState(sessionId: string): void {
   endQuestionAnswer(sessionId);
+  clearPendingComposerPrompts(sessionId);
   sessionDrafts.delete(sessionId);
   persistSmartInputCurrentDraft(sessionId, null);
   richComposer?.forget(sessionId);
