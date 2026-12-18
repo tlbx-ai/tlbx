@@ -169,6 +169,24 @@ export function computeHistoryVisibleRange(
   });
 }
 
+// A tool group takes the ID of its first call. Prepending older calls
+// changes that ID even when the same group is still under the reader.
+export function rebindHistoryGroupAnchor(
+  state: SessionAppServerControlViewState,
+  next: readonly AppServerControlHistoryEntry[],
+): void {
+  const anchor = state.pendingHistoryPrependAnchor ?? state.pendingHistoryLayoutAnchor;
+  if (!anchor || next.some((entry) => entry.id === anchor.entryId)) return;
+  const previous = state.historyEntries.find((entry) => entry.id === anchor.entryId);
+  const calls = previous?.toolActivityEntries;
+  if (!calls?.length) return;
+  const ids = new Set(calls.map((call) => call.id));
+  const replacement = next.find((entry) =>
+    entry.toolActivityEntries?.some((call) => ids.has(call.id)),
+  );
+  if (replacement) anchor.entryId = replacement.id;
+}
+
 /** A replaced kernel has a new pixel origin; its old scrollTop is not a row address. */
 export function resolveHistoryRenderScrollTop(
   entries: readonly AppServerControlHistoryEntry[],

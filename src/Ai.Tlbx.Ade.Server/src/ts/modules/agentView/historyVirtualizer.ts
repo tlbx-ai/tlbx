@@ -1,6 +1,4 @@
-import { resolveRepresentativeHistoryEntryHeight } from './historyMeasurements';
 import { resolveViewportDrivenHistoryWindowCount } from './historyWindowSizing';
-import type { SessionAppServerControlViewState } from './types';
 
 export interface AppServerControlHistoryVirtualizerConfig {
   overscanItems: number;
@@ -19,20 +17,6 @@ export function resolveAppServerControlHistoryFetchAheadItems(
   config: AppServerControlHistoryVirtualizerConfig = DEFAULT_APP_SERVER_CONTROL_HISTORY_VIRTUALIZER_CONFIG,
 ): number {
   return Math.max(APP_SERVER_CONTROL_HISTORY_MIN_FETCH_AHEAD_ITEMS, config.fetchAheadItems);
-}
-
-export function resolveAppServerControlHistoryFetchThresholdPx(
-  state: SessionAppServerControlViewState,
-  config: AppServerControlHistoryVirtualizerConfig = DEFAULT_APP_SERVER_CONTROL_HISTORY_VIRTUALIZER_CONFIG,
-): number {
-  const fetchAheadItems = resolveAppServerControlHistoryFetchAheadItems(config);
-  return Math.max(
-    1,
-    Math.round(
-      resolveRepresentativeHistoryEntryHeight(state.historyObservedHeights.values()) *
-        fetchAheadItems,
-    ),
-  );
 }
 
 export function resolveAppServerControlHistoryWindowTargetCount(
