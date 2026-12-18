@@ -10,9 +10,10 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
 {
     internal const int CompressionThresholdBytes = 256;
     internal const int DesktopChunkSize = 32 * 1024;
-    // At most four 32 KiB desktop reads may be ahead of the browser. Wait on
-    // this relay's send loop only, never on the shared Link reader.
+    // The Mac stream also has frame-level flow control. Leave room for
+    // several compressed updates without a Link round trip per 128 KiB.
     internal const int DesktopWindow = 4;
+    internal const int MacVncWindow = 24;
     private readonly Channel<byte>? _unacknowledged;
     private readonly WebSocket _socket;
     private readonly string _id;
@@ -29,13 +30,13 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
     public ConnectWebSocketRelay(WebSocket socket, string id,
         Func<ConnectEnvelope, CancellationToken, Task> send, int maximumBody, bool gzipOutbound = false,
         Func<ConnectEnvelope, ReadOnlyMemory<byte>, CancellationToken, Task>? sendBinary = null,
-        bool desktopFlowControl = false)
+        int desktopWindow = 0)
     {
         _socket = socket;
         _id = id;
         _send = send;
         _sendBinary = sendBinary;
-        if (desktopFlowControl) _unacknowledged = Channel.CreateBounded<byte>(DesktopWindow);
+        if (desktopWindow > 0) _unacknowledged = Channel.CreateBounded<byte>(desktopWindow);
         _maximumBody = maximumBody;
         _gzipOutbound = gzipOutbound;
     }

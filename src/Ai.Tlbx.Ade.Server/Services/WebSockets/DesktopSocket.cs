@@ -65,7 +65,7 @@ internal static class DesktopSocket
                 using Stream stream = rdp
                     ? await DesktopRdp.OpenAsync(client.GetStream(), socket, setup.Token)
                     : client.GetStream();
-                var scaled = OperatingSystem.IsMacOS() && viewport is { } view
+                using var scaled = OperatingSystem.IsMacOS() && viewport is { } view
                     ? await MacVncSession.TryStartAsync(stream, socket, view, ct)
                     : null;
                 if (scaled is not null)
