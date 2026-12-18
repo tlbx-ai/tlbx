@@ -10,37 +10,119 @@ namespace Ai.Tlbx.Ade.Server.UnitTests;
 public sealed class ConnectWebSocketRelayTests
 {
     [Fact]
+    public void TightJpegRequiresQualityAndStreamingRequiresBothControlExtensions()
+    {
+        byte[] tight = [0, 0, 0, 7];
+        byte[] quality = [255, 255, 255, 230];
+        byte[] continuous = [255, 255, 254, 199];
+        byte[] fence = [255, 255, 254, 200];
+        Assert.False(VncEncodings.Parse([.. tight, .. continuous, .. fence]).TightJpeg);
+        Assert.False(VncEncodings.Parse([.. tight, .. quality, .. continuous]).Continuous);
+        Assert.False(VncEncodings.Parse([.. tight, .. quality, .. fence]).Continuous);
+        Assert.True(VncEncodings.Parse([.. tight, .. quality, .. continuous, .. fence]).Continuous);
+    }
+
+    [Fact]
+    public async Task ContinuousVncPausesAfterThreeFramesAndAnAcknowledgementRestartsIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var viewer = new FakeSocket();
+        using var mac = new MacFrames();
+        using var session = new MacVncSession(mac, viewer, new VncFramebuffer(2, 1, new VncViewport(2, 1)));
+        viewer.EnqueueData([2], false);
+        viewer.EnqueueData([0, 0, 4], false);
+        viewer.EnqueueData([0, 0, 0, 7, 255, 255, 255, 230, 255, 255, 254, 199, 255, 255, 254, 200], true);
+        viewer.EnqueueData([150], false);
+        viewer.EnqueueData([1, 0, 0, 0, 0, 0, 2, 0, 1], true);
+        var reader = session.ToServerAsync(ct);
+        await mac.Started.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        Assert.Equal(new byte[] { 150 }, viewer.LastSentBytes);
+
+        // The script ends after three local updates. No fourth request until
+        // the viewer confirms that it processed the first BlockBefore fence.
+        await Assert.ThrowsAsync<EndOfStreamException>(() => session.FromServerAsync(ct));
+        Assert.Equal(3, mac.Requests);
+        Assert.Equal(new byte[] { 248, 0, 0, 0, 128, 0, 0, 1, 4, 0, 0, 0, 3 }, viewer.LastSentBytes[^13..]);
+        viewer.EnqueueData([248], false);
+        viewer.EnqueueData([0, 0, 0, 0, 0, 0, 1, 4], false);
+        viewer.EnqueueData([0, 0, 0, 1], true);
+        viewer.EnqueueClose(WebSocketCloseStatus.NormalClosure);
+        await Assert.ThrowsAsync<EndOfStreamException>(() => reader);
+        Assert.Equal(4, mac.Requests);
+    }
+
+    private sealed class MacFrames() : MemoryStream(new byte[3 * 4]) // Three empty FramebufferUpdate messages.
+    {
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Requests { get; private set; }
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (buffer.Span[0] == 3)
+            {
+                Requests++;
+                Started.TrySetResult();
+            }
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    [Fact]
     public async Task ScaledVncRetainsNeighbouringSamplesAndMapsTheLastPixel()
     {
         var ct = TestContext.Current.CancellationToken;
         using var viewer = new FakeSocket();
         var output = new VncUpdateWriter(viewer);
-        var screen = new VncFramebuffer(5, 3, 2);
+        var screen = new VncFramebuffer(5, 3, new VncViewport(3, 2));
         byte[] full = [0, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, 0];
-        using var first = new MemoryStream(Enumerable.Repeat((byte)40, 5 * 3 * 4).ToArray());
-        await screen.SendRectangleAsync(first, full, output, true, ct);
-        Assert.Equal(new byte[] { 0, 3, 0, 2 }, full[4..8]);
+        using var first = new MemoryStream([0, 0, 1, .. full, .. Enumerable.Repeat((byte)40, 5 * 3 * 4)]);
+        await screen.SendUpdateAsync(first, output, new(TightJpeg: true), false, ct);
         Assert.Empty(viewer.LastSentBytes);
 
         byte[] change = [0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0];
-        using var one = new MemoryStream([200, 80, 0, 0]);
-        await screen.SendRectangleAsync(one, change, output, true, ct);
+        using var one = new MemoryStream([0, 0, 1, .. change, 200, 80, 0, 0]);
+        await screen.SendUpdateAsync(one, output, new(TightJpeg: true), false, ct);
         await output.FlushAsync(ct);
-        Assert.Equal(new byte[] { 0, 0, 0, 0, 0, 1, 0, 1 }, change[..8]);
-        Assert.Equal(12 + 3 * 2 * 4 + 12 + 4, viewer.LastSentBytes.Length);
+        Assert.Equal(new byte[] { 0, 3, 0, 2 }, viewer.LastSentBytes[8..12]);
+        Assert.Equal(new byte[] { 0, 0, 0, 0, 0, 1, 0, 1 }, viewer.LastSentBytes[^16..^8]);
+        Assert.Equal(16 + 3 * 2 * 4 + 16 + 4, viewer.LastSentBytes.Length);
         Assert.Equal(new byte[] { 80, 50, 30, 255 }, viewer.LastSentBytes[^4..]);
 
         byte[] pointer = [0, 2, 0, 1];
         screen.TranslatePointer(pointer);
         Assert.Equal(new byte[] { 0, 4, 0, 2 }, pointer);
+        byte[] request = new byte[8];
+        screen.WriteRequestArea(request, [0, 1, 0, 1, 0, 2, 0, 1]);
+        Assert.Equal(new byte[] { 0, 2, 0, 2, 0, 3, 0, 1 }, request);
     }
 
     [Fact]
-    public async Task DesktopWindowResumesInOrderAndCloseUnblocksAStalledSender()
+    public async Task VncJoinsAdjacentTilesButKeepsDistantChangesSeparate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var viewer = new FakeSocket();
+        var output = new VncUpdateWriter(viewer);
+        var screen = new VncFramebuffer(8, 1, new VncViewport(8, 1));
+        static byte[] Pixel(byte x) => [0, x, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, x, 64, 128, 0];
+        using var adjacent = new MemoryStream([0, 0, 2, .. Pixel(0), .. Pixel(1)]);
+        await screen.SendUpdateAsync(adjacent, output, new(), false, ct);
+        await output.FlushAsync(ct);
+        Assert.Equal(new byte[] { 0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, 0, 64, 128, 0, 1, 64, 128, 0 },
+            viewer.LastSentBytes);
+
+        using var distant = new MemoryStream([0, 0, 2, .. Pixel(0), .. Pixel(7)]);
+        await screen.SendUpdateAsync(distant, output, new(), false, ct);
+        await output.FlushAsync(ct);
+        Assert.Equal((byte[])[0, 0, 0, 2, .. Pixel(0), .. Pixel(7)], viewer.LastSentBytes);
+    }
+
+    [Theory]
+    [InlineData(ConnectWebSocketRelay.DesktopWindow)]
+    [InlineData(ConnectWebSocketRelay.MacVncWindow)]
+    public async Task DesktopWindowResumesInOrderAndCloseUnblocksAStalledSender(int window)
     {
         var ct = TestContext.Current.CancellationToken;
         using var socket = new FakeSocket();
-        for (var index = 0; index < ConnectWebSocketRelay.DesktopWindow + 2; index++)
+        for (var index = 0; index < window + 2; index++)
             socket.EnqueueData([(byte)index], end: true);
 
         var messages = new ConcurrentQueue<ConnectEnvelope>();
@@ -48,13 +130,13 @@ public sealed class ConnectWebSocketRelayTests
         await using var relay = new ConnectWebSocketRelay(socket, "desktop", (message, _) =>
         {
             messages.Enqueue(message);
-            if (messages.Count == ConnectWebSocketRelay.DesktopWindow + 1) resumed.TrySetResult();
+            if (messages.Count == window + 1) resumed.TrySetResult();
             return Task.CompletedTask;
-        }, maximumBody: 1024, desktopFlowControl: true);
+        }, maximumBody: 1024, desktopWindow: window);
 
         // All reads are already available. Only the negotiated window can stop the loop.
         relay.ReceiveTask = relay.ReceiveAsync(ct);
-        Assert.Equal(ConnectWebSocketRelay.DesktopWindow, messages.Count);
+        Assert.Equal(window, messages.Count);
         await relay.DispatchAsync(new ConnectEnvelope { Type = "ws-ack", Id = "desktop" }, ct);
         await resumed.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
         await relay.DispatchAsync(new ConnectEnvelope { Type = "ws-close", Id = "desktop" }, ct);
@@ -62,7 +144,7 @@ public sealed class ConnectWebSocketRelayTests
 
         var data = messages.Where(message => message.Type == "ws-data")
             .Select(message => Convert.FromBase64String(message.Data!)[0]);
-        Assert.Equal(Enumerable.Range(0, ConnectWebSocketRelay.DesktopWindow + 1).Select(i => (byte)i), data);
+        Assert.Equal(Enumerable.Range(0, window + 1).Select(i => (byte)i), data);
         Assert.Equal(1000, Assert.Single(messages, message => message.Type == "ws-close").Code);
     }
 
