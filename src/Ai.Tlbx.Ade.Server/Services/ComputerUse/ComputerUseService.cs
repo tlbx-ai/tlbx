@@ -13,6 +13,7 @@ internal sealed class ComputerUseAccessException(string errorCode, string messag
 
 public sealed class ComputerUseService : IDisposable
 {
+    internal const int MaxActions = 40;
     private static readonly string[] ProtectedWindowTokens =
     [
         "1password", "bitwarden", "keepass", "keepassxc", "dashlane", "lastpass",
@@ -513,7 +514,7 @@ public sealed class ComputerUseService : IDisposable
         CancellationToken ct)
     {
         var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
-        if (request.Actions.Count > 40)
+        if (request.Actions.Count > MaxActions)
         {
             throw new ArgumentException("At most 40 chained actions are allowed per computer_batch call.");
         }
@@ -625,6 +626,29 @@ public sealed class ComputerUseService : IDisposable
                             ? scopedWindow
                             : (await _backend.ListWindowsAsync(null, null, includeMinimized: true, exec.Token).ConfigureAwait(false))
                                 .Windows.FirstOrDefault(w => string.Equals(w.Id, effectiveWindowId.Trim(), StringComparison.OrdinalIgnoreCase));
+                        if (IsPointerAction(action) || action is "scroll_to_text" or "scroll_to_control")
+                        {
+                            if (win is null)
+                                throw new InvalidOperationException("Scoped window unavailable. Refresh computer_windows.");
+                            var bounds = win.Bounds;
+                            void CheckPoint(int? x, int? y)
+                            {
+                                if (x < 0 || y < 0 || x >= bounds.Width || y >= bounds.Height)
+                                    throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"Point ({x},{y}) outside window {bounds.Width}x{bounds.Height}. Use window-relative pixels."));
+                            }
+                            CheckPoint(step.X, step.Y);
+                            if (action == "drag")
+                            {
+                                CheckPoint(step.FromX, step.FromY);
+                                CheckPoint(step.ToX, step.ToY);
+                            }
+                            if (action == "draw_path" && step.Points is not null)
+                                foreach (var point in step.Points)
+                                {
+                                    if (point is not { Length: >= 2 }) throw new ArgumentException("Expected [x,y].");
+                                    CheckPoint(point[0], point[1]);
+                                }
+                        }
                         if (win is not null)
                         {
                             offsetX = win.Bounds.X;
@@ -636,7 +660,7 @@ public sealed class ComputerUseService : IDisposable
                     {
                         case "wait":
                         {
-                            var ms = Math.Clamp(step.Ms ?? step.DelayMs ?? 250, 10, 30000);
+                            var ms = Math.Clamp(step.Ms ?? step.DelayMs ?? step.DurationMs ?? 250, 10, 30000);
                             await Task.Delay(ms, exec.Token).ConfigureAwait(false);
                             stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Waited {ms}ms");
                             break;
@@ -999,37 +1023,18 @@ public sealed class ComputerUseService : IDisposable
                         {
                             var text = step.Text ?? string.Empty;
                             var mode = (step.Mode ?? "auto").Trim().ToLowerInvariant();
-                            var usePaste = string.Equals(mode, "paste", StringComparison.Ordinal) ||
-                                (!string.Equals(mode, "type", StringComparison.Ordinal) && text.Length > 40);
-
-                            if (usePaste)
+                            // Windows Unicode input avoids racing clipboard restoration in busy editors.
+                            // Keep multiline paste to avoid emitting Enter in the target application.
+                            var direct = _backend.PlatformName == "windows" && text.Length <= 256 && !text.AsSpan().ContainsAny('\n', '\r');
+                            if (mode == "paste" || (mode != "type" && text.Length > 40 && !direct))
                             {
-                                string? previousClip = null;
-                                try { previousClip = await _backend.ReadClipboardTextAsync(exec.Token).ConfigureAwait(false); } catch { }
-                                try
-                                {
-                                    await _backend.WriteClipboardTextAsync(text, exec.Token).ConfigureAwait(false);
-                                    var pasteKey = string.Equals(_backend.PlatformName, "macos", StringComparison.Ordinal) ? "Cmd+V" : "Ctrl+V";
-                                    await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = pasteKey }, null, null, null, null, exec.Token).ConfigureAwait(false);
-                                    await Task.Delay(50, exec.Token).ConfigureAwait(false);
-                                    if (step.PressEnter)
-                                    {
-                                        await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Enter" }, null, null, null, null, exec.Token).ConfigureAwait(false);
-                                    }
-                                }
-                                finally
-                                {
-                                    if (previousClip is not null)
-                                    {
-                                        try { await _backend.WriteClipboardTextAsync(previousClip, CancellationToken.None).ConfigureAwait(false); } catch { }
-                                    }
-                                }
-                                stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Pasted {text.Length} chars via clipboard");
+                                await PasteTextViaClipboardAsync(text, step.PressEnter, exec.Token).ConfigureAwait(false);
+                                stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Sent paste shortcut for {text.Length} chars");
                             }
                             else
                             {
                                 await _backend.ExecuteInputStepAsync(step, null, null, null, null, exec.Token).ConfigureAwait(false);
-                                stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Typed {text.Length} chars");
+                                stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Sent {text.Length} chars");
                             }
                             break;
                         }
@@ -1110,7 +1115,7 @@ public sealed class ComputerUseService : IDisposable
                             stepResult.ClickedY = node.CenterY;
                             stepResult.Detail = setDirectly
                                 ? $"Set '{node.Name}' value via UIA ValuePattern (cursor-less)"
-                                : $"Filled '{node.Name}' via click + paste";
+                                : $"Sent click + paste to '{node.Name}'";
                             break;
                         }
 
@@ -1500,7 +1505,7 @@ public sealed class ComputerUseService : IDisposable
             await _backend.WriteClipboardTextAsync(text, ct).ConfigureAwait(false);
             var pasteKey = string.Equals(_backend.PlatformName, "macos", StringComparison.Ordinal) ? "Cmd+V" : "Ctrl+V";
             await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = pasteKey }, null, null, null, null, ct).ConfigureAwait(false);
-            await Task.Delay(50, ct).ConfigureAwait(false);
+            await Task.Delay(350, ct).ConfigureAwait(false);
             if (pressEnter)
             {
                 await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Enter" }, null, null, null, null, ct).ConfigureAwait(false);
@@ -1510,7 +1515,12 @@ public sealed class ComputerUseService : IDisposable
         {
             if (previousClip is not null)
             {
-                try { await _backend.WriteClipboardTextAsync(previousClip, CancellationToken.None).ConfigureAwait(false); } catch { }
+                try
+                {
+                    if (await _backend.ReadClipboardTextAsync(CancellationToken.None).ConfigureAwait(false) == text)
+                        await _backend.WriteClipboardTextAsync(previousClip, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch { }
             }
         }
     }

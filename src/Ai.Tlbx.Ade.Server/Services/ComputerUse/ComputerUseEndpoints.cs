@@ -218,15 +218,23 @@ internal static class ComputerUseEndpoints
             }
         });
 
-        app.MapPost("/api/computer/batch", async (HttpContext ctx, ComputerBatchRequest request, CancellationToken ct) =>
+        app.MapPost("/api/computer/batch", (HttpContext ctx, ComputerBatchRequest request, CancellationToken ct) =>
+            RunBatchAsync(ctx, request, null, ct));
+        app.MapPost("/api/computer/do", (HttpContext ctx, ComputerDoRequest request, CancellationToken ct) =>
+            RunBatchAsync(ctx, null, request, ct));
+
+        static async Task<IResult> RunBatchAsync(HttpContext ctx, ComputerBatchRequest? request, ComputerDoRequest? compact, CancellationToken ct)
         {
             var requireApproval = RequiresApproval(ctx);
-            var effectiveSessionId = ResolveSessionId(ctx, request.SessionId);
+            var effectiveSessionId = ResolveSessionId(ctx, request?.SessionId ?? compact?.SessionId);
             var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
             try
             {
+                request ??= compact!.Expand(OperatingSystem.IsMacOS());
                 var response = await svc.ExecuteBatchAsync(effectiveSessionId, request, requireApproval: requireApproval, ct).ConfigureAwait(false);
-                return Results.Json(response, AppJsonContext.Default.ComputerBatchResponse);
+                return compact is null
+                    ? Results.Json(response, AppJsonContext.Default.ComputerBatchResponse)
+                    : Results.Json(ComputerDoResponse.From(response), AppJsonContext.Default.ComputerDoResponse);
             }
             catch (ComputerUseAccessException ex)
             {
@@ -249,7 +257,7 @@ internal static class ComputerUseEndpoints
                     AppJsonContext.Default.ComputerErrorResponse,
                     statusCode: StatusCodes.Status400BadRequest);
             }
-        });
+        }
 
         app.MapPost("/api/computer/ui-tree", async (HttpContext ctx, ComputerUiTreeRequest request, CancellationToken ct) =>
         {

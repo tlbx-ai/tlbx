@@ -420,6 +420,8 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(List<int[]>))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerActionStep))]
 [JsonSerializable(typeof(List<Services.ComputerUse.ComputerActionStep>))]
+[JsonSerializable(typeof(Services.ComputerUse.ComputerDoRequest))]
+[JsonSerializable(typeof(Services.ComputerUse.ComputerDoResponse))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerBatchRequest))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerBatchStepResult))]
 [JsonSerializable(typeof(List<Services.ComputerUse.ComputerBatchStepResult>))]
