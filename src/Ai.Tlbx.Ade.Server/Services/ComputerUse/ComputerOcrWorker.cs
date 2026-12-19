@@ -18,22 +18,84 @@ internal sealed partial class ComputerOcrWorker : IDisposable
     [LibraryImport("kernel32.dll", EntryPoint = "LoadLibraryExW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial nint LoadLibraryEx(string filename, nint reserved, uint flags);
 
-    internal static string? NativeRoot()
-    {
-        if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
-            return null;
+    [LibraryImport("libc", EntryPoint = "geteuid")]
+    private static partial uint GetEffectiveUser();
 
-        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        if (!Path.IsPathFullyQualified(programFiles)) return null;
-        var root = Path.Combine(programFiles, "Tesseract-OCR");
-        return File.Exists(Path.Combine(root, "libtesseract-5.dll")) ? root : null;
+    internal readonly record struct Installation(string Library, string Data, string Bin);
+
+    // Search only known package locations. Never dlopen from PATH, a caller-supplied
+    // path or the working directory. Avoid user-managed Homebrew in root services.
+    internal static Installation? FindInstallation()
+    {
+        if (!Environment.Is64BitProcess) return null;
+        if (OperatingSystem.IsWindows())
+        {
+            var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!Path.IsPathFullyQualified(programFiles)) return null;
+            var root = Path.Combine(programFiles, "Tesseract-OCR");
+            var dll = Path.Combine(root, "libtesseract-5.dll");
+            var data = Path.Combine(root, "tessdata");
+            if (File.Exists(dll) && Directory.Exists(data))
+                return new(dll, data, root);
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            var arch = RuntimeInformation.ProcessArchitecture switch
+            {
+                Architecture.Arm64 => "aarch64-linux-gnu",
+                Architecture.X64 => "x86_64-linux-gnu",
+                _ => null
+            };
+            if (arch is null) return null;
+            foreach (var lib in new[] { "/usr/lib/" + arch, "/usr/lib64", "/usr/lib" })
+            {
+                var dll = Path.Combine(lib, "libtesseract.so.5");
+                if (!File.Exists(dll)) continue;
+                foreach (var data in new[] { "/usr/share/tesseract-ocr/5/tessdata", "/usr/share/tessdata", "/usr/share/tesseract/tessdata" })
+                {
+                    if (Directory.Exists(data)) return new(dll, data, "/usr/bin");
+                }
+            }
+        }
+        else if (OperatingSystem.IsMacOS() && GetEffectiveUser() != 0)
+        {
+            var root = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "/opt/homebrew" : "/usr/local";
+            var dll = Path.Combine(root, "lib/libtesseract.5.dylib");
+            var data = Path.Combine(root, "share/tessdata");
+            if (File.Exists(dll) && Directory.Exists(data))
+                return new(dll, data, Path.Combine(root, "bin"));
+        }
+        return null;
     }
+
+    private static nint Load(Installation installation)
+    {
+        var dll = installation.Library;
+        if (OperatingSystem.IsWindows())
+        {
+            if (((File.GetAttributes(installation.Bin) | File.GetAttributes(dll) | File.GetAttributes(installation.Data)) & FileAttributes.ReparsePoint) != 0)
+                return 0;
+            return LoadLibraryEx(dll, 0, 0x00000100 | 0x00000800); // DLL_LOAD_DIR | SYSTEM32
+        }
+        // Distribution sonames and Homebrew kegs are normally symbolic links.
+        var resolved = File.ResolveLinkTarget(dll, returnFinalTarget: true)?.FullName ?? dll;
+        var knownPrefix = OperatingSystem.IsMacOS()
+            ? resolved.StartsWith(Path.GetDirectoryName(installation.Bin) + "/", StringComparison.Ordinal)
+            : resolved.StartsWith("/usr/lib/", StringComparison.Ordinal) || resolved.StartsWith("/usr/lib64/", StringComparison.Ordinal);
+        if (!knownPrefix ||
+            (File.GetUnixFileMode(resolved) & UnixFileMode.OtherWrite) != 0) return 0;
+        return NativeLibrary.Load(resolved);
+    }
+
+    internal static bool ValidLanguage(string language) =>
+        language.Length is > 0 and <= 128 &&
+        !language.AsSpan().ContainsAnyExcept("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_+-~".AsSpan());
 
     internal async Task<string?> TryRecognizeAsync(
         byte[] rgba, int width, int height, string language, int psm, CancellationToken ct)
     {
         if (_retryAfter > Environment.TickCount64 || (long)width * height > MaxPixels ||
-            language is not ("eng" or "deu" or "eng+deu" or "deu+eng") ||
+            !ValidLanguage(language) ||
             Environment.ProcessPath is not { } exe ||
             !ReferenceEquals(System.Reflection.Assembly.GetEntryAssembly(), typeof(ComputerOcrWorker).Assembly) ||
             string.Equals(Path.GetFileNameWithoutExtension(exe), "dotnet", StringComparison.OrdinalIgnoreCase))
@@ -70,8 +132,9 @@ internal sealed partial class ComputerOcrWorker : IDisposable
             BinaryPrimitives.WriteInt32LittleEndian(header, width);
             BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(4), height);
             BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(8), psm);
-            BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(12), language switch { "eng" => 1, "deu" => 2, "eng+deu" => 3, _ => 4 });
+            BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(12), language.Length);
             await input.WriteAsync(header, ct).ConfigureAwait(false);
+            await input.WriteAsync(Encoding.ASCII.GetBytes(language), ct).ConfigureAwait(false);
             await input.WriteAsync(gray, ct).ConfigureAwait(false);
             await input.FlushAsync(ct).ConfigureAwait(false);
             await output.ReadExactlyAsync(header.AsMemory(0, 4), ct).ConfigureAwait(false);
@@ -105,16 +168,13 @@ internal sealed partial class ComputerOcrWorker : IDisposable
     }
 
     // Private binary protocol on inherited anonymous pipes. Never accept native
-    // library paths, traineddata paths or arbitrary language names from the pipe.
+    // library paths, traineddata paths or unvalidated language names from the pipe.
     internal static unsafe int Run()
     {
-        if (NativeRoot() is not { } root) return 1;
+        if (FindInstallation() is not { } installation) return 1;
         try
         {
-            var dll = Path.Combine(root, "libtesseract-5.dll");
-            if (((File.GetAttributes(root) | File.GetAttributes(dll) | File.GetAttributes(Path.Combine(root, "tessdata"))) & FileAttributes.ReparsePoint) != 0)
-                return 1;
-            var library = LoadLibraryEx(dll, 0, 0x00000100 | 0x00000800); // DLL_LOAD_DIR | SYSTEM32
+            var library = Load(installation);
             if (library == 0) return 1;
             nint Symbol(string name) => NativeLibrary.GetExport(library, name);
             var create = (delegate* unmanaged[Cdecl]<nint>)Symbol("TessBaseAPICreate");
@@ -137,11 +197,13 @@ internal sealed partial class ComputerOcrWorker : IDisposable
                     var width = input.ReadInt32();
                     var height = input.ReadInt32();
                     var psm = input.ReadInt32();
-                    var lang = input.ReadInt32() switch { 1 => "eng", 2 => "deu", 3 => "eng+deu", 4 => "deu+eng", _ => null };
-                    if (lang is null || width <= 0 || height <= 0 || (long)width * height > MaxPixels || psm is < 3 or > 13) return 1;
+                    var size = input.ReadInt32();
+                    if (size is < 1 or > 128) return 1;
+                    var lang = Encoding.ASCII.GetString(input.ReadBytes(size));
+                    if (!ValidLanguage(lang) || width <= 0 || height <= 0 || (long)width * height > MaxPixels || psm is < 3 or > 13) return 1;
                     if (!ready)
                     {
-                        fixed (byte* path = Encoding.UTF8.GetBytes(Path.Combine(root, "tessdata") + "\0"))
+                        fixed (byte* path = Encoding.UTF8.GetBytes(installation.Data + "\0"))
                         fixed (byte* languages = Encoding.UTF8.GetBytes(lang + "\0"))
                             if (init(api, path, languages) != 0) return 1;
                         ready = true;

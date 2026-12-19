@@ -503,6 +503,8 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
                     ApprovalState = item.ApprovalState,
                     IsExecuting = item.IsExecuting,
                     LastAction = item.LastAction,
+                    ActionCount = item.ActionCount,
+                    RequestText = item.RequestText,
                     PreferredMonitorIndex = item.PreferredMonitorIndex,
                     ProtectSensitiveWindows = item.ProtectSensitiveWindows,
                     UpdatedAt = item.UpdatedAt,
@@ -711,6 +713,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
               .Append(item.ApprovalState).Append('|')
               .Append(item.IsExecuting ? '1' : '0').Append('|')
               .Append(item.LastAction).Append('|')
+              .Append(item.ActionCount).Append('|').Append(item.RequestText).Append('|')
               .Append(item.PreferredMonitorIndex).Append('|')
               .Append(item.ProtectSensitiveWindows ? '1' : '0').Append('|')
               .Append(item.OriginPeerName).Append('|')

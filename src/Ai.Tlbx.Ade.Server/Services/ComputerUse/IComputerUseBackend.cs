@@ -12,6 +12,8 @@ internal interface IComputerUseBackend
 {
     string PlatformName { get; }
     event Action? OnGlobalKillHotkey;
+    void SetKillHotkeyEnabled(bool enabled) { }
+    void AddSetupHints(List<string> hints) { }
 
     Task<List<ComputerMonitorInfo>> GetMonitorsAsync(CancellationToken ct);
     Task<ComputerWindowsResponse> ListWindowsAsync(string? titleContains, string? processName, bool includeMinimized, CancellationToken ct);

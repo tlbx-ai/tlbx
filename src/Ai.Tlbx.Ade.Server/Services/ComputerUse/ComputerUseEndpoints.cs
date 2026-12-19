@@ -120,6 +120,7 @@ internal static partial class ComputerUseEndpoints
             string? titleContains,
             string? processName,
             bool? includeMinimized,
+            string? reason,
             CancellationToken ct) =>
         {
             var requireApproval = RequiresApproval(ctx);
@@ -133,7 +134,7 @@ internal static partial class ComputerUseEndpoints
                     processName,
                     includeMinimized ?? false,
                     requireApproval: requireApproval,
-                    ct).ConfigureAwait(false);
+                    ct, reason).ConfigureAwait(false);
                 return Results.Json(response, AppJsonContext.Default.ComputerWindowsResponse);
             }
             catch (ComputerUseAccessException ex)

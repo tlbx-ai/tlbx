@@ -9,6 +9,7 @@ namespace Ai.Tlbx.Ade.Server.Services.ComputerUse;
 public sealed class ComputerDoRequest
 {
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
     public string? WindowId { get; set; }
     public string? Frame { get; set; }
     public string[][]? Rows { get; set; }
@@ -25,7 +26,7 @@ public sealed class ComputerDoRequest
             throw new ArgumentException("Expected 1-40 rows and at least one operation.");
         var batch = new ComputerBatchRequest
         {
-            SessionId = SessionId, WindowId = WindowId, Frame = Frame,
+            SessionId = SessionId, Reason = Reason, WindowId = WindowId, Frame = Frame,
             ActivateWindow = !string.IsNullOrWhiteSpace(WindowId) && Ops.Length > 0,
             CaptureAfter = Capture, CaptureOnFailure = OnError, MaxDimension = MaxDimension
         };

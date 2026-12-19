@@ -4,6 +4,7 @@ import { patchHistoryEntry, setSessionNotes as apiSetSessionNotes } from '../../
 import { patchPeerHistoryEntry } from '../history';
 import { icon } from '../../constants';
 import { dom } from '../../state';
+import { syncSidebarComputerUse } from './computerUse';
 import {
   $activeSessionId,
   $currentSettings,
@@ -245,6 +246,7 @@ function renderSidebarTree(): void {
     destroy: destroySidebarTreeNode,
   });
 
+  syncSidebarComputerUse(host, getAllSidebarSessions);
   const openMenuItem = host.querySelector<HTMLElement>('.session-item.menu-open');
   if (openMenuItem) {
     queueSessionActionMenuPosition(openMenuItem);
@@ -668,7 +670,7 @@ function destroySidebarTreeNode(element: HTMLElement): void {
 }
 
 function getSidebarPrimaryTitle(session: Session): string {
-  const topic = normalizeSessionTopic(session.topic);
+  const topic = session.topic?.trim();
   if (topic) return topic;
   const bgTask = session.isBackground ? session.backgroundTask?.trim() : '';
   if (bgTask) return bgTask;
@@ -734,11 +736,6 @@ function syncTerminalSizeControlIndicator(titleRow: HTMLElement, entry: SidebarS
   indicator.className = `session-size-control-indicator ${status.isOwner ? 'owned' : 'remote'}`;
   indicator.title = label;
   indicator.setAttribute('aria-label', label);
-}
-
-function normalizeSessionTopic(value: string | null | undefined): string | null {
-  const normalized = value?.trim();
-  return normalized ? normalized : null;
 }
 
 function configureSidebarSessionNode(

@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   getComputerUseSessionState,
   handleComputerUseWsMessage,
-  initializeComputerUseBar,
+  initializeComputerUseSidebar,
   reconcileComputerUseSessions,
-} from './computerUseBar';
+} from './computerUse';
 
 interface FakeNode {
   tagName: string;
@@ -87,7 +87,7 @@ function stubDom(): void {
   });
 }
 
-describe('computerUseBar', () => {
+describe('computerUse', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -96,15 +96,14 @@ describe('computerUseBar', () => {
     stubDom();
 
     const host = makeFakeElement('div');
-    const sync = initializeComputerUseBar({
-      host: host as unknown as HTMLElement,
-      activeSession: () => 'sess-1',
+    const session = makeFakeElement('div');
+    const sync = initializeComputerUseSidebar({
+      fallback: host as unknown as HTMLElement,
+      sessionHost: () => session as unknown as HTMLElement,
     });
 
-    const stack = host.children[0]!;
-    expect(stack.className).toBe('smart-input-computer-use-stack');
-    const bar = stack.children[0]!;
-    expect(bar.hidden).toBe(true);
+    expect(host.hidden).toBe(true);
+    expect(session.children).toHaveLength(0);
 
     handleComputerUseWsMessage({
       type: 'computer-use-state',
@@ -113,9 +112,12 @@ describe('computerUseBar', () => {
       approvalState: 'pending',
       isExecuting: false,
       lastAction: 'Awaiting user approval',
+      requestText: 'Check the current page',
     });
     sync();
-    expect(stack.hidden).toBe(false);
+    const bar = session.children[0]!;
+    expect(host.hidden).toBe(true);
+    expect(bar.children[3]!.textContent).toContain('Check the current page');
     expect(bar.hidden).toBe(false);
     expect(bar.dataset.state).toBe('pending');
     expect(getComputerUseSessionState('sess-1').protectSensitiveWindows).toBe(true);
@@ -127,6 +129,7 @@ describe('computerUseBar', () => {
       approvalState: 'approved',
       isExecuting: true,
       lastAction: 'step 1/2: click_mark',
+      actionCount: 123,
       preferredMonitorIndex: 2,
       protectSensitiveWindows: true,
     });
@@ -138,7 +141,8 @@ describe('computerUseBar', () => {
     expect(state.preferredMonitorIndex).toBe(2);
     expect(state.protectSensitiveWindows).toBe(true);
     const label = bar.children[2]!;
-    expect(label.textContent).toContain('Monitor 2');
+    expect(label.title).toContain('Monitor 2');
+    expect(bar.children[4]!.textContent).toBe('123');
 
     handleComputerUseWsMessage({
       type: 'computer-use-state',
@@ -149,17 +153,17 @@ describe('computerUseBar', () => {
       lastAction: null,
     });
     sync();
-    expect(bar.hidden).toBe(true);
-    expect(stack.hidden).toBe(true);
+    expect(session.children).toHaveLength(0);
+    expect(host.hidden).toBe(true);
   });
 
-  it('stacks multiple local and swarm-wide remote peer bars even when local Computer Use is disabled', () => {
+  it('keeps collapsed remote peer controls accessible even when local Computer Use is disabled', () => {
     stubDom();
 
     const host = makeFakeElement('div');
-    const sync = initializeComputerUseBar({
-      host: host as unknown as HTMLElement,
-      activeSession: () => 'local-1',
+    const sync = initializeComputerUseSidebar({
+      fallback: host as unknown as HTMLElement,
+      sessionHost: () => null,
     });
 
     handleComputerUseWsMessage({
@@ -191,15 +195,14 @@ describe('computerUseBar', () => {
     });
     sync();
 
-    const stack = host.children[0]!;
+    const stack = host;
     expect(stack.hidden).toBe(false);
     const visibleBars = stack.children.filter((c) => !c.hidden);
     expect(visibleBars.length).toBe(2);
-    // Pending bar is ordered first
     expect(visibleBars[0]!.dataset.computerUseSession).toBe('r1111111');
     expect(visibleBars[0]!.dataset.originPeer).toBe('jomacneo');
     expect(visibleBars[0]!.children[1]!.textContent).toBe('jomacneo · macOS 27.2');
-    expect(visibleBars[0]!.children[2]!.textContent).toContain('Xcode Build (mac-term-1)');
+    expect(visibleBars[0]!.children[3]!.textContent).toContain('Xcode Build (mac-term-1)');
     expect(visibleBars[1]!.dataset.computerUseSession).toBe('r2222222');
     expect(visibleBars[1]!.children[1]!.textContent).toBe('ATR57 · Win11');
 

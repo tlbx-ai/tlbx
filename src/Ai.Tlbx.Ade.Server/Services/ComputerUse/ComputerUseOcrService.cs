@@ -96,6 +96,27 @@ internal sealed class ComputerUseOcrService : IDisposable
         byte[] processed, int width, int height, ComputerRect captureBounds, string? language, int? psm, CancellationToken ct) =>
         RecognizeCoreAsync(null, processed, width, height, captureBounds, language, psm, ct);
 
+    private static string DefaultLanguage(string? data)
+    {
+        if (string.IsNullOrEmpty(data)) return "eng";
+        var locale = Environment.GetEnvironmentVariable("LC_ALL");
+        if (string.IsNullOrWhiteSpace(locale)) locale = Environment.GetEnvironmentVariable("LC_MESSAGES");
+        if (string.IsNullOrWhiteSpace(locale)) locale = Environment.GetEnvironmentVariable("LANG");
+        if (string.IsNullOrWhiteSpace(locale)) locale = CultureInfo.CurrentUICulture.Name;
+
+        var separator = locale.AsSpan().IndexOfAny("_-.@".AsSpan());
+        var local = (separator < 0 ? locale : locale[..separator]).ToLowerInvariant() switch
+        {
+            "de" => "deu", "fr" => "fra", "it" => "ita", "es" => "spa", "pt" => "por",
+            "nl" => "nld", "pl" => "pol", "ru" => "rus", "ja" => "jpn", "ko" => "kor",
+            "zh" => locale.Contains("TW", StringComparison.OrdinalIgnoreCase) ? "chi_tra" : "chi_sim",
+            _ => "deu"
+        };
+        bool Installed(string code) => File.Exists(Path.Combine(data, code + ".traineddata"));
+        if (!Installed(local)) local = "deu";
+        return Installed(local) ? (Installed("eng") ? "eng+" + local : local) : "eng";
+    }
+
     private async Task<ComputerOcrResult> RecognizeCoreAsync(
         byte[]? png, byte[]? processed, int width, int height,
         ComputerRect captureBounds, string? language, int? psm, CancellationToken ct)
@@ -112,14 +133,17 @@ internal sealed class ComputerUseOcrService : IDisposable
             return Failure("TLBX_COMPUTER_OCR_UNAVAILABLE: Install Tesseract OCR or set TLBX_TESSERACT_PATH.");
 
         var root = Path.GetDirectoryName(path);
-        var native = root is not null && string.Equals(root, ComputerOcrWorker.NativeRoot(), StringComparison.OrdinalIgnoreCase);
+        var installation = ComputerOcrWorker.FindInstallation();
+        var configuredData = Environment.GetEnvironmentVariable("TESSDATA_PREFIX");
+        var native = installation is { } location &&
+            string.Equals(root, location.Bin, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
+            (string.IsNullOrEmpty(configuredData) || string.Equals(configuredData, location.Data, StringComparison.Ordinal));
+        var data = !string.IsNullOrEmpty(configuredData) ? configuredData :
+            native ? installation?.Data : root is null ? null : Path.Combine(root, "tessdata");
         language = language?.Trim();
-        if (string.IsNullOrEmpty(language))
-        {
-            language = root is not null && File.Exists(Path.Combine(root, "tessdata", "deu.traineddata"))
-                ? "eng+deu" : "eng";
-        }
-        if (language.Length > 128 || language.AsSpan().ContainsAnyExcept("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_+-~".AsSpan()))
+        if (string.IsNullOrEmpty(language) || string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase))
+            language = DefaultLanguage(data);
+        if (!ComputerOcrWorker.ValidLanguage(language))
             return Failure("Invalid OCR language. Use language codes such as eng or deu+eng.");
 
         var pageMode = psm is >= 0 and <= 13 ? psm.Value : 3;
