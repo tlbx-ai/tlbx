@@ -1976,12 +1976,15 @@ public sealed partial class ComputerUseService : IDisposable
         public readonly HashSet<CancellationTokenSource> Active = [];
         public VisionFrame? Latest;
         public VisionWatch? Watch;
+        public readonly Dictionary<string, VisionWatch> Runs = new(StringComparer.OrdinalIgnoreCase);
 
         public void ResetVision()
         {
             foreach (var cts in Active.ToArray()) cts.Cancel();
             Watch?.Cancel();
             Watch = null;
+            foreach (var run in Runs.Values) run.Cancel();
+            Runs.Clear();
             Latest = null;
             LastUiNodes = [];
         }

@@ -479,7 +479,7 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
         _evtPipe = null;
     }
 
-    private static PipeSecurity BuildProtectedPipeSecurity(SettingsService settingsService)
+    internal static PipeSecurity BuildProtectedPipeSecurity(SettingsService settingsService)
     {
         var ps = new PipeSecurity();
         foreach (var sid in ResolveAllowedSids(settingsService))

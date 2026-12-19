@@ -60,6 +60,10 @@ internal static partial class ComputerUseEndpoints
 {
     private static void MapVision(WebApplication app)
     {
+        app.MapPost("/api/computer/run", (HttpContext ctx, ComputerRunRequest request, CancellationToken ct) =>
+            VisionResultAsync(() => ctx.RequestServices.GetRequiredService<ComputerUseService>()
+                .RunTerminalAsync(ResolveSessionId(ctx, request.SessionId), request,
+                    ctx.RequestServices.GetRequiredService<SessionTelemetryService>(), ct)));
         app.MapPost("/api/computer/see", (HttpContext ctx, ComputerSeeRequest request, CancellationToken ct) =>
             VisionResultAsync(() => ctx.RequestServices.GetRequiredService<ComputerUseService>()
                 .SeeAsync(ResolveSessionId(ctx, request.SessionId), request, RequiresApproval(ctx), ct)));
