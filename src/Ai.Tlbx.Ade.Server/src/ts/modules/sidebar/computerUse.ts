@@ -1,4 +1,4 @@
-import { t } from '../i18n';
+import { getCurrentLocale, t } from '../i18n';
 
 /** Session-scoped approval and stop controls, including remote Link peers. */
 export interface ComputerUseSessionState {
@@ -484,7 +484,7 @@ function createComputerUseRow(sid: string): {
           .join(' · ')
       : '';
     counter.hidden = !isApproved;
-    counter.textContent = state.actionCount.toLocaleString(document.documentElement?.lang || undefined);
+    counter.textContent = state.actionCount.toLocaleString(getCurrentLocale());
     counter.title =
       t('computerUse.count', 'Actions since session start') + ' · ' + counter.textContent;
     counter.setAttribute('aria-label', counter.title);
