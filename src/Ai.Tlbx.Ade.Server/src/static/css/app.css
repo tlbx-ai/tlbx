@@ -28866,17 +28866,6 @@ button.tree-expand {
   width: auto;
 }
 
-.smart-input-computer-use-stack {
-  display: flex;
-  flex-direction: column;
-  max-height: 180px;
-  overflow-y: auto;
-}
-
-.smart-input-computer-use-stack[hidden] {
-  display: none;
-}
-
 .smart-input-elevated-stack {
   display: flex;
   flex-direction: column;
@@ -29156,60 +29145,91 @@ button.tree-expand {
   font-size: var(--fs-xs);
 }
 
-.smart-input-computer-use-bar {
-  display: flex;
+/* Keep controls attached to the session, below its normal flex row. */
+.session-item:has(> .session-computer-use) {
   flex-wrap: wrap;
+}
+
+.session-item:has(> .session-computer-use) > .session-info {
+  flex-basis: 0;
+}
+
+.sidebar-computer-use-fallback {
+  flex: 0 1 auto;
+  max-height: 40%;
+  overflow-y: auto;
+  padding: 0 6px 5px;
+}
+
+.session-computer-use {
+  --cu-accent: #e6a32d;
+  display: flex;
+  flex: 0 0 calc(100% - 9px);
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 5px;
   min-width: 0;
-  padding: 3px 9px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
-  font-size: 0.76rem;
-  line-height: 1.25;
-}
-
-.computer-use-peer-badge {
-  flex: 0 0 auto;
-  padding: 1px 6px;
-  border: 1px solid color-mix(in srgb, var(--accent-color, #2563eb) 45%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent-color, #2563eb) 16%, transparent);
+  margin: 4px 0 0 9px;
+  padding: 7px;
+  border: 1px solid color-mix(in srgb, var(--cu-accent) 52%, transparent);
+  border-radius: 4px 4px 8px 8px;
+  background: color-mix(in srgb, var(--cu-accent) 9%, var(--bg-primary));
   color: var(--text-primary);
-  font-size: 0.68rem;
-  font-weight: 600;
-  white-space: nowrap;
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  cursor: default;
+  animation: cu-request 1.5s ease-in-out infinite;
 }
 
-.computer-use-peer-badge[hidden] {
+.session-computer-use [hidden],
+.sidebar-computer-use-fallback[hidden] {
   display: none;
 }
 
-.smart-input-computer-use-bar[hidden] {
-  display: none;
-}
-
-.smart-input-computer-use-bar[data-state='pending'] {
-  background: color-mix(in srgb, var(--warning-badge, #d97706) 14%, transparent);
-}
-
-.smart-input-computer-use-bar[data-state='approved'] {
-  background: color-mix(in srgb, #dc2626 12%, transparent);
+.session-computer-use[data-state='approved'] {
+  --cu-accent: #39bb8d;
+  flex-wrap: nowrap;
+  padding: 2px 3px 2px 7px;
+  border-color: color-mix(in srgb, var(--cu-accent) 26%, transparent);
+  animation: none;
 }
 
 .computer-use-status-dot {
-  flex: 0 0 auto;
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--warning-badge, #d97706);
+  background: var(--cu-accent);
+  animation: computer-use-pulse 1.5s ease-in-out infinite;
 }
 
-.smart-input-computer-use-bar[data-state='approved'] .computer-use-status-dot {
-  background: #ef4444;
+.session-computer-use[data-state='approved'] .computer-use-status-dot {
+  animation: cu-active 3.2s ease-in-out infinite;
 }
 
-.smart-input-computer-use-bar[data-executing='true'] .computer-use-status-dot {
-  animation: computer-use-pulse 1s ease-in-out infinite;
+.session-computer-use[data-executing='true'] .computer-use-status-dot {
+  animation-duration: 1.8s;
+}
+
+@keyframes cu-request {
+  50% {
+    border-color: var(--cu-accent);
+    background-color: color-mix(in srgb, var(--cu-accent) 21%, var(--bg-primary));
+  }
+}
+
+@keyframes cu-active {
+  50% {
+    opacity: 0.62;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--cu-accent) 25%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-computer-use,
+  .session-computer-use[data-state] .computer-use-status-dot {
+    animation: none;
+  }
 }
 
 @keyframes computer-use-pulse {
@@ -29224,38 +29244,81 @@ button.tree-expand {
   }
 }
 
+.computer-use-peer-badge,
 .computer-use-status-label {
-  flex: 1 1 220px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.computer-use-status-label {
+  flex: 1;
+  font-weight: 600;
+}
+
+.computer-use-peer-badge {
+  max-width: 40%;
+  color: var(--text-secondary);
+}
+
+.session-item .computer-use-peer-badge {
+  display: none;
+}
+
+.session-computer-use:has(.computer-use-error:not([hidden])) {
+  flex-wrap: wrap;
+}
+
+.computer-use-error {
+  flex-basis: 100%;
   color: var(--text-primary);
+  font-weight: 600;
+}
+
+.computer-use-request {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.computer-use-count {
+  flex: none;
+  padding: 0 3px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .computer-use-bar-actions {
   display: flex;
-  flex-wrap: wrap;
-  max-width: 100%;
-  align-items: center;
   gap: 5px;
+  min-width: 0;
+  align-items: center;
 }
 
-.computer-use-bar-actions > button {
+.session-computer-use[data-state='pending'] .computer-use-bar-actions {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+}
+
+.session-computer-use .computer-use-bar-actions > button {
   min-height: 22px;
-  padding: 2px 9px;
-  border-radius: 6px;
-  font-size: 0.73rem;
-  line-height: 1.2;
+  min-width: 0;
+  height: auto;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font: inherit;
+  font-weight: 600;
 }
 
-.computer-use-bar-actions > [hidden],
-.smart-input-computer-use-bar[data-state='approved'] .computer-use-allow-btn,
-.smart-input-computer-use-bar[data-state='approved'] .computer-use-deny-btn,
-.smart-input-computer-use-bar[data-state='approved'] .computer-use-monitor-select,
-.smart-input-computer-use-bar[data-state='approved'] .computer-use-protect-toggle,
-.smart-input-computer-use-bar[data-state='pending'] .computer-use-kill-btn {
-  display: none;
+.computer-use-allow-btn {
+  flex: 1;
+}
+
+.session-computer-use .computer-use-monitor-select {
+  flex: 1 1 100%;
+  min-width: 0;
+  width: 100%;
 }
 
 .computer-use-monitor-select {
@@ -29269,13 +29332,14 @@ button.tree-expand {
 }
 
 .computer-use-protect-toggle {
+  flex: 1 1 100%;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 0 4px;
   color: var(--text-secondary, var(--text-primary));
   font-size: 0.72rem;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   cursor: pointer;
   user-select: none;
 }
@@ -29680,7 +29744,7 @@ body:has(
   display: none;
 }
 
-.computer-use-kill-btn {
+.session-computer-use .computer-use-kill-btn {
   border-color: color-mix(in srgb, #ef4444 65%, transparent);
   background: #dc2626;
   color: #fff;

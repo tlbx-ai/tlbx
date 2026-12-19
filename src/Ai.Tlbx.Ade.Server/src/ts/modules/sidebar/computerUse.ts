@@ -1,13 +1,12 @@
-/**
- * Computer Use per-session approval banner & live kill switch above the prompt box.
- * Driven by `/ws/state` (`computer-use-snapshot`, `computer-use-state`).
- * Supports stacking multiple local and Link v3 swarm-wide peer bars simultaneously.
- */
+import { t } from '../i18n';
 
+/** Session-scoped approval and stop controls, including remote Link peers. */
 export interface ComputerUseSessionState {
   approvalState: 'disabled' | 'unapproved' | 'pending' | 'approved';
   isExecuting: boolean;
   lastAction: string | null;
+  actionCount: number;
+  requestText: string | null;
   preferredMonitorIndex: number | null;
   protectSensitiveWindows: boolean;
   originPeerName: string | null;
@@ -41,6 +40,8 @@ export interface ComputerUseWsMessage {
   approvalState?: string;
   isExecuting?: boolean;
   lastAction?: string | null;
+  actionCount?: number;
+  requestText?: string | null;
   preferredMonitorIndex?: number | null;
   protectSensitiveWindows?: boolean;
   originPeerName?: string | null;
@@ -70,6 +71,8 @@ function parseComputerUseStateRecord(
   return {
     approvalState: normalizeApprovalState(item.approvalState),
     isExecuting: Boolean(item.isExecuting),
+    actionCount: typeof item.actionCount === 'number' ? item.actionCount : (prev?.actionCount ?? 0),
+    requestText: parseOptionalString(item.requestText),
     lastAction: typeof item.lastAction === 'string' ? item.lastAction : null,
     preferredMonitorIndex: parseMonitorIndex(item.preferredMonitorIndex),
     protectSensitiveWindows: item.protectSensitiveWindows !== false,
@@ -103,6 +106,8 @@ export function handleComputerUseWsMessage(data: {
   approvalState?: unknown;
   isExecuting?: unknown;
   lastAction?: unknown;
+  actionCount?: unknown;
+  requestText?: unknown;
   preferredMonitorIndex?: unknown;
   protectSensitiveWindows?: unknown;
   originPeerName?: unknown;
@@ -160,6 +165,8 @@ function emptyState(
   return {
     approvalState,
     isExecuting: false,
+    actionCount: 0,
+    requestText: null,
     lastAction: null,
     preferredMonitorIndex: null,
     protectSensitiveWindows: true,
@@ -188,6 +195,7 @@ export function getComputerUseSessionState(sessionId: string | null): ComputerUs
 async function postComputerUseAction(url: string, body?: Record<string, unknown>): Promise<void> {
   const init: RequestInit = {
     method: 'POST',
+    signal: AbortSignal.timeout(15000),
     credentials: 'same-origin',
   };
   if (body) {
@@ -195,10 +203,9 @@ async function postComputerUseAction(url: string, body?: Record<string, unknown>
     init.body = JSON.stringify(body);
   }
   const response = await fetch(url, init);
-  if (response.ok) {
-    const payload = (await response.json()) as Record<string, unknown>;
-    handleComputerUseWsMessage(payload);
-  }
+  if (!response.ok) throw new Error('Computer Use request failed');
+  const payload = (await response.json()) as Record<string, unknown>;
+  handleComputerUseWsMessage(payload);
 }
 
 async function fetchMonitors(sessionId: string): Promise<ComputerMonitorOption[]> {
@@ -230,63 +237,58 @@ export function reconcileComputerUseSessions(
   if (sessionsChanged || sessionStates.size !== before) dispatchChanged();
 }
 
-export function initializeComputerUseBar(args: {
-  host: HTMLElement;
-  activeSession: () => string | null;
-  sessionName?: (id: string) => string | undefined;
-  onVisibilityChange?: (visible: boolean) => void;
-}): () => void {
-  let shown = false;
-  const stack = document.createElement('div');
-  stack.className = 'smart-input-computer-use-stack';
-  stack.hidden = true;
-  args.host.prepend(stack);
+const sidebarSync = new WeakMap<HTMLElement, () => void>();
 
+export function syncSidebarComputerUse(
+  list: HTMLElement,
+  sessions: () => { id: string; session: { name?: string | null } }[],
+): void {
+  const sync = sidebarSync.get(list);
+  if (sync) {
+    sync();
+    return;
+  }
+  const fallback = document.createElement('div');
+  fallback.className = 'sidebar-computer-use-fallback';
+  list.before(fallback);
+  sidebarSync.set(
+    list,
+    initializeComputerUseSidebar({
+      fallback,
+      sessionHost: (id) =>
+        list.querySelector<HTMLElement>(`.session-item[data-session-id="${CSS.escape(id)}"]`),
+      sessionName: (id) => sessions().find((entry) => entry.id === id)?.session.name ?? undefined,
+    }),
+  );
+}
+
+export function initializeComputerUseSidebar(args: {
+  fallback: HTMLElement;
+  sessionHost: (id: string) => HTMLElement | null;
+  sessionName?: (id: string) => string | undefined;
+}): () => void {
   const rows = new Map<string, ReturnType<typeof createComputerUseRow>>();
   const sync = (): void => {
-    const active = args.activeSession();
-    const visible = new Set<string>();
-    if (active) visible.add(active);
-    for (const [id, state] of sessionStates) {
-      const isRemote = Boolean(state.originPeerNodeId);
-      if (!isRemote && !globalEnabled) continue;
-      if (state.approvalState === 'pending' || state.approvalState === 'approved') {
-        visible.add(id);
-      }
-    }
     for (const [id, row] of rows) {
-      if (!visible.has(id)) {
+      const state = getComputerUseSessionState(id);
+      if (state.approvalState !== 'pending' && state.approvalState !== 'approved') {
         row.bar.remove();
         rows.delete(id);
       }
     }
-
-    // Order stacked bars deterministically: pending approvals first, then active/approved.
-    const orderedIds = Array.from(visible).sort((a, b) => {
-      const sa = getComputerUseSessionState(a);
-      const sb = getComputerUseSessionState(b);
-      const pa = sa.approvalState === 'pending' ? 0 : 1;
-      const pb = sb.approvalState === 'pending' ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-      return a.localeCompare(b);
-    });
-
-    let anyVisible = false;
-    for (const id of orderedIds) {
+    for (const [id, state] of sessionStates) {
+      if (!state.originPeerNodeId && !globalEnabled) continue;
+      if (state.approvalState !== 'pending' && state.approvalState !== 'approved') continue;
       let row = rows.get(id);
       if (!row) {
         row = createComputerUseRow(id);
         rows.set(id, row);
       }
-      stack.append(row.bar);
-      row.sync(args.sessionName?.(id));
-      anyVisible ||= !row.bar.hidden;
+      const host = args.sessionHost(id) ?? args.fallback;
+      if (row.bar.parentElement !== host) host.append(row.bar);
+      row.sync(args.sessionName?.(id), host === args.fallback);
     }
-    stack.hidden = !anyVisible;
-    if (shown !== anyVisible) {
-      shown = anyVisible;
-      args.onVisibilityChange?.(shown);
-    }
+    args.fallback.hidden = args.fallback.children.length === 0;
   };
   window.addEventListener(CHANGED_EVENT, sync);
   sync();
@@ -294,9 +296,20 @@ export function initializeComputerUseBar(args: {
 }
 
 // Bind every action to the session that requested it, even when another tab or peer has focus.
-function createComputerUseRow(sid: string): { bar: HTMLElement; sync: (name?: string) => void } {
+function createComputerUseRow(sid: string): {
+  bar: HTMLElement;
+  sync: (name?: string, detached?: boolean) => void;
+} {
   const bar = document.createElement('div');
-  bar.className = 'smart-input-computer-use-bar';
+  bar.className = 'session-computer-use';
+  for (const type of ['click', 'dblclick', 'pointerdown', 'mousedown', 'touchstart', 'keydown']) {
+    bar.addEventListener(type, (event) => {
+      event.stopPropagation();
+    });
+  }
+  bar.addEventListener('dragstart', (event) => {
+    event.preventDefault();
+  });
   bar.hidden = true;
   bar.setAttribute('role', 'region');
   bar.setAttribute('aria-label', 'Computer Use control');
@@ -320,7 +333,7 @@ function createComputerUseRow(sid: string): { bar: HTMLElement; sync: (name?: st
   monitorSelect.setAttribute('aria-label', 'Preferred monitor for write actions');
   const anyOpt = document.createElement('option');
   anyOpt.value = '';
-  anyOpt.textContent = 'Monitor: Any';
+  anyOpt.textContent = t('computerUse.monitor', 'Any monitor');
   monitorSelect.append(anyOpt);
 
   const protectLabel = document.createElement('label');
@@ -331,7 +344,7 @@ function createComputerUseRow(sid: string): { bar: HTMLElement; sync: (name?: st
   protectCheckbox.type = 'checkbox';
   protectCheckbox.checked = true;
   const protectText = document.createElement('span');
-  protectText.textContent = 'Protect sensitive';
+  protectText.textContent = t('computerUse.protect', 'Protect sensitive windows');
   protectLabel.append(protectCheckbox, protectText);
 
   let monitorsLoaded = false;
@@ -354,60 +367,66 @@ function createComputerUseRow(sid: string): { bar: HTMLElement; sync: (name?: st
     });
   };
 
+  const error = document.createElement('span');
+  error.className = 'computer-use-error';
+  error.setAttribute('role', 'alert');
+  error.hidden = true;
+
   const allowBtn = document.createElement('button');
   allowBtn.type = 'button';
   allowBtn.className = 'agent-view-btn agent-view-btn-primary computer-use-allow-btn';
-  allowBtn.textContent = 'Allow for session';
+  allowBtn.textContent = t('appServerControl.request.approveOnce', 'Allow');
   allowBtn.addEventListener('click', () => {
-    const rawMon = monitorSelect.value;
-    const preferredMonitorIndex = rawMon !== '' ? Number.parseInt(rawMon, 10) : null;
-    allowBtn.disabled = true;
-    void postComputerUseAction(`/api/computer/sessions/${encodeURIComponent(sid)}/approve`, {
+    void submit('approve', {
       approved: true,
-      preferredMonitorIndex: Number.isInteger(preferredMonitorIndex) ? preferredMonitorIndex : null,
+      preferredMonitorIndex: monitorSelect.value === '' ? null : Number(monitorSelect.value),
       protectSensitiveWindows: protectCheckbox.checked,
-    }).finally(() => {
-      allowBtn.disabled = false;
     });
   });
-
   const denyBtn = document.createElement('button');
   denyBtn.type = 'button';
   denyBtn.className = 'agent-view-btn computer-use-deny-btn';
-  denyBtn.textContent = 'Deny';
+  denyBtn.textContent = t('appServerControl.request.decline', 'Decline');
   denyBtn.addEventListener('click', () => {
-    denyBtn.disabled = true;
-    void postComputerUseAction(`/api/computer/sessions/${encodeURIComponent(sid)}/approve`, {
-      approved: false,
-    }).finally(() => {
-      denyBtn.disabled = false;
-    });
+    void submit('approve', { approved: false });
   });
-
   const killBtn = document.createElement('button');
   killBtn.type = 'button';
   killBtn.className = 'agent-view-btn computer-use-kill-btn';
-  killBtn.textContent = 'STOP / Kill (Ctrl+Alt+Esc)';
+  killBtn.textContent = t('commands.stop', 'Stop');
   killBtn.addEventListener('click', () => {
-    killBtn.disabled = true;
-    void postComputerUseAction(`/api/computer/sessions/${encodeURIComponent(sid)}/kill`).finally(
-      () => {
-        killBtn.disabled = false;
-      },
-    );
+    void submit('kill');
   });
 
+  async function submit(action: 'approve' | 'kill', body?: Record<string, unknown>): Promise<void> {
+    const buttons = action === 'kill' ? [killBtn] : [allowBtn, denyBtn];
+    for (const button of buttons) button.disabled = true;
+    error.hidden = true;
+    try {
+      await postComputerUseAction(
+        `/api/computer/sessions/${encodeURIComponent(sid)}/${action}`,
+        body,
+      );
+    } catch {
+      error.textContent =
+        action === 'kill'
+          ? t('computerUse.stopFailed', 'Stop not confirmed. Retry.')
+          : t('computerUse.failed', 'Request failed. Retry.');
+      error.hidden = false;
+    } finally {
+      for (const button of buttons) button.disabled = false;
+    }
+  }
+
   actions.append(monitorSelect, protectLabel, allowBtn, denyBtn, killBtn);
-  bar.append(dot, peerBadge, label, actions);
+  const request = document.createElement('div');
+  request.className = 'computer-use-request';
+  const counter = document.createElement('span');
+  counter.className = 'computer-use-count';
+  bar.append(dot, peerBadge, label, request, counter, actions, error);
   bar.dataset.computerUseSession = sid;
 
-  const sync = (name?: string): void => {
-    const state = getComputerUseSessionState(sid);
-    const isPending = state.approvalState === 'pending';
-    const isApproved = state.approvalState === 'approved';
-    bar.hidden = !isPending && !isApproved;
-    if (bar.hidden) return;
-
+  function updateOwner(state: ComputerUseSessionState, name?: string): string {
     const resolvedName = name || state.sessionLabel || undefined;
     const displayId = state.remoteSessionId ?? sid;
     const owner = resolvedName ? `${resolvedName} (${displayId})` : displayId;
@@ -425,6 +444,17 @@ function createComputerUseRow(sid: string): { bar: HTMLElement; sync: (name?: st
 
     const ariaHost = state.originPeerName ? `${state.originPeerName} · ` : '';
     bar.setAttribute('aria-label', `Computer Use · ${ariaHost}${owner}`);
+    return owner;
+  }
+
+  const sync = (name?: string, detached = false): void => {
+    const state = getComputerUseSessionState(sid);
+    const isPending = state.approvalState === 'pending';
+    const isApproved = state.approvalState === 'approved';
+    bar.hidden = !isPending && !isApproved;
+    if (bar.hidden) return;
+
+    const owner = updateOwner(state, name);
     bar.dataset.state = state.approvalState;
     bar.dataset.executing = String(state.isExecuting);
 
@@ -434,26 +464,31 @@ function createComputerUseRow(sid: string): { bar: HTMLElement; sync: (name?: st
     denyBtn.hidden = !isPending;
     killBtn.hidden = !isApproved;
 
-    if (isPending) {
-      ensureMonitorsLoaded();
-      label.textContent = `Computer Use approval required · ${owner}`;
-    } else {
-      const parts: string[] = [
-        state.isExecuting ? 'Computer Use executing' : 'Computer Use active',
-        owner,
-      ];
-      if (state.preferredMonitorIndex !== null) {
-        parts.push(`Monitor ${state.preferredMonitorIndex}`);
-      }
-      if (!state.protectSensitiveWindows) {
-        parts.push('Sensitive filter OFF');
-      }
-      if (state.lastAction) {
-        parts.push(state.lastAction);
-      }
-      label.textContent = parts.join(' · ');
-    }
-    label.title = label.textContent;
+    const details = [owner, state.lastAction];
+    if (state.preferredMonitorIndex !== null)
+      details.push(`Monitor ${state.preferredMonitorIndex}`);
+    if (!state.protectSensitiveWindows)
+      details.push(t('computerUse.unprotected', 'Protection off'));
+    if (isPending) ensureMonitorsLoaded();
+    const title = detached ? owner : 'Computer Use';
+    label.textContent = isPending ? 'Computer Use' : title;
+    label.title = details.filter(Boolean).join(' · ');
+    request.hidden = !isPending;
+    request.textContent = isPending
+      ? [
+          detached ? owner : '',
+          t('computerUse.request', 'Allow desktop access for this session?'),
+          state.requestText,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '';
+    counter.hidden = !isApproved;
+    counter.textContent = state.actionCount.toLocaleString(document.documentElement?.lang || undefined);
+    counter.title =
+      t('computerUse.count', 'Actions since session start') + ' · ' + counter.textContent;
+    counter.setAttribute('aria-label', counter.title);
+    killBtn.setAttribute('aria-label', `Stop Computer Use · ${owner}`);
   };
 
   return { bar, sync };

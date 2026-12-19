@@ -38,7 +38,7 @@ import {
   handleComputerUseWsMessage,
   reconcileComputerUseSessions,
   type ComputerUseWsMessage,
-} from '../smartInput/computerUseBar';
+} from '../sidebar/computerUse';
 import { tryHandleElevatedWsMessage, type ElevatedWsMessage } from '../smartInput/elevatedBar';
 import { tryHandleSecretPromptWsMessage } from '../smartInput/secretPromptBar';
 import { getRememberedActiveSessionId } from '../updating/appShellState';

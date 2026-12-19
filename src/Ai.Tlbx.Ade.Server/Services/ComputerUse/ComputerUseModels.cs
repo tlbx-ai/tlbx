@@ -55,6 +55,7 @@ public sealed class ComputerUiNode
 public sealed class ComputerUiTreeRequest
 {
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
     public string? WindowId { get; set; }
     public int MaxNodes { get; set; } = 120;
 }
@@ -71,6 +72,7 @@ public sealed class ComputerUiTreeResponse
 public sealed class ComputerClipboardRequest
 {
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
     /// <summary>Action: read (default) or write.</summary>
     public string Action { get; set; } = "read";
     public string? Text { get; set; }
@@ -110,6 +112,7 @@ public sealed class ComputerMcpImagePayload
 public sealed class ComputerCaptureRequest
 {
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
     public int? MonitorIndex { get; set; }
     public string? WindowId { get; set; }
     public bool ActivateWindow { get; set; }
@@ -192,6 +195,7 @@ public sealed class ComputerOcrLine
 public sealed class ComputerOcrRequest
 {
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
     public int? MonitorIndex { get; set; }
     public string? WindowId { get; set; }
     public bool ActivateWindow { get; set; }
@@ -347,6 +351,7 @@ public sealed class ComputerBatchRequest
     public string? Frame { get; set; }
     internal bool CaptureOnFailure { get; set; }
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
 
     /// <summary>Optional default window ID: all step coordinates become relative to this window's top-left unless overridden.</summary>
     public string? WindowId { get; set; }
@@ -447,10 +452,13 @@ public sealed class ComputerStatusResponse
     public string ApprovalState { get; set; } = "disabled";
     public bool IsExecuting { get; set; }
     public string? LastAction { get; set; }
+    public long ActionCount { get; set; }
+    public string? RequestText { get; set; }
     public int? PreferredMonitorIndex { get; set; }
     public bool ProtectSensitiveWindows { get; set; } = true;
     public string KillHotkey { get; set; } = "Ctrl+Alt+Esc";
     public string Platform { get; set; } = string.Empty;
+    public string[] SetupHints { get; set; } = [];
     public bool OcrAvailable { get; set; }
     public string? TesseractPath { get; set; }
     public List<ComputerMonitorInfo> Monitors { get; set; } = [];
@@ -469,6 +477,8 @@ public sealed class ComputerSessionStateItem
     public string ApprovalState { get; set; } = "unapproved";
     public bool IsExecuting { get; set; }
     public string? LastAction { get; set; }
+    public long ActionCount { get; set; }
+    public string? RequestText { get; set; }
     public int? PreferredMonitorIndex { get; set; }
     public bool ProtectSensitiveWindows { get; set; } = true;
     public DateTimeOffset UpdatedAt { get; set; }
@@ -487,6 +497,8 @@ public sealed class ComputerSessionStateMessage
     public string ApprovalState { get; set; } = "unapproved";
     public bool IsExecuting { get; set; }
     public string? LastAction { get; set; }
+    public long ActionCount { get; set; }
+    public string? RequestText { get; set; }
     public int? PreferredMonitorIndex { get; set; }
     public bool ProtectSensitiveWindows { get; set; } = true;
     public DateTimeOffset UpdatedAt { get; set; }

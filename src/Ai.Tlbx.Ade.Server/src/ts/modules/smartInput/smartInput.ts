@@ -14,7 +14,6 @@ import {
   endQuestionAnswer,
   initializeQuestionAnswerBox,
 } from './questionAnswer';
-import { initializeComputerUseBar } from './computerUseBar';
 import { initializeElevatedBar } from './elevatedBar';
 import { initializeSecretPromptBar } from './secretPromptBar';
 import { isDesktopWorkspaceVisible, onDesktopStateChange } from '../sidebar/desktop';
@@ -235,17 +234,13 @@ let touchControllerEl: HTMLElement | null = null;
 let richComposer: RichComposer | null = null;
 let activeTextarea: HTMLTextAreaElement | null = null;
 let syncQuestionAnswerBox: (() => void) | null = null;
-let computerUseVisible = false;
 let elevatedVisible = false;
 let secretPromptVisible = false;
-let syncComputerUseBar: (() => void) | null = null;
 let syncElevatedBar: (() => void) | null = null;
 let syncSecretPromptBar: (() => void) | null = null;
 
 function hasApprovalBarVisible(): boolean {
-  return (
-    !isDesktopWorkspaceVisible() && (computerUseVisible || elevatedVisible || secretPromptVisible)
-  );
+  return !isDesktopWorkspaceVisible() && (elevatedVisible || secretPromptVisible);
 }
 let syncPendingPromptBar: (() => void) | null = null;
 let composerExpandBtn: HTMLButtonElement | null = null;
@@ -1647,18 +1642,6 @@ export function initSmartInput(): void {
   registerComposerFileDropHandler(handleDroppedSessionFiles);
   registerRemotePromptDraftListener(applyRemotePromptDraft);
   ensureFooterHosts();
-
-  if (footerPrimaryHost && !syncComputerUseBar) {
-    syncComputerUseBar = initializeComputerUseBar({
-      host: footerPrimaryHost,
-      activeSession: () => $activeSessionId.get(),
-      sessionName: (id) => getSession(id)?.name ?? undefined,
-      onVisibilityChange: (visible) => {
-        computerUseVisible = visible;
-        syncSmartInputVisibility();
-      },
-    });
-  }
 
   if (footerPrimaryHost && !syncElevatedBar) {
     syncElevatedBar = initializeElevatedBar({
@@ -3995,7 +3978,6 @@ function applyDraftToTextarea(
 }
 function syncDraftForActiveSession(): void {
   syncQuestionAnswerBox?.();
-  syncComputerUseBar?.();
   syncElevatedBar?.();
   syncSecretPromptBar?.();
   syncPendingPromptBar?.();

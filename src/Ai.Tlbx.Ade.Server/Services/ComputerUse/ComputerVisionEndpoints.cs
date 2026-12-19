@@ -6,6 +6,7 @@ namespace Ai.Tlbx.Ade.Server.Services.ComputerUse;
 public sealed class ComputerSeeRequest
 {
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
     public string? WindowId { get; set; }
     public int? MonitorIndex { get; set; }
     public int[]? Area { get; set; }
@@ -28,6 +29,7 @@ public sealed class ComputerSeeRequest
 public sealed class ComputerWatchRequest
 {
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
     public string? WindowId { get; set; }
     public int[]? Area { get; set; }
     public string[]? Until { get; set; }

@@ -1,7 +1,7 @@
 using System.Text;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
-#if WINDOWS
 using System.Buffers.Binary;
+#if WINDOWS
 using System.IO.Pipes;
 #endif
 
@@ -10,6 +10,7 @@ namespace Ai.Tlbx.Ade.Server.Services.ComputerUse;
 public sealed class ComputerRunRequest
 {
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
     public string Window { get; set; } = "terminal";
     public string? Run { get; set; }
     public string? Until { get; set; }
@@ -25,8 +26,7 @@ public sealed partial class ComputerUseService
         SessionTelemetryService telemetry, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(sessionId)) throw new ArgumentException("Session required.");
-        var state = await EnsureAuthorizedAsync(sessionId, true, ct).ConfigureAwait(false);
-        if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("Requires Windows Terminal and PowerShell 7.");
+        var state = await EnsureAuthorizedAsync(sessionId, true, "Run a terminal command", request.Reason, ct).ConfigureAwait(false);
         var slot = request.Window;
         if (string.IsNullOrEmpty(slot) || slot.Length > 24 || slot.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_') ||
             request.Seconds is < 1 or > 600 || request.WaitMs is < 0 or > 30000)
@@ -74,11 +74,14 @@ public sealed partial class ComputerUseService
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(exec.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(request.Seconds));
 #if WINDOWS
-            if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("Requires Windows.");
-            result = await ExecuteVisibleAsync(request, timeout.Token).ConfigureAwait(false);
-#else
-            throw new InvalidOperationException("Requires Windows.");
+            if (OperatingSystem.IsWindows())
+                result = await ExecuteVisibleAsync(request, timeout.Token).ConfigureAwait(false);
+            else
 #endif
+            {
+                await using var terminal = await ComputerTerminalClient.OpenAsync(request.Window, timeout.Token).ConfigureAwait(false);
+                result = await ExchangeTerminalAsync(terminal, request, timeout.Token).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) { result = new() { Status = "timeout" }; }
         catch (Exception ex) { result = new() { Status = "error", Text = ex.Message }; }
@@ -174,6 +177,13 @@ public sealed partial class ComputerUseService
             await pipe.ReadExactlyAsync(proof, connect.Token).ConfigureAwait(false);
             if (!proof.AsSpan().SequenceEqual(nonce)) throw new InvalidOperationException("Unexpected terminal client.");
         }
+        return await ExchangeTerminalAsync(pipe, request, ct).ConfigureAwait(false);
+    }
+#endif
+
+    private static async Task<ComputerVisionResult> ExchangeTerminalAsync(
+        Stream pipe, ComputerRunRequest request, CancellationToken ct)
+    {
         var bytes = Encoding.UTF8.GetBytes(request.Run!);
         var header = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(header, bytes.Length);
@@ -208,5 +218,4 @@ public sealed partial class ComputerUseService
             }
         }
     }
-#endif
 }

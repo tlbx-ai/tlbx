@@ -150,7 +150,7 @@ public sealed partial class ComputerUseService
     internal async Task<ComputerVisionResult> SeeAsync(string? sessionId, ComputerSeeRequest request,
         bool requireApproval, CancellationToken ct)
     {
-        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "Inspect the screen and read visible text", request.Reason, ct).ConfigureAwait(false);
         using var exec = BeginExecution(sessionId, state, "see", ct);
         VisionFrame? previous;
         lock (state.Sync) previous = state.Latest;
@@ -245,7 +245,7 @@ public sealed partial class ComputerUseService
         bool requireApproval, SessionTelemetryService telemetry, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(sessionId)) throw new ArgumentException("Session required.");
-        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "Watch a window for changes", request.Reason, ct).ConfigureAwait(false);
         VisionWatch watch;
         lock (state.Sync)
         {

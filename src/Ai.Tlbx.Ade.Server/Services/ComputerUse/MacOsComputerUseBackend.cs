@@ -5,13 +5,11 @@ using System.Text.Json;
 
 namespace Ai.Tlbx.Ade.Server.Services.ComputerUse;
 
-internal sealed class MacOsComputerUseBackend : IComputerUseBackend
+internal sealed partial class MacOsComputerUseBackend : IComputerUseBackend, IDisposable
 {
     public string PlatformName => "macos";
 
-#pragma warning disable CS0067
     public event Action? OnGlobalKillHotkey;
-#pragma warning restore CS0067
 
     public async Task<List<ComputerMonitorInfo>> GetMonitorsAsync(CancellationToken ct)
     {
@@ -36,7 +34,7 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
             JSON.stringify(out);
             """;
 
-        var json = await RunProcessAsync("osascript", ["-l", "JavaScript", "-e", jxa], ct).ConfigureAwait(false);
+        var json = await RunProcessAsync("osascript", ["-l", "JavaScript", "-"], ct, jxa).ConfigureAwait(false);
         return JsonSerializer.Deserialize(json.Trim(), AppJsonContext.Default.ListComputerMonitorInfo) ?? [];
     }
 
@@ -47,8 +45,15 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
             ObjC.import('AppKit');
             const frontApp = $.NSWorkspace.sharedWorkspace.frontmostApplication;
             const frontPid = frontApp ? Number(frontApp.processIdentifier) : -1;
-            const raw = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0);
-            const list = ObjC.deepUnwrap(raw) || [];
+            const raw = $.CGWindowListCopyWindowInfo((includeHidden ? $.kCGWindowListOptionAll : $.kCGWindowListOptionOnScreenOnly) | $.kCGWindowListExcludeDesktopElements, 0);
+            const screens = $.NSScreen.screens, frames = [];
+            const mainHeight = screens.objectAtIndex(0).frame.size.height;
+            for (let i = 0; i < screens.count; i++) {
+              const f = screens.objectAtIndex(i).frame;
+              frames.push({ x:f.origin.x, y:mainHeight-f.origin.y-f.size.height, w:f.size.width, h:f.size.height });
+            }
+            let focused = false;
+            const list = raw ? ObjC.deepUnwrap(ObjC.castRefToObject(raw)) : [];
             const windows = [];
             let z = 0;
             for (const w of list) {
@@ -62,24 +67,35 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
               const title = String(w.kCGWindowName || owner || '');
               const pid = Number(w.kCGWindowOwnerPID || 0);
               const id = String(w.kCGWindowNumber || '');
+              const visible = Boolean(w.kCGWindowIsOnscreen);
+              const active = !focused && pid === frontPid && visible;
+              if (active) focused = true;
+              let monitor = 0, area = 0;
+              for (let i = 0; i < frames.length; i++) {
+                const f = frames[i];
+                const overlap = Math.max(0, Math.min(b.X+width, f.x+f.w)-Math.max(b.X,f.x)) *
+                                Math.max(0, Math.min(b.Y+height,f.y+f.h)-Math.max(b.Y,f.y));
+                if (overlap > area) { monitor = i; area = overlap; }
+              }
               windows.push({
                 id: id,
                 title: title,
                 processName: owner,
                 pid: pid,
                 bounds: { x: Math.round(Number(b.X || 0)), y: Math.round(Number(b.Y || 0)), width, height },
-                isVisible: true,
-                isMinimized: false,
+                isVisible: visible,
+                isMinimized: !visible,
                 isMaximized: false,
-                isFocused: pid === frontPid && z === 0,
-                monitorIndex: 0,
+                isFocused: active,
+                monitorIndex: monitor,
                 zOrder: z++
               });
             }
-            JSON.stringify({ platform: 'macos', focusedWindowId: windows.find(x => x.isFocused)?.id || null, windows });
+            JSON.stringify({ platform: 'macos', focusedWindowId: (windows.find(x => x.isFocused) || {}).id || null, windows });
             """;
 
-        var json = await RunProcessAsync("osascript", ["-l", "JavaScript", "-e", jxa], ct).ConfigureAwait(false);
+        var prefix = includeMinimized ? "const includeHidden=true;\n" : "const includeHidden=false;\n";
+        var json = await RunProcessAsync("osascript", ["-l", "JavaScript", "-e", prefix + jxa], ct).ConfigureAwait(false);
         var response = JsonSerializer.Deserialize(json.Trim(), AppJsonContext.Default.ComputerWindowsResponse)
             ?? new ComputerWindowsResponse { Platform = "macos" };
 
@@ -98,22 +114,70 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
         return response;
     }
 
+    private async Task<ComputerWindowInfo> ResolveWindowAsync(string? windowId, CancellationToken ct)
+    {
+        var list = await ListWindowsAsync(null, null, includeMinimized: !string.IsNullOrWhiteSpace(windowId), ct).ConfigureAwait(false);
+        var id = string.IsNullOrWhiteSpace(windowId) ? list.FocusedWindowId : windowId.Trim();
+        return list.Windows.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.Ordinal))
+            ?? throw new ArgumentException($"macOS window '{id}' was not found.");
+    }
+
+    // System Events may omit AXWindowNumber. Fall back only to a unique match within the same process.
+    private static string SelectWindow(ComputerWindowInfo target) =>
+        string.Create(CultureInfo.InvariantCulture, $$"""
+            ObjC.import('AppKit');
+            const se = Application('System Events');
+            const app = se.processes.whose({unixId: {{target.Pid}}})[0];
+            const windows = app.windows();
+            const wanted = {{uint.Parse(target.Id, CultureInfo.InvariantCulture)}};
+            const title = {{JsonSerializer.Serialize(target.Title, AppJsonContext.Default.String)}};
+            function attr(el, name) {
+              try { return el.attributes.byName(name).value(); } catch (_) { return null; }
+            }
+            const candidates = [];
+            let win = null;
+            for (const w of windows) {
+              const number = Number(attr(w, 'AXWindowNumber'));
+              if (number === wanted) { win = w; break; }
+              if (number) continue;
+              const p = w.position(), s = w.size();
+              if (Math.abs(p[0] - {{target.Bounds.X}}) <= 2 && Math.abs(p[1] - {{target.Bounds.Y}}) <= 2 &&
+                  Math.abs(s[0] - {{target.Bounds.Width}}) <= 2 && Math.abs(s[1] - {{target.Bounds.Height}}) <= 2) candidates.push(w);
+            }
+            if (!win) {
+              const named = candidates.filter(w => w.name() === title);
+              if (named.length === 1) win = named[0];
+              else if (candidates.length === 1) win = candidates[0];
+            }
+            if (!win) throw Error('Cannot uniquely identify the requested Accessibility window.');
+
+            """);
+
     public async Task<ComputerWindowInfo?> ActivateWindowAsync(string windowId, bool restore, bool maximize, ComputerRect? bounds, CancellationToken ct)
     {
-        var list = await ListWindowsAsync(null, null, includeMinimized: true, ct).ConfigureAwait(false);
-        var target = list.Windows.FirstOrDefault(w => string.Equals(w.Id, windowId.Trim(), StringComparison.Ordinal))
-            ?? throw new ArgumentException($"Window '{windowId}' was not found on macOS.");
-
-        var jxa = string.Create(CultureInfo.InvariantCulture, $$"""
-            ObjC.import('AppKit');
-            const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier({{target.Pid}});
-            if (app) { app.activateWithOptions($.NSApplicationActivateIgnoringOtherApps); }
-            'ok';
-            """);
-        await RunProcessAsync("osascript", ["-l", "JavaScript", "-e", jxa], ct).ConfigureAwait(false);
-        await Task.Delay(80, ct).ConfigureAwait(false);
-        target.IsFocused = true;
-        return target;
+        var target = await ResolveWindowAsync(windowId, ct).ConfigureAwait(false);
+        if (target.IsFocused && !maximize && bounds is null) return target;
+        if (maximize)
+        {
+            var monitors = await GetMonitorsAsync(ct).ConfigureAwait(false);
+            bounds = monitors.First(m => m.Index == target.MonitorIndex).WorkArea;
+        }
+        var resize = bounds is null ? string.Empty : string.Create(CultureInfo.InvariantCulture,
+            $"win.position = [{bounds.X},{bounds.Y}]; win.size = [{bounds.Width},{bounds.Height}];");
+        var jxa = SelectWindow(target) + $$"""
+            if ({{(restore ? "true" : "false")}} && attr(win, 'AXMinimized')) win.attributes.byName('AXMinimized').value = false;
+            app.frontmost = true;
+            win.actions.byName('AXRaise').perform();
+            {{resize}}
+            """;
+        await RunProcessAsync("osascript", ["-l", "JavaScript", "-"], ct, jxa).ConfigureAwait(false);
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            await Task.Delay(80, ct).ConfigureAwait(false);
+            var current = await ResolveWindowAsync(windowId, ct).ConfigureAwait(false);
+            if (current.IsFocused && current.Pid == target.Pid) return current;
+        }
+        throw new InvalidOperationException($"Failed to focus macOS window '{windowId}'.");
     }
 
     public async Task LaunchAppAsync(string command, string? arguments, string? workingDirectory, CancellationToken ct)
@@ -169,94 +233,115 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
                 ?? throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"Monitor index {index} not found."));
         }
 
-        // Capture at nominal resolution so Retina image pixels match global input coordinates.
-        // Write the encoded bytes directly to the pipe; never use the pasteboard or a screenshot file.
         var id = window is null ? 0u : uint.Parse(window.Id, CultureInfo.InvariantCulture);
-        var script = string.Create(CultureInfo.InvariantCulture, $$"""
+        var preamble = string.Create(CultureInfo.InvariantCulture, $$"""
             ObjC.import('AppKit');
             ObjC.import('CoreGraphics');
             const rect = $.CGRectMake({{bounds.X}}, {{bounds.Y}}, {{bounds.Width}}, {{bounds.Height}});
             const id = {{id}};
-            const mode = id ? $.kCGWindowListOptionIncludingWindow : $.kCGWindowListOptionOnScreenOnly;
-            const image = $.CGWindowListCreateImage(rect, mode, id, $.kCGWindowImageNominalResolution | $.kCGWindowImageBoundsIgnoreFraming);
-            if (!image) throw Error('Screen capture failed. Check macOS Screen Recording permission.');
-            const rep = $.NSBitmapImageRep.alloc.initWithCGImage(image);
-            const png = rep.representationUsingTypeProperties($.NSPNGFileType, $.NSDictionary.dictionary);
-            $.NSFileHandle.fileHandleWithStandardOutput.writeData(png);
+            function emit(image) {
+              if (!image) throw Error('Screen capture failed. Check macOS Screen Recording permission.');
+              const rep = $.NSBitmapImageRep.alloc.initWithCGImage(image);
+              const png = rep.representationUsingTypeProperties($.NSPNGFileType, $.NSDictionary.dictionary);
+              $.NSFileHandle.fileHandleWithStandardOutput.writeData(png);
+            }
+
             """);
-        var pngBytes = await UnixCaptureProcess.ReadPngAsync("osascript", ["-l", "JavaScript", "-e", script], ct).ConfigureAwait(false);
+        // Run the system bridge in a separate process. Both paths stream directly into stdout.
+        var legacy = preamble + """
+            const mode = id ? $.kCGWindowListOptionIncludingWindow : $.kCGWindowListOptionOnScreenOnly;
+            emit($.CGWindowListCreateImage(rect, mode, id, $.kCGWindowImageNominalResolution | $.kCGWindowImageBoundsIgnoreFraming));
+            """;
+        byte[] pngBytes;
+        if (OperatingSystem.IsMacOSVersionAtLeast(15, 2))
+        {
+            var script = preamble + string.Create(CultureInfo.InvariantCulture, $$"""
+                if (!$.NSBundle.bundleWithPath('/System/Library/Frameworks/ScreenCaptureKit.framework').load)
+                  throw Error('ScreenCaptureKit is unavailable.');
+                let done = false, failure = '';
+                function finish(image, error) {
+                  try { emit(image); } catch (e) { failure = String(e); }
+                  done = true;
+                }
+                if (!id) {
+                  $.NSClassFromString('SCScreenshotManager').captureImageInRectCompletionHandler(rect, finish);
+                } else {
+                  $.NSClassFromString('SCShareableContent').getShareableContentExcludingDesktopWindowsOnScreenWindowsOnlyCompletionHandler(true, true, function(content, error) {
+                    try {
+                      const windows = content.windows;
+                      let selected = null;
+                      for (let i = 0; i < windows.count; ++i) {
+                        const candidate = windows.objectAtIndex(i);
+                        if (Number(candidate.windowID) === id) { selected = candidate; break; }
+                      }
+                      if (!selected) throw Error('Requested window is no longer available.');
+                      const filter = $.NSClassFromString('SCContentFilter').alloc.initWithDesktopIndependentWindow(selected);
+                      const cfg = $.NSClassFromString('SCStreamConfiguration').alloc.init;
+                      cfg.width = {{bounds.Width}};
+                      cfg.height = {{bounds.Height}};
+                      cfg.sourceRect = $.CGRectMake({{bounds.X - (window?.Bounds.X ?? 0)}}, {{bounds.Y - (window?.Bounds.Y ?? 0)}}, cfg.width, cfg.height);
+                      cfg.showsCursor = false;
+                      cfg.ignoreShadowsSingleWindow = true;
+                      $.NSClassFromString('SCScreenshotManager').captureImageWithFilterConfigurationCompletionHandler(filter, cfg, finish);
+                    } catch (e) { failure = String(e); done = true; }
+                  });
+                }
+                const deadline = Date.now() + 4000;
+                while (!done && Date.now() < deadline)
+                  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.02));
+                if (!done || failure) throw Error(failure || 'ScreenCaptureKit timeout.');
+                void 0;
+                """);
+            try
+            {
+                pngBytes = await UnixCaptureProcess.ReadPngAsync("osascript", ["-l", "JavaScript", "-e", script], ct).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException) when (!ct.IsCancellationRequested)
+            {
+                pngBytes = await UnixCaptureProcess.ReadPngAsync("osascript", ["-l", "JavaScript", "-e", legacy], ct).ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            pngBytes = await UnixCaptureProcess.ReadPngAsync("osascript", ["-l", "JavaScript", "-e", legacy], ct).ConfigureAwait(false);
+        }
+
         var (rgba, w, h) = ComputerUseImageProcessor.DecodeImageToRgba(pngBytes);
         if (w != bounds.Width || h != bounds.Height)
-            throw new InvalidOperationException("Screen capture size does not match the requested logical bounds.");
-        return new RawScreenCapture(rgba, w, h, bounds, window?.Id, window?.Title);
+        {
+            // ScreenCaptureKit can return native Retina pixels for a rectangle measured in points.
+            if (w < bounds.Width || h < bounds.Height || (long)w * bounds.Height != (long)h * bounds.Width)
+                throw new InvalidOperationException("Screen capture size does not match the requested logical bounds.");
+            rgba = ComputerUseImageProcessor.ResizeRgbaBilinear(rgba, w, h, bounds.Width, bounds.Height);
+        }
+        return new RawScreenCapture(rgba, bounds.Width, bounds.Height, bounds, window?.Id, window?.Title);
     }
 
     public async Task ExecuteInputStepAsync(ComputerActionStep step, int? screenX, int? screenY, int? toScreenX, int? toScreenY, CancellationToken ct)
     {
-        var action = (step.Action ?? string.Empty).Trim().ToLowerInvariant();
-        var script = action switch
+        ct.ThrowIfCancellationRequested();
+        EnsureInputPermission();
+        var action = step.Action.Trim().ToLowerInvariant();
+        switch (action)
         {
-            "move" => BuildMouseJxa("move", screenX ?? 0, screenY ?? 0, 0, 0, "left", 1, 0, 0),
-            "click" or "double_click" or "right_click" or "middle_click" => BuildMouseJxa(
-                "click",
-                screenX ?? 0,
-                screenY ?? 0,
-                0,
-                0,
-                action == "right_click" ? "right" : action == "middle_click" ? "middle" : (step.Button ?? "left"),
-                action == "double_click" ? 2 : Math.Clamp(step.Clicks ?? 1, 1, 3),
-                0,
-                0),
-            "drag" => BuildMouseJxa(
-                "drag",
-                screenX ?? throw new ArgumentException("drag requires fromX/fromY."),
-                screenY ?? throw new ArgumentException("drag requires fromX/fromY."),
-                toScreenX ?? throw new ArgumentException("drag requires toX/toY."),
-                toScreenY ?? throw new ArgumentException("drag requires toX/toY."),
-                step.Button ?? "left",
-                1,
-                Math.Clamp(step.DurationMs ?? 220, 20, 5000),
-                Math.Clamp(step.Steps ?? 12, 2, 100)),
-            "mousewheel" => BuildWheelJxa(screenX, screenY, step.DeltaY ?? 0, step.DeltaX ?? 0),
-            "text_input" => BuildTextJxa(step.Text ?? string.Empty, step.PressEnter),
-            "hotkey" => BuildHotkeyJxa(step.Keys ?? throw new ArgumentException("hotkey requires keys.")),
-            _ => throw new ArgumentException($"Unsupported input action '{step.Action}'.")
-        };
-
-        await RunProcessAsync("osascript", ["-l", "JavaScript", "-e", script], ct).ConfigureAwait(false);
+            case "move" or "click" or "double_click" or "right_click" or "middle_click" or "drag" or "draw_path" or "mousewheel":
+                await SendPointerAsync(action, step, screenX, screenY, toScreenX, toScreenY, ct).ConfigureAwait(false);
+                break;
+            case "text_input":
+                SendText(step.Text ?? string.Empty, step.PressEnter, ct);
+                break;
+            case "hotkey":
+                var script = BuildHotkeyJxa(step.Keys ?? throw new ArgumentException("hotkey requires keys."));
+                await RunProcessAsync("osascript", ["-l", "JavaScript", "-"], ct, script).ConfigureAwait(false);
+                break;
+            default:
+                throw new ArgumentException($"Unsupported input action '{step.Action}'.");
+        }
     }
 
     public void ReleaseAllInput()
     {
-        // macOS CGEvents are posted atomically per step.
-    }
-
-    public async Task<(int X, int Y)> GetCursorPositionAsync(CancellationToken ct)
-    {
-        const string jxa = """
-            ObjC.import('CoreGraphics');
-            const ev = $.CGEventCreate(null);
-            const pt = $.CGEventGetLocation(ev);
-            Math.round(pt.x) + ',' + Math.round(pt.y);
-            """;
-        var output = (await RunProcessAsync("osascript", ["-l", "JavaScript", "-e", jxa], ct).ConfigureAwait(false)).Trim();
-        var parts = output.Split(',');
-        if (parts.Length == 2 &&
-            int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var x) &&
-            int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var y))
-        {
-            return (x, y);
-        }
-        return (0, 0);
-    }
-
-    public async Task SetCursorPositionAsync(int x, int y, CancellationToken ct)
-    {
-        var jxa = string.Create(CultureInfo.InvariantCulture, $$"""
-            ObjC.import('CoreGraphics');
-            $.CGWarpMouseCursorPosition($.CGPointMake({{x}}, {{y}}));
-            """);
-        await RunProcessAsync("osascript", ["-l", "JavaScript", "-e", jxa], ct).ConfigureAwait(false);
+        // SendPointerAsync releases its own mouse buttons in finally, including on cancellation.
     }
 
     public async Task<string?> GetFocusedWindowIdAsync(CancellationToken ct)
@@ -286,146 +371,112 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
 
     public async Task<List<ComputerUiNode>> GetUiTreeAsync(string? windowId, int maxNodes, CancellationToken ct)
     {
-        var limit = Math.Clamp(maxNodes, 1, 120);
-        var jxa = string.Create(CultureInfo.InvariantCulture, $$"""
-            const se = Application('System Events');
-            const front = se.processes.whose({ frontmost: true })[0];
-            if (!front) { '[]'; } else {
-              const win = front.windows[0];
-              const items = win ? win.entireContents() : [];
-              const out = [];
-              for (let i = 0; i < items.length && out.length < {{limit}}; i++) {
-                try {
-                  const el = items[i];
-                  const role = String(el.role() || '');
-                  if (!/Button|TextField|CheckBox|RadioButton|PopUpButton|Link|Tab|MenuItem/i.test(role)) continue;
-                  const pos = el.position();
-                  const sz = el.size();
-                  if (!pos || !sz || sz[0] < 6 || sz[1] < 6) continue;
-                  const name = String(el.title() || el.description() || el.value() || '').trim();
-                  if (!name) continue;
-                  out.push({
-                    mark: out.length + 1,
-                    name: name.slice(0, 120),
-                    controlType: role.replace(/^AX/, ''),
-                    bounds: { x: Math.round(pos[0]), y: Math.round(pos[1]), width: Math.round(sz[0]), height: Math.round(sz[1]) },
-                    centerX: Math.round(pos[0] + sz[0] / 2),
-                    centerY: Math.round(pos[1] + sz[1] / 2),
-                    isEnabled: true,
-                    canInvoke: false
-                  });
-                } catch (e) {}
-              }
-              JSON.stringify(out);
-            }
-            """);
         try
         {
-            var json = await RunProcessAsync("osascript", ["-l", "JavaScript", "-e", jxa], ct).ConfigureAwait(false);
+            var target = await ResolveWindowAsync(windowId, ct).ConfigureAwait(false);
+            var jxa = SelectWindow(target) + ReadNodes(target, maxNodes) + "JSON.stringify(out);";
+            var json = await RunProcessAsync("osascript", ["-l", "JavaScript", "-"], ct, jxa).ConfigureAwait(false);
             return JsonSerializer.Deserialize(json.Trim(), AppJsonContext.Default.ListComputerUiNode) ?? [];
         }
-        catch
+        catch (Exception ex) when (ex is InvalidOperationException or JsonException)
         {
+            // Accessibility can be denied independently of screen recording. Never substitute another window.
             return [];
         }
     }
 
+    private static string ReadNodes(ComputerWindowInfo target, int maxNodes) =>
+        string.Create(CultureInfo.InvariantCulture, $$"""
+                const items = win.entireContents();
+                const out = [], elements = [];
+                for (let i = 0; i < items.length && out.length < {{Math.Clamp(maxNodes, 1, 120)}}; i++) {
+                  try {
+                    const el = items[i];
+                    const role = String(el.role() || '');
+                    if (!/Button|TextField|TextArea|CheckBox|RadioButton|ComboBox|Link|Tab|MenuItem|StaticText|Slider/i.test(role)) continue;
+                    const pos = el.position(), sz = el.size();
+                    if (!pos || !sz || sz[0] < 6 || sz[1] < 6) continue;
+                    const centerX = Math.floor(pos[0] + sz[0] / 2), centerY = Math.floor(pos[1] + sz[1] / 2);
+                    if (centerX < {{target.Bounds.X}} || centerY < {{target.Bounds.Y}} ||
+                        centerX >= {{target.Bounds.X + target.Bounds.Width}} || centerY >= {{target.Bounds.Y + target.Bounds.Height}}) continue;
+                    const secure = /Secure|Password/i.test(role + String(attr(el,'AXSubrole') || ''));
+                    const value = secure ? '' : String(attr(el, 'AXValue') || '').trim();
+                    const name = String(attr(el,'AXTitle') || attr(el,'AXDescription') || attr(el,'AXPlaceholderValue') || value || '').trim();
+                    if (!name) continue;
+                    let canInvoke = false, canSetValue = false;
+                    try { canInvoke = el.actions.byName('AXPress').exists(); } catch (_) {}
+                    try { canSetValue = !secure && /TextField|TextArea|ComboBox/.test(role) &&
+                        el.attributes.byName('AXValue').settable(); } catch (_) {}
+                    elements.push(el);
+                    out.push({
+                      canInvoke: canInvoke, canSetValue: canSetValue,
+                      mark: out.length + 1,
+                      name: name.slice(0, 120),
+                      value: value.slice(0, 240),
+                      automationId: String(attr(el,'AXIdentifier') || ''),
+                      controlType: role.replace(/^AX/, ''),
+                      bounds: { x: Math.round(pos[0]), y: Math.round(pos[1]), width: Math.round(sz[0]), height: Math.round(sz[1]) },
+                      centerX: centerX, centerY: centerY,
+                      isEnabled: attr(el,'AXEnabled') !== false
+                    });
+                  } catch (_) {}
+                }
+
+                """);
+
     public Task<bool> InvokeUiNodeAsync(string? windowId, ComputerUiNode node, CancellationToken ct) =>
-        Task.FromResult(false);
+        ApplyAccessibilityActionAsync(windowId, node, null, ct);
 
     public Task<bool> SetUiNodeValueAsync(string? windowId, ComputerUiNode node, string value, CancellationToken ct) =>
-        Task.FromResult(false);
+        ApplyAccessibilityActionAsync(windowId, node, value, ct);
+
+    private async Task<bool> ApplyAccessibilityActionAsync(string? windowId, ComputerUiNode node, string? value, CancellationToken ct)
+    {
+        var target = await ResolveWindowAsync(windowId, ct).ConfigureAwait(false);
+        var operation = value is null
+            ? "el.actions.byName('AXPress').perform();"
+            : $$"""
+                const newValue = {{JsonSerializer.Serialize(value, AppJsonContext.Default.String)}};
+                el.attributes.byName('AXValue').value = newValue;
+                if (attr(el, 'AXValue') !== newValue) throw Error('AXValue write could not be verified.');
+                """;
+        var script = SelectWindow(target) + ReadNodes(target, 120) + string.Create(CultureInfo.InvariantCulture, $$"""
+            const matches = [];
+            for (let i = 0; i < out.length; i++) {
+              const item = out[i];
+              if (item.centerX === {{node.CenterX}} && item.centerY === {{node.CenterY}} &&
+                  item.controlType === {{JsonSerializer.Serialize(node.ControlType, AppJsonContext.Default.String)}} &&
+                  item.automationId === {{JsonSerializer.Serialize(node.AutomationId ?? string.Empty, AppJsonContext.Default.String)}} &&
+                  item.name === {{JsonSerializer.Serialize(node.Name, AppJsonContext.Default.String)}} &&
+                  item.isEnabled && item.{{(value is null ? "canInvoke" : "canSetValue")}}) matches.push(elements[i]);
+            }
+            if (matches.length !== 1) throw Error('Accessibility target changed or is ambiguous. Refresh the UI tree.');
+            const el = matches[0];
+            {{operation}}
+            'ok';
+            """);
+        // Do not expose a field's value to process listings, or retry ambiguous outcomes with a click.
+        var result = await RunProcessAsync("osascript", ["-l", "JavaScript", "-"], ct, script).ConfigureAwait(false);
+        if (!string.Equals(result.Trim(), "ok", StringComparison.Ordinal))
+            throw new InvalidOperationException("macOS Accessibility action outcome unknown. Refresh the UI tree.");
+        return true;
+    }
 
     public async Task<bool> WindowActionAsync(string windowId, string windowOp, CancellationToken ct)
     {
-        var op = (windowOp ?? string.Empty).Trim().ToLowerInvariant();
-        if (op == "close")
+        var op = windowOp.Trim().ToLowerInvariant();
+        if (op is "maximize" or "restore")
         {
-            await ActivateWindowAsync(windowId, restore: false, maximize: false, bounds: null, ct).ConfigureAwait(false);
-            await ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Cmd+W" }, null, null, null, null, ct).ConfigureAwait(false);
+            await ActivateWindowAsync(windowId, restore: true, maximize: op == "maximize", bounds: null, ct).ConfigureAwait(false);
             return true;
         }
-        return false;
-    }
-
-    private static string BuildMouseJxa(string kind, int x1, int y1, int x2, int y2, string button, int clicks, int durationMs, int steps)
-    {
-        var btn = button.Trim().ToLowerInvariant();
-        var (downType, upType, dragType, cgBtn) = btn switch
-        {
-            "right" => ("$.kCGEventRightMouseDown", "$.kCGEventRightMouseUp", "$.kCGEventRightMouseDragged", "$.kCGMouseButtonRight"),
-            "middle" => ("$.kCGEventOtherMouseDown", "$.kCGEventOtherMouseUp", "$.kCGEventOtherMouseDragged", "$.kCGMouseButtonCenter"),
-            _ => ("$.kCGEventLeftMouseDown", "$.kCGEventLeftMouseUp", "$.kCGEventLeftMouseDragged", "$.kCGMouseButtonLeft")
-        };
-
-        if (kind == "move")
-        {
-            return string.Create(CultureInfo.InvariantCulture, $$"""
-                ObjC.import('CoreGraphics');
-                const pt = $.CGPointMake({{x1}}, {{y1}});
-                const ev = $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, $.kCGMouseButtonLeft);
-                $.CGEventPost($.kCGHIDEventTap, ev);
-                """);
-        }
-
-        if (kind == "drag")
-        {
-            var delaySec = Math.Max(0.005, (durationMs / 1000.0) / Math.Max(1, steps)).ToString("0.###", CultureInfo.InvariantCulture);
-            return string.Create(CultureInfo.InvariantCulture, $$"""
-                ObjC.import('CoreGraphics');
-                const p0 = $.CGPointMake({{x1}}, {{y1}});
-                $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, p0, {{cgBtn}}));
-                delay(0.02);
-                $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, {{downType}}, p0, {{cgBtn}}));
-                for (let i = 1; i <= {{steps}}; i++) {
-                  const t = i / {{steps}};
-                  const pt = $.CGPointMake({{x1}} + ({{x2}} - {{x1}}) * t, {{y1}} + ({{y2}} - {{y1}}) * t);
-                  $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, {{dragType}}, pt, {{cgBtn}}));
-                  delay({{delaySec}});
-                }
-                $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, {{upType}}, $.CGPointMake({{x2}}, {{y2}}), {{cgBtn}}));
-                """);
-        }
-
-        return string.Create(CultureInfo.InvariantCulture, $$"""
-            ObjC.import('CoreGraphics');
-            const pt = $.CGPointMake({{x1}}, {{y1}});
-            $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, {{cgBtn}}));
-            for (let c = 1; c <= {{clicks}}; c++) {
-              const down = $.CGEventCreateMouseEvent(null, {{downType}}, pt, {{cgBtn}});
-              $.CGEventSetIntegerValueField(down, $.kCGMouseEventClickState, c);
-              $.CGEventPost($.kCGHIDEventTap, down);
-              delay(0.02);
-              const up = $.CGEventCreateMouseEvent(null, {{upType}}, pt, {{cgBtn}});
-              $.CGEventSetIntegerValueField(up, $.kCGMouseEventClickState, c);
-              $.CGEventPost($.kCGHIDEventTap, up);
-              if (c < {{clicks}}) delay(0.04);
-            }
-            """);
-    }
-
-    private static string BuildWheelJxa(int? x, int? y, int deltaY, int deltaX)
-    {
-        var move = x.HasValue && y.HasValue
-            ? string.Create(CultureInfo.InvariantCulture, $"$.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, $.CGPointMake({x.Value}, {y.Value}), $.kCGMouseButtonLeft)); delay(0.015);")
-            : string.Empty;
-        return string.Create(CultureInfo.InvariantCulture, $$"""
-            ObjC.import('CoreGraphics');
-            {{move}}
-            const ev = $.CGEventCreateScrollWheelEvent(null, $.kCGScrollEventUnitLine, 2, {{deltaY * 3}}, {{deltaX * 3}});
-            $.CGEventPost($.kCGHIDEventTap, ev);
-            """);
-    }
-
-    private static string BuildTextJxa(string text, bool pressEnter)
-    {
-        var escaped = JsonSerializer.Serialize(text, AppJsonContext.Default.String);
-        var enter = pressEnter ? "se.keyCode(36);" : string.Empty;
-        return $$"""
-            const se = Application('System Events');
-            se.keystroke({{escaped}});
-            {{enter}}
-            """;
+        if (op is not ("close" or "minimize")) return false;
+        var target = await ResolveWindowAsync(windowId, ct).ConfigureAwait(false);
+        var script = SelectWindow(target) + (op == "close"
+            ? "win.buttons.whose({subrole:'AXCloseButton'})[0].actions.byName('AXPress').perform();"
+            : "win.attributes.byName('AXMinimized').value = true;");
+        await RunProcessAsync("osascript", ["-l", "JavaScript", "-"], ct, script).ConfigureAwait(false);
+        return true;
     }
 
     private static string BuildHotkeyJxa(string combo)
@@ -458,6 +509,7 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
             return string.Create(CultureInfo.InvariantCulture, $"Application('System Events').keyCode({code}, {usingClause});");
         }
 
+        if (mainKey.Length != 1) throw new ArgumentException("Unsupported macOS hotkey name.");
         var keyStr = JsonSerializer.Serialize(mainKey.ToLowerInvariant(), AppJsonContext.Default.String);
         return $"Application('System Events').keystroke({keyStr}, {usingClause});";
     }
@@ -493,11 +545,13 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
         _ => null
     };
 
-    private static async Task<string> RunProcessAsync(string fileName, IReadOnlyList<string> args, CancellationToken ct)
+    private static async Task<string> RunProcessAsync(string fileName, IReadOnlyList<string> args, CancellationToken ct, string? script = null)
     {
         var psi = new ProcessStartInfo
         {
             FileName = fileName,
+            RedirectStandardInput = script is not null,
+            StandardInputEncoding = script is null ? null : new UTF8Encoding(false),
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -510,8 +564,19 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start '{fileName}'.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        using var stop = timeout.Token.Register(static state =>
+        {
+            try { ((Process)state!).Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        }, proc);
         var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeout.Token);
         var stderrTask = proc.StandardError.ReadToEndAsync(timeout.Token);
+        if (script is not null)
+        {
+            await proc.StandardInput.WriteAsync(script.AsMemory(), timeout.Token).ConfigureAwait(false);
+            proc.StandardInput.Close();
+        }
         await proc.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
         var stdout = await stdoutTask.ConfigureAwait(false);
         var stderr = await stderrTask.ConfigureAwait(false);

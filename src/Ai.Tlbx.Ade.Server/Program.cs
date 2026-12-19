@@ -78,6 +78,12 @@ public class Program
 
     public static async Task Main(string[] args)
     {
+        if (args is ["--computer-terminal-client", var token])
+        {
+            Environment.ExitCode = await Services.ComputerUse.ComputerTerminalClient.RunAsync(token).ConfigureAwait(false);
+            return;
+        }
+
         if (args is ["--computer-ocr-worker"])
         {
             Environment.ExitCode = Services.ComputerUse.ComputerOcrWorker.Run();

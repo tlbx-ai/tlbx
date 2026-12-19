@@ -160,6 +160,8 @@ public sealed partial class ComputerUseService : IDisposable
                     ApprovalState = IsGlobalEnabled ? state.ApprovalState : "disabled",
                     IsExecuting = state.IsExecuting,
                     LastAction = state.LastAction,
+                    ActionCount = state.ActionCount,
+                    RequestText = state.RequestText,
                     PreferredMonitorIndex = state.PreferredMonitorIndex,
                     ProtectSensitiveWindows = state.ProtectSensitiveWindows,
                     UpdatedAt = state.UpdatedAt,
@@ -168,6 +170,7 @@ public sealed partial class ComputerUseService : IDisposable
             }
         }
 
+        SyncKillHotkey();
         return new ComputerSessionSnapshotMessage
         {
             GlobalEnabled = IsGlobalEnabled,
@@ -201,6 +204,7 @@ public sealed partial class ComputerUseService : IDisposable
             {
                 state.ApprovalState = "pending";
                 state.LastAction = "Approval requested";
+                state.RequestText ??= "Allow desktop access for this session";
                 state.UpdatedAt = DateTimeOffset.UtcNow;
             }
             approvalState = state.ApprovalState;
@@ -247,6 +251,7 @@ public sealed partial class ComputerUseService : IDisposable
         lock (state.Sync)
         {
             waiter = state.ApprovalWaiter;
+            state.RequestText = null;
             state.ApprovalWaiter = null;
             if (!approved)
             {
@@ -329,6 +334,10 @@ public sealed partial class ComputerUseService : IDisposable
         }
 
         var tessPath = _ocr.FindTesseractPath();
+        var hints = new List<string>();
+        _backend.AddSetupHints(hints);
+        if (string.IsNullOrEmpty(tessPath)) hints.Add("Install Tesseract for OCR.");
+        _sessions.TryGetValue(sessionId ?? string.Empty, out var current);
         return new ComputerStatusResponse
         {
             GlobalEnabled = globalEnabled,
@@ -337,8 +346,18 @@ public sealed partial class ComputerUseService : IDisposable
             LastAction = lastAction,
             PreferredMonitorIndex = preferredMonitorIndex,
             ProtectSensitiveWindows = protectSensitiveWindows,
-            KillHotkey = "Ctrl+Alt+Esc",
+            ActionCount = current is null ? 0 : Interlocked.Read(ref current.ActionCount),
+            RequestText = current?.RequestText,
+            KillHotkey = _backend.PlatformName switch
+            {
+                "linux-wayland" when _backend is LinuxComputerUseBackend linux => linux.KillHotkeyDescription,
+                "linux-x11" when _backend is LinuxComputerUseBackend { KillHotkeyArmed: false } => string.Empty,
+                "macos" when OperatingSystem.IsMacOS() && _backend is MacOsComputerUseBackend { KillHotkeyArmed: true } => "Ctrl+Option+Esc",
+                "macos" => string.Empty,
+                _ => "Ctrl+Alt+Esc"
+            },
             Platform = _backend.PlatformName,
+            SetupHints = hints.ToArray(),
             OcrAvailable = !string.IsNullOrWhiteSpace(tessPath),
             TesseractPath = tessPath,
             Monitors = monitors
@@ -351,10 +370,12 @@ public sealed partial class ComputerUseService : IDisposable
         string? processName,
         bool includeMinimized,
         bool requireApproval,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? reason = null)
     {
-        await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
-        var response = await _backend.ListWindowsAsync(titleContains, processName, includeMinimized, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "List desktop windows", reason, ct).ConfigureAwait(false);
+        using var exec = BeginExecution(sessionId, state, "windows", ct);
+        var response = await _backend.ListWindowsAsync(titleContains, processName, includeMinimized, exec.Token).ConfigureAwait(false);
         foreach (var w in response.Windows)
         {
             w.IsProtected = IsProtectedWindow(w.Title, w.ProcessName);
@@ -368,7 +389,7 @@ public sealed partial class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "Inspect controls and text in a window", request.Reason, ct).ConfigureAwait(false);
         using var exec = BeginExecution(sessionId, state, "ui_tree", ct);
         await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
         try
@@ -399,7 +420,7 @@ public sealed partial class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "Access the clipboard", request.Reason, ct).ConfigureAwait(false);
         var action = (request.Action ?? "read").Trim().ToLowerInvariant();
         using var exec = BeginExecution(sessionId, state, $"clipboard_{action}", ct);
         await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
@@ -426,7 +447,7 @@ public sealed partial class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "Capture the screen", request.Reason, ct).ConfigureAwait(false);
         using var exec = BeginExecution(sessionId, state, "capture", ct);
         if (request.ActivateWindow) await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
         try
@@ -463,7 +484,7 @@ public sealed partial class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "Read text from the screen", request.Reason, ct).ConfigureAwait(false);
         using var exec = BeginExecution(sessionId, state, "ocr", ct);
         if (request.ActivateWindow) await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
         try
@@ -500,7 +521,7 @@ public sealed partial class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "Control the desktop", request.Reason, ct).ConfigureAwait(false);
         if (request.Actions.Count > MaxActions)
         {
             throw new ArgumentException("At most 40 chained actions are allowed per computer_batch call.");
@@ -512,7 +533,7 @@ public sealed partial class ComputerUseService : IDisposable
             preferredMonitorIndex = state.PreferredMonitorIndex;
         }
 
-        using var exec = BeginExecution(sessionId, state, string.Create(CultureInfo.InvariantCulture, $"batch ({request.Actions.Count} actions)"), ct);
+        using var exec = BeginExecution(sessionId, state, string.Create(CultureInfo.InvariantCulture, $"batch ({request.Actions.Count} actions)"), ct, countAction: request.Actions.Count == 0);
         var totalSw = Stopwatch.StartNew();
         var stepResults = new List<ComputerBatchStepResult>(request.Actions.Count);
         var mcpImages = new List<ComputerMcpImagePayload>();
@@ -593,7 +614,9 @@ public sealed partial class ComputerUseService : IDisposable
                 {
                     if (lastAgentCursor is { } expectedCursor && IsPointerAction(action))
                     {
-                        var currentCursor = await _backend.GetCursorPositionAsync(exec.Token).ConfigureAwait(false);
+                        (int X, int Y) currentCursor;
+                        try { currentCursor = await _backend.GetCursorPositionAsync(exec.Token).ConfigureAwait(false); }
+                        catch (NotSupportedException) { currentCursor = expectedCursor; }
                         if (Math.Abs(currentCursor.X - expectedCursor.X) > 80 || Math.Abs(currentCursor.Y - expectedCursor.Y) > 80)
                         {
                             humanTakeoverDetected = true;
@@ -1540,7 +1563,8 @@ public sealed partial class ComputerUseService : IDisposable
 
         var list = await _backend.ListWindowsAsync(null, null, includeMinimized: true, ct).ConfigureAwait(false);
         var target = list.Windows.FirstOrDefault(w => string.Equals(w.Id, windowId.Trim(), StringComparison.OrdinalIgnoreCase));
-        if (target is not null && IsProtectedWindow(target.Title, target.ProcessName))
+        if (target is null) throw new InvalidOperationException("Window not found. Refresh computer_windows.");
+        if (IsProtectedWindow(target.Title, target.ProcessName))
         {
             throw new ComputerUseAccessException(
                 "TLBX_COMPUTER_WINDOW_PROTECTED",
@@ -1550,7 +1574,7 @@ public sealed partial class ComputerUseService : IDisposable
 
     private async Task RedactProtectedWindowsIfNeededAsync(SessionComputerState state, RawScreenCapture raw, string? windowId, CancellationToken ct)
     {
-        if (!string.IsNullOrWhiteSpace(windowId)) return;
+        if (!string.IsNullOrWhiteSpace(windowId) && OperatingSystem.IsWindows()) return;
         bool protect;
         lock (state.Sync) { protect = state.ProtectSensitiveWindows; }
         if (!protect) return;
@@ -1562,6 +1586,8 @@ public sealed partial class ComputerUseService : IDisposable
                 .Where(static w => !w.IsMinimized && IsProtectedWindow(w.Title, w.ProcessName))
                 .Select(static w => w.Bounds)
                 .ToList();
+            if (protectedRects.Exists(static r => r.Width <= 0 || r.Height <= 0))
+                throw new InvalidOperationException("Protected window geometry unavailable.");
             if (protectedRects.Count > 0)
             {
                 ComputerUseImageProcessor.RedactRects(raw.Rgba, raw.Width, raw.Height, raw.ScreenBounds, protectedRects);
@@ -1804,7 +1830,7 @@ public sealed partial class ComputerUseService : IDisposable
         return null;
     }
 
-    private async Task<SessionComputerState> EnsureAuthorizedAsync(string? sessionId, bool requireApproval, CancellationToken ct)
+    private async Task<SessionComputerState> EnsureAuthorizedAsync(string? sessionId, bool requireApproval, string operation, string? reason, CancellationToken ct)
     {
         if (!IsGlobalEnabled)
         {
@@ -1842,6 +1868,9 @@ public sealed partial class ComputerUseService : IDisposable
             {
                 state.ApprovalState = "pending";
                 state.LastAction = "Awaiting user approval";
+                var purpose = reason?.Trim();
+                state.RequestText = string.IsNullOrEmpty(purpose) ? operation
+                    : purpose[..Math.Min(purpose.Length, 320)];
                 state.UpdatedAt = DateTimeOffset.UtcNow;
                 needsBroadcast = true;
             }
@@ -1858,7 +1887,7 @@ public sealed partial class ComputerUseService : IDisposable
         {
             throw new ComputerUseAccessException(
                 "TLBX_COMPUTER_APPROVAL_REQUIRED",
-                $"Computer Use requires explicit per-session approval from the user in the tlbx UI banner above the prompt box (session {effectiveId}).");
+                $"Computer Use requires explicit per-session approval from the user in the tlbx sidebar under the requesting session (session {effectiveId}).");
         }
 
         try
@@ -1878,13 +1907,13 @@ public sealed partial class ComputerUseService : IDisposable
         {
             throw new ComputerUseAccessException(
                 "TLBX_COMPUTER_APPROVAL_REQUIRED",
-                $"Timed out waiting for Computer Use approval in the tlbx UI banner above the prompt box (session {effectiveId}).");
+                $"Timed out waiting for Computer Use approval in the tlbx sidebar under the requesting session (session {effectiveId}).");
         }
     }
 
-    private ExecutionScope BeginExecution(string? sessionId, SessionComputerState state, string actionLabel, CancellationToken callerCt)
+    private ExecutionScope BeginExecution(string? sessionId, SessionComputerState state, string actionLabel, CancellationToken callerCt, bool countAction = true)
     {
-        return new ExecutionScope(this, sessionId, state, actionLabel, callerCt);
+        return new ExecutionScope(this, sessionId, state, actionLabel, countAction, callerCt);
     }
 
     private void UpdateLastAction(string? sessionId, SessionComputerState state, string label)
@@ -1893,6 +1922,7 @@ public sealed partial class ComputerUseService : IDisposable
         bool protectSensitive;
         lock (state.Sync)
         {
+            state.ActionCount++;
             state.LastAction = label;
             state.UpdatedAt = DateTimeOffset.UtcNow;
             preferredMonitor = state.PreferredMonitorIndex;
@@ -1912,6 +1942,7 @@ public sealed partial class ComputerUseService : IDisposable
         lock (state.Sync)
         {
             waiter = state.ApprovalWaiter;
+            state.RequestText = null;
             state.ApprovalWaiter = null;
             state.ResetVision();
             state.ApprovalState = "unapproved";
@@ -1948,6 +1979,7 @@ public sealed partial class ComputerUseService : IDisposable
         int? preferredMonitorIndex = null,
         bool protectSensitiveWindows = true)
     {
+        _sessions.TryGetValue(sessionId, out var current);
         var msg = new ComputerSessionStateMessage
         {
             GlobalEnabled = IsGlobalEnabled,
@@ -1959,8 +1991,23 @@ public sealed partial class ComputerUseService : IDisposable
             ProtectSensitiveWindows = protectSensitiveWindows,
             UpdatedAt = DateTimeOffset.UtcNow
         };
+        if (current is not null)
+        {
+            lock (current.Sync)
+            {
+                msg.ActionCount = current.ActionCount;
+                msg.RequestText = current.RequestText;
+            }
+        }
+        SyncKillHotkey();
         OnStateChanged?.Invoke(msg);
         return msg;
+    }
+
+    private void SyncKillHotkey()
+    {
+        if (!OperatingSystem.IsWindows())
+            _backend.SetKillHotkeyEnabled(_sessions.Values.Any(static s => s.ApprovalState is "pending" or "approved"));
     }
 
     private sealed class SessionComputerState
@@ -1969,6 +2016,8 @@ public sealed partial class ComputerUseService : IDisposable
         public string ApprovalState = "unapproved";
         public bool IsExecuting;
         public string? LastAction;
+        public long ActionCount;
+        public string? RequestText;
         public int? PreferredMonitorIndex;
         public bool ProtectSensitiveWindows = true;
         public List<ComputerUiNode> LastUiNodes = [];
@@ -1986,6 +2035,7 @@ public sealed partial class ComputerUseService : IDisposable
             foreach (var run in Runs.Values) run.Cancel();
             Runs.Clear();
             Latest = null;
+            RequestText = null;
             LastUiNodes = [];
         }
         public TaskCompletionSource<bool>? ApprovalWaiter;
@@ -2003,6 +2053,7 @@ public sealed partial class ComputerUseService : IDisposable
             string? sessionId,
             SessionComputerState state,
             string actionLabel,
+            bool countAction,
             CancellationToken callerCt)
         {
             _owner = owner;
@@ -2013,6 +2064,7 @@ public sealed partial class ComputerUseService : IDisposable
             bool protectSensitive;
             lock (_state.Sync)
             {
+                if (countAction) _state.ActionCount++;
                 _state.Active.Add(_cts);
                 _state.IsExecuting = true;
                 _state.LastAction = actionLabel;
