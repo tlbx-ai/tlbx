@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Formats.Tar;
 using System.IO.Compression;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Ai.Tlbx.Ade.Common.Identity;
+using Ai.Tlbx.Ade.Server.Services.Updates;
 
 namespace Ai.Tlbx.Ade.Supervisor;
 
@@ -13,10 +15,10 @@ namespace Ai.Tlbx.Ade.Supervisor;
 /// When a v11 installation runs its legacy updater against a v12 release archive,
 /// the v11 updater replaces mt(.exe) with this supervisor binary and restarts the old service.
 /// Detecting that it was launched as legacy "mt", this trampoline satisfies v11 preflight checks
-/// (--version, --preflight-startup) and on normal startup spawns a detached temp copy that
-/// downloads the full v12 package and runs `tlbx setup --no-browser` to migrate in-place.
+/// (--version, --preflight-startup) and migrates from a single locked workspace.
+/// Linux uses the existing service manager. Windows and macOS launch a separate helper.
 /// </summary>
-public static class LegacyBridgeTrampoline
+public static partial class LegacyBridgeTrampoline
 {
     public const string MigrateFlag = "--legacy-bridge-migrate";
     private const string BuildsOrigin = "https://builds.tlbx.ai";
@@ -52,9 +54,20 @@ public static class LegacyBridgeTrampoline
             return 0;
         }
 
-        // Normal startup by the legacy v11 service or user: launch detached bridge from temp so
-        // `tlbx setup` can stop the legacy service and clean up the old install directory cleanly.
-        SpawnDetachedMigrationBridge(currentDir);
+        if (OperatingSystem.IsLinux())
+            return await RunLinuxAsync(currentDir, args).ConfigureAwait(false);
+
+        // Setup must be able to stop the old service and remove the old executable.
+        try
+        {
+            SpawnDetachedMigrationBridge(currentDir, ReadPort(args));
+        }
+        catch (IOException ex)
+        {
+            Console.Error.WriteLine($"Cannot launch migration helper: {ex.Message}");
+            await Task.Delay(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            return 1;
+        }
 
         if (OperatingSystem.IsWindows())
         {
@@ -73,17 +86,54 @@ public static class LegacyBridgeTrampoline
         return 0;
     }
 
-    public static async Task<int> RunBridgeMigrationAsync(string? legacyDir)
+    public static async Task<int> RunBridgeMigrationAsync(string? legacyDir, int port = 2000, bool keepServiceManager = false)
     {
-        var workDir = Path.GetDirectoryName(Environment.ProcessPath) ?? Path.GetTempPath();
-        var logPath = Path.Combine(Path.GetTempPath(), "tlbx-v11-bridge-migration.log");
+        var source = legacyDir ?? Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
+        var root = SetupInstaller.GetDefaultInstallRoot(SetupInstaller.IsElevated());
+        return await WithMigrationStageAsync(root, stage => MigrateAsync(legacyDir, source, stage, port, keepServiceManager))
+            .ConfigureAwait(false);
+    }
+
+    internal static async Task<int> WithMigrationStageAsync(string root, Func<string, Task<int>> migrate)
+    {
+        Directory.CreateDirectory(root);
+        using var lease = new FileStream(Path.Combine(root, ".bridge.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None);
+        // Reclaim interrupted attempts only inside the private, locked installation.
+        var stage = Path.Combine(root, ".tlbx-bridge-staging");
+        RemoveStage(stage);
+        try
+        {
+            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(stage);
+            else Directory.CreateDirectory(stage, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            return await migrate(stage).ConfigureAwait(false);
+        }
+        finally
+        {
+            RemoveStage(stage);
+        }
+    }
+
+    private static void RemoveStage(string stage)
+    {
+        if (new DirectoryInfo(stage).LinkTarget is not null)
+            throw new IOException("Refusing to use a linked migration staging directory.");
+        if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true);
+    }
+
+    private static async Task<int> MigrateAsync(string? legacyDir, string source, string workDir, int port, bool keepServiceManager)
+    {
+        var logPath = OperatingSystem.IsLinux() ? null : Path.Combine(Path.GetDirectoryName(workDir)!, "bridge-migration.log");
+        if (logPath is not null && File.Exists(logPath) && new FileInfo(logPath).Length > 1024 * 1024)
+            File.Move(logPath, logPath + ".previous", overwrite: true);
 
         void Log(string msg)
         {
             try
             {
                 var line = string.Create(CultureInfo.InvariantCulture, $"[{DateTimeOffset.UtcNow:O}] {msg}{Environment.NewLine}");
-                File.AppendAllText(logPath, line);
+                if (logPath is null) Console.Error.Write(line);
+                else File.AppendAllText(logPath, line);
             }
             catch
             {
@@ -96,17 +146,13 @@ public static class LegacyBridgeTrampoline
             // Give the parent legacy mt process a moment to register with SCM / settle.
             await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
 
-            var version = ReadManifestField(workDir, "web")
-                ?? (legacyDir is not null ? ReadManifestField(legacyDir, "web") : null);
-            var rawChannel = ReadManifestField(workDir, "channel")
-                ?? (legacyDir is not null ? ReadManifestField(legacyDir, "channel") : null);
-            var platform = ReadManifestField(workDir, "platform")
-                ?? (legacyDir is not null ? ReadManifestField(legacyDir, "platform") : null)
-                ?? DetectCurrentRid();
+            var version = ReadManifestField(source, "web");
+            var rawChannel = ReadManifestField(source, "channel");
+            var platform = ReadManifestField(source, "platform") ?? DetectCurrentRid();
 
-            if (string.IsNullOrWhiteSpace(version))
+            if (!TlbxRuntimeLayout.IsValidVersionToken(version) || version is null || !string.Equals(platform, DetectCurrentRid(), StringComparison.Ordinal))
             {
-                Log("ERROR: Could not determine target v12 version from version.json.");
+                Log("ERROR: Missing or invalid version or platform in version.json.");
                 return 1;
             }
 
@@ -117,95 +163,86 @@ public static class LegacyBridgeTrampoline
             Directory.CreateDirectory(payloadDir);
 
             Log($"Downloading {downloadUrl}...");
-            using (var response = await SharedDownloadClient.GetAsync(downloadUrl).ConfigureAwait(false))
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
+            await using (var file = File.Create(archivePath))
             {
-                response.EnsureSuccessStatusCode();
-                await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-                await using var file = File.Create(archivePath);
-                await stream.CopyToAsync(file).ConfigureAwait(false);
+                await DownloadArchiveAsync(SharedDownloadClient, downloadUrl, version, file, Log, timeout.Token).ConfigureAwait(false);
             }
 
             Log($"Extracting {archivePath} to {payloadDir}...");
             if (archiveExt == ".zip")
-            {
-                ZipFile.ExtractToDirectory(archivePath, payloadDir, overwriteFiles: true);
-            }
+                ZipFile.ExtractToDirectory(archivePath, payloadDir);
             else
+                ExtractTar(archivePath, payloadDir);
+            File.Delete(archivePath);
+
+            var manifest = JsonSerializer.Deserialize(File.ReadAllText(Path.Combine(payloadDir, "version.json")),
+                VersionManifestContext.Default.VersionManifest);
+            var expectedChannel = version.Contains("-dev", StringComparison.OrdinalIgnoreCase) ? "dev" : "stable";
+            string[] required = [TlbxRuntimeLayout.SupervisorBinaryName, TlbxRuntimeLayout.ServerBinaryName,
+                TlbxRuntimeLayout.AgentHostBinaryName, TlbxRuntimeLayout.PtyHostBinaryName];
+            if (manifest?.Checksums is null || !required.All(manifest.Checksums.ContainsKey) ||
+                (OperatingSystem.IsWindows() && !manifest.Checksums.ContainsKey(TlbxRuntimeLayout.TmuxShimBinaryName)) ||
+                !UpdateVerification.VerifyUpdate(payloadDir, manifest, platform, version, expectedChannel))
+                throw new InvalidDataException("Migration package signature, platform, version or checksums are invalid.");
+
+            foreach (var entry in Directory.EnumerateFiles(payloadDir, "*", SearchOption.AllDirectories))
             {
-                using var tar = Process.Start(new ProcessStartInfo
-                {
-                    FileName = "tar",
-                    ArgumentList = { "-xzf", archivePath, "-C", payloadDir },
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                });
-                if (tar is not null)
-                {
-                    await tar.WaitForExitAsync().ConfigureAwait(false);
-                }
+                var name = Path.GetRelativePath(payloadDir, entry).Replace('\\', '/');
+                if (!UpdateVerification.IsKnownArchiveExtra(platform, name) && !manifest.Checksums.ContainsKey(name))
+                    throw new InvalidDataException($"Unexpected unsigned file in the migration package: {name}");
             }
 
-            var supervisorBin = Path.Combine(payloadDir, TlbxRuntimeLayout.SupervisorBinaryName);
-            if (!File.Exists(supervisorBin))
-            {
-                Log($"ERROR: Extracted archive does not contain {supervisorBin}.");
-                return 1;
-            }
-
-            if (!OperatingSystem.IsWindows())
-            {
-                using var chmod = Process.Start(new ProcessStartInfo
-                {
-                    FileName = "chmod",
-                    ArgumentList = { "+x", supervisorBin },
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                });
-                if (chmod is not null)
-                {
-                    await chmod.WaitForExitAsync().ConfigureAwait(false);
-                }
-            }
-
-            Log($"Executing '{supervisorBin} setup --from-dir \"{payloadDir}\" --no-browser'...");
-            var psi = new ProcessStartInfo
-            {
-                FileName = supervisorBin,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            psi.ArgumentList.Add("setup");
-            psi.ArgumentList.Add("--from-dir");
-            psi.ArgumentList.Add(payloadDir);
-            psi.ArgumentList.Add("--no-browser");
-
-            using var setupProc = Process.Start(psi);
-            if (setupProc is null)
-            {
-                Log("ERROR: Failed to launch tlbx setup.");
-                return 1;
-            }
-
-            var stdout = await setupProc.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
-            var stderr = await setupProc.StandardError.ReadToEndAsync().ConfigureAwait(false);
-            await setupProc.WaitForExitAsync().ConfigureAwait(false);
-            Log(string.Create(CultureInfo.InvariantCulture, $"tlbx setup exited with code {setupProc.ExitCode}."));
-            if (!string.IsNullOrWhiteSpace(stdout)) Log("STDOUT: " + stdout.Trim());
-            if (!string.IsNullOrWhiteSpace(stderr)) Log("STDERR: " + stderr.Trim());
-
-            if (setupProc.ExitCode == 0 && !string.IsNullOrWhiteSpace(legacyDir) && Directory.Exists(legacyDir))
-            {
+            var request = new SetupRequest(payloadDir, version, null, port, OpenBrowser: false, MigrateLegacy: true)
+                { KeepServiceManager = keepServiceManager };
+            var result = await SetupInstaller.RunSetupAsync(request, Log).ConfigureAwait(false);
+            if (result == 0 && !keepServiceManager && !string.IsNullOrWhiteSpace(legacyDir) && Directory.Exists(legacyDir))
                 CleanupLegacyBinariesInDirectory(legacyDir, Log);
-            }
-
-            return setupProc.ExitCode;
+            return result;
         }
         catch (Exception ex)
         {
             Log($"ERROR: Bridge migration failed: {ex}");
             return 1;
+        }
+    }
+
+    internal static async Task DownloadArchiveAsync(HttpClient client, string url,
+        string version, Stream destination, Action<string> log, CancellationToken ct)
+    {
+        using (var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+        {
+            if (response.StatusCode is not (System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone))
+            {
+                response.EnsureSuccessStatusCode();
+                await response.Content.CopyToAsync(destination, ct).ConfigureAwait(false);
+                return;
+            }
+        }
+
+        // An older dev archive can expire on the distribution mirror before a host migrates.
+        // Never follow "latest" here. Verification binds the original release and RID.
+        var tag = version.Trim().TrimStart('v', 'V');
+        var fallback = $"https://github.com/tlbx-ai/tlbx/releases/download/v{tag}/{Path.GetFileName(url)}";
+        log($"Archive expired on mirror. Trying {fallback}");
+        using var release = await client.GetAsync(fallback, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        release.EnsureSuccessStatusCode();
+        await release.Content.CopyToAsync(destination, ct).ConfigureAwait(false);
+    }
+
+    private static void ExtractTar(string archive, string directory)
+    {
+        using var file = File.OpenRead(archive);
+        using var gzip = new GZipStream(file, CompressionMode.Decompress);
+        using var tar = new TarReader(gzip);
+        while (tar.GetNextEntry() is { } entry)
+        {
+            if (entry.EntryType == TarEntryType.Directory) continue;
+            var name = entry.Name.StartsWith("./", StringComparison.Ordinal) ? entry.Name[2..] : entry.Name;
+            if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile) ||
+                string.IsNullOrEmpty(name) || name != Path.GetFileName(name) || name is "." or "..")
+                throw new InvalidDataException("Unexpected migration archive entry.");
+            entry.ExtractToFile(Path.Combine(directory, name), overwrite: false);
         }
     }
 
@@ -220,49 +257,35 @@ public static class LegacyBridgeTrampoline
         return $"{BuildsOrigin}/{channel}/{normalizedVersion}/{platform}/mt-{platform}.{ext}";
     }
 
-    private static void SpawnDetachedMigrationBridge(string currentDir)
+    private static void SpawnDetachedMigrationBridge(string currentDir, int port)
     {
-        var selfPath = Environment.ProcessPath;
-        if (string.IsNullOrWhiteSpace(selfPath) || !File.Exists(selfPath))
+        var root = SetupInstaller.GetDefaultInstallRoot(SetupInstaller.IsElevated());
+        Directory.CreateDirectory(root);
+        // Windows locks an executing image. Reuse one helper location across retries.
+        var helper = Path.Combine(root, OperatingSystem.IsWindows() ? "tlbx-bridge.exe" : "tlbx-bridge");
+        var pending = helper + ".new";
+        using (var launch = new FileStream(Path.Combine(root, ".bridge.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None))
         {
-            return;
-        }
-
-        var bridgeDir = Path.Combine(Path.GetTempPath(), $"tlbx-bridge-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(bridgeDir);
-        var bridgeExe = Path.Combine(bridgeDir, OperatingSystem.IsWindows() ? "tlbx-bridge.exe" : "tlbx-bridge");
-        File.Copy(selfPath, bridgeExe, overwrite: true);
-
-        var manifestSrc = Path.Combine(currentDir, "version.json");
-        if (File.Exists(manifestSrc))
-        {
-            File.Copy(manifestSrc, Path.Combine(bridgeDir, "version.json"), overwrite: true);
-        }
-
-        if (!OperatingSystem.IsWindows())
-        {
-            using var chmod = Process.Start(new ProcessStartInfo
+            try
             {
-                FileName = "chmod",
-                ArgumentList = { "+x", bridgeExe },
-                UseShellExecute = false,
-                CreateNoWindow = true
-            });
-            chmod?.WaitForExit(3000);
+                File.Copy(Environment.ProcessPath!, pending, overwrite: true);
+                File.Move(pending, helper, overwrite: true);
+            }
+            finally
+            {
+                TlbxRuntimeLayout.TryDeleteFile(pending);
+            }
         }
-
         var psi = new ProcessStartInfo
         {
-            FileName = bridgeExe,
-            WorkingDirectory = bridgeDir,
+            FileName = helper,
+            WorkingDirectory = root,
             UseShellExecute = false,
-            CreateNoWindow = true
+            CreateNoWindow = true,
+            ArgumentList = { MigrateFlag, "--legacy-dir", currentDir, "--port", port.ToString(CultureInfo.InvariantCulture) }
         };
-        psi.ArgumentList.Add(MigrateFlag);
-        psi.ArgumentList.Add("--legacy-dir");
-        psi.ArgumentList.Add(currentDir);
-
-        using var _ = Process.Start(psi);
+        using var child = Process.Start(psi) ?? throw new IOException("Cannot start migration helper.");
     }
 
     private static void CleanupLegacyBinariesInDirectory(string dir, Action<string> log)
@@ -318,15 +341,15 @@ public static class LegacyBridgeTrampoline
     {
         if (OperatingSystem.IsWindows())
         {
-            return RuntimeInformation.OSArchitecture == Architecture.X86 ? "win-x86" : "win-x64";
+            return RuntimeInformation.ProcessArchitecture == Architecture.X86 ? "win-x86" : "win-x64";
         }
 
         if (OperatingSystem.IsMacOS())
         {
-            return RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "osx-arm64" : "osx-x64";
+            return RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "osx-arm64" : "osx-x64";
         }
 
-        return RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "linux-arm64" : "linux-x64";
+        return RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "linux-arm64" : "linux-x64";
     }
 
     private static async Task<int> WaitUntilCancelledAsync(CancellationToken ct)

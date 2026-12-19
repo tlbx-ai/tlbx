@@ -117,6 +117,15 @@ public static class UpdateVerification
         return true;
     }
 
+    internal static bool IsKnownArchiveExtra(string rid, string name)
+    {
+        // Only these packaging extras are outside the signed runtime file list.
+        if (name is "version.json" or "SHA256SUMS.txt" or "runtime-inputs.json") return true;
+        if (!rid.StartsWith("win-", StringComparison.Ordinal)) return false;
+        return name is "THIRD-PARTY-LICENSES.txt" or "conpty.dll" or "arm64/OpenConsole.exe" or "x64/OpenConsole.exe"
+            || (rid == "win-x86" && name == "x86/OpenConsole.exe");
+    }
+
     private static bool TryResolveChecksumPath(string extractDir, string filename, out string filePath)
     {
         filePath = "";

@@ -9,7 +9,7 @@ var installRoot = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.B
 if (args.Length > 0 && string.Equals(args[0], LegacyBridgeTrampoline.MigrateFlag, StringComparison.OrdinalIgnoreCase))
 {
     var legacyDir = ExtractOptionValue(args, "--legacy-dir");
-    return await LegacyBridgeTrampoline.RunBridgeMigrationAsync(legacyDir).ConfigureAwait(false);
+    return await LegacyBridgeTrampoline.RunBridgeMigrationAsync(legacyDir, LegacyBridgeTrampoline.ReadPort(args)).ConfigureAwait(false);
 }
 
 if (LegacyBridgeTrampoline.IsInvokedAsLegacyMt())

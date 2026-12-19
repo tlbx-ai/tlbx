@@ -109,16 +109,7 @@ public static class CliCommands
                 return true;
             }
 
-            Console.WriteLine($"Downloading {update.LatestVersion}...");
-            var extractedDir = updateService.DownloadUpdateAsync(update).GetAwaiter().GetResult();
-
-            if (string.IsNullOrEmpty(extractedDir))
-            {
-                Console.WriteLine("Failed to download update.");
-                return true;
-            }
-
-            Console.WriteLine("Applying update...");
+            Console.WriteLine($"Downloading and applying {update.LatestVersion}...");
             var settingsService = new SettingsService();
             var applyResult = updateService.ApplyUpdateAsync(settingsService, source: null).GetAwaiter().GetResult();
             if (!applyResult.Success)

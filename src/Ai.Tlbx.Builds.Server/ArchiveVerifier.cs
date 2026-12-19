@@ -114,15 +114,7 @@ public sealed class ArchiveVerifier(IReleaseSignatureVerifier signatures)
             throw new BuildProtocolException(400, "Invalid SPDX document");
         return bytes;
     }
-    internal static bool IsKnownExtra(string rid, string name)
-    {
-        // CI identity and the publisher's archive digest authenticate these exact
-        // packaging extras; vendor signatures still authenticate every runtime.
-        if (name is "version.json" or "SHA256SUMS.txt" or "runtime-inputs.json") return true;
-        if (!rid.StartsWith("win-", StringComparison.Ordinal)) return false;
-        return name is "THIRD-PARTY-LICENSES.txt" or "conpty.dll" or "arm64/OpenConsole.exe" or "x64/OpenConsole.exe"
-            || (rid == "win-x86" && name == "x86/OpenConsole.exe");
-    }
+    internal static bool IsKnownExtra(string rid, string name) => UpdateVerification.IsKnownArchiveExtra(rid, name);
 
     private static async Task CheckZipDirectoryAsync(string path, CancellationToken ct)
     {

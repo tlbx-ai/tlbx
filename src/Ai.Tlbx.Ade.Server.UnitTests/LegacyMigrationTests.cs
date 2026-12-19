@@ -1,4 +1,6 @@
-using Ai.Tlbx.Ade.Supervisor;
+extern alias Supervisor;
+
+using Supervisor::Ai.Tlbx.Ade.Supervisor;
 using Xunit;
 
 namespace Ai.Tlbx.Ade.Server.UnitTests;

@@ -1,6 +1,8 @@
+extern alias Supervisor;
+
 using Ai.Tlbx.Ade.Common.Identity;
 using Ai.Tlbx.Ade.Server.Services.Updates;
-using Ai.Tlbx.Ade.Supervisor;
+using Supervisor::Ai.Tlbx.Ade.Supervisor;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -257,13 +259,94 @@ public sealed class SupervisorUpdateAndRollbackTests : IDisposable
             _installRoot,
             extractedDir,
             "12.0.2-dev",
-            deleteSourceAfter: false,
             artifacts);
 
         Assert.True(result.Success, result.Message);
         Assert.Equal("12.0.2-dev", TlbxRuntimeLayout.ReadVersionPointer(TlbxRuntimeLayout.GetPendingPointerPath(_installRoot)));
         Assert.True(File.Exists(Path.Combine(TlbxRuntimeLayout.GetVersionDirectory(_installRoot, "12.0.2-dev"), TlbxRuntimeLayout.ServerBinaryName)));
         Assert.True(File.Exists(artifacts.ResultPath));
+        Assert.True(File.Exists(Path.Combine(extractedDir, "version.json")));
+    }
+
+    [Fact]
+    public async Task LegacyMigration_CleansFailedAndInterruptedPayloadsWithoutTouchingActiveWork()
+    {
+        var preserved = Path.Combine(_installRoot, "current.txt");
+        File.WriteAllText(preserved, "12.0.0");
+        var stale = Directory.CreateDirectory(Path.Combine(_installRoot, ".tlbx-bridge-staging"));
+        File.WriteAllText(Path.Combine(stale.FullName, "partial.tar.gz"), "partial");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            LegacyBridgeTrampoline.WithMigrationStageAsync(_installRoot, async stage =>
+            {
+                Assert.Empty(Directory.GetFileSystemEntries(stage));
+                var archive = Path.Combine(stage, "archive");
+                File.WriteAllText(archive, "in use");
+                await Assert.ThrowsAnyAsync<IOException>(() =>
+                    LegacyBridgeTrampoline.WithMigrationStageAsync(_installRoot, _ => Task.FromResult(0)));
+                Assert.Equal("in use", File.ReadAllText(archive));
+                throw new InvalidDataException("Interrupted extraction");
+            }));
+        Assert.False(Directory.Exists(stale.FullName));
+        Assert.Equal(0, await LegacyBridgeTrampoline.WithMigrationStageAsync(_installRoot, stage =>
+        {
+            Directory.CreateDirectory(Path.Combine(stage, "payload"));
+            return Task.FromResult(0);
+        }));
+        Assert.False(Directory.Exists(stale.FullName));
+        Assert.Equal("12.0.0", File.ReadAllText(preserved));
+    }
+
+    [Fact]
+    public async Task LegacyMigration_RejectsLinkedStage()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var marker = Path.Combine(_settingsDir, "settings.json");
+        File.WriteAllText(marker, "preserve");
+        Directory.CreateSymbolicLink(Path.Combine(_installRoot, ".tlbx-bridge-staging"), _settingsDir);
+        await Assert.ThrowsAsync<IOException>(() =>
+            LegacyBridgeTrampoline.WithMigrationStageAsync(_installRoot, _ => Task.FromResult(0)));
+        Assert.Equal("preserve", File.ReadAllText(marker));
+    }
+
+    [Theory]
+    [InlineData(404)]
+    [InlineData(410)]
+    [InlineData(403)]
+    public async Task LegacyMigration_OnlyRecoversExpiredArchivesFromExactRelease(int status)
+    {
+        const string version = "12.16.8-dev";
+        var url = LegacyBridgeTrampoline.BuildArchiveDownloadUrl(version, "dev", "linux-arm64");
+        using var handler = new BridgeHandler(status);
+#pragma warning disable IDISP014
+        using var http = new HttpClient(handler, disposeHandler: false);
+#pragma warning restore IDISP014
+        using var payload = new MemoryStream();
+        async Task Download() => await LegacyBridgeTrampoline.DownloadArchiveAsync(http, url, version, payload, _ => { }, CancellationToken.None);
+        if (status == 403)
+        {
+            await Assert.ThrowsAsync<HttpRequestException>(Download);
+            Assert.Single(handler.Urls);
+            Assert.Equal(0, payload.Length);
+            return;
+        }
+        await Download();
+        Assert.Equal([url, "https://github.com/tlbx-ai/tlbx/releases/download/v12.16.8-dev/mt-linux-arm64.tar.gz"], handler.Urls);
+        Assert.Equal("archive", System.Text.Encoding.UTF8.GetString(payload.ToArray()));
+    }
+
+    private sealed class BridgeHandler(int status) : HttpMessageHandler
+    {
+        public List<string> Urls { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Urls.Add(request.RequestUri!.AbsoluteUri);
+            return Task.FromResult(new HttpResponseMessage((System.Net.HttpStatusCode)(Urls.Count == 1 ? status : 200))
+            {
+                Content = new StringContent(Urls.Count == 1 ? "error" : "archive")
+            });
+        }
     }
 
     [Fact]
