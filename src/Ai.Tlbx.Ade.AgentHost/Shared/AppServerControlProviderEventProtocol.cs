@@ -45,8 +45,13 @@ public sealed class AppServerControlProviderEventRaw
     public bool PayloadOmitted { get; set; }
 }
 
+public sealed record SwarmChange(string Action, string Name, string Brief, string Title, bool Failed = false);
+
 public sealed class AppServerControlProviderAgentMetadataPayload
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SwarmChange? SwarmChange { get; set; }
+
     public string? AgentName { get; set; }
     public AppServerControlUsageSummary? Usage { get; set; }
     // Null leaves the current suggestion alone. An empty string explicitly clears it.

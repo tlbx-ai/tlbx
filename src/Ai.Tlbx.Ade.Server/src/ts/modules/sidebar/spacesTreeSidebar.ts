@@ -5,6 +5,7 @@ import { patchPeerHistoryEntry } from '../history';
 import { icon } from '../../constants';
 import { dom } from '../../state';
 import { syncSidebarComputerUse } from './computerUse';
+import { syncSessionSwarm } from './sessionSwarm';
 import {
   $activeSessionId,
   $currentSettings,
@@ -530,6 +531,7 @@ function createSidebarSessionNode(
   item.appendChild(createSidebarSessionMenuButton(item, entry));
   syncSidebarSessionTreeChrome(item, tree, toggleParentSessionChildren);
   syncFoldAction(item, entry);
+  syncSessionSwarm(item, entry.session.supervisor?.swarm);
   return item;
 }
 
@@ -564,9 +566,7 @@ function patchSidebarSessionNode(
     notesPane = createSessionNotesPane(entry);
     info.appendChild(notesPane);
   }
-  if (notesPane) {
-    syncSessionNotesPane(notesPane, entry);
-  }
+  if (notesPane) syncSessionNotesPane(notesPane, entry);
 
   const actions = item.querySelector<HTMLDivElement>('.session-actions');
   if (actions) {
@@ -574,6 +574,7 @@ function patchSidebarSessionNode(
   }
   syncSidebarSessionTreeChrome(item, tree, toggleParentSessionChildren);
   syncFoldAction(item, entry);
+  syncSessionSwarm(item, entry.session.supervisor?.swarm);
 }
 
 // Desktop docking uses drag and drop. On a divided touch screen offer the

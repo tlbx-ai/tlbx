@@ -3187,6 +3187,7 @@ public static partial class SessionApiEndpoints
                 Session = new AppServerControlSessionSummary
                 {
                     AgentName = history.Session.AgentName,
+                    Swarm = history.Session.Swarm,
                     Usage = history.Session.Usage,
                     PromptSuggestion = history.Session.PromptSuggestion,
                     AvailableCommands = [],
@@ -3226,6 +3227,7 @@ public static partial class SessionApiEndpoints
             Session = new AppServerControlSessionSummary
             {
                 AgentName = history.Session.AgentName,
+                Swarm = history.Session.Swarm,
                 Usage = history.Session.Usage,
                 PromptSuggestion = history.Session.PromptSuggestion,
                 AvailableCommands = includeCommands ? history.Session.AvailableCommands : [],

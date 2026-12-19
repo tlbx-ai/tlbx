@@ -51,6 +51,7 @@ public sealed class SessionSupervisorService
 
         return new SessionSupervisorInfoDto
         {
+            Swarm = session.IsRunning ? _appServerControlHostRuntime?.GetSwarm(session.Id) : null,
             State = state,
             Profile = profile,
             NeedsAttention = needsAttention,

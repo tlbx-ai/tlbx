@@ -344,6 +344,12 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         }
     }
 
+    public AppServerControlSwarm? GetSwarm(string sessionId)
+    {
+        if (!_states.TryGetValue(sessionId, out var state)) return null;
+        lock (state.HistoryCacheSync) return state.CachedHistoryWindow?.Session.Swarm;
+    }
+
     public AppServerControlHistoryWindowResponse? TryGetCachedHistoryWindow(string sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionId) || !_states.TryGetValue(sessionId, out var state))
@@ -2782,6 +2788,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             var isHistoryBusy = IsHistoryBusy(updatedHistory);
             var isBusy = IsStateBusyLocked(state, updatedHistory);
             var hasOpenRequest = HasOpenRequest(updatedHistory);
+            if (previousHistory?.Session.Swarm?.Revision != updatedHistory.Session.Swarm?.Revision)
+                notifyStateChanged = true;
             if (wasBusy != isBusy || hadOpenRequest != hasOpenRequest)
             {
                 notifyStateChanged = true;
@@ -2886,7 +2894,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             var isHistoryBusy = IsHistoryBusy(accepted);
             var isBusy = IsStateBusyLocked(state, accepted);
             var hasOpenRequest = HasOpenRequest(accepted);
-            if (wasBusy != isBusy || hadOpenRequest != hasOpenRequest)
+            if (wasBusy != isBusy || hadOpenRequest != hasOpenRequest ||
+                previousHistory?.Session.Swarm?.Revision != accepted.Session.Swarm?.Revision)
             {
                 notifyStateChanged = true;
                 updatedWindow = accepted;
@@ -2932,6 +2941,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
     {
         if (current is not null && patch.LatestSequence < current.LatestSequence) return current;
         var mergedSession = CloneSessionSummary(patch.Session);
+        if (current is not null && current.Thread.ThreadId == patch.Thread.ThreadId)
+            mergedSession.Swarm ??= current.Session.Swarm;
         if (mergedSession.AvailableCommandsOmitted && current is not null)
         {
             mergedSession.AvailableCommands = AppServerControlCommand.CloneMany(current.Session.AvailableCommands);
@@ -3269,6 +3280,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             AgentName = source.AgentName,
             Usage = source.Usage?.Clone(),
             AvailableCommands = AppServerControlCommand.CloneMany(source.AvailableCommands),
+            Swarm = source.Swarm,
             AvailableCommandsOmitted = source.AvailableCommandsOmitted,
             PromptSuggestion = source.PromptSuggestion,
             SupportsSessionList = source.SupportsSessionList,

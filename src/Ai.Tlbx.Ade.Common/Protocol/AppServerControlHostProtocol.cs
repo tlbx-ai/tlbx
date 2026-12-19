@@ -118,8 +118,17 @@ public sealed class AppServerControlHistoryTextDelta
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
+public sealed record AppServerControlSwarmWorker(string Name, string Brief, string State);
+
+public sealed record AppServerControlSwarm(string Id, string Revision, string Title,
+    IReadOnlyList<AppServerControlSwarmWorker> Workers);
+
 public sealed class AppServerControlSessionSummary
 {
+    // Null on ordinary deltas means no change within the current provider thread.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AppServerControlSwarm? Swarm { get; set; }
+
     public string? AgentName { get; set; }
     public AppServerControlUsageSummary? Usage { get; set; }
     public List<AppServerControlCommand> AvailableCommands { get; set; } = [];
