@@ -3,7 +3,7 @@ using Ai.Tlbx.Ade.Server.Services.Sessions;
 
 namespace Ai.Tlbx.Ade.Server.Services.ComputerUse;
 
-internal static class ComputerUseEndpoints
+internal static partial class ComputerUseEndpoints
 {
     internal static void Map(WebApplication app)
     {
@@ -325,19 +325,7 @@ internal static class ComputerUseEndpoints
             }
         });
 
-        app.MapGet("/api/computer/captures/{fileName}", (HttpContext ctx, string fileName) =>
-        {
-            var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
-            var path = svc.ResolveCaptureFilePath(fileName);
-            if (path is null)
-            {
-                return Results.NotFound();
-            }
-
-            var mime = path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
-            ctx.Response.Headers.CacheControl = "no-store";
-            return Results.File(path, mime);
-        });
+        MapVision(app);
     }
 
     private static string? ResolveSessionId(HttpContext ctx, string? explicitSessionId)

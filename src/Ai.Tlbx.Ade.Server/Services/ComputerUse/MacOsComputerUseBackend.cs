@@ -18,6 +18,7 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
         const string jxa = """
             ObjC.import('AppKit');
             const screens = $.NSScreen.screens;
+            const primaryHeight = screens.objectAtIndex(0).frame.size.height;
             const out = [];
             for (let i = 0; i < screens.count; i++) {
               const s = screens.objectAtIndex(i);
@@ -27,8 +28,8 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
                 index: i,
                 name: ObjC.unwrap(s.localizedName) || ('Display ' + (i + 1)),
                 isPrimary: i === 0,
-                bounds: { x: Math.round(f.origin.x), y: Math.round(f.origin.y), width: Math.round(f.size.width), height: Math.round(f.size.height) },
-                workArea: { x: Math.round(v.origin.x), y: Math.round(v.origin.y), width: Math.round(v.size.width), height: Math.round(v.size.height) },
+                bounds: { x: Math.round(f.origin.x), y: Math.round(primaryHeight - f.origin.y - f.size.height), width: Math.round(f.size.width), height: Math.round(f.size.height) },
+                workArea: { x: Math.round(v.origin.x), y: Math.round(primaryHeight - v.origin.y - v.size.height), width: Math.round(v.size.width), height: Math.round(v.size.height) },
                 scaleFactor: Number(s.backingScaleFactor || 1)
               });
             }
@@ -133,80 +134,61 @@ internal sealed class MacOsComputerUseBackend : IComputerUseBackend
 
     public async Task<RawScreenCapture> CaptureAsync(int? monitorIndex, string? windowId, bool activateFirst, ComputerRect? region, CancellationToken ct)
     {
-        var tempPng = Path.Combine(Path.GetTempPath(), $"tlbx-cu-mac-{Guid.NewGuid():N}.png");
-        try
+        ComputerRect bounds;
+        ComputerWindowInfo? window = null;
+        if (!string.IsNullOrWhiteSpace(windowId))
         {
-            var args = new List<string> { "-x", "-t", "png" };
-            ComputerRect screenBounds = new();
-            string? resolvedWinId = null;
-            string? resolvedWinTitle = null;
-
-            if (!string.IsNullOrWhiteSpace(windowId))
+            if (activateFirst)
+                await ActivateWindowAsync(windowId, restore: true, maximize: false, bounds: null, ct).ConfigureAwait(false);
+            var list = await ListWindowsAsync(null, null, includeMinimized: false, ct).ConfigureAwait(false);
+            window = list.Windows.FirstOrDefault(w => string.Equals(w.Id, windowId.Trim(), StringComparison.Ordinal))
+                ?? throw new ArgumentException($"Window '{windowId}' was not found on macOS.");
+            bounds = window.Bounds;
+            if (region is { Width: > 0, Height: > 0 })
             {
-                var list = await ListWindowsAsync(null, null, includeMinimized: true, ct).ConfigureAwait(false);
-                var win = list.Windows.FirstOrDefault(w => string.Equals(w.Id, windowId.Trim(), StringComparison.Ordinal))
-                    ?? throw new ArgumentException($"Window '{windowId}' was not found on macOS.");
-                if (activateFirst)
+                if (region.X < 0 || region.Y < 0 || region.X >= bounds.Width || region.Y >= bounds.Height)
+                    throw new ArgumentException("Capture origin is outside the window.");
+                bounds = new ComputerRect
                 {
-                    await ActivateWindowAsync(win.Id, restore: true, maximize: false, bounds: null, ct).ConfigureAwait(false);
-                }
-                args.Add("-l");
-                args.Add(win.Id);
-                screenBounds = win.Bounds;
-                resolvedWinId = win.Id;
-                resolvedWinTitle = win.Title;
-            }
-            else if (region is not null && region.Width > 0 && region.Height > 0)
-            {
-                args.Add("-R");
-                args.Add(string.Create(CultureInfo.InvariantCulture, $"{region.X},{region.Y},{region.Width},{region.Height}"));
-                screenBounds = region;
-            }
-            else if (monitorIndex is { } mIdx)
-            {
-                var monitors = await GetMonitorsAsync(ct).ConfigureAwait(false);
-                var mon = monitors.FirstOrDefault(m => m.Index == mIdx)
-                    ?? throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"Monitor index {mIdx} not found."));
-                args.Add("-D");
-                args.Add((mIdx + 1).ToString(CultureInfo.InvariantCulture));
-                screenBounds = mon.Bounds;
-            }
-            else
-            {
-                var monitors = await GetMonitorsAsync(ct).ConfigureAwait(false);
-                screenBounds = monitors.FirstOrDefault()?.Bounds ?? new ComputerRect();
-            }
-
-            args.Add(tempPng);
-            await RunProcessAsync("screencapture", args, ct).ConfigureAwait(false);
-            var pngBytes = await File.ReadAllBytesAsync(tempPng, ct).ConfigureAwait(false);
-            var (rgba, w, h) = ComputerUseImageProcessor.DecodeImageToRgba(pngBytes);
-
-            if (screenBounds.Width <= 0 || screenBounds.Height <= 0)
-            {
-                screenBounds = new ComputerRect { X = screenBounds.X, Y = screenBounds.Y, Width = w, Height = h };
-            }
-
-            if (!string.IsNullOrWhiteSpace(resolvedWinId) && region is not null && region.Width > 0 && region.Height > 0)
-            {
-                rgba = ComputerUseImageProcessor.CropRgba(rgba, w, h, region);
-                screenBounds = new ComputerRect
-                {
-                    X = screenBounds.X + region.X,
-                    Y = screenBounds.Y + region.Y,
-                    Width = Math.Min(region.Width, w),
-                    Height = Math.Min(region.Height, h)
+                    X = bounds.X + region.X,
+                    Y = bounds.Y + region.Y,
+                    Width = Math.Min(region.Width, bounds.Width - region.X),
+                    Height = Math.Min(region.Height, bounds.Height - region.Y)
                 };
-                w = screenBounds.Width;
-                h = screenBounds.Height;
             }
-
-            return new RawScreenCapture(rgba, w, h, screenBounds, resolvedWinId, resolvedWinTitle);
         }
-        finally
+        else if (region is { Width: > 0, Height: > 0 })
         {
-            try { File.Delete(tempPng); } catch { }
+            bounds = region;
         }
+        else
+        {
+            var monitors = await GetMonitorsAsync(ct).ConfigureAwait(false);
+            var index = monitorIndex ?? 0;
+            bounds = monitors.FirstOrDefault(m => m.Index == index)?.Bounds
+                ?? throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"Monitor index {index} not found."));
+        }
+
+        // Capture at nominal resolution so Retina image pixels match global input coordinates.
+        // Write the encoded bytes directly to the pipe; never use the pasteboard or a screenshot file.
+        var id = window is null ? 0u : uint.Parse(window.Id, CultureInfo.InvariantCulture);
+        var script = string.Create(CultureInfo.InvariantCulture, $$"""
+            ObjC.import('AppKit');
+            ObjC.import('CoreGraphics');
+            const rect = $.CGRectMake({{bounds.X}}, {{bounds.Y}}, {{bounds.Width}}, {{bounds.Height}});
+            const id = {{id}};
+            const mode = id ? $.kCGWindowListOptionIncludingWindow : $.kCGWindowListOptionOnScreenOnly;
+            const image = $.CGWindowListCreateImage(rect, mode, id, $.kCGWindowImageNominalResolution | $.kCGWindowImageBoundsIgnoreFraming);
+            if (!image) throw Error('Screen capture failed. Check macOS Screen Recording permission.');
+            const rep = $.NSBitmapImageRep.alloc.initWithCGImage(image);
+            const png = rep.representationUsingTypeProperties($.NSPNGFileType, $.NSDictionary.dictionary);
+            $.NSFileHandle.fileHandleWithStandardOutput.writeData(png);
+            """);
+        var pngBytes = await UnixCaptureProcess.ReadPngAsync("osascript", ["-l", "JavaScript", "-e", script], ct).ConfigureAwait(false);
+        var (rgba, w, h) = ComputerUseImageProcessor.DecodeImageToRgba(pngBytes);
+        if (w != bounds.Width || h != bounds.Height)
+            throw new InvalidOperationException("Screen capture size does not match the requested logical bounds.");
+        return new RawScreenCapture(rgba, w, h, bounds, window?.Id, window?.Title);
     }
 
     public async Task ExecuteInputStepAsync(ComputerActionStep step, int? screenX, int? screenY, int? toScreenX, int? toScreenY, CancellationToken ct)

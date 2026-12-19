@@ -232,61 +232,54 @@ internal sealed partial class LinuxComputerUseBackend : IComputerUseBackend
             targetRect = mon.Bounds;
         }
 
-        var tempPng = Path.Combine(Path.GetTempPath(), $"tlbx-cu-linux-{Guid.NewGuid():N}.png");
-        try
+        var capturedFull = true;
+        byte[] pngBytes;
+        if (IsWayland() && CommandExists("grim"))
         {
-            var capturedFull = false;
-            if (IsWayland() && CommandExists("grim"))
+            // Keep output pixels in the same logical coordinates as the requested geometry.
+            if (targetRect is { Width: > 0, Height: > 0 })
             {
-                if (targetRect is not null && targetRect.Width > 0 && targetRect.Height > 0)
-                {
-                    var geom = string.Create(CultureInfo.InvariantCulture, $"{targetRect.X},{targetRect.Y} {targetRect.Width}x{targetRect.Height}");
-                    await RunProcessAsync("grim", ["-g", geom, tempPng], ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    await RunProcessAsync("grim", [tempPng], ct).ConfigureAwait(false);
-                    capturedFull = true;
-                }
-            }
-            else if (CommandExists("scrot"))
-            {
-                await RunProcessAsync("scrot", ["-o", tempPng], ct).ConfigureAwait(false);
-                capturedFull = true;
-            }
-            else if (CommandExists("maim"))
-            {
-                await RunProcessAsync("maim", [tempPng], ct).ConfigureAwait(false);
-                capturedFull = true;
-            }
-            else if (CommandExists("import"))
-            {
-                await RunProcessAsync("import", ["-window", "root", tempPng], ct).ConfigureAwait(false);
-                capturedFull = true;
+                var geom = string.Create(CultureInfo.InvariantCulture, $"{targetRect.X},{targetRect.Y} {targetRect.Width}x{targetRect.Height}");
+                pngBytes = await UnixCaptureProcess.ReadPngAsync("grim", ["-s", "1", "-g", geom, "-"], ct).ConfigureAwait(false);
+                capturedFull = false;
             }
             else
             {
-                throw new InvalidOperationException("Linux screen capture requires 'grim' (Wayland) or 'scrot'/'maim'/'import' (X11).");
+                pngBytes = await UnixCaptureProcess.ReadPngAsync("grim", ["-s", "1", "-"], ct).ConfigureAwait(false);
             }
-
-            var pngBytes = await File.ReadAllBytesAsync(tempPng, ct).ConfigureAwait(false);
-            var (rgba, w, h) = ComputerUseImageProcessor.DecodeImageToRgba(pngBytes);
-            var bounds = new ComputerRect { X = targetRect?.X ?? 0, Y = targetRect?.Y ?? 0, Width = w, Height = h };
-
-            if (capturedFull && targetRect is not null && targetRect.Width > 0 && targetRect.Height > 0)
-            {
-                rgba = ComputerUseImageProcessor.CropRgba(rgba, w, h, targetRect);
-                w = Math.Min(targetRect.Width, Math.Max(1, w - Math.Max(0, targetRect.X)));
-                h = Math.Min(targetRect.Height, Math.Max(1, h - Math.Max(0, targetRect.Y)));
-                bounds = new ComputerRect { X = targetRect.X, Y = targetRect.Y, Width = w, Height = h };
-            }
-
-            return new RawScreenCapture(rgba, w, h, bounds, resolvedWinId, resolvedWinTitle);
         }
-        finally
+        else if (CommandExists("maim"))
         {
-            try { File.Delete(tempPng); } catch { }
+            pngBytes = await UnixCaptureProcess.ReadPngAsync("maim", ["-f", "png"], ct).ConfigureAwait(false);
         }
+        else if (CommandExists("scrot"))
+        {
+            pngBytes = await UnixCaptureProcess.ReadPngAsync("scrot", ["--format", "png", "-"], ct).ConfigureAwait(false);
+        }
+        else if (CommandExists("import"))
+        {
+            pngBytes = await UnixCaptureProcess.ReadPngAsync("import", ["-limit", "disk", "0", "-window", "root", "png:-"], ct).ConfigureAwait(false);
+        }
+        else
+        {
+            throw new InvalidOperationException("Linux screen capture requires 'grim' (Wayland) or 'scrot'/'maim'/'import' (X11) with stdout support.");
+        }
+
+        var (rgba, w, h) = ComputerUseImageProcessor.DecodeImageToRgba(pngBytes);
+        var bounds = new ComputerRect { X = targetRect?.X ?? 0, Y = targetRect?.Y ?? 0, Width = w, Height = h };
+        if (capturedFull && targetRect is { Width: > 0, Height: > 0 })
+        {
+            var left = Math.Max(0, targetRect.X);
+            var top = Math.Max(0, targetRect.Y);
+            var right = Math.Min(w, (long)targetRect.X + targetRect.Width);
+            var bottom = Math.Min(h, (long)targetRect.Y + targetRect.Height);
+            if (right <= left || bottom <= top)
+                throw new ArgumentException("Capture region is outside the desktop.");
+            bounds = new ComputerRect { X = left, Y = top, Width = (int)right - left, Height = (int)bottom - top };
+            rgba = ComputerUseImageProcessor.CropRgba(rgba, w, h, bounds);
+        }
+
+        return new RawScreenCapture(rgba, bounds.Width, bounds.Height, bounds, resolvedWinId, resolvedWinTitle);
     }
 
     public async Task ExecuteInputStepAsync(ComputerActionStep step, int? screenX, int? screenY, int? toScreenX, int? toScreenY, CancellationToken ct)
