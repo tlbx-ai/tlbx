@@ -422,6 +422,7 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(List<Services.ComputerUse.ComputerActionStep>))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerSeeRequest))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerWatchRequest))]
+[JsonSerializable(typeof(Services.ComputerUse.ComputerRunRequest))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerVisionResult))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerDoRequest))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerDoResponse))]
