@@ -698,7 +698,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
               .Append(s.ForegroundName).Append('|')
               .Append(s.AgentControlled ? '1' : '0').Append('|')
               .Append(s.AppServerControlOnly ? '1' : '0').Append('|')
-              .Append(s.Supervisor?.State).Append(';');
+              .Append(s.Supervisor?.State).Append('|').Append(s.Supervisor?.Swarm?.Revision).Append(';');
         }
         return sb.ToString();
     }

@@ -1402,6 +1402,25 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         };
     }
 
+    private SwarmChange? ReadSwarmChange(JsonElement update, string title)
+    {
+        if (Provider != "antigravity") return null;
+        var tool = GetString(update, "name");
+        if (tool != "swarm" && !(tool is null && title == "Run swarm")) return null;
+        var input = Traverse(update, "rawInput") ?? Traverse(update, "args");
+        if (input is not { ValueKind: JsonValueKind.Object } args) return null;
+        static string Limit(string? value, int length) =>
+            value?.Trim() is { } text ? text[..Math.Min(text.Length, length)] : string.Empty;
+        var name = GetString(args, "name")?.Trim();
+        return GetString(args, "action") switch
+        {
+            "title" => new("title", "", "", Limit(GetString(args, "title"), 160)),
+            "add" or "kill" when name is { Length: > 0 and <= 128 } =>
+                new(GetString(args, "action")!, name, Limit(GetString(args, "brief"), 320), ""),
+            _ => null
+        };
+    }
+
     private void HandleToolCall(string turnId, JsonElement update, JsonElement root, string rawLine)
     {
         var toolCallId = GetString(update, "toolCallId") ?? $"{Provider}-tool-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
@@ -1425,10 +1444,13 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         };
         AppServerControlToolPresentationProjector.AppendAcpContent(Traverse(update, "content"), state.Output);
         AppServerControlToolPresentationProjector.ApplyOutput(presentation, state.Output, status);
+        state.SwarmChange = ReadSwarmChange(update, title);
         _tools[toolCallId] = state;
 
-        _emit(CreateEvent(status == "completed" ? "item.completed" : "item.started", turnId, toolCallId, null, "acp", "tool_call", root, appServerControlEvent =>
+        _emit(CreateEvent(IsTerminalToolStatus(status) ? "item.completed" : "item.started", turnId, toolCallId, null, "acp", "tool_call", root, appServerControlEvent =>
         {
+            if (state.SwarmChange is { } change && status is "completed" or "failed")
+                appServerControlEvent.AgentMetadataUpdated = new() { SwarmChange = change with { Failed = status == "failed" } };
             appServerControlEvent.Item = new AppServerControlProviderItemPayload
             {
                 ItemType = state.ItemType,
@@ -1494,8 +1516,11 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         AppServerControlToolPresentationProjector.AppendAcpContent(Traverse(update, "content"), state.Output);
         AppServerControlToolPresentationProjector.ApplyOutput(state.Presentation, state.Output, status);
         var eventType = status is "completed" or "failed" or "cancelled" ? "item.completed" : "item.started";
+        state.SwarmChange ??= ReadSwarmChange(update, state.Title);
         _emit(CreateEvent(eventType, turnId, state.ItemId, null, "acp", "tool_call_update", root, appServerControlEvent =>
         {
+            if (state.SwarmChange is { } change && status is "completed" or "failed")
+                appServerControlEvent.AgentMetadataUpdated = new() { SwarmChange = change with { Failed = status == "failed" } };
             appServerControlEvent.Item = new AppServerControlProviderItemPayload
             {
                 Replace = _protocolGeneration == 2,
@@ -3110,6 +3135,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         public string? TurnId { get; set; }
         public string Status { get; set; } = "in_progress";
         public bool CanCancel { get; set; }
+        public SwarmChange? SwarmChange { get; set; }
         public AppServerControlToolPresentation Presentation { get; init; } = new();
         public BoundedToolOutputAccumulator Output { get; set; } = new();
     }

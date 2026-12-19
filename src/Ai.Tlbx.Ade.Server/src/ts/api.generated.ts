@@ -4423,6 +4423,17 @@ export interface components {
       mimeType: null | string;
       displayName: null | string;
     };
+    AppServerControlSwarm: {
+      id: string;
+      revision: string;
+      title: string;
+      workers: components['schemas']['AppServerControlSwarmWorker'][];
+    };
+    AppServerControlSwarmWorker: {
+      name: string;
+      brief: string;
+      state: string;
+    };
     AppServerControlTerminalReplayStep: {
       kind: string;
       text: null | string;
@@ -5364,6 +5375,7 @@ export interface components {
       supervisor: null | components['schemas']['SessionSupervisorInfoDto'];
     };
     SessionSupervisorInfoDto: {
+      swarm: null | components['schemas']['AppServerControlSwarm'];
       state: string;
       profile: string;
       needsAttention: boolean;

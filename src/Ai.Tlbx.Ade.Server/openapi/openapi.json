@@ -4090,6 +4090,51 @@
           }
         }
       },
+      "AppServerControlSwarm": {
+        "required": [
+          "id",
+          "revision",
+          "title",
+          "workers"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "workers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppServerControlSwarmWorker"
+            }
+          }
+        }
+      },
+      "AppServerControlSwarmWorker": {
+        "required": [
+          "name",
+          "brief",
+          "state"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "brief": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
       "AppServerControlTerminalReplayStep": {
         "required": [
           "kind",
@@ -8065,6 +8110,7 @@
       },
       "SessionSupervisorInfoDto": {
         "required": [
+          "swarm",
           "state",
           "profile",
           "needsAttention",
@@ -8084,6 +8130,16 @@
         ],
         "type": "object",
         "properties": {
+          "swarm": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AppServerControlSwarm"
+              }
+            ]
+          },
           "state": {
             "type": "string"
           },

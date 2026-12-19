@@ -1,7 +1,13 @@
+using System.Text.Json.Serialization;
+using Ai.Tlbx.Ade.Common.Protocol;
+
 namespace Ai.Tlbx.Ade.Server.Models.Sessions;
 
 public sealed class SessionSupervisorInfoDto
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AppServerControlSwarm? Swarm { get; set; }
+
     public string State { get; set; } = "unknown";
     public string Profile { get; set; } = "unknown";
     public bool NeedsAttention { get; set; }
