@@ -81,6 +81,11 @@
     <string name="connection_data">接続データ</string>
     <string name="connection_data_body">選択した Link の運営者がネットワークアドレスと接続のメタデータを処理します。データの保存には運営者のポリシーが適用されます。削除を依頼する場合は運営者にお問い合わせください。</string>
     <string name="lock_detail">生体認証または端末の画面ロックで tlbx を解除します。</string>
+    <string name="lock_grace">ロックまでの猶予時間</string>
+    <string name="grace_immediate">即時</string>
+    <string name="grace_1m">1 分</string>
+    <string name="grace_5m">5 分</string>
+    <string name="grace_15m">15 分</string>
     <string name="lock_required">先に Android の設定で画面ロックを設定してください。</string>
     <string name="download_started">ダウンロードを開始しました</string>
     <string name="no_app_for_link">このリンクを開けるアプリがありません。</string>
