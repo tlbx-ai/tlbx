@@ -27,7 +27,7 @@
     <string name="workspace_subtitle">Run terminals, review changes and follow agents on your computers.</string>
     <string name="explore_demo">Explore demo workspace</string>
     <string name="how_to_connect">How to connect</string>
-    <string name="connect_steps">Open lnk.tlbx.ai on a signed-in device → Pair Device, or scan a pairing QR code / paste a pairing token below.</string>
+    <string name="connect_steps">Open lnk.tlbx.ai on a signed-in device → + Add Device, then scan the QR code or paste a pairing token / Recovery Kit.</string>
     <string name="scan_qr">Scan QR code</string>
     <string name="paste_invitation">Paste pairing token or code</string>
     <string name="connect">Connect</string>
@@ -82,7 +82,12 @@
     <string name="disconnect_detail">Disconnecting here only removes this device’s local access. Use Link on your computer to revoke access.</string>
     <string name="connection_data">Connection data</string>
     <string name="connection_data_body">Your chosen Link operator processes network addresses and connection metadata. Its retention policy applies. Contact the operator to request deletion.</string>
-    <string name="lock_detail">Use biometrics or your device screen lock to unlock tlbx after a 1-minute grace period.</string>
+    <string name="lock_detail">Use biometrics or your device screen lock to unlock tlbx.</string>
+    <string name="lock_grace">Lock grace period</string>
+    <string name="grace_immediate">Immediate</string>
+    <string name="grace_1m">1 min</string>
+    <string name="grace_5m">5 min</string>
+    <string name="grace_15m">15 min</string>
     <string name="lock_required">Set up a screen lock in Android settings first.</string>
     <string name="download_started">Download started</string>
     <string name="no_app_for_link">No app can open this link.</string>

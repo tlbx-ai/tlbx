@@ -821,22 +821,30 @@ public sealed class ConversationIndexService : IDisposable
 
     private static List<AgentHarnessModelOptionDto> ReadCopilotLocalModels(string home)
     {
+        var result = new List<AgentHarnessModelOptionDto>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var path = Path.Combine(home, ".copilot", "config.json");
-        if (!File.Exists(path))
+        if (File.Exists(path))
         {
-            return [];
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+            if (doc.RootElement.TryGetProperty("model", out var modelEl) &&
+                modelEl.ValueKind == System.Text.Json.JsonValueKind.String &&
+                !string.IsNullOrWhiteSpace(modelEl.GetString()))
+            {
+                var trimmed = modelEl.GetString()!.Trim();
+                if (seen.Add(trimmed))
+                {
+                    result.Add(new AgentHarnessModelOptionDto { Id = trimmed, Label = trimmed });
+                }
+            }
         }
 
-        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
-        if (doc.RootElement.TryGetProperty("model", out var modelEl) &&
-            modelEl.ValueKind == System.Text.Json.JsonValueKind.String &&
-            !string.IsNullOrWhiteSpace(modelEl.GetString()))
+        if (seen.Add("auto"))
         {
-            var trimmed = modelEl.GetString()!.Trim();
-            return [new AgentHarnessModelOptionDto { Id = trimmed, Label = trimmed }];
+            result.Add(new AgentHarnessModelOptionDto { Id = "auto", Label = "Auto (Copilot default)" });
         }
 
-        return [];
+        return result;
     }
 
     private static List<AgentHarnessModelOptionDto> ReadOpenCodeLocalModels(string home)
@@ -990,7 +998,8 @@ public sealed class ConversationIndexService : IDisposable
             {
                 AiCliProfileService.CodexProfile,
                 AiCliProfileService.ClaudeProfile,
-                "antigravity"
+                "antigravity",
+                "copilot"
             };
             foreach (var extProvider in externalProviders)
             {

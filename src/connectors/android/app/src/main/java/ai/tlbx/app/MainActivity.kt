@@ -301,6 +301,15 @@ internal class MainActivity : Activity() {
         render()
     }
 
+    fun openPairingUrl(url: String) {
+        if (!TunnelStore.sameOrigin(url, store.serverOrigin)) return
+        clearPages()
+        managing = true
+        viewing = true
+        browser.loadUrl(url)
+        render()
+    }
+
     fun resetLink() {
         if (resetting) return
         resetting = true

@@ -81,6 +81,11 @@
     <string name="connection_data">Datos de conexión</string>
     <string name="connection_data_body">El operador de Link que elijas procesa direcciones de red y metadatos de conexión. Se aplica su política de conservación de datos. Contacta con el operador para solicitar su eliminación.</string>
     <string name="lock_detail">Desbloquea tlbx con la biometría o el bloqueo de pantalla del dispositivo.</string>
+    <string name="lock_grace">Tiempo antes de bloquear</string>
+    <string name="grace_immediate">Inmediato</string>
+    <string name="grace_1m">1 min</string>
+    <string name="grace_5m">5 min</string>
+    <string name="grace_15m">15 min</string>
     <string name="lock_required">Primero configura un bloqueo de pantalla en los ajustes de Android.</string>
     <string name="download_started">Descarga iniciada</string>
     <string name="no_app_for_link">Ninguna aplicación puede abrir este enlace.</string>

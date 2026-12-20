@@ -81,6 +81,11 @@
     <string name="connection_data">Verbindungsdaten</string>
     <string name="connection_data_body">Der Betreiber deines Link-Servers verarbeitet Netzwerkadressen und Verbindungsmetadaten. Für die Speicherdauer gelten seine Richtlinien. Wende dich an den Betreiber, um die Löschung zu beantragen.</string>
     <string name="lock_detail">Entsperre tlbx per Biometrie oder mit deiner Displaysperre.</string>
+    <string name="lock_grace">Sperrverzögerung</string>
+    <string name="grace_immediate">Sofort</string>
+    <string name="grace_1m">1 Min.</string>
+    <string name="grace_5m">5 Min.</string>
+    <string name="grace_15m">15 Min.</string>
     <string name="lock_required">Richte zuerst in den Android-Einstellungen eine Displaysperre ein.</string>
     <string name="download_started">Download gestartet</string>
     <string name="no_app_for_link">Keine App kann diesen Link öffnen.</string>

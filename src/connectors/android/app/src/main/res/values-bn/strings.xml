@@ -81,6 +81,11 @@
     <string name="connection_data">সংযোগের ডেটা</string>
     <string name="connection_data_body">আপনার নির্বাচিত Link অপারেটর নেটওয়ার্ক ঠিকানা ও সংযোগের মেটাডেটা প্রক্রিয়া করে। ডেটা সংরক্ষণের ক্ষেত্রে অপারেটরের নীতি প্রযোজ্য। ডেটা মুছে ফেলতে অপারেটরের সঙ্গে যোগাযোগ করুন।</string>
     <string name="lock_detail">বায়োমেট্রিক বা ডিভাইসের স্ক্রিন লক দিয়ে tlbx আনলক করুন।</string>
+    <string name="lock_grace">লকের বিরতি সময়</string>
+    <string name="grace_immediate">তাৎক্ষণিক</string>
+    <string name="grace_1m">১ মিনিট</string>
+    <string name="grace_5m">৫ মিনিট</string>
+    <string name="grace_15m">১৫ মিনিট</string>
     <string name="lock_required">প্রথমে Android সেটিংসে একটি স্ক্রিন লক সেট করুন।</string>
     <string name="download_started">ডাউনলোড শুরু হয়েছে</string>
     <string name="no_app_for_link">এই লিঙ্ক খোলার জন্য কোনো অ্যাপ নেই।</string>

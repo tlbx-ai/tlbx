@@ -81,6 +81,11 @@
     <string name="connection_data">कनेक्शन डेटा</string>
     <string name="connection_data_body">आपका चुना हुआ Link ऑपरेटर नेटवर्क पते और कनेक्शन का मेटाडेटा प्रोसेस करता है। डेटा कितने समय तक रखा जाएगा, यह उसकी नीति पर निर्भर है। डेटा हटवाने के लिए ऑपरेटर से संपर्क करें।</string>
     <string name="lock_detail">बायोमेट्रिक या अपने डिवाइस के स्क्रीन लॉक से tlbx अनलॉक करें।</string>
+    <string name="lock_grace">लॉक छूट अवधि</string>
+    <string name="grace_immediate">तुरंत</string>
+    <string name="grace_1m">1 मि</string>
+    <string name="grace_5m">5 मि</string>
+    <string name="grace_15m">15 मि</string>
     <string name="lock_required">पहले Android सेटिंग में स्क्रीन लॉक सेट करें।</string>
     <string name="download_started">डाउनलोड शुरू हुआ</string>
     <string name="no_app_for_link">इस लिंक को खोलने के लिए कोई ऐप नहीं है।</string>

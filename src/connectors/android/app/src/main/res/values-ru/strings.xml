@@ -81,6 +81,11 @@
     <string name="connection_data">Данные подключения</string>
     <string name="connection_data_body">Выбранный оператор Link обрабатывает сетевые адреса и метаданные подключений. Срок хранения определяется политикой оператора. Чтобы запросить удаление данных, обратитесь к оператору.</string>
     <string name="lock_detail">Используйте биометрию или блокировку экрана для разблокировки tlbx.</string>
+    <string name="lock_grace">Задержка блокировки</string>
+    <string name="grace_immediate">Сразу</string>
+    <string name="grace_1m">1 мин</string>
+    <string name="grace_5m">5 мин</string>
+    <string name="grace_15m">15 мин</string>
     <string name="lock_required">Сначала настройте блокировку экрана в настройках Android.</string>
     <string name="download_started">Загрузка началась</string>
     <string name="no_app_for_link">Нет приложения для открытия этой ссылки.</string>
