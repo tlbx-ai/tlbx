@@ -29,11 +29,16 @@ internal class AppLock(
     private var completion: (() -> Unit)? = null
     private var cancellation: CancellationSignal? = null
     private var autoPrompt = false
+    private var lastUnlockedAtMs: Long = 0L
     val covered get() = shield.parent != null
 
     fun protect() {
         secureWindow()
         if (!host.store.locked || covered) return
+        val graceMs = host.store.lockGraceSeconds * 1000L
+        if (lastUnlockedAtMs > 0L && graceMs > 0L && (android.os.SystemClock.elapsedRealtime() - lastUnlockedAtMs) < graceMs) {
+            return
+        }
         host.currentFocus?.dismissKeyboard()
         root.addView(shield)
         shield.requestFocus()
@@ -113,6 +118,7 @@ internal class AppLock(
         completion = null
         cancellation = null
         if (!success || host.isDestroyed || host.isFinishing) return
+        lastUnlockedAtMs = android.os.SystemClock.elapsedRealtime()
         callback()
         if (covered) {
             root.removeView(shield)

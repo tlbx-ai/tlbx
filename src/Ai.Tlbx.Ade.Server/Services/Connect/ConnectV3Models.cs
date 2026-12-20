@@ -97,6 +97,16 @@ public sealed record ConnectV3CreateScopeResponse(string ScopeId, string ScopeNa
 public sealed record ConnectV3JoinScopeRequest(string? InviteToken, string? BoxName, string? UnlockToken);
 public sealed record ConnectV3JoinScopeResponse(string ScopeId, string ScopeName, string NodeId, string ServerUrl);
 public sealed record ConnectV3PolicyRequest(string? PeerMcpPolicy, string? UnlockToken);
+public sealed record ConnectV3PairStartRequest(string? ServerUrl, string? BoxName, string? UnlockToken);
+public sealed record ConnectV3PairStartResponse(string Code, string PairUrl, long ExpiresAt, string ServerUrl);
+public sealed record ConnectV3PairPollRequest(string? Code, string? BoxName, string? UnlockToken);
+public sealed record ConnectV3PairPollResponse(string Status, string? ScopeName = null, string? NodeId = null, string? Message = null);
+
+internal sealed record ConnectV3PairingCreateApiRequest(string WaiterPub, string Mode, string DeviceHint);
+internal sealed record ConnectV3PairingCreateApiResponse(string Code, string PollSecret, long ExpiresAt);
+internal sealed record ConnectV3PairingPollApiRequest(string PollSecret);
+internal sealed record ConnectV3PairingPollApiResponse(string Status, string? ApproverPub, string? Ciphertext, long ExpiresAt);
+internal sealed record ConnectV3PairingDecryptedPayload(int V, string? Kind, string? InviteToken, string? ScopeName);
 
 public sealed record SwarmIssue(string Code, string Severity, string Message);
 
@@ -220,5 +230,14 @@ internal sealed record ConnectV3PersistedPeerSessions(
 [JsonSerializable(typeof(ConnectV3JoinScopeRequest))]
 [JsonSerializable(typeof(ConnectV3JoinScopeResponse))]
 [JsonSerializable(typeof(ConnectV3PolicyRequest))]
+[JsonSerializable(typeof(ConnectV3PairStartRequest))]
+[JsonSerializable(typeof(ConnectV3PairStartResponse))]
+[JsonSerializable(typeof(ConnectV3PairPollRequest))]
+[JsonSerializable(typeof(ConnectV3PairPollResponse))]
+[JsonSerializable(typeof(ConnectV3PairingCreateApiRequest))]
+[JsonSerializable(typeof(ConnectV3PairingCreateApiResponse))]
+[JsonSerializable(typeof(ConnectV3PairingPollApiRequest))]
+[JsonSerializable(typeof(ConnectV3PairingPollApiResponse))]
+[JsonSerializable(typeof(ConnectV3PairingDecryptedPayload))]
 [JsonSerializable(typeof(SwarmDiagnosticsSnapshot))]
 internal sealed partial class ConnectV3JsonContext : JsonSerializerContext;
