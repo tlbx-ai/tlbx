@@ -4,10 +4,17 @@ import SwiftUI
 @MainActor
 final class AppLock {
     static let key = "tlbx.lock"
+    static let graceKey = "tlbx.lock.graceSeconds"
     private var cover: UIWindow?
     private var pending = false
     private var onAccess: (() -> Void)?
     private var locked = UserDefaults.standard.bool(forKey: AppLock.key)
+    private var backgroundedAt: Date?
+
+    private static var graceSeconds: TimeInterval {
+        if UserDefaults.standard.object(forKey: graceKey) == nil { return 60 }
+        return max(0, min(900, UserDefaults.standard.double(forKey: graceKey)))
+    }
 
     static func verify() async throws {
         let context = LAContext()
@@ -30,11 +37,16 @@ final class AppLock {
     }
 
     func background() {
+        backgroundedAt = Date()
         locked = UserDefaults.standard.bool(forKey: Self.key)
     }
 
     func activate(_ scene: UIScene, onAccess: @escaping () -> Void) {
         self.onAccess = onAccess
+        if locked, let bg = backgroundedAt, Self.graceSeconds > 0, Date().timeIntervalSince(bg) < Self.graceSeconds {
+            locked = false
+        }
+        backgroundedAt = nil
         if locked {
             obscure(scene)
             unlock()

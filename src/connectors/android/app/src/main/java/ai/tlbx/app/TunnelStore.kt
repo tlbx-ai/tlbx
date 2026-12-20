@@ -18,6 +18,11 @@ internal class TunnelStore(context: Context) {
         get() = prefs.getBoolean("lock_app", false)
         set(value) { prefs.edit().putBoolean("lock_app", value).apply() }
 
+    /** Biometric re-lock grace period in seconds (default 60s so brief app switches stay smooth). */
+    var lockGraceSeconds: Int
+        get() = prefs.getInt("lock_grace_seconds", 60).coerceIn(0, 900)
+        set(value) { prefs.edit().putInt("lock_grace_seconds", value.coerceIn(0, 900)).apply() }
+
     val overviewUrl get() = "$serverOrigin/"
     val targetUrl: String
         get() {
@@ -37,7 +42,7 @@ internal class TunnelStore(context: Context) {
         val first = parts.firstOrNull()?.lowercase()
         if (first == null || first == "index.html") {
             showComputers()
-        } else if (parts.size <= 2 && first !in setOf("api", "__connect", "ws", "workspace.html", ".", "..")) {
+        } else if (parts.size <= 2 && first !in setOf("api", "__connect", "ws", "workspace.html", "p", ".", "..")) {
             prefs.edit().putString("last_path", "/" + parts.joinToString("/")).apply()
         }
     }

@@ -16,7 +16,7 @@ struct Pairing: View {
             Form {
                 Section("How to connect") {
                     Text(
-                        "On your computer, open Link → Add Mobile Device and follow the steps. Scan the QR code or paste the invitation."
+                        "Open lnk.tlbx.ai on a signed-in device → Pair Device, or scan a pairing QR code / paste a pairing token below."
                     )
                     Link("Set up tlbx", destination: TlbxApp.supportURL)
                 }
@@ -43,11 +43,11 @@ struct Pairing: View {
                             "Open Settings",
                             destination: URL(string: UIApplication.openSettingsURLString)!)
                     }
-                    SecureField("Paste invitation key", text: $key)
+                    SecureField("Paste pairing token or code", text: $key)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                         .onChange(of: key) { _ in failed = false }
                     if failed {
-                        Text("Use a fresh browser invitation from your Link server.")
+                        Text("Pairing token expired or invalid. Generate a fresh code on lnk.tlbx.ai.")
                             .foregroundStyle(.orange)
                     }
                 }
@@ -97,7 +97,7 @@ struct Pairing: View {
                             cameraError = true
                         }
                     }
-                    .navigationTitle("Scan a tlbx invitation")
+                    .navigationTitle("Scan pairing QR code")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {

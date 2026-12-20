@@ -3184,7 +3184,7 @@
 
                   <div class="settings-section" id="link-machines-section" hidden>
                     <div class="link-section-header">
-                      <h3>Machines in Scope</h3>
+                      <h3>Computers in Scope</h3>
                       <span class="setting-hint" id="link-machines-count"></span>
                     </div>
                     <div id="swarm-diag-peers" class="hub-machine-list"></div>
@@ -3193,13 +3193,28 @@
                   <div class="settings-section" id="link-config-section">
                     <h3 id="link-config-heading">Access &amp; Configuration</h3>
 
+                    <div id="link-server-readonly" class="setting-row" hidden>
+                      <div>
+                        <label>Link Server</label>
+                        <p class="setting-hint">
+                          Self-hostable (AGPL-3.0):
+                          <a
+                            href="https://github.com/tlbx-ai/tlbx-link"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >github.com/tlbx-ai/tlbx-link</a>
+                        </p>
+                      </div>
+                      <span class="link-readonly-value" id="link-server-readonly-value">https://lnk.tlbx.ai</span>
+                    </div>
+
                     <div id="link-policy-readonly" class="setting-row" hidden>
                       <label>Peer MCP Dispatch</label>
                       <span class="link-readonly-value" id="link-policy-readonly-value">Off (Human UI only)</span>
                     </div>
 
                     <p id="link-remote-note" class="setting-hint" hidden>
-                      Link configuration can only be changed locally on localhost.
+                      Link keys and server settings can only be changed locally on <code>https://localhost</code> or from the same LAN segment.
                     </p>
 
                     <div id="swarm-lock-gate" class="link-lock-bar" hidden>
@@ -3223,17 +3238,50 @@
                     <div id="swarm-join-form" class="link-form-stack" hidden>
                       <div class="link-form-grid">
                         <label class="link-field">
-                          <span>Invite token</span>
+                          <span>Link Server URL</span>
+                          <input
+                            id="swarm-server-url"
+                            type="url"
+                            autocomplete="off"
+                            placeholder="https://lnk.tlbx.ai"
+                          />
+                          <span class="setting-hint">
+                            Default: <code>https://lnk.tlbx.ai</code> · Self-host your own Link server (AGPL-3.0):
+                            <a
+                              href="https://github.com/tlbx-ai/tlbx-link"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >github.com/tlbx-ai/tlbx-link</a>
+                          </span>
+                        </label>
+                      </div>
+                      <div id="swarm-qr-panel" style="display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                          <strong>Connect with QR Code (Phone / Key Courier)</strong>
+                          <button id="btn-swarm-pair-qr" class="btn-secondary" type="button">Show Connect QR</button>
+                        </div>
+                        <div id="swarm-qr-stage" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;" hidden>
+                          <canvas id="swarm-pair-qr-canvas" style="background:#fff;padding:6px;border-radius:8px;width:156px;height:156px;"></canvas>
+                          <div style="display:flex;flex-direction:column;gap:6px;min-width:160px;">
+                            <span class="setting-hint">Scan with your phone or enter this code under <strong>Approve Device</strong> on <code>lnk.tlbx.ai</code>:</span>
+                            <code id="swarm-pair-code" style="font-size:18px;letter-spacing:0.14em;font-weight:700;">---- ----</code>
+                            <span id="swarm-pair-status" class="setting-hint">Waiting for approval…</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="link-form-grid">
+                        <label class="link-field">
+                          <span>Or paste manual pairing token</span>
                           <input
                             id="swarm-join-invite"
                             type="text"
                             autocomplete="off"
-                            placeholder="Paste tlbx-i3-... invite from lnk.tlbx.ai"
+                            placeholder="Paste tlbx-i3-... token from lnk.tlbx.ai"
                           />
                         </label>
                         <label class="link-field link-field-narrow">
-                          <span>Machine name</span>
-                          <input id="swarm-box-name" type="text" placeholder="Machine name" />
+                          <span>Computer name</span>
+                          <input id="swarm-box-name" type="text" placeholder="Computer name" />
                         </label>
                       </div>
                       <div class="link-action-row">

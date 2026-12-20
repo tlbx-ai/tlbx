@@ -46,6 +46,7 @@ public sealed class ConnectV3Service : BackgroundService
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _outgoingConnectGates = new(StringComparer.Ordinal);
     private Func<ReadOnlyMemory<byte>, CancellationToken, Task>? _sendActiveSignal;
     private ConnectV3ScopeConfiguration? _config;
+    private ActiveHostPairing? _activePairing;
     private Action? _cancelGeneration;
     private bool _signalingConnected;
     private long? _signalingConnectedAt;
@@ -1552,10 +1553,169 @@ public sealed class ConnectV3Service : BackgroundService
         public long? LastSeenAt { get; set; } = online ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : null;
     }
 
+    public async Task<ConnectV3PairStartResponse> StartHostPairingAsync(ConnectV3PairStartRequest request, CancellationToken ct)
+    {
+        var rawOrigin = string.IsNullOrWhiteSpace(request.ServerUrl) ? "https://lnk.tlbx.ai" : request.ServerUrl.Trim();
+        if (!Uri.TryCreate(rawOrigin, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && !uri.IsLoopback))
+            throw new ConnectActivationException("Link server URL must be a valid HTTPS origin.", 400);
+        var origin = uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+        var boxName = string.IsNullOrWhiteSpace(request.BoxName) ? Environment.MachineName : request.BoxName.Trim();
+        var osLabel = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux";
+
+        using var ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        var ecParams = ecdh.ExportParameters(includePrivateParameters: true);
+        var privD = (byte[])ecParams.D!.Clone();
+        var waiterPubRaw = ConnectV3Crypto.ExportUncompressed(ecdh);
+        var waiterPubB64 = ConnectLinkCrypto.Encode(waiterPubRaw);
+        var pubHash = ConnectLinkCrypto.Encode(SHA256.HashData(waiterPubRaw).AsSpan(0, 12));
+
+        try
+        {
+            using var content = JsonContent.Create(
+                new ConnectV3PairingCreateApiRequest(waiterPubB64, "computer", $"{boxName} · {osLabel}"),
+                ConnectV3JsonContext.Default.ConnectV3PairingCreateApiRequest);
+            using var response = await _registrationHttp.PostAsync($"{origin}/api/v3/pairing", content, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                var statusCode = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
+                throw new ConnectActivationException($"Could not start pairing on {origin} ({statusCode}).", 502);
+            }
+
+            var created = await response.Content.ReadFromJsonAsync(ConnectV3JsonContext.Default.ConnectV3PairingCreateApiResponse, ct)
+                ?? throw new ConnectActivationException("Invalid pairing response from Link server.", 502);
+
+            ActiveHostPairing? previous;
+            lock (_gate)
+            {
+                previous = _activePairing;
+                _activePairing = new ActiveHostPairing(origin, created.Code, created.PollSecret, created.ExpiresAt, boxName, privD, waiterPubRaw);
+            }
+            previous?.ClearSecret();
+
+            var pairUrl = $"{origin}/p/{Uri.EscapeDataString(created.Code)}#{pubHash}";
+            return new ConnectV3PairStartResponse(created.Code, pairUrl, created.ExpiresAt, origin);
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(privD);
+            throw;
+        }
+    }
+
+    public async Task<ConnectV3PairPollResponse> PollHostPairingAsync(ConnectV3PairPollRequest request, CancellationToken ct)
+    {
+        ActiveHostPairing? pairing;
+        lock (_gate)
+        {
+            pairing = _activePairing;
+        }
+        if (pairing is null || (!string.IsNullOrWhiteSpace(request.Code) && !string.Equals(pairing.Code, request.Code.Trim(), StringComparison.OrdinalIgnoreCase)))
+            return new ConnectV3PairPollResponse("expired", Message: "No active pairing session.");
+
+        if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() >= pairing.ExpiresAt)
+        {
+            ClearActivePairing(pairing);
+            return new ConnectV3PairPollResponse("expired", Message: "Pairing code expired.");
+        }
+
+        using var content = JsonContent.Create(
+            new ConnectV3PairingPollApiRequest(pairing.PollSecret),
+            ConnectV3JsonContext.Default.ConnectV3PairingPollApiRequest);
+        using var response = await _registrationHttp.PostAsync($"{pairing.Origin}/api/v3/pairing/{Uri.EscapeDataString(pairing.Code)}/poll", content, ct);
+        if (response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
+        {
+            ClearActivePairing(pairing);
+            return new ConnectV3PairPollResponse("expired", Message: "Pairing code expired.");
+        }
+        if (!response.IsSuccessStatusCode)
+            return new ConnectV3PairPollResponse("pending");
+
+        var polled = await response.Content.ReadFromJsonAsync(ConnectV3JsonContext.Default.ConnectV3PairingPollApiResponse, ct);
+        if (polled is null || polled.Status == "pending")
+            return new ConnectV3PairPollResponse("pending");
+
+        if (polled.Status == "rejected")
+        {
+            ClearActivePairing(pairing);
+            return new ConnectV3PairPollResponse("rejected", Message: "Pairing request was rejected.");
+        }
+
+        if (polled.Status == "approved" && !string.IsNullOrWhiteSpace(polled.ApproverPub) && !string.IsNullOrWhiteSpace(polled.Ciphertext))
+        {
+            var approverPubRaw = ConnectLinkCrypto.Decode(polled.ApproverPub, 128);
+            using var localEcdh = ECDiffieHellman.Create(new ECParameters
+            {
+                Curve = ECCurve.NamedCurves.nistP256,
+                D = pairing.PrivD,
+                Q = new ECPoint { X = pairing.WaiterPubRaw[1..33], Y = pairing.WaiterPubRaw[33..65] }
+            });
+            var shared = ConnectV3Crypto.DeriveEcdhSharedSecret(localEcdh, approverPubRaw);
+            var aesKey = new byte[ConnectV3Crypto.KeySize];
+            try
+            {
+                HKDF.DeriveKey(
+                    HashAlgorithmName.SHA256,
+                    shared,
+                    aesKey,
+                    ReadOnlySpan<byte>.Empty,
+                    Encoding.UTF8.GetBytes($"tlbx-link/v3/pair-key|{pairing.Origin}|{pairing.Code}"));
+                var plaintext = ConnectV3Crypto.DecryptOpaque(aesKey, $"tlbx-link/v3/pair|{pairing.Origin}|{pairing.Code}", polled.Ciphertext);
+                var payload = JsonSerializer.Deserialize(plaintext, ConnectV3JsonContext.Default.ConnectV3PairingDecryptedPayload);
+                if (payload is null || string.IsNullOrWhiteSpace(payload.InviteToken))
+                    throw new ConnectActivationException("Decrypted pairing payload was missing an invite token.", 400);
+
+                var boxName = string.IsNullOrWhiteSpace(request.BoxName) ? pairing.BoxName : request.BoxName.Trim();
+                ClearActivePairing(pairing);
+                var joined = await JoinScopeAsync(new ConnectV3JoinScopeRequest(payload.InviteToken, boxName, request.UnlockToken), ct);
+                return new ConnectV3PairPollResponse("connected", joined.ScopeName, joined.NodeId);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(shared);
+                CryptographicOperations.ZeroMemory(aesKey);
+            }
+        }
+
+        return new ConnectV3PairPollResponse("pending");
+    }
+
+    private void ClearActivePairing(ActiveHostPairing target)
+    {
+        ActiveHostPairing? toClear = null;
+        lock (_gate)
+        {
+            if (ReferenceEquals(_activePairing, target))
+            {
+                toClear = _activePairing;
+                _activePairing = null;
+            }
+        }
+        toClear?.ClearSecret();
+    }
+
+    private sealed class ActiveHostPairing(string origin, string code, string pollSecret, long expiresAt, string boxName, byte[] privD, byte[] waiterPubRaw)
+    {
+        public string Origin { get; } = origin;
+        public string Code { get; } = code;
+        public string PollSecret { get; } = pollSecret;
+        public long ExpiresAt { get; } = expiresAt;
+        public string BoxName { get; } = boxName;
+        public byte[] PrivD { get; } = privD;
+        public byte[] WaiterPubRaw { get; } = waiterPubRaw;
+        public void ClearSecret() => CryptographicOperations.ZeroMemory(PrivD);
+    }
+
     public override void Dispose()
     {
         base.Dispose();
-        lock (_gate) _peerSessions.Clear();
+        ActiveHostPairing? pairingToClear;
+        lock (_gate)
+        {
+            _peerSessions.Clear();
+            pairingToClear = _activePairing;
+            _activePairing = null;
+        }
+        pairingToClear?.ClearSecret();
         _registrationHttp.Dispose();
         _loopbackHttp.Dispose();
         _registrationHandler.Dispose();

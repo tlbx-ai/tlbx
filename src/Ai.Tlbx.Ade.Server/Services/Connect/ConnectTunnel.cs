@@ -494,7 +494,10 @@ internal sealed class ConnectTunnel : IAsyncDisposable
     internal (Uri Destination, ConnectPreviewClient? Preview) ResolveDestination(ConnectEnvelope message)
     {
         if (message.Surface is null or "main")
-            return (ConnectRequestPolicy.ResolvePath(_origin, message.Path), null);
+        {
+            var method = string.Equals(message.Type, "http", StringComparison.Ordinal) ? message.Method : null;
+            return (ConnectRequestPolicy.ResolvePath(_origin, message.Path, method), null);
+        }
         if (message.Surface != "preview" || _previewOrigin is null)
             throw new InvalidDataException("Unsupported Connect surface.");
         var destination = ConnectRequestPolicy.ResolvePreviewPath(_previewOrigin, message.Path, message.PreviewRouteKey);

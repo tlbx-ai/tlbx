@@ -1,4 +1,5 @@
 // Localhost Link (v3) status, machines overview, and password-gated configuration tab.
+import qrcode from 'qrcode-generator';
 import { openMobilePairing } from './mobilePairing';
 import { showConfirm } from '../../utils/dialog';
 import { openSettings, switchSettingsTab } from '../settings';
@@ -72,9 +73,48 @@ export interface LinkPanelVisibility {
 }
 
 let bound = false;
+const DEFAULT_LINK_SERVER_URL = 'https://lnk.tlbx.ai';
+const LINK_SERVER_STORAGE_KEY = 'tlbx.link.serverUrl';
+
+function getConfiguredLinkServerUrl(): string {
+  const input = document.getElementById('swarm-server-url') as HTMLInputElement | null;
+  const fromInput = input?.value.trim();
+  if (fromInput) return fromInput.replace(/\/+$/, '');
+  try {
+    const saved = localStorage.getItem(LINK_SERVER_STORAGE_KEY)?.trim();
+    if (saved) return saved.replace(/\/+$/, '');
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_LINK_SERVER_URL;
+}
+
+function saveConfiguredLinkServerUrl(url: string): void {
+  const clean = url.trim().replace(/\/+$/, '');
+  try {
+    if (!clean || clean === DEFAULT_LINK_SERVER_URL) {
+      localStorage.removeItem(LINK_SERVER_STORAGE_KEY);
+    } else {
+      localStorage.setItem(LINK_SERVER_STORAGE_KEY, clean);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function formatServerHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return 'lnk.tlbx.ai';
+  }
+}
+
 let unlockedToken: string | null = null;
 let unlockedUntil = 0;
 let lastSnapshot: SwarmDiagnosticsSnapshot | null = null;
+let hostPairPollTimer: number | null = null;
+let activeHostPairCode: string | null = null;
 
 function byId(id: string): HTMLElement | null {
   return document.getElementById(id);
@@ -183,6 +223,7 @@ function updateLockUi(enrolled: boolean): void {
   });
 
   setHidden('link-machines-section', !visibility.showMachines);
+  setHidden('link-server-readonly', !enrolled && !isRemoteLinkSession());
   setHidden('link-policy-readonly', !visibility.showReadonlyPolicy);
   setHidden('link-remote-note', !visibility.showRemoteNote);
   setHidden('swarm-lock-gate', !visibility.showLockGate);
@@ -318,24 +359,36 @@ function mobilePairingTarget(
   return { serverUrl: snap.serverUrl, scopeId: snap.scopeId };
 }
 
+function syncPortalLink(serverUrl: string): void {
+  const serverInput = document.getElementById('swarm-server-url') as HTMLInputElement | null;
+  if (serverInput && !serverInput.value) serverInput.value = serverUrl;
+  const readonlyServer = byId('link-server-readonly-value');
+  if (readonlyServer) readonlyServer.textContent = serverUrl;
+  const portalLink = byId('link-open-portal') as HTMLAnchorElement | null;
+  if (!portalLink) return;
+  portalLink.href = serverUrl;
+  const labelNode = portalLink.firstChild;
+  if (labelNode?.nodeType === Node.TEXT_NODE) {
+    labelNode.textContent = `Open ${formatServerHost(serverUrl)} `;
+  }
+}
+
 function renderHero(snap: SwarmDiagnosticsSnapshot, summary: LinkScopeSummary): void {
   const boxInput = document.getElementById('swarm-box-name') as HTMLInputElement | null;
   if (boxInput && !boxInput.value) {
     boxInput.value = snap.boxName ?? snap.machineName;
   }
 
+  const effectiveServerUrl = snap.serverUrl?.trim() || getConfiguredLinkServerUrl();
   setHidden('link-add-mobile', !mobilePairingTarget(snap));
-  const portalLink = byId('link-open-portal') as HTMLAnchorElement | null;
-  if (portalLink && snap.serverUrl) {
-    portalLink.href = snap.serverUrl;
-  }
+  syncPortalLink(effectiveServerUrl);
 
   if (!snap.enrolled) {
     setText('link-scope-title', 'Not linked');
     setHeroBadge('Disconnected', 'idle');
     setText(
       'link-hero-subtitle',
-      'Connect this machine to a Scope on lnk.tlbx.ai for encrypted remote access.',
+      `Connect this computer to a Scope on ${formatServerHost(effectiveServerUrl)} for encrypted remote access.`,
     );
     setText('link-meta-line', '');
     setHidden('link-meta-line', true);
@@ -378,7 +431,7 @@ function renderDiagnostics(snap: SwarmDiagnosticsSnapshot): void {
   const countEl = byId('link-machines-count');
   if (countEl) {
     countEl.textContent =
-      summary.machines.length === 1 ? '1 machine' : `${summary.machines.length} machines`;
+      summary.machines.length === 1 ? '1 computer' : `${summary.machines.length} computers`;
   }
 
   const peersEl = byId('swarm-diag-peers');
@@ -393,10 +446,32 @@ export async function refreshSwarmDiagnostics(): Promise<void> {
       credentials: 'same-origin',
       cache: 'no-store',
     });
-    if (!resp.ok) return;
+    if (!resp.ok) {
+      updateLockUi(lastSnapshot?.enrolled ?? false);
+      setActionStatus(`Could not load Link status (${resp.status}).`, true);
+      return;
+    }
     renderDiagnostics((await resp.json()) as SwarmDiagnosticsSnapshot);
   } catch {
-    // Ignore transient network errors while settings are closed.
+    updateLockUi(lastSnapshot?.enrolled ?? false);
+  }
+}
+
+async function readApiErrorMessage(resp: Response, fallback: string): Promise<string> {
+  try {
+    const raw = (await resp.text()).trim();
+    if (!raw) return fallback;
+    try {
+      const parsed = JSON.parse(raw) as { detail?: string; title?: string; error?: string };
+      if (parsed.detail) return parsed.detail;
+      if (parsed.title) return parsed.title;
+      if (parsed.error) return parsed.error;
+    } catch {
+      // Plain text error body
+    }
+    return raw;
+  } catch {
+    return fallback;
   }
 }
 
@@ -411,7 +486,15 @@ async function handleUnlock(): Promise<void> {
       credentials: 'same-origin',
       body: JSON.stringify({ password }),
     });
-    if (!resp.ok) throw new Error('Password confirmation failed.');
+    if (!resp.ok) {
+      const fallback =
+        resp.status === 403
+          ? 'Link setup requires a direct HTTPS connection from localhost or the same LAN segment.'
+          : resp.status === 429
+            ? 'Too many attempts. Try again shortly.'
+            : 'Incorrect tlbx password.';
+      throw new Error(await readApiErrorMessage(resp, fallback));
+    }
     const data = (await resp.json()) as { unlockToken?: string; expiresIn?: number };
     if (!data.unlockToken) throw new Error('Missing unlock token.');
     unlockedToken = data.unlockToken;
@@ -445,6 +528,114 @@ async function handlePolicyChange(value: string): Promise<void> {
     setActionStatus(`Peer MCP access set to ${formatPolicyLabel(value)}.`);
   } catch (err) {
     setActionStatus(err instanceof Error ? err.message : 'Policy update failed.', true);
+  }
+}
+
+function stopHostPairingPoll(): void {
+  if (hostPairPollTimer !== null) {
+    window.clearInterval(hostPairPollTimer);
+    hostPairPollTimer = null;
+  }
+  activeHostPairCode = null;
+}
+
+function drawHostPairQr(canvas: HTMLCanvasElement, text: string): void {
+  const code = qrcode(0, 'M');
+  code.addData(text, 'Byte');
+  code.make();
+  const count = code.getModuleCount();
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const scale = Math.max(3, Math.floor(320 / (count + 8)));
+  canvas.width = canvas.height = (count + 8) * scale;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#0b0f17';
+  for (let row = 0; row < count; row++) {
+    for (let col = 0; col < count; col++) {
+      if (code.isDark(row, col)) ctx.fillRect((col + 4) * scale, (row + 4) * scale, scale, scale);
+    }
+  }
+}
+
+async function handleStartHostPairQr(): Promise<void> {
+  try {
+    if (!isUnlocked()) throw new Error('Unlock Link configuration first.');
+    stopHostPairingPoll();
+    const boxName = inputValue('swarm-box-name');
+    const serverUrl = getConfiguredLinkServerUrl();
+    saveConfiguredLinkServerUrl(serverUrl);
+    setActionStatus(`Starting Connect QR session on ${formatServerHost(serverUrl)}…`);
+    const resp = await fetch('/api/connect/v3/pair-start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        serverUrl,
+        boxName: boxName || undefined,
+        unlockToken: unlockedToken,
+      }),
+    });
+    if (!resp.ok) throw new Error(await resp.text());
+    const data = (await resp.json()) as { code: string; pairUrl: string; expiresAt: number };
+    activeHostPairCode = data.code;
+
+    const stage = byId('swarm-qr-stage');
+    const canvas = byId('swarm-pair-qr-canvas') as HTMLCanvasElement | null;
+    const codeEl = byId('swarm-pair-code');
+    const statusEl = byId('swarm-pair-status');
+    if (stage) stage.hidden = false;
+    if (canvas) drawHostPairQr(canvas, data.pairUrl);
+    if (codeEl) codeEl.textContent = data.code;
+    if (statusEl) statusEl.textContent = 'Waiting for phone or browser approval…';
+    setActionStatus('');
+
+    hostPairPollTimer = window.setInterval(() => {
+      void pollHostPairOnce(stage, statusEl);
+    }, 1500);
+  } catch (err) {
+    setActionStatus(err instanceof Error ? err.message : 'Could not start Connect QR.', true);
+  }
+}
+
+async function pollHostPairOnce(
+  stage: HTMLElement | null,
+  statusEl: HTMLElement | null,
+): Promise<void> {
+  if (!activeHostPairCode || !isUnlocked()) {
+    stopHostPairingPoll();
+    return;
+  }
+  try {
+    const pollResp = await fetch('/api/connect/v3/pair-poll', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        code: activeHostPairCode,
+        boxName: inputValue('swarm-box-name') || undefined,
+        unlockToken: unlockedToken,
+      }),
+    });
+    if (!pollResp.ok) return;
+    const poll = (await pollResp.json()) as {
+      status: string;
+      scopeName?: string;
+      message?: string;
+    };
+    if (poll.status === 'connected') {
+      stopHostPairingPoll();
+      if (stage) stage.hidden = true;
+      setActionStatus(`Connected to "${poll.scopeName || 'Scope'}".`);
+      await refreshSwarmDiagnostics();
+    } else if (poll.status === 'expired' || poll.status === 'rejected') {
+      stopHostPairingPoll();
+      if (statusEl) {
+        statusEl.textContent = poll.message || 'Code expired. Click Show Connect QR to refresh.';
+      }
+    }
+  } catch {
+    // Retry on next poll
   }
 }
 
@@ -537,6 +728,17 @@ export function bindHubSettings(): void {
   byId('swarm-peer-mcp-policy')?.addEventListener('change', (evt) => {
     const select = evt.currentTarget as HTMLSelectElement;
     void handlePolicyChange(select.value);
+  });
+
+  byId('swarm-server-url')?.addEventListener('change', (evt) => {
+    const input = evt.currentTarget as HTMLInputElement;
+    const url = input.value.trim() || DEFAULT_LINK_SERVER_URL;
+    saveConfiguredLinkServerUrl(url);
+    syncPortalLink(url);
+  });
+
+  byId('btn-swarm-pair-qr')?.addEventListener('click', () => {
+    void handleStartHostPairQr();
   });
 
   byId('btn-swarm-join')?.addEventListener('click', () => {

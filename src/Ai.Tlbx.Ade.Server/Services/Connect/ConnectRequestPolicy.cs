@@ -14,7 +14,8 @@ internal static class ConnectRequestPolicy
         "Forwarded", "X-Forwarded-Host", "X-Forwarded-For", "X-Forwarded-Proto", "X-MidTerm-Internal-Proxy"
     };
 
-    public static Uri ResolvePath(Uri origin, string? path) => ResolveLocalPath(origin, path, allowPreview: false);
+    public static Uri ResolvePath(Uri origin, string? path, string? method = null) =>
+        ResolveLocalPath(origin, path, allowPreview: false, method);
 
     public static bool IsLoginRequest(ConnectEnvelope request)
     {
@@ -75,7 +76,7 @@ internal static class ConnectRequestPolicy
             && (!query.TryGetValue("routeKey", out var queryRoute) || queryRoute.ToString() == routeKey);
     }
 
-    private static Uri ResolveLocalPath(Uri origin, string? path, bool allowPreview)
+    private static Uri ResolveLocalPath(Uri origin, string? path, bool allowPreview, string? method = null)
     {
         if (string.IsNullOrEmpty(path) || path.Length > 16384 || path[0] != '/' || path.StartsWith("//", StringComparison.Ordinal)
             || path.Contains('\\', StringComparison.Ordinal) || path.Contains('#', StringComparison.Ordinal) || path.Any(char.IsControl))
@@ -86,7 +87,7 @@ internal static class ConnectRequestPolicy
         if (!allowPreview && (pathname.Equals("/api/mcp", StringComparison.OrdinalIgnoreCase)
             || pathname.StartsWith("/api/mcp/", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("TLBX MCP requires a direct local connection.");
-        if (ConnectLocalAccessPolicy.IsSetupPath(pathname))
+        if (ConnectLocalAccessPolicy.IsSetupPath(pathname, method))
             throw new ConnectLocalAccessException();
         if (!allowPreview && (pathname.Equals("/webpreview", StringComparison.OrdinalIgnoreCase)
             || pathname.StartsWith("/webpreview/", StringComparison.OrdinalIgnoreCase)))

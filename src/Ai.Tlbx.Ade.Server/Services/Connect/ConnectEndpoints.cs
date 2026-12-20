@@ -106,6 +106,38 @@ public static class ConnectEndpoints
             }
         });
 
+        app.MapPost("/api/connect/v3/pair-start", async (HttpContext context, ConnectV3Service v3, ConnectProvisioningGate gate) =>
+        {
+            try
+            {
+                var request = await ReadAsync(context, ConnectV3JsonContext.Default.ConnectV3PairStartRequest);
+                if (!gate.IsUnlocked(context, request.UnlockToken)) return Results.Problem("Unlock Link configuration with your local tlbx password first.", statusCode: 403);
+                var result = await v3.StartHostPairingAsync(request, context.RequestAborted);
+                return Results.Json(result, ConnectV3JsonContext.Default.ConnectV3PairStartResponse);
+            }
+            catch (ConnectActivationException ex) { return Results.Problem(ex.Message, statusCode: ex.StatusCode); }
+            catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidDataException)
+            {
+                return Results.Problem(ex.Message, statusCode: 400);
+            }
+        });
+
+        app.MapPost("/api/connect/v3/pair-poll", async (HttpContext context, ConnectV3Service v3, ConnectProvisioningGate gate) =>
+        {
+            try
+            {
+                var request = await ReadAsync(context, ConnectV3JsonContext.Default.ConnectV3PairPollRequest);
+                if (!gate.IsUnlocked(context, request.UnlockToken)) return Results.Problem("Unlock Link configuration with your local tlbx password first.", statusCode: 403);
+                var result = await v3.PollHostPairingAsync(request, context.RequestAborted);
+                return Results.Json(result, ConnectV3JsonContext.Default.ConnectV3PairPollResponse);
+            }
+            catch (ConnectActivationException ex) { return Results.Problem(ex.Message, statusCode: ex.StatusCode); }
+            catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidDataException)
+            {
+                return Results.Problem(ex.Message, statusCode: 400);
+            }
+        });
+
         app.MapPost("/api/connect/v3/policy", async (HttpContext context, ConnectV3Service v3, ConnectProvisioningGate gate) =>
         {
             try
