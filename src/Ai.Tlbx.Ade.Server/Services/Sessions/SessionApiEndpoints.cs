@@ -78,6 +78,7 @@ public static partial class SessionApiEndpoints
     {
         var sessionLaunchCoordinator = app.Services.GetRequiredService<SessionLaunchCoordinator>();
         var sessionCloseCleanup = app.Services.GetRequiredService<SessionCloseCleanupService>();
+        MapSessionAutomationEndpoints(app, sessionManager, managerBarQueueService);
 
         void RecordPromptHistory(string sessionId, AppServerControlTurnRequest turn, string source, string? surface = null)
         {
@@ -102,7 +103,7 @@ public static partial class SessionApiEndpoints
         {
             var response = new StateUpdate
             {
-                Sessions = GetSessionListDto(sessionManager, sessionSupervisor, appServerControlRuntime),
+                Sessions = GetSessionListDto(sessionManager, sessionSupervisor, appServerControlRuntime, managerBarQueueService),
                 Update = updateService.LatestUpdate,
                 Layout = layoutStateService.GetSnapshot(sessionManager.GetAllSessions().Select(s => s.Id)),
                 ManagerBarQueue = managerBarQueueService.GetSnapshot(sessionManager.GetAllSessions().Select(s => s.Id)).ToList()
@@ -240,7 +241,7 @@ public static partial class SessionApiEndpoints
 
         app.MapGet("/api/sessions", (HttpContext context) =>
         {
-            var dto = GetSessionListDto(sessionManager, sessionSupervisor, appServerControlRuntime);
+            var dto = GetSessionListDto(sessionManager, sessionSupervisor, appServerControlRuntime, managerBarQueueService);
             var localOnly = string.Equals(context.Request.Query["localOnly"].FirstOrDefault(), "true", StringComparison.OrdinalIgnoreCase);
             if (!localOnly)
             {
@@ -2952,12 +2953,14 @@ public static partial class SessionApiEndpoints
     internal static SessionListDto GetSessionListDto(
         TtyHostSessionManager sessionManager,
         SessionSupervisorService sessionSupervisor,
-        SessionAppServerControlRuntimeService appServerControlRuntime)
+        SessionAppServerControlRuntimeService appServerControlRuntime,
+        ManagerBarQueueService? queue = null)
     {
         var response = sessionManager.GetSessionList();
         foreach (var session in response.Sessions)
         {
             ApplySessionRuntimeMetadata(session, sessionSupervisor, appServerControlRuntime);
+            session.Automation = queue?.GetAutomationStatus(session.Id);
         }
 
         return response;

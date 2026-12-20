@@ -20,6 +20,7 @@ export type SessionTool =
   | 'goal'
   | 'help'
   | 'handoff'
+  | 'automate'
   | 'fork'
   | 'btw'
   | 'rewind'
@@ -198,6 +199,7 @@ export function getAgentSessionCommands(sessionId: string): AgentCommand[] {
     { name: 'status', description: sessionToolText('command.status'), local: true },
     { name: 'help', description: sessionToolText('command.help'), local: true },
     { name: 'handoff', description: sessionToolText('command.handoff'), local: true },
+    { name: 'automate', description: sessionToolText('command.automate'), local: true },
     {
       name: 'rename',
       description: sessionToolText('command.rename'),

@@ -632,6 +632,169 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/sessions/{id}/automation': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SessionAutomationView'];
+          };
+        };
+      };
+    };
+    put: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SessionAutomationConfig'];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SessionAutomationView'];
+          };
+        };
+      };
+    };
+    post?: never;
+    delete: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SessionAutomationView'];
+          };
+        };
+      };
+    };
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sessions/{id}/automation/preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SessionAutomationConfig'];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SessionAutomationView'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sessions/{id}/automation/pause': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query: {
+          paused: boolean;
+        };
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SessionAutomationView'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/sessions/{id}/resize': {
     parameters: {
       query?: never;
@@ -5260,6 +5423,42 @@ export interface components {
       attentionCount: number;
       sessions: components['schemas']['SessionAttentionItem'][];
     };
+    SessionAutomationConfig: {
+      prompt: string;
+      schedule: string;
+      /** Format: int32 */
+      intervalMinutes: number;
+      dailyTimes: string[];
+      cron: string;
+      /** Format: int32 */
+      jitterMinutes: number;
+      quietFrom: null | string;
+      quietUntil: null | string;
+      /** Format: int32 */
+      queueLimit: number;
+      /** Format: int32 */
+      runLimit: null | number;
+    };
+    SessionAutomationStatus: {
+      paused: boolean;
+      /** Format: date-time */
+      nextRunAt: null | string;
+      /** Format: date-time */
+      lastRunAt: null | string;
+      /** Format: int64 */
+      runs: number;
+      /** Format: int32 */
+      queued: number;
+      /** Format: int64 */
+      dropped: number;
+    };
+    SessionAutomationView: {
+      timeZone: string;
+      /** Format: date-time */
+      hostTime: string;
+      config: null | components['schemas']['SessionAutomationConfig'];
+      status: null | components['schemas']['SessionAutomationStatus'];
+    };
     SessionBellEvent: {
       /** Format: date-time */
       timestamp: string;
@@ -5310,6 +5509,7 @@ export interface components {
       isAdHoc: boolean;
       agentControlled: boolean;
       appServerControlOnly: boolean;
+      automation: null | components['schemas']['SessionAutomationStatus'];
       profileHint: null | string;
       appServerControlResumeThreadId: null | string;
       hasAppServerControlHistory: boolean;

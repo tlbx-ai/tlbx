@@ -423,6 +423,175 @@
         }
       }
     },
+    "/api/sessions/{id}/automation": {
+      "get": {
+        "tags": [
+          "Ai.Tlbx.Ade.OpenApi"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAutomationView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Ai.Tlbx.Ade.OpenApi"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionAutomationConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAutomationView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Ai.Tlbx.Ade.OpenApi"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAutomationView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{id}/automation/preview": {
+      "post": {
+        "tags": [
+          "Ai.Tlbx.Ade.OpenApi"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionAutomationConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAutomationView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{id}/automation/pause": {
+      "post": {
+        "tags": [
+          "Ai.Tlbx.Ade.OpenApi"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "paused",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAutomationView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/sessions/{id}/resize": {
       "post": {
         "tags": [
@@ -7563,6 +7732,149 @@
           }
         }
       },
+      "SessionAutomationConfig": {
+        "required": [
+          "prompt",
+          "schedule",
+          "intervalMinutes",
+          "dailyTimes",
+          "cron",
+          "jitterMinutes",
+          "quietFrom",
+          "quietUntil",
+          "queueLimit",
+          "runLimit"
+        ],
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "intervalMinutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "dailyTimes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cron": {
+            "type": "string"
+          },
+          "jitterMinutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "quietFrom": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "quietUntil": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "queueLimit": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "runLimit": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "SessionAutomationStatus": {
+        "required": [
+          "paused",
+          "nextRunAt",
+          "lastRunAt",
+          "runs",
+          "queued",
+          "dropped"
+        ],
+        "type": "object",
+        "properties": {
+          "paused": {
+            "type": "boolean"
+          },
+          "nextRunAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "lastRunAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "queued": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "dropped": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SessionAutomationView": {
+        "required": [
+          "timeZone",
+          "hostTime",
+          "config",
+          "status"
+        ],
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string"
+          },
+          "hostTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "config": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SessionAutomationConfig"
+              }
+            ]
+          },
+          "status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SessionAutomationStatus"
+              }
+            ]
+          }
+        }
+      },
       "SessionBellEvent": {
         "required": [
           "timestamp",
@@ -7641,6 +7953,7 @@
           "isAdHoc",
           "agentControlled",
           "appServerControlOnly",
+          "automation",
           "profileHint",
           "appServerControlResumeThreadId",
           "hasAppServerControlHistory",
@@ -7798,6 +8111,16 @@
           },
           "appServerControlOnly": {
             "type": "boolean"
+          },
+          "automation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SessionAutomationStatus"
+              }
+            ]
           },
           "profileHint": {
             "type": [

@@ -15,6 +15,11 @@ public interface ISessionHandler
 {
     IResult GetState();
     IResult GetSessions();
+    IResult GetAutomation(string id);
+    IResult PreviewAutomation(string id, SessionAutomationConfig config);
+    IResult SaveAutomation(string id, SessionAutomationConfig config);
+    IResult PauseAutomation(string id, bool paused);
+    IResult RemoveAutomation(string id);
     IResult GetSessionAttention(bool agentOnly);
     Task<IResult> CreateSessionAsync(CreateSessionRequest? request);
     Task<IResult> BootstrapWorkerAsync(WorkerBootstrapRequest request);
