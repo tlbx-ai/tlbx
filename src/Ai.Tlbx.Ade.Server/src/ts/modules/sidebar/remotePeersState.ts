@@ -30,6 +30,9 @@ let localServer = { name: '', os: '' };
 let cachedPeers: SidebarRemotePeer[] = [];
 const expandedPeers = new Set<string>(loadExpandedPeers());
 const loadingPeers = new Set<string>();
+const federatedPeers = new Set<string>();
+const federationBackoffUntil = new Map<string, number>();
+const FEDERATION_RETRY_BACKOFF_MS = 60_000;
 let pollTimer: number | null = null;
 let initialized = false;
 let refreshRevision = 0;
@@ -58,8 +61,15 @@ function saveExpandedPeers(): void {
 }
 
 async function notifyServerFederation(nodeId: string, enabled: boolean): Promise<void> {
+  if (enabled) {
+    const backoffUntil = federationBackoffUntil.get(nodeId) ?? 0;
+    if (Date.now() < backoffUntil) return;
+  } else {
+    federatedPeers.delete(nodeId);
+    federationBackoffUntil.delete(nodeId);
+  }
   try {
-    await fetch(
+    const response = await fetch(
       `/api/connect/v3/peers/${encodeURIComponent(nodeId)}/federate?enabled=${enabled ? 'true' : 'false'}`,
       {
         method: 'POST',
@@ -67,8 +77,20 @@ async function notifyServerFederation(nodeId: string, enabled: boolean): Promise
         body: '{}',
       },
     );
+    if (enabled) {
+      if (response.ok) {
+        federatedPeers.add(nodeId);
+        federationBackoffUntil.delete(nodeId);
+      } else {
+        federatedPeers.delete(nodeId);
+        federationBackoffUntil.set(nodeId, Date.now() + FEDERATION_RETRY_BACKOFF_MS);
+      }
+    }
   } catch {
-    // Best-effort toggle.
+    if (enabled) {
+      federatedPeers.delete(nodeId);
+      federationBackoffUntil.set(nodeId, Date.now() + FEDERATION_RETRY_BACKOFF_MS);
+    }
   }
 }
 
@@ -124,7 +146,11 @@ async function refreshScopePeers(): Promise<void> {
 
     for (const peer of nextPeers) {
       if (peer.online && !peer.requiresLogin && expandedPeers.has(peer.nodeId)) {
-        void notifyServerFederation(peer.nodeId, true);
+        if (!federatedPeers.has(peer.nodeId)) {
+          void notifyServerFederation(peer.nodeId, true);
+        }
+      } else {
+        federatedPeers.delete(peer.nodeId);
       }
     }
     onChangeCallback?.();

@@ -74,6 +74,14 @@ public sealed partial class SystemHealthService : IDisposable
         {
             _versionCache.Clear();
             _registryCache.Clear();
+            try
+            {
+                await _updateService.CheckForUpdateAsync().WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Offline or timed-out update check is non-fatal for System Health.
+            }
         }
 
         var settings = _settingsService.Load();
@@ -746,11 +754,9 @@ public sealed partial class SystemHealthService : IDisposable
             AiCliProfileService.ClaudeProfile => exePath is not null && exePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
                 ? new(exePath, ["update"], "claude update")
                 : new("npm", ["install", "-g", "@anthropic-ai/claude-code@latest"], "npm install -g @anthropic-ai/claude-code@latest"),
-            "copilot" => exePath is not null && exePath.Contains("WinGet", StringComparison.OrdinalIgnoreCase)
-                ? new("winget", ["upgrade", "--id", "GitHub.Copilot", "--accept-source-agreements", "--accept-package-agreements"], "winget upgrade --id GitHub.Copilot")
-                : exePath is not null && (exePath.Contains("node_modules", StringComparison.OrdinalIgnoreCase) || exePath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
-                    ? new("npm", ["install", "-g", "@github/copilot@latest"], "npm install -g @github/copilot@latest")
-                    : new(exePath ?? "copilot", ["update"], "copilot update"),
+            "copilot" => exePath is not null && (exePath.Contains("node_modules", StringComparison.OrdinalIgnoreCase) || exePath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
+                ? new("npm", ["install", "-g", "@github/copilot@latest"], "npm install -g @github/copilot@latest")
+                : new(exePath ?? "copilot", ["update"], "copilot update"),
             "antigravity" => new(exePath ?? "agy", ["update"], "agy update"),
             "grok" => new(exePath ?? "grok", ["update"], "grok update"),
             "opencode" => exePath is not null && exePath.Contains("chocolatey", StringComparison.OrdinalIgnoreCase)
