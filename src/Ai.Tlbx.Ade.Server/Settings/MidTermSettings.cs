@@ -205,6 +205,7 @@ public sealed class MidTermSettings
 
     // Computer Use MCP framework (global opt-in, default false; still requires per-session approval)
     public bool ComputerUseEnabled { get; set; } = false;
+    public bool AllowElevatedExecution { get; set; } = false;
 
     // Update channel: "stable" (default) or "dev" (prereleases)
     public string UpdateChannel { get; set; } = "stable";

@@ -3,7 +3,7 @@ using Ai.Tlbx.Ade.Server.Services.Sessions;
 
 namespace Ai.Tlbx.Ade.Server.Services.ComputerUse;
 
-internal static class ComputerUseEndpoints
+internal static partial class ComputerUseEndpoints
 {
     internal static void Map(WebApplication app)
     {
@@ -120,6 +120,7 @@ internal static class ComputerUseEndpoints
             string? titleContains,
             string? processName,
             bool? includeMinimized,
+            string? reason,
             CancellationToken ct) =>
         {
             var requireApproval = RequiresApproval(ctx);
@@ -133,7 +134,7 @@ internal static class ComputerUseEndpoints
                     processName,
                     includeMinimized ?? false,
                     requireApproval: requireApproval,
-                    ct).ConfigureAwait(false);
+                    ct, reason).ConfigureAwait(false);
                 return Results.Json(response, AppJsonContext.Default.ComputerWindowsResponse);
             }
             catch (ComputerUseAccessException ex)
@@ -218,15 +219,23 @@ internal static class ComputerUseEndpoints
             }
         });
 
-        app.MapPost("/api/computer/batch", async (HttpContext ctx, ComputerBatchRequest request, CancellationToken ct) =>
+        app.MapPost("/api/computer/batch", (HttpContext ctx, ComputerBatchRequest request, CancellationToken ct) =>
+            RunBatchAsync(ctx, request, null, ct));
+        app.MapPost("/api/computer/do", (HttpContext ctx, ComputerDoRequest request, CancellationToken ct) =>
+            RunBatchAsync(ctx, null, request, ct));
+
+        static async Task<IResult> RunBatchAsync(HttpContext ctx, ComputerBatchRequest? request, ComputerDoRequest? compact, CancellationToken ct)
         {
             var requireApproval = RequiresApproval(ctx);
-            var effectiveSessionId = ResolveSessionId(ctx, request.SessionId);
+            var effectiveSessionId = ResolveSessionId(ctx, request?.SessionId ?? compact?.SessionId);
             var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
             try
             {
+                request ??= compact!.Expand(OperatingSystem.IsMacOS());
                 var response = await svc.ExecuteBatchAsync(effectiveSessionId, request, requireApproval: requireApproval, ct).ConfigureAwait(false);
-                return Results.Json(response, AppJsonContext.Default.ComputerBatchResponse);
+                return compact is null
+                    ? Results.Json(response, AppJsonContext.Default.ComputerBatchResponse)
+                    : Results.Json(ComputerDoResponse.From(response), AppJsonContext.Default.ComputerDoResponse);
             }
             catch (ComputerUseAccessException ex)
             {
@@ -249,7 +258,7 @@ internal static class ComputerUseEndpoints
                     AppJsonContext.Default.ComputerErrorResponse,
                     statusCode: StatusCodes.Status400BadRequest);
             }
-        });
+        }
 
         app.MapPost("/api/computer/ui-tree", async (HttpContext ctx, ComputerUiTreeRequest request, CancellationToken ct) =>
         {
@@ -317,19 +326,7 @@ internal static class ComputerUseEndpoints
             }
         });
 
-        app.MapGet("/api/computer/captures/{fileName}", (HttpContext ctx, string fileName) =>
-        {
-            var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
-            var path = svc.ResolveCaptureFilePath(fileName);
-            if (path is null)
-            {
-                return Results.NotFound();
-            }
-
-            var mime = path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
-            ctx.Response.Headers.CacheControl = "no-store";
-            return Results.File(path, mime);
-        });
+        MapVision(app);
     }
 
     private static string? ResolveSessionId(HttpContext ctx, string? explicitSessionId)

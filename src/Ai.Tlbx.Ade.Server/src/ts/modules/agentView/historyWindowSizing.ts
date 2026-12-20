@@ -2,6 +2,9 @@ import { resolveViewportDrivenWindowCount } from '../../utils/virtualizer';
 
 // A sparse projection may need several canonical pages, but never an unbounded archive fetch.
 export const MAX_HISTORY_FILL_ITEMS = 960;
+// Leave time for a linked host to respond during sustained scrolling.
+// At 400 px per frame (50 Hz) on a 650 px viewport this covers ~0.6 s.
+export const HISTORY_FETCH_AHEAD_SCREENS = 18;
 
 export function resolveViewportDrivenHistoryWindowCount(
   viewport: HTMLDivElement | null | undefined,

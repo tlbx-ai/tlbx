@@ -1,10 +1,9 @@
 #if WINDOWS
-using System.Globalization;
+using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
-using System.Text;
 using System.Text.Json;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Ai.Tlbx.Ade.Server.Settings;
@@ -19,8 +18,7 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
     private readonly WindowsComputerUseNative.GlobalHotkeyMonitor? _userModeHotkey;
 
     private NamedPipeServerStream? _cmdPipe;
-    private StreamReader? _cmdReader;
-    private StreamWriter? _cmdWriter;
+    private const int MaxMetadataBytes = 8 * 1024 * 1024;
     private NamedPipeServerStream? _evtPipe;
     private CancellationTokenSource? _workerCts;
     private bool _disposed;
@@ -118,28 +116,16 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
             return WindowsComputerUseNative.Capture(monitorIndex, windowId, activateFirst, region);
         }
 
-        var ipcDir = EnsureHelperIpcDirectory(_settingsService);
-        var tempPng = Path.Combine(ipcDir, $"tlbx-cu-cap-{Guid.NewGuid():N}.png");
-        try
+        var res = await SendServiceCommandAsync(new ComputerHelperRequest
         {
-            var res = await SendServiceCommandAsync(new ComputerHelperRequest
-            {
-                Command = "capture",
-                MonitorIndex = monitorIndex,
-                WindowId = windowId,
-                ActivateWindow = activateFirst,
-                Region = region,
-                OutputPngPath = tempPng
-            }, ct).ConfigureAwait(false);
+            Command = "capture",
+            MonitorIndex = monitorIndex,
+            WindowId = windowId,
+            ActivateWindow = activateFirst,
+            Region = region
+        }, ct).ConfigureAwait(false);
 
-            var pngBytes = await File.ReadAllBytesAsync(tempPng, ct).ConfigureAwait(false);
-            var (rgba, w, h) = ComputerUseImageProcessor.DecodeImageToRgba(pngBytes);
-            return new RawScreenCapture(rgba, w, h, res.CaptureBounds ?? new ComputerRect { Width = w, Height = h }, res.WindowId, res.WindowTitle);
-        }
-        finally
-        {
-            try { File.Delete(tempPng); } catch { }
-        }
+        return new RawScreenCapture(res.CaptureRgba!, res.Width, res.Height, res.CaptureBounds!, res.WindowId, res.WindowTitle);
     }
 
     public async Task ExecuteInputStepAsync(ComputerActionStep step, int? screenX, int? screenY, int? toScreenX, int? toScreenY, CancellationToken ct)
@@ -321,71 +307,62 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
 
     private async Task<ComputerHelperResponse> SendServiceCommandAsync(ComputerHelperRequest req, CancellationToken ct)
     {
-        // Fast path: persistent interactive-session Named-Pipe worker
-        try
-        {
-            var pipeRes = await TrySendViaPersistentWorkerAsync(req, ct).ConfigureAwait(false);
-            if (pipeRes is not null)
-            {
-                if (!pipeRes.Success)
-                {
-                    throw new InvalidOperationException(pipeRes.Error ?? "Interactive desktop worker reported failure.");
-                }
-                return pipeRes;
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            throw;
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            // Fall through to one-shot helper fallback
-        }
+        var request = JsonSerializer.SerializeToUtf8Bytes(req, AppJsonContext.Default.ComputerHelperRequest);
+        var header = new byte[sizeof(int)];
+        BinaryPrimitives.WriteInt32LittleEndian(header, ValidateLength(request.Length));
 
-        return await InvokeOneShotHelperAsync(req, ct).ConfigureAwait(false);
-    }
-
-    private async Task<ComputerHelperResponse?> TrySendViaPersistentWorkerAsync(ComputerHelperRequest req, CancellationToken ct)
-    {
+        ComputerHelperResponse response;
         await _pipeLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cmdPipe is null || !_cmdPipe.IsConnected || _cmdWriter is null || _cmdReader is null)
+            if (_cmdPipe is not { IsConnected: true })
             {
                 if (!await StartPersistentWorkerNoLockAsync(ct).ConfigureAwait(false))
-                {
-                    return null;
-                }
+                    throw new InvalidOperationException("Could not start the interactive desktop worker.");
             }
 
-            var reqJson = JsonSerializer.Serialize(req, AppJsonContext.Default.ComputerHelperRequest);
-            await _cmdWriter!.WriteLineAsync(reqJson.AsMemory(), ct).ConfigureAwait(false);
-            await _cmdWriter.FlushAsync(ct).ConfigureAwait(false);
+            var pipe = _cmdPipe!;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            var token = timeout.Token;
+            await pipe.WriteAsync(header, token).ConfigureAwait(false);
+            await pipe.WriteAsync(request, token).ConfigureAwait(false);
+            await pipe.ReadExactlyAsync(header, token).ConfigureAwait(false);
+            var metadata = new byte[ValidateLength(BinaryPrimitives.ReadInt32LittleEndian(header))];
+            await pipe.ReadExactlyAsync(metadata, token).ConfigureAwait(false);
+            response = JsonSerializer.Deserialize(metadata, AppJsonContext.Default.ComputerHelperResponse)
+                ?? throw new InvalidDataException("Missing desktop worker response.");
 
-            var resLine = await _cmdReader!.ReadLineAsync(ct).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(resLine))
+            // Capture metadata is followed by tightly packed RGBA, never JSON/base64 or an intermediate PNG.
+            if (response.Success && req.Command == "capture")
             {
-                DisposeWorkerPipeNoLock();
-                return null;
+                if (response.CaptureBounds is not { } bounds || bounds.Width != response.Width || bounds.Height != response.Height)
+                    throw new InvalidDataException("Inconsistent desktop capture bounds.");
+                response.CaptureRgba = GC.AllocateUninitializedArray<byte>(
+                    WindowsComputerUseNative.CaptureByteCount(response.Width, response.Height));
+                await pipe.ReadExactlyAsync(response.CaptureRgba, token).ConfigureAwait(false);
             }
-
-            return JsonSerializer.Deserialize(resLine, AppJsonContext.Default.ComputerHelperResponse);
         }
-        catch
+        catch (Exception ex)
         {
+            // A disconnected worker may have already dispatched the action. Never replay it.
             DisposeWorkerPipeNoLock();
-            return null;
+            ct.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("Desktop worker communication failed. Inspect the desktop before retrying.", ex);
         }
         finally
         {
             _pipeLock.Release();
         }
+
+        if (!response.Success)
+            throw new InvalidOperationException(response.Error ?? "Interactive desktop worker reported failure.");
+        return response;
     }
+
+    private static int ValidateLength(int size) => size is > 0 and <= MaxMetadataBytes
+        ? size
+        : throw new InvalidOperationException("Invalid desktop worker message length (maximum 8 MiB).");
 
     private async Task<bool> StartPersistentWorkerNoLockAsync(CancellationToken ct)
     {
@@ -423,8 +400,7 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
             pipeSecurity);
 
         var workerCts = new CancellationTokenSource();
-        var ipcDir = EnsureHelperIpcDirectory(_settingsService);
-        var runAsUser = _settingsService.Load().RunAsUser;
+        var settings = _settingsService.Load();
 
         // Launch persistent interactive worker in user session in background
         _ = Task.Run(async () =>
@@ -434,9 +410,10 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
                 await TtyHostSpawner.RunCommandAsUserAsync(
                     serverExe,
                     ["computer-use-worker", cmdPipeName, evtPipeName],
-                    ipcDir,
-                    runAsUser,
-                    workerCts.Token).ConfigureAwait(false);
+                    AppContext.BaseDirectory,
+                    settings.RunAsUser,
+                    workerCts.Token,
+                    runAsUserSid: settings.RunAsUserSid).ConfigureAwait(false);
             }
             catch
             {
@@ -463,8 +440,6 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
 
 #pragma warning disable IDISP003, IDISP016 // Previous instances were disposed via DisposeWorkerPipeNoLock above; catch block returned early
         _cmdPipe = cmdPipe;
-        _cmdReader = new StreamReader(cmdPipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 8192, leaveOpen: true);
-        _cmdWriter = new StreamWriter(cmdPipe, new UTF8Encoding(false), bufferSize: 8192, leaveOpen: true) { AutoFlush = false };
         _evtPipe = evtPipe;
         _workerCts = workerCts;
 #pragma warning restore IDISP003, IDISP016
@@ -475,13 +450,10 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
             try
             {
                 await evtPipe.WaitForConnectionAsync(workerCts.Token).ConfigureAwait(false);
-                using var evtReader = new StreamReader(evtPipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
-                while (!workerCts.IsCancellationRequested && evtPipe.IsConnected)
+                var signal = new byte[1];
+                while (await evtPipe.ReadAsync(signal, workerCts.Token).ConfigureAwait(false) == 1)
                 {
-                    var line = await evtReader.ReadLineAsync(workerCts.Token).ConfigureAwait(false);
-                    if (line is null) break;
-                    var msg = JsonSerializer.Deserialize(line, AppJsonContext.Default.ComputerHelperResponse);
-                    if (string.Equals(msg?.PipeEvent, "hotkey_kill", StringComparison.Ordinal))
+                    if (signal[0] == 1)
                     {
                         OnGlobalKillHotkey?.Invoke();
                     }
@@ -500,67 +472,14 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
     {
         try { _workerCts?.Cancel(); } catch { }
         try { _workerCts?.Dispose(); } catch { }
-        try { _cmdWriter?.Dispose(); } catch { }
-        try { _cmdReader?.Dispose(); } catch { }
         try { _cmdPipe?.Dispose(); } catch { }
         try { _evtPipe?.Dispose(); } catch { }
         _workerCts = null;
-        _cmdWriter = null;
-        _cmdReader = null;
         _cmdPipe = null;
         _evtPipe = null;
     }
 
-    private async Task<ComputerHelperResponse> InvokeOneShotHelperAsync(ComputerHelperRequest req, CancellationToken ct)
-    {
-        var serverExe = Environment.ProcessPath;
-        if (string.IsNullOrWhiteSpace(serverExe) || !File.Exists(serverExe))
-        {
-            throw new InvalidOperationException("Cannot locate tlbx-server executable for Windows interactive session helper.");
-        }
-
-        var ipcDir = EnsureHelperIpcDirectory(_settingsService);
-        var id = Guid.NewGuid().ToString("N");
-        var reqPath = Path.Combine(ipcDir, $"tlbx-cu-req-{id}.json");
-        var resPath = Path.Combine(ipcDir, $"tlbx-cu-res-{id}.json");
-        try
-        {
-            var reqJson = JsonSerializer.Serialize(req, AppJsonContext.Default.ComputerHelperRequest);
-            await File.WriteAllTextAsync(reqPath, reqJson, ct).ConfigureAwait(false);
-
-            var runAsUser = _settingsService.Load().RunAsUser;
-            var result = await TtyHostSpawner.RunCommandAsUserAsync(
-                serverExe,
-                ["computer-use-helper", reqPath, resPath],
-                ipcDir,
-                runAsUser,
-                ct).ConfigureAwait(false);
-
-            if (!File.Exists(resPath))
-            {
-                var detail = string.IsNullOrWhiteSpace(result.Stderr) ? result.Stdout.Trim() : result.Stderr.Trim();
-                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Interactive desktop helper failed (exit {result.ExitCode}): {detail}"));
-            }
-
-            var resJson = await File.ReadAllTextAsync(resPath, ct).ConfigureAwait(false);
-            var response = JsonSerializer.Deserialize(resJson, AppJsonContext.Default.ComputerHelperResponse)
-                ?? throw new InvalidOperationException("Interactive desktop helper returned empty response.");
-
-            if (!response.Success)
-            {
-                throw new InvalidOperationException(response.Error ?? "Interactive desktop helper reported failure.");
-            }
-
-            return response;
-        }
-        finally
-        {
-            try { File.Delete(reqPath); } catch { }
-            try { File.Delete(resPath); } catch { }
-        }
-    }
-
-    private static PipeSecurity BuildProtectedPipeSecurity(SettingsService settingsService)
+    internal static PipeSecurity BuildProtectedPipeSecurity(SettingsService settingsService)
     {
         var ps = new PipeSecurity();
         foreach (var sid in ResolveAllowedSids(settingsService))
@@ -591,47 +510,6 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
         ];
     }
 
-    internal static string EnsureHelperIpcDirectory(SettingsService settingsService, string subFolder = "computer-use-ipc")
-    {
-        var baseDir = settingsService.IsRunningAsService
-            ? Path.Combine(settingsService.SettingsDirectory, subFolder)
-            : Path.Combine(Path.GetTempPath(), subFolder);
-
-        Directory.CreateDirectory(baseDir);
-        if (!settingsService.IsRunningAsService)
-        {
-            return baseDir;
-        }
-
-        try
-        {
-            var info = new DirectoryInfo(baseDir);
-            if (info.LinkTarget is not null)
-            {
-                throw new UnauthorizedAccessException("Computer Use IPC directory cannot be a reparse point.");
-            }
-
-            var acl = info.GetAccessControl();
-            acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            foreach (var sid in ResolveAllowedSids(settingsService))
-            {
-                acl.SetAccessRule(new FileSystemAccessRule(
-                    sid,
-                    FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                    PropagationFlags.None,
-                    AccessControlType.Allow));
-            }
-            info.SetAccessControl(acl);
-        }
-        catch
-        {
-            // Best-effort ACL tightening; directory remains usable if ACL call is restricted.
-        }
-
-        return baseDir;
-    }
-
     /// <summary>Persistent interactive-session worker invoked via `tlbx-server computer-use-worker <cmdPipe> <evtPipe>`.</summary>
     internal static int RunWorkerCli(string[] args)
     {
@@ -650,60 +528,27 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
             cmdClient.Connect(5000);
 
             using var evtClient = new NamedPipeClientStream(".", evtPipeName, PipeDirection.Out, PipeOptions.None);
-            StreamWriter? evtWriter = null;
-            var evtLock = new object();
-            try
-            {
-                evtClient.Connect(3000);
-                evtWriter = new StreamWriter(evtClient, new UTF8Encoding(false), bufferSize: 1024, leaveOpen: true) { AutoFlush = true };
-            }
-            catch
-            {
-                // Event channel is optional
-            }
+            evtClient.Connect(3000);
 
             using var hotkey = new WindowsComputerUseNative.GlobalHotkeyMonitor(() =>
             {
                 WindowsComputerUseNative.ReleaseAllInput();
-                if (evtWriter is null) return;
-                lock (evtLock)
-                {
-                    try
-                    {
-                        var evtJson = JsonSerializer.Serialize(
-                            new ComputerHelperResponse { Success = true, PipeEvent = "hotkey_kill" },
-                            AppJsonContext.Default.ComputerHelperResponse);
-                        evtWriter.WriteLine(evtJson);
-                    }
-                    catch { }
-                }
+                try { evtClient.WriteByte(1); } catch (IOException) { }
             });
 
-            using var reader = new StreamReader(cmdClient, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 8192, leaveOpen: true);
-            using var writer = new StreamWriter(cmdClient, new UTF8Encoding(false), bufferSize: 8192, leaveOpen: true) { AutoFlush = true };
-
+            var header = new byte[sizeof(int)];
             while (cmdClient.IsConnected)
             {
-                var line = reader.ReadLine();
-                if (line is null)
-                {
-                    break;
-                }
-                if (string.IsNullOrWhiteSpace(line))
-                {
-                    continue;
-                }
-
+                var read = cmdClient.Read(header, 0, header.Length);
+                if (read == 0) break;
+                cmdClient.ReadExactly(header.AsSpan(read));
+                var metadata = new byte[ValidateLength(BinaryPrimitives.ReadInt32LittleEndian(header))];
+                cmdClient.ReadExactly(metadata);
                 ComputerHelperResponse response;
                 try
                 {
-                    var req = JsonSerializer.Deserialize(line, AppJsonContext.Default.ComputerHelperRequest)
+                    var req = JsonSerializer.Deserialize(metadata, AppJsonContext.Default.ComputerHelperRequest)
                         ?? throw new InvalidOperationException("Invalid worker request JSON.");
-                    if (string.Equals(req.Command, "shutdown", StringComparison.Ordinal))
-                    {
-                        writer.WriteLine(JsonSerializer.Serialize(new ComputerHelperResponse { Success = true }, AppJsonContext.Default.ComputerHelperResponse));
-                        break;
-                    }
                     response = ExecuteHelperRequest(req);
                 }
                 catch (Exception ex)
@@ -711,10 +556,14 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
                     response = new ComputerHelperResponse { Success = false, Error = ex.Message };
                 }
 
-                writer.WriteLine(JsonSerializer.Serialize(response, AppJsonContext.Default.ComputerHelperResponse));
+                var payload = JsonSerializer.SerializeToUtf8Bytes(response, AppJsonContext.Default.ComputerHelperResponse);
+                BinaryPrimitives.WriteInt32LittleEndian(header, ValidateLength(payload.Length));
+                cmdClient.Write(header);
+                cmdClient.Write(payload);
+                if (response.CaptureRgba is { } pixels)
+                    cmdClient.Write(pixels, 0, pixels.Length);
             }
 
-            evtWriter?.Dispose();
             return 0;
         }
         catch (Exception ex)
@@ -722,35 +571,6 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
             Console.Error.WriteLine($"computer-use-worker error: {ex.Message}");
             return 1;
         }
-    }
-
-    /// <summary>One-shot fallback helper invoked via `tlbx-server computer-use-helper req.json res.json`.</summary>
-    internal static int RunHelperCli(string[] args)
-    {
-        if (args.Length < 2)
-        {
-            Console.Error.WriteLine("Usage: computer-use-helper <requestJsonPath> <responseJsonPath>");
-            return 1;
-        }
-
-        var reqPath = args[0];
-        var resPath = args[1];
-        ComputerHelperResponse response;
-        try
-        {
-            var reqJson = File.ReadAllText(reqPath);
-            var req = JsonSerializer.Deserialize(reqJson, AppJsonContext.Default.ComputerHelperRequest)
-                ?? throw new InvalidOperationException("Invalid helper request JSON.");
-
-            response = ExecuteHelperRequest(req);
-        }
-        catch (Exception ex)
-        {
-            response = new ComputerHelperResponse { Success = false, Error = ex.Message };
-        }
-
-        File.WriteAllText(resPath, JsonSerializer.Serialize(response, AppJsonContext.Default.ComputerHelperResponse));
-        return response.Success ? 0 : 1;
     }
 
     private static ComputerHelperResponse ExecuteHelperRequest(ComputerHelperRequest req) => req.Command switch
@@ -795,11 +615,10 @@ internal sealed class WindowsComputerUseBackend : IComputerUseBackend, IDisposab
     private static ComputerHelperResponse ExecuteCaptureHelper(ComputerHelperRequest req)
     {
         var cap = WindowsComputerUseNative.Capture(req.MonitorIndex, req.WindowId, req.ActivateWindow, req.Region);
-        var png = ComputerUseImageProcessor.EncodePng(cap.Rgba, cap.Width, cap.Height);
-        File.WriteAllBytes(req.OutputPngPath!, png);
         return new ComputerHelperResponse
         {
             Success = true,
+            CaptureRgba = cap.Rgba,
             Width = cap.Width,
             Height = cap.Height,
             CaptureBounds = cap.ScreenBounds,

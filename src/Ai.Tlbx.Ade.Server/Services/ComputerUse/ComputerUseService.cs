@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
-using Ai.Tlbx.Ade.Server.Services.Security;
 using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.ComputerUse;
@@ -11,8 +10,9 @@ internal sealed class ComputerUseAccessException(string errorCode, string messag
     internal string ErrorCode { get; } = errorCode;
 }
 
-public sealed class ComputerUseService : IDisposable
+public sealed partial class ComputerUseService : IDisposable
 {
+    internal const int MaxActions = 40;
     private static readonly string[] ProtectedWindowTokens =
     [
         "1password", "bitwarden", "keepass", "keepassxc", "dashlane", "lastpass",
@@ -24,14 +24,12 @@ public sealed class ComputerUseService : IDisposable
     ];
 
     private readonly SettingsService _settingsService;
-    private readonly SessionPathAllowlistService _pathAllowlist;
 #pragma warning disable IDISP008 // Ownership is tracked explicitly via _ownsBackend
     private readonly IComputerUseBackend _backend;
 #pragma warning restore IDISP008
     private readonly bool _ownsBackend;
-    private readonly ComputerUseOcrService _ocr;
+    private readonly ComputerUseOcrService _ocr = new();
     private readonly TimeSpan _approvalWaitTimeout;
-    private readonly string _captureDir;
 
     private readonly ConcurrentDictionary<string, SessionComputerState> _sessions = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _executionLock = new(1, 1);
@@ -39,34 +37,21 @@ public sealed class ComputerUseService : IDisposable
     internal event Action<ComputerSessionStateMessage>? OnStateChanged;
 
     public ComputerUseService(
-        SettingsService settingsService,
-        SessionPathAllowlistService pathAllowlist)
-        : this(settingsService, pathAllowlist, CreatePlatformBackend(settingsService), new ComputerUseOcrService(), TimeSpan.FromMinutes(2), ownsBackend: true)
+        SettingsService settingsService)
+        : this(settingsService, CreatePlatformBackend(settingsService), TimeSpan.FromMinutes(2), ownsBackend: true)
     {
     }
 
     internal ComputerUseService(
         SettingsService settingsService,
-        SessionPathAllowlistService pathAllowlist,
         IComputerUseBackend backend,
-        ComputerUseOcrService ocr,
         TimeSpan? approvalWaitTimeout = null,
         bool ownsBackend = false)
     {
         _settingsService = settingsService;
-        _pathAllowlist = pathAllowlist;
         _backend = backend;
         _ownsBackend = ownsBackend;
-        _ocr = ocr;
         _approvalWaitTimeout = approvalWaitTimeout ?? TimeSpan.FromMinutes(2);
-#if WINDOWS
-        _captureDir = OperatingSystem.IsWindows() && settingsService.IsRunningAsService
-            ? WindowsComputerUseBackend.EnsureHelperIpcDirectory(settingsService, "computer-use-captures")
-            : Path.Combine(Path.GetTempPath(), "tlbx-computer-use");
-#else
-        _captureDir = Path.Combine(Path.GetTempPath(), "tlbx-computer-use");
-#endif
-        Directory.CreateDirectory(_captureDir);
         _backend.OnGlobalKillHotkey += HandleGlobalKillHotkey;
     }
 
@@ -92,6 +77,9 @@ public sealed class ComputerUseService : IDisposable
         {
             disposableBackend.Dispose();
         }
+        foreach (var state in _sessions.Values)
+            lock (state.Sync) state.ResetVision();
+        _ocr.Dispose();
         _executionLock.Dispose();
     }
 
@@ -156,7 +144,8 @@ public sealed class ComputerUseService : IDisposable
         {
             if (!validSet.Contains(key))
             {
-                _sessions.TryRemove(key, out _);
+                if (_sessions.TryRemove(key, out var removed))
+                    lock (removed.Sync) removed.ResetVision();
             }
         }
 
@@ -171,6 +160,8 @@ public sealed class ComputerUseService : IDisposable
                     ApprovalState = IsGlobalEnabled ? state.ApprovalState : "disabled",
                     IsExecuting = state.IsExecuting,
                     LastAction = state.LastAction,
+                    ActionCount = state.ActionCount,
+                    RequestText = state.RequestText,
                     PreferredMonitorIndex = state.PreferredMonitorIndex,
                     ProtectSensitiveWindows = state.ProtectSensitiveWindows,
                     UpdatedAt = state.UpdatedAt,
@@ -179,6 +170,7 @@ public sealed class ComputerUseService : IDisposable
             }
         }
 
+        SyncKillHotkey();
         return new ComputerSessionSnapshotMessage
         {
             GlobalEnabled = IsGlobalEnabled,
@@ -212,6 +204,7 @@ public sealed class ComputerUseService : IDisposable
             {
                 state.ApprovalState = "pending";
                 state.LastAction = "Approval requested";
+                state.RequestText ??= "Allow desktop access for this session";
                 state.UpdatedAt = DateTimeOffset.UtcNow;
             }
             approvalState = state.ApprovalState;
@@ -258,10 +251,11 @@ public sealed class ComputerUseService : IDisposable
         lock (state.Sync)
         {
             waiter = state.ApprovalWaiter;
+            state.RequestText = null;
             state.ApprovalWaiter = null;
             if (!approved)
             {
-                try { state.ActiveCts?.Cancel(); } catch { }
+                state.ResetVision();
                 state.ApprovalState = "unapproved";
                 state.IsExecuting = false;
                 state.LastAction = "Approval revoked";
@@ -340,6 +334,10 @@ public sealed class ComputerUseService : IDisposable
         }
 
         var tessPath = _ocr.FindTesseractPath();
+        var hints = new List<string>();
+        _backend.AddSetupHints(hints);
+        if (string.IsNullOrEmpty(tessPath)) hints.Add("Install Tesseract for OCR.");
+        _sessions.TryGetValue(sessionId ?? string.Empty, out var current);
         return new ComputerStatusResponse
         {
             GlobalEnabled = globalEnabled,
@@ -348,8 +346,18 @@ public sealed class ComputerUseService : IDisposable
             LastAction = lastAction,
             PreferredMonitorIndex = preferredMonitorIndex,
             ProtectSensitiveWindows = protectSensitiveWindows,
-            KillHotkey = "Ctrl+Alt+Esc",
+            ActionCount = current is null ? 0 : Interlocked.Read(ref current.ActionCount),
+            RequestText = current?.RequestText,
+            KillHotkey = _backend.PlatformName switch
+            {
+                "linux-wayland" when _backend is LinuxComputerUseBackend linux => linux.KillHotkeyDescription,
+                "linux-x11" when _backend is LinuxComputerUseBackend { KillHotkeyArmed: false } => string.Empty,
+                "macos" when OperatingSystem.IsMacOS() && _backend is MacOsComputerUseBackend { KillHotkeyArmed: true } => "Ctrl+Option+Esc",
+                "macos" => string.Empty,
+                _ => "Ctrl+Alt+Esc"
+            },
             Platform = _backend.PlatformName,
+            SetupHints = hints.ToArray(),
             OcrAvailable = !string.IsNullOrWhiteSpace(tessPath),
             TesseractPath = tessPath,
             Monitors = monitors
@@ -362,10 +370,12 @@ public sealed class ComputerUseService : IDisposable
         string? processName,
         bool includeMinimized,
         bool requireApproval,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? reason = null)
     {
-        await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
-        var response = await _backend.ListWindowsAsync(titleContains, processName, includeMinimized, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "List desktop windows", reason, ct).ConfigureAwait(false);
+        using var exec = BeginExecution(sessionId, state, "windows", ct);
+        var response = await _backend.ListWindowsAsync(titleContains, processName, includeMinimized, exec.Token).ConfigureAwait(false);
         foreach (var w in response.Windows)
         {
             w.IsProtected = IsProtectedWindow(w.Title, w.ProcessName);
@@ -379,7 +389,7 @@ public sealed class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "Inspect controls and text in a window", request.Reason, ct).ConfigureAwait(false);
         using var exec = BeginExecution(sessionId, state, "ui_tree", ct);
         await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
         try
@@ -410,7 +420,7 @@ public sealed class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "Access the clipboard", request.Reason, ct).ConfigureAwait(false);
         var action = (request.Action ?? "read").Trim().ToLowerInvariant();
         using var exec = BeginExecution(sessionId, state, $"clipboard_{action}", ct);
         await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
@@ -437,13 +447,12 @@ public sealed class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "Capture the screen", request.Reason, ct).ConfigureAwait(false);
         using var exec = BeginExecution(sessionId, state, "capture", ct);
-        await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
+        if (request.ActivateWindow) await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
         try
         {
             return await CaptureInternalAsync(
-                sessionId,
                 state,
                 request.MonitorIndex,
                 request.WindowId,
@@ -465,7 +474,7 @@ public sealed class ComputerUseService : IDisposable
         }
         finally
         {
-            _executionLock.Release();
+            if (request.ActivateWindow) _executionLock.Release();
         }
     }
 
@@ -475,9 +484,9 @@ public sealed class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "Read text from the screen", request.Reason, ct).ConfigureAwait(false);
         using var exec = BeginExecution(sessionId, state, "ocr", ct);
-        await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
+        if (request.ActivateWindow) await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
         try
         {
             await EnsureWindowNotProtectedAsync(state, request.WindowId, exec.Token).ConfigureAwait(false);
@@ -502,7 +511,7 @@ public sealed class ComputerUseService : IDisposable
         }
         finally
         {
-            _executionLock.Release();
+            if (request.ActivateWindow) _executionLock.Release();
         }
     }
 
@@ -512,8 +521,8 @@ public sealed class ComputerUseService : IDisposable
         bool requireApproval,
         CancellationToken ct)
     {
-        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, ct).ConfigureAwait(false);
-        if (request.Actions.Count > 40)
+        var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "Control the desktop", request.Reason, ct).ConfigureAwait(false);
+        if (request.Actions.Count > MaxActions)
         {
             throw new ArgumentException("At most 40 chained actions are allowed per computer_batch call.");
         }
@@ -524,7 +533,7 @@ public sealed class ComputerUseService : IDisposable
             preferredMonitorIndex = state.PreferredMonitorIndex;
         }
 
-        using var exec = BeginExecution(sessionId, state, string.Create(CultureInfo.InvariantCulture, $"batch ({request.Actions.Count} actions)"), ct);
+        using var exec = BeginExecution(sessionId, state, string.Create(CultureInfo.InvariantCulture, $"batch ({request.Actions.Count} actions)"), ct, countAction: request.Actions.Count == 0);
         var totalSw = Stopwatch.StartNew();
         var stepResults = new List<ComputerBatchStepResult>(request.Actions.Count);
         var mcpImages = new List<ComputerMcpImagePayload>();
@@ -605,7 +614,9 @@ public sealed class ComputerUseService : IDisposable
                 {
                     if (lastAgentCursor is { } expectedCursor && IsPointerAction(action))
                     {
-                        var currentCursor = await _backend.GetCursorPositionAsync(exec.Token).ConfigureAwait(false);
+                        (int X, int Y) currentCursor;
+                        try { currentCursor = await _backend.GetCursorPositionAsync(exec.Token).ConfigureAwait(false); }
+                        catch (NotSupportedException) { currentCursor = expectedCursor; }
                         if (Math.Abs(currentCursor.X - expectedCursor.X) > 80 || Math.Abs(currentCursor.Y - expectedCursor.Y) > 80)
                         {
                             humanTakeoverDetected = true;
@@ -625,6 +636,29 @@ public sealed class ComputerUseService : IDisposable
                             ? scopedWindow
                             : (await _backend.ListWindowsAsync(null, null, includeMinimized: true, exec.Token).ConfigureAwait(false))
                                 .Windows.FirstOrDefault(w => string.Equals(w.Id, effectiveWindowId.Trim(), StringComparison.OrdinalIgnoreCase));
+                        if (IsPointerAction(action) || action is "scroll_to_text" or "scroll_to_control")
+                        {
+                            if (win is null)
+                                throw new InvalidOperationException("Scoped window unavailable. Refresh computer_windows.");
+                            var bounds = win.Bounds;
+                            void CheckPoint(int? x, int? y)
+                            {
+                                if (x < 0 || y < 0 || x >= bounds.Width || y >= bounds.Height)
+                                    throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"Point ({x},{y}) outside window {bounds.Width}x{bounds.Height}. Use window-relative pixels."));
+                            }
+                            CheckPoint(step.X, step.Y);
+                            if (action == "drag")
+                            {
+                                CheckPoint(step.FromX, step.FromY);
+                                CheckPoint(step.ToX, step.ToY);
+                            }
+                            if (action == "draw_path" && step.Points is not null)
+                                foreach (var point in step.Points)
+                                {
+                                    if (point is not { Length: >= 2 }) throw new ArgumentException("Expected [x,y].");
+                                    CheckPoint(point[0], point[1]);
+                                }
+                        }
                         if (win is not null)
                         {
                             offsetX = win.Bounds.X;
@@ -632,11 +666,32 @@ public sealed class ComputerUseService : IDisposable
                         }
                     }
 
+                    if (action is "text_input" or "hotkey" && !string.IsNullOrWhiteSpace(effectiveWindowId) &&
+                        !string.Equals(effectiveWindowId, await _backend.GetFocusedWindowIdAsync(exec.Token).ConfigureAwait(false), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Target lost focus. Refresh computer_windows before typing.");
+
                     switch (action)
                     {
+                        case "click_anchor":
+                        {
+                            var hit = await ResolveAnchorAsync(state, effectiveWindowId, request.Frame,
+                                step.Text ?? throw new ArgumentException("Anchor required."), exec.Token).ConfigureAwait(false);
+                            await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "click" },
+                                hit.CenterX, hit.CenterY, null, null, exec.Token).ConfigureAwait(false);
+                            lastAgentCursor = (hit.CenterX, hit.CenterY);
+                            stepResult.ClickedX = hit.CenterX;
+                            stepResult.ClickedY = hit.CenterY;
+                            break;
+                        }
+                        case "expect":
+                        case "stable":
+                            await WaitForObservationAsync(state, effectiveWindowId, step.MonitorIndex ?? request.MonitorIndex,
+                                step, step.Region ?? request.Region, exec.Token).ConfigureAwait(false);
+                            break;
+
                         case "wait":
                         {
-                            var ms = Math.Clamp(step.Ms ?? step.DelayMs ?? 250, 10, 30000);
+                            var ms = Math.Clamp(step.Ms ?? step.DelayMs ?? step.DurationMs ?? 250, 10, 30000);
                             await Task.Delay(ms, exec.Token).ConfigureAwait(false);
                             stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Waited {ms}ms");
                             break;
@@ -966,7 +1021,6 @@ public sealed class ComputerUseService : IDisposable
                         case "capture":
                         {
                             var cap = await CaptureInternalAsync(
-                                sessionId,
                                 state,
                                 step.MonitorIndex ?? request.MonitorIndex,
                                 effectiveWindowId,
@@ -999,37 +1053,18 @@ public sealed class ComputerUseService : IDisposable
                         {
                             var text = step.Text ?? string.Empty;
                             var mode = (step.Mode ?? "auto").Trim().ToLowerInvariant();
-                            var usePaste = string.Equals(mode, "paste", StringComparison.Ordinal) ||
-                                (!string.Equals(mode, "type", StringComparison.Ordinal) && text.Length > 40);
-
-                            if (usePaste)
+                            // Windows Unicode input avoids racing clipboard restoration in busy editors.
+                            // Keep multiline paste to avoid emitting Enter in the target application.
+                            var direct = _backend.PlatformName == "windows" && text.Length <= 256 && !text.AsSpan().ContainsAny('\n', '\r');
+                            if (mode == "paste" || (mode != "type" && text.Length > 40 && !direct))
                             {
-                                string? previousClip = null;
-                                try { previousClip = await _backend.ReadClipboardTextAsync(exec.Token).ConfigureAwait(false); } catch { }
-                                try
-                                {
-                                    await _backend.WriteClipboardTextAsync(text, exec.Token).ConfigureAwait(false);
-                                    var pasteKey = string.Equals(_backend.PlatformName, "macos", StringComparison.Ordinal) ? "Cmd+V" : "Ctrl+V";
-                                    await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = pasteKey }, null, null, null, null, exec.Token).ConfigureAwait(false);
-                                    await Task.Delay(50, exec.Token).ConfigureAwait(false);
-                                    if (step.PressEnter)
-                                    {
-                                        await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Enter" }, null, null, null, null, exec.Token).ConfigureAwait(false);
-                                    }
-                                }
-                                finally
-                                {
-                                    if (previousClip is not null)
-                                    {
-                                        try { await _backend.WriteClipboardTextAsync(previousClip, CancellationToken.None).ConfigureAwait(false); } catch { }
-                                    }
-                                }
-                                stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Pasted {text.Length} chars via clipboard");
+                                await PasteTextViaClipboardAsync(text, step.PressEnter, exec.Token).ConfigureAwait(false);
+                                stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Sent paste shortcut for {text.Length} chars");
                             }
                             else
                             {
                                 await _backend.ExecuteInputStepAsync(step, null, null, null, null, exec.Token).ConfigureAwait(false);
-                                stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Typed {text.Length} chars");
+                                stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Sent {text.Length} chars");
                             }
                             break;
                         }
@@ -1110,7 +1145,7 @@ public sealed class ComputerUseService : IDisposable
                             stepResult.ClickedY = node.CenterY;
                             stepResult.Detail = setDirectly
                                 ? $"Set '{node.Name}' value via UIA ValuePattern (cursor-less)"
-                                : $"Filled '{node.Name}' via click + paste";
+                                : $"Sent click + paste to '{node.Name}'";
                             break;
                         }
 
@@ -1341,10 +1376,9 @@ public sealed class ComputerUseService : IDisposable
 
             ComputerCaptureResult? finalCapture = null;
             ComputerOcrResult? finalOcr = null;
-            if (request.CaptureAfter)
+            if (request.CaptureAfter || (request.CaptureOnFailure && stoppedEarly))
             {
                 finalCapture = await CaptureInternalAsync(
-                    sessionId,
                     state,
                     request.MonitorIndex,
                     request.WindowId ?? scopedWindow?.Id,
@@ -1430,7 +1464,7 @@ public sealed class ComputerUseService : IDisposable
     }
 
     private static bool IsPointerAction(string action) => action is
-        "click" or "double_click" or "right_click" or "middle_click" or "move" or "drag" or "draw_path" or "mousewheel" or "click_text" or "click_mark";
+        "click" or "double_click" or "right_click" or "middle_click" or "move" or "drag" or "draw_path" or "mousewheel" or "click_text" or "click_mark" or "click_anchor";
 
     private static bool BatchHasWriteActions(List<ComputerActionStep> actions) =>
         actions.Any(static a =>
@@ -1500,7 +1534,7 @@ public sealed class ComputerUseService : IDisposable
             await _backend.WriteClipboardTextAsync(text, ct).ConfigureAwait(false);
             var pasteKey = string.Equals(_backend.PlatformName, "macos", StringComparison.Ordinal) ? "Cmd+V" : "Ctrl+V";
             await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = pasteKey }, null, null, null, null, ct).ConfigureAwait(false);
-            await Task.Delay(50, ct).ConfigureAwait(false);
+            await Task.Delay(350, ct).ConfigureAwait(false);
             if (pressEnter)
             {
                 await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Enter" }, null, null, null, null, ct).ConfigureAwait(false);
@@ -1510,7 +1544,12 @@ public sealed class ComputerUseService : IDisposable
         {
             if (previousClip is not null)
             {
-                try { await _backend.WriteClipboardTextAsync(previousClip, CancellationToken.None).ConfigureAwait(false); } catch { }
+                try
+                {
+                    if (await _backend.ReadClipboardTextAsync(CancellationToken.None).ConfigureAwait(false) == text)
+                        await _backend.WriteClipboardTextAsync(previousClip, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch { }
             }
         }
     }
@@ -1524,7 +1563,8 @@ public sealed class ComputerUseService : IDisposable
 
         var list = await _backend.ListWindowsAsync(null, null, includeMinimized: true, ct).ConfigureAwait(false);
         var target = list.Windows.FirstOrDefault(w => string.Equals(w.Id, windowId.Trim(), StringComparison.OrdinalIgnoreCase));
-        if (target is not null && IsProtectedWindow(target.Title, target.ProcessName))
+        if (target is null) throw new InvalidOperationException("Window not found. Refresh computer_windows.");
+        if (IsProtectedWindow(target.Title, target.ProcessName))
         {
             throw new ComputerUseAccessException(
                 "TLBX_COMPUTER_WINDOW_PROTECTED",
@@ -1534,7 +1574,7 @@ public sealed class ComputerUseService : IDisposable
 
     private async Task RedactProtectedWindowsIfNeededAsync(SessionComputerState state, RawScreenCapture raw, string? windowId, CancellationToken ct)
     {
-        if (!string.IsNullOrWhiteSpace(windowId)) return;
+        if (!string.IsNullOrWhiteSpace(windowId) && OperatingSystem.IsWindows()) return;
         bool protect;
         lock (state.Sync) { protect = state.ProtectSensitiveWindows; }
         if (!protect) return;
@@ -1546,14 +1586,16 @@ public sealed class ComputerUseService : IDisposable
                 .Where(static w => !w.IsMinimized && IsProtectedWindow(w.Title, w.ProcessName))
                 .Select(static w => w.Bounds)
                 .ToList();
+            if (protectedRects.Exists(static r => r.Width <= 0 || r.Height <= 0))
+                throw new InvalidOperationException("Protected window geometry unavailable.");
             if (protectedRects.Count > 0)
             {
                 ComputerUseImageProcessor.RedactRects(raw.Rgba, raw.Width, raw.Height, raw.ScreenBounds, protectedRects);
             }
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Non-fatal if window listing fails mid-capture
+            throw new ComputerUseAccessException("TLBX_COMPUTER_REDACTION_UNAVAILABLE", "Cannot verify sensitive windows. Capture withheld.");
         }
     }
 
@@ -1612,8 +1654,7 @@ public sealed class ComputerUseService : IDisposable
         CancellationToken ct)
     {
         var (processed, procW, procH, scale) = ComputerUseImageProcessor.PreprocessForOcr(rgba, width, height);
-        var png = ComputerUseImageProcessor.EncodePng(processed, procW, procH);
-        var ocr = await _ocr.RecognizeAsync(png, effectiveBounds, language, psm, ct).ConfigureAwait(false);
+        var ocr = await _ocr.RecognizeRgbaAsync(processed, procW, procH, effectiveBounds, language, psm, ct).ConfigureAwait(false);
         if (scale > 1)
         {
             foreach (var word in ocr.Words)
@@ -1643,7 +1684,6 @@ public sealed class ComputerUseService : IDisposable
     }
 
     private async Task<ComputerCaptureResult> CaptureInternalAsync(
-        string? sessionId,
         SessionComputerState state,
         int? monitorIndex,
         string? windowId,
@@ -1694,8 +1734,14 @@ public sealed class ComputerUseService : IDisposable
             }
         }
 
-        // Keep clean copy for OCR before drawing visual overlays
-        byte[]? ocrBaseRgba = runOcr ? (byte[])raw.Rgba.Clone() : null;
+        Task<ComputerOcrResult>? ocrTask = null;
+        if (runOcr)
+        {
+            var (crop, _) = ComputerUseImageProcessor.ResolveSectionCrop(raw.Width, raw.Height, section, grid);
+            var pixels = ComputerUseImageProcessor.CropRgba(raw.Rgba, raw.Width, raw.Height, crop);
+            var bounds = new ComputerRect { X = raw.ScreenBounds.X + crop.X, Y = raw.ScreenBounds.Y + crop.Y, Width = crop.Width, Height = crop.Height };
+            ocrTask = RunOcrOnRgbaAsync(pixels, crop.Width, crop.Height, bounds, ocrLanguage, ocrPsm, ct);
+        }
 
         List<ComputerUiNode>? marks = null;
         if (drawMarks)
@@ -1734,30 +1780,9 @@ public sealed class ComputerUseService : IDisposable
             format,
             quality);
 
-        var ext = encoded.MimeType == "image/png" ? "png" : "jpg";
-        var fileName = string.Create(CultureInfo.InvariantCulture, $"cu-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid():N}.{ext}");
-        var filePath = Path.Combine(_captureDir, fileName);
-        await File.WriteAllBytesAsync(filePath, encoded.Bytes, ct).ConfigureAwait(false);
-        PruneOldCaptures();
-
-        if (!string.IsNullOrWhiteSpace(sessionId))
-        {
-            _pathAllowlist.RegisterPath(sessionId, filePath);
-        }
-
-        ComputerOcrResult? ocrResult = null;
-        if (runOcr && ocrBaseRgba is not null)
-        {
-            var (localCrop, _) = ComputerUseImageProcessor.ResolveSectionCrop(raw.Width, raw.Height, section, grid);
-            var croppedRgba = ComputerUseImageProcessor.CropRgba(ocrBaseRgba, raw.Width, raw.Height, localCrop);
-            ocrResult = await RunOcrOnRgbaAsync(croppedRgba, localCrop.Width, localCrop.Height, encoded.EffectiveBounds, ocrLanguage, ocrPsm, ct).ConfigureAwait(false);
-        }
-
-        var artifactUrl = $"/api/computer/captures/{Uri.EscapeDataString(fileName)}";
+        var ocrResult = ocrTask is null ? null : await ocrTask.ConfigureAwait(false);
         return new ComputerCaptureResult
         {
-            FilePath = filePath,
-            ArtifactUrl = artifactUrl,
             MimeType = encoded.MimeType,
             Width = encoded.Width,
             Height = encoded.Height,
@@ -1775,20 +1800,6 @@ public sealed class ComputerUseService : IDisposable
                 ? [new ComputerMcpImagePayload { Data = Convert.ToBase64String(encoded.Bytes), MimeType = encoded.MimeType }]
                 : null
         };
-    }
-
-    internal string? ResolveCaptureFilePath(string fileName)
-    {
-        if (string.IsNullOrWhiteSpace(fileName) ||
-            fileName.Contains('/', StringComparison.Ordinal) ||
-            fileName.Contains('\\', StringComparison.Ordinal) ||
-            fileName.Contains("..", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        var full = Path.Combine(_captureDir, fileName);
-        return File.Exists(full) ? full : null;
     }
 
     private async Task<ComputerWindowInfo?> WaitForMatchingWindowAsync(
@@ -1819,7 +1830,7 @@ public sealed class ComputerUseService : IDisposable
         return null;
     }
 
-    private async Task<SessionComputerState> EnsureAuthorizedAsync(string? sessionId, bool requireApproval, CancellationToken ct)
+    private async Task<SessionComputerState> EnsureAuthorizedAsync(string? sessionId, bool requireApproval, string operation, string? reason, CancellationToken ct)
     {
         if (!IsGlobalEnabled)
         {
@@ -1857,6 +1868,9 @@ public sealed class ComputerUseService : IDisposable
             {
                 state.ApprovalState = "pending";
                 state.LastAction = "Awaiting user approval";
+                var purpose = reason?.Trim();
+                state.RequestText = string.IsNullOrEmpty(purpose) ? operation
+                    : purpose[..Math.Min(purpose.Length, 320)];
                 state.UpdatedAt = DateTimeOffset.UtcNow;
                 needsBroadcast = true;
             }
@@ -1873,7 +1887,7 @@ public sealed class ComputerUseService : IDisposable
         {
             throw new ComputerUseAccessException(
                 "TLBX_COMPUTER_APPROVAL_REQUIRED",
-                $"Computer Use requires explicit per-session approval from the user in the tlbx UI banner above the prompt box (session {effectiveId}).");
+                $"Computer Use requires explicit per-session approval from the user in the tlbx sidebar under the requesting session (session {effectiveId}).");
         }
 
         try
@@ -1893,13 +1907,13 @@ public sealed class ComputerUseService : IDisposable
         {
             throw new ComputerUseAccessException(
                 "TLBX_COMPUTER_APPROVAL_REQUIRED",
-                $"Timed out waiting for Computer Use approval in the tlbx UI banner above the prompt box (session {effectiveId}).");
+                $"Timed out waiting for Computer Use approval in the tlbx sidebar under the requesting session (session {effectiveId}).");
         }
     }
 
-    private ExecutionScope BeginExecution(string? sessionId, SessionComputerState state, string actionLabel, CancellationToken callerCt)
+    private ExecutionScope BeginExecution(string? sessionId, SessionComputerState state, string actionLabel, CancellationToken callerCt, bool countAction = true)
     {
-        return new ExecutionScope(this, sessionId, state, actionLabel, callerCt);
+        return new ExecutionScope(this, sessionId, state, actionLabel, countAction, callerCt);
     }
 
     private void UpdateLastAction(string? sessionId, SessionComputerState state, string label)
@@ -1908,6 +1922,7 @@ public sealed class ComputerUseService : IDisposable
         bool protectSensitive;
         lock (state.Sync)
         {
+            state.ActionCount++;
             state.LastAction = label;
             state.UpdatedAt = DateTimeOffset.UtcNow;
             preferredMonitor = state.PreferredMonitorIndex;
@@ -1927,8 +1942,9 @@ public sealed class ComputerUseService : IDisposable
         lock (state.Sync)
         {
             waiter = state.ApprovalWaiter;
+            state.RequestText = null;
             state.ApprovalWaiter = null;
-            try { state.ActiveCts?.Cancel(); } catch { }
+            state.ResetVision();
             state.ApprovalState = "unapproved";
             state.IsExecuting = false;
             state.LastAction = reason;
@@ -1963,6 +1979,7 @@ public sealed class ComputerUseService : IDisposable
         int? preferredMonitorIndex = null,
         bool protectSensitiveWindows = true)
     {
+        _sessions.TryGetValue(sessionId, out var current);
         var msg = new ComputerSessionStateMessage
         {
             GlobalEnabled = IsGlobalEnabled,
@@ -1974,25 +1991,23 @@ public sealed class ComputerUseService : IDisposable
             ProtectSensitiveWindows = protectSensitiveWindows,
             UpdatedAt = DateTimeOffset.UtcNow
         };
+        if (current is not null)
+        {
+            lock (current.Sync)
+            {
+                msg.ActionCount = current.ActionCount;
+                msg.RequestText = current.RequestText;
+            }
+        }
+        SyncKillHotkey();
         OnStateChanged?.Invoke(msg);
         return msg;
     }
 
-    private void PruneOldCaptures()
+    private void SyncKillHotkey()
     {
-        try
-        {
-            var files = new DirectoryInfo(_captureDir)
-                .GetFiles("cu-*.*")
-                .OrderByDescending(static f => f.CreationTimeUtc)
-                .Skip(40)
-                .ToList();
-            foreach (var f in files)
-            {
-                try { f.Delete(); } catch { }
-            }
-        }
-        catch { }
+        if (!OperatingSystem.IsWindows())
+            _backend.SetKillHotkeyEnabled(_sessions.Values.Any(static s => s.ApprovalState is "pending" or "approved"));
     }
 
     private sealed class SessionComputerState
@@ -2001,11 +2016,28 @@ public sealed class ComputerUseService : IDisposable
         public string ApprovalState = "unapproved";
         public bool IsExecuting;
         public string? LastAction;
+        public long ActionCount;
+        public string? RequestText;
         public int? PreferredMonitorIndex;
         public bool ProtectSensitiveWindows = true;
         public List<ComputerUiNode> LastUiNodes = [];
         public DateTimeOffset UpdatedAt = DateTimeOffset.UtcNow;
-        public CancellationTokenSource? ActiveCts;
+        public readonly HashSet<CancellationTokenSource> Active = [];
+        public VisionFrame? Latest;
+        public VisionWatch? Watch;
+        public readonly Dictionary<string, VisionWatch> Runs = new(StringComparer.OrdinalIgnoreCase);
+
+        public void ResetVision()
+        {
+            foreach (var cts in Active.ToArray()) cts.Cancel();
+            Watch?.Cancel();
+            Watch = null;
+            foreach (var run in Runs.Values) run.Cancel();
+            Runs.Clear();
+            Latest = null;
+            RequestText = null;
+            LastUiNodes = [];
+        }
         public TaskCompletionSource<bool>? ApprovalWaiter;
     }
 
@@ -2021,6 +2053,7 @@ public sealed class ComputerUseService : IDisposable
             string? sessionId,
             SessionComputerState state,
             string actionLabel,
+            bool countAction,
             CancellationToken callerCt)
         {
             _owner = owner;
@@ -2031,7 +2064,8 @@ public sealed class ComputerUseService : IDisposable
             bool protectSensitive;
             lock (_state.Sync)
             {
-                _state.ActiveCts = _cts;
+                if (countAction) _state.ActionCount++;
+                _state.Active.Add(_cts);
                 _state.IsExecuting = true;
                 _state.LastAction = actionLabel;
                 _state.UpdatedAt = DateTimeOffset.UtcNow;
@@ -2054,11 +2088,8 @@ public sealed class ComputerUseService : IDisposable
             bool protectSensitive;
             lock (_state.Sync)
             {
-                if (ReferenceEquals(_state.ActiveCts, _cts))
-                {
-                    _state.ActiveCts = null;
-                }
-                _state.IsExecuting = false;
+                _state.Active.Remove(_cts);
+                _state.IsExecuting = _state.Active.Count != 0;
                 _state.UpdatedAt = DateTimeOffset.UtcNow;
                 approvalState = _state.ApprovalState;
                 lastAction = _state.LastAction;
@@ -2068,7 +2099,7 @@ public sealed class ComputerUseService : IDisposable
             _cts.Dispose();
             if (!string.IsNullOrWhiteSpace(_sessionId))
             {
-                _owner.BroadcastState(_sessionId, approvalState, isExecuting: false, lastAction: lastAction, preferredMonitor, protectSensitive);
+                _owner.BroadcastState(_sessionId, approvalState, isExecuting: _state.IsExecuting, lastAction: lastAction, preferredMonitor, protectSensitive);
             }
         }
     }

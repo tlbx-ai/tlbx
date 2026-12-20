@@ -10,6 +10,7 @@ import { createPendingSession, clearPendingSession } from '../../pendingSession'
 import { $stateWsConnected, setSession } from '../../stores';
 import { showAlert } from '../../utils/dialog';
 import { t } from '../i18n';
+import { transferPendingComposerPrompts } from '../smartInput/pendingPromptBar';
 import { closeSidebar } from '../sidebar';
 import { setSessionAppServerControlAvailability, switchTab } from '../sessionTabs';
 import { openSessionLauncher, type SessionLauncherSelection } from '../sessionLauncher';
@@ -120,10 +121,11 @@ function normalizeRemoteBookmarkSelection(
 export async function runCreateSessionFlow<TShell>(
   deps: CreateSessionFlowDeps<TShell>,
   preset?: string,
+  peerId?: string,
 ): Promise<void> {
   let selection: SessionLauncherSelection | null;
   try {
-    selection = await openSessionLauncher(preset);
+    selection = await openSessionLauncher(preset, peerId);
   } catch (error) {
     void showAlert(getSessionLaunchErrorMessage(error), { title: t('sessionLauncher.loadFailed') });
     return;
@@ -201,6 +203,7 @@ export async function runCreateSessionFlow<TShell>(
     req,
     effectiveSelection.provider,
     effectiveSelection.resumeThreadId,
+    effectiveSelection.agent,
   );
   runOptimisticAcpSessionLaunch({
     tempId,
@@ -214,6 +217,7 @@ export async function runCreateSessionFlow<TShell>(
       switchTab(id, 'agent');
     },
     transferState: (from, to) => {
+      transferPendingComposerPrompts(from, to);
       transferAppServerControlQuickSettingsSession(from, to);
       transferOptimisticAgentViewState(from, to);
     },

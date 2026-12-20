@@ -15,13 +15,18 @@ import { autoResizeAllTerminalsImmediate } from '../terminal/scaling';
 import { adjustInnerDockPositions, updateAllDockMargins } from '../web/webDock';
 import { createLogger } from '../logging';
 import { DeviceKeyboard } from './deviceKeyboard';
-import { DeviceVideoStream, type SimulatorPose } from './deviceVideoStream';
+import { DeviceSurface } from './deviceSurface';
+import {
+  DeviceVideoStream,
+  isPhysicalIphone,
+  type DeviceControlState,
+  type SimulatorPose,
+} from './deviceVideoStream';
 
 const log = createLogger('androidDeviceDock');
 
 const DOCK_MIN_WIDTH = 280;
 const DOCK_DEFAULT_WIDTH = 380;
-const SWIPE_THRESHOLD_PX = 12;
 
 interface AndroidDeviceInfo {
   serial: string;
@@ -65,17 +70,10 @@ interface AndroidScreenrecordResponse {
   artifactUrl: string;
 }
 
-interface PointerStartState {
-  clientX: number;
-  clientY: number;
-  deviceX: number;
-  deviceY: number;
-  startedAt: number;
-}
-
 interface DeviceDockState {
   open: boolean;
   serial: string | null;
+  phone: AndroidDeviceInfo | null;
   controls: boolean;
   width: string;
 }
@@ -93,10 +91,33 @@ let devices: AndroidDeviceInfo[] = [];
 let busy = false;
 let initialized = false;
 let videoStream: DeviceVideoStream | null = null;
+let iphoneControl: DeviceControlState | undefined;
+let canRequestVideo = false;
+let videoDismissed = false;
+let offlineRetry: number | undefined;
+let offlineDelay = 500;
 let keyboard: DeviceKeyboard | undefined;
 let fallbackQueue = Promise.resolve();
-let pointerStart: PointerStartState | null = null;
-let lastWheelSwipeAt = 0;
+
+const surface = new DeviceSurface(
+  () => {
+    const dev = getSelectedDevice();
+    if (!isOpen || owner !== $activeSessionId.get() || !canControl(dev)) return null;
+    if (getEl('android-device-pose')?.hasAttribute('aria-busy')) return null;
+    const phone = isPhysicalIphone(dev?.serial);
+    return {
+      keyboard,
+      phone,
+      dimensions: videoStream?.getTouchDimensions(),
+      liveTouch: phone && iphoneControl?.liveTouch === true,
+      longPress: phone || !!dev?.supportsHinge,
+    };
+  },
+  sendControlOrBatch,
+  (message) => {
+    if (!videoStream?.sendControl(message)) setStatusMessage(t('connect.sidebar.closed'), true);
+  },
+);
 
 function getEl(id: string): HTMLElement | null {
   return document.getElementById(id);
@@ -131,6 +152,13 @@ function getSelectedDevice(): AndroidDeviceInfo | null {
   return devices.find((d) => d.serial === selectedSerial) ?? null;
 }
 
+function approvedPhone(): AndroidDeviceInfo | null {
+  const dev = getSelectedDevice();
+  return dev?.state === 'device' && dev.approvedForSession && isPhysicalIphone(dev.serial)
+    ? dev
+    : null;
+}
+
 function setStatusMessage(message: string, isError = false): void {
   const statusEl = getEl('android-device-status');
   if (!statusEl) return;
@@ -139,14 +167,17 @@ function setStatusMessage(message: string, isError = false): void {
   statusEl.classList.toggle('hidden', !message);
 }
 
+function updateStreamStatus(): void {
+  const pending = videoStream?.isReady() ? '' : t('appServerControl.status.connecting');
+  setStatusMessage(iphoneControl?.message || pending);
+}
+
 function setStreamBadge(label: string): void {
   const badge = getEl('android-device-stream-badge');
   if (!badge) return;
   const dev = getSelectedDevice();
-  badge.textContent =
-    label && dev?.supportsTouchControl === false
-      ? `${t('androidDevice.viewOnly')} · ${label}`
-      : label;
+  const viewOnly = dev && !canControl(dev) && videoStream?.isReady();
+  badge.textContent = label && viewOnly ? `${t('androidDevice.viewOnly')} · ${label}` : label;
   badge.classList.toggle('hidden', !label);
 }
 
@@ -167,12 +198,39 @@ function ensureVideoStream(): DeviceVideoStream | null {
   videoStream = new DeviceVideoStream({
     canvas,
     onFirstFrame: () => {
+      offlineDelay = 500;
       canvas.classList.remove('hidden');
       getImageEl('android-device-screen')?.classList.add('hidden');
       getEl('android-device-empty')?.classList.add('hidden');
-      setStatusMessage('', false);
+      if (isPhysicalIphone(selectedSerial)) renderDeviceSelect();
+      updateStreamStatus();
+    },
+    onInterrupted: (reconnecting) => {
+      keyboard?.reset();
+      surface.cancel();
+      if (reconnecting) {
+        iphoneControl = undefined;
+        canRequestVideo = false;
+        const label = t('agentSession.reconnecting');
+        setStreamBadge(label);
+        setStatusMessage(label);
+      }
+      if (reconnecting) canvas.classList.add('hidden');
+      updateControls(getSelectedDevice());
+    },
+    onControl: (state) => {
+      if (!isPhysicalIphone(selectedSerial)) return;
+      iphoneControl = state;
+      updateStreamStatus();
+      renderDeviceSelect();
+    },
+    onVideoPermission: (requestable) => {
+      if (!isPhysicalIphone(selectedSerial)) return;
+      canRequestVideo = requestable && !videoDismissed;
+      updateIphonePanel(getSelectedDevice());
     },
     onDimensions: (w, h) => {
+      surface.cancel();
       setDimensionsLabel(w, h);
       // Device Hub can also change the display outside tlbx.
       if (posePopoverOpen && (displayedPose?.width !== w || displayedPose.height !== h)) {
@@ -224,7 +282,8 @@ function formatDeviceLabel(device: AndroidDeviceInfo, allDevices: AndroidDeviceI
   if (device.platform === 'ios') {
     parts.push(device.isEmulator ? '· Simulator' : '· iPhone');
     if (device.state !== 'device') parts.push(`· ${device.state}`);
-    else if (!device.supportsTouchControl) parts.push(`· ${t('androidDevice.viewOnly')}`);
+    else if (device.serial === selectedSerial ? !canControl(device) : !device.supportsTouchControl)
+      parts.push(`· ${t('androidDevice.viewOnly')}`);
   } else if (device.isEmulator) {
     parts.push('· Emulator');
   } else if (device.state !== 'device') {
@@ -372,7 +431,7 @@ async function requestPose(change?: Partial<SimulatorPose>): Promise<void> {
   const { signal } = requests;
   panel.disabled = true;
   if (change) {
-    pointerStart = null;
+    surface.cancel();
     panel.setAttribute('aria-busy', 'true');
   }
   if (!change) renderPose();
@@ -416,7 +475,27 @@ function isShutdownIosSimulator(dev: AndroidDeviceInfo): boolean {
 }
 
 function canControl(dev: AndroidDeviceInfo | null): boolean {
-  return dev?.state === 'device' && dev.supportsTouchControl !== false;
+  if (dev?.state !== 'device') return false;
+  if (!isPhysicalIphone(dev.serial)) return dev.supportsTouchControl !== false;
+  return (
+    dev.serial === selectedSerial &&
+    dev.approvedForSession &&
+    iphoneControl?.supported === true &&
+    videoStream?.isReady() === true
+  );
+}
+
+function updateIphonePanel(dev: AndroidDeviceInfo | null): void {
+  const phone = dev?.state === 'device' && isPhysicalIphone(dev.serial);
+  getEl('android-device-dock')?.classList.toggle('iphone-stream', phone);
+  const connected = phone && videoStream?.isActive();
+  const approve = getButtonEl('iphone-approve');
+  const permission = getEl('iphone-video-permission');
+  const panel = getEl('iphone-access');
+  if (!approve || !permission || !panel) return;
+  approve.hidden = !connected || dev.approvedForSession;
+  permission.hidden = !connected || !dev.approvedForSession || !canRequestVideo;
+  panel.hidden = approve.hidden && permission.hidden;
 }
 
 function showDeviceControl(suffix: string, visible: boolean): void {
@@ -440,7 +519,12 @@ function updateControls(dev: AndroidDeviceInfo | null): void {
   const ios = dev?.platform === 'ios';
   const online = dev?.state === 'device';
   const input = canControl(dev);
-  if (!input) keyboard?.reset();
+  if (!input) {
+    keyboard?.reset();
+    surface.cancel();
+  }
+  updateKeypad(input && !!approvedPhone());
+  updateIphonePanel(dev);
   const simulator = ios && dev.isEmulator;
   showDeviceControl('back-btn', !ios && input);
   showDeviceControl('recents-btn', !ios && input);
@@ -457,6 +541,10 @@ function updateControls(dev: AndroidDeviceInfo | null): void {
 let displayedSerial: string | null = null;
 
 function clearDevicePreview(): void {
+  setKeypadOpen(false);
+  iphoneControl = undefined;
+  canRequestVideo = false;
+  updateIphonePanel(null);
   setPosePopoverOpen(false);
   const pose = getEl('android-device-pose') as HTMLFieldSetElement | null;
   if (pose) {
@@ -465,7 +553,7 @@ function clearDevicePreview(): void {
   }
   keyboard?.reset();
   fallbackQueue = Promise.resolve();
-  pointerStart = null;
+  surface.cancel();
   getEl('android-device-canvas')?.classList.add('hidden');
   getEl('android-device-screen')?.classList.add('hidden');
   getEl('android-device-recording-link')?.classList.add('hidden');
@@ -476,27 +564,84 @@ function clearDevicePreview(): void {
   }
 }
 
-function applyActiveDeviceState(startStreamIfOnline: boolean): void {
+function applyActiveDeviceState(): void {
   const active = getSelectedDevice();
   if (displayedSerial !== selectedSerial || active?.state !== 'device') {
     clearDevicePreview();
     displayedSerial = selectedSerial;
-    startStreamIfOnline = true;
   }
   getEl('android-device-empty')?.classList.toggle('hidden', !!active);
-  if (active && active.state !== 'device') {
+  if (!active) return;
+  if (active.state !== 'device') {
     videoStream?.stop();
-    if (isShutdownIosSimulator(active)) {
+    if (isPhysicalIphone(active.serial)) {
+      setStatusMessage(`${active.model} · ${t('agentSession.reconnecting')}`);
+      retryOfflinePhone();
+    } else if (isShutdownIosSimulator(active)) {
       setStatusMessage(`${active.device || active.serial} · ${t('androidDevice.boot')}`, false);
     } else {
       setStatusMessage(`${active.serial}: ${active.state}`, true);
     }
     return;
   }
-  setStatusMessage('', false);
-  if (!startStreamIfOnline || !active) return;
-
+  updateStreamStatus();
   syncLiveStream();
+}
+
+function retryOfflinePhone(): void {
+  if (!isOpen || !isPhysicalIphone(selectedSerial)) return;
+  window.clearTimeout(offlineRetry);
+  offlineRetry = window.setTimeout(() => void refreshDevices(), offlineDelay);
+  offlineDelay = Math.min(5000, offlineDelay * 2);
+}
+
+async function activateSelection(deliberate: boolean): Promise<void> {
+  const dev = getSelectedDevice();
+  if (!dev) return;
+  const phone = isPhysicalIphone(dev.serial);
+  // The phone socket checks session approval at open. Never grant a newly
+  // discovered device during background refresh or restoration.
+  if (deliberate && phone && dev.state === 'device' && !dev.approvedForSession) {
+    const { signal } = requests;
+    if (!videoStream?.isReady()) updateStreamStatus();
+    const granted = await enableSelectedDevice();
+    if (signal.aborted || dev.serial !== selectedSerial) return;
+    if (granted && videoStream) {
+      videoStream.stop();
+      clearDevicePreview();
+    }
+  }
+  applyActiveDeviceState();
+  if (deliberate && !phone) await enableSelectedDevice();
+}
+
+function bindIphoneAccess(): void {
+  const approve = getButtonEl('iphone-approve');
+  approve?.addEventListener('click', () => {
+    if (approve.hidden || !isOpen || owner !== $activeSessionId.get()) return;
+    approve.disabled = true;
+    void activateSelection(true).finally(() => {
+      approve.disabled = false;
+    });
+  });
+  const dismiss = (): void => {
+    videoDismissed = true;
+    canRequestVideo = false;
+    updateIphonePanel(getSelectedDevice());
+  };
+  getButtonEl('iphone-skip-video')?.addEventListener('click', dismiss);
+  getButtonEl('iphone-enable-video')?.addEventListener('click', () => {
+    const dev = getSelectedDevice();
+    if (
+      !isOpen ||
+      owner !== $activeSessionId.get() ||
+      !canRequestVideo ||
+      !dev?.approvedForSession ||
+      !isPhysicalIphone(dev.serial)
+    )
+      return;
+    if (videoStream?.sendControl({ type: 'requestVideoPermission' })) dismiss();
+  });
 }
 
 function deviceUrl(path: string): string {
@@ -522,32 +667,45 @@ async function deviceRequest<T>(path: string, signal: AbortSignal, body?: object
   return (raw ? JSON.parse(raw) : undefined) as T;
 }
 
+function updateDeviceList(data: AndroidDevicesResponse): boolean {
+  // Keep the exact unplugged phone selected. Never switch its session to
+  // another device merely because the list was refreshed.
+  const missingPhone =
+    isPhysicalIphone(selectedSerial) &&
+    !data.devices.some((device) => device.serial === selectedSerial);
+  if (missingPhone && selectedSerial) {
+    data.devices.push({
+      serial: selectedSerial,
+      state: 'offline',
+      model: getSelectedDevice()?.model ?? 'iPhone',
+      platform: 'ios',
+      isEmulator: false,
+      approvedForSession: false,
+    });
+  }
+  devices = data.devices;
+  renderDeviceSelect();
+  if (devices.length && (data.available || missingPhone)) return true;
+  if (!devices.length) applyActiveDeviceState();
+  videoStream?.stop();
+  const error = data.error ?? `ADB unavailable (${data.endpoint})`;
+  setStatusMessage(data.available ? t('androidDevice.noDevices') : error, !data.available);
+  return false;
+}
+
 async function refreshDevices(userOpened = false): Promise<void> {
+  window.clearTimeout(offlineRetry);
   const revision = ++listRevision;
   const { signal } = requests;
   try {
     const data = await deviceRequest<AndroidDevicesResponse>('/api/android/devices', signal);
     if (signal.aborted || revision !== listRevision) return;
-    devices = data.devices;
-    renderDeviceSelect();
-
-    if (devices.length === 0) applyActiveDeviceState(false);
-    if (!data.available) {
-      videoStream?.stop();
-      setStatusMessage(data.error ?? `ADB unavailable (${data.endpoint})`, true);
-      return;
-    }
-    if (devices.length === 0) {
-      videoStream?.stop();
-      setStatusMessage(t('androidDevice.noDevices'), false);
-      return;
-    }
-    applyActiveDeviceState(true);
-    if (userOpened) await enableSelectedDevice();
+    if (updateDeviceList(data)) await activateSelection(userOpened);
   } catch (error) {
-    if (signal.aborted) return;
+    if (signal.aborted || revision !== listRevision) return;
     log.warn(() => `Failed to list devices: ${String(error)}`);
     setStatusMessage(String(error), true);
+    if (!videoStream?.isReady()) retryOfflinePhone();
   }
 }
 
@@ -625,7 +783,7 @@ async function changeSimulatorPower(
     if (signal.aborted) return;
     dev.state = state;
     renderDeviceSelect();
-    applyActiveDeviceState(true);
+    applyActiveDeviceState();
     await enableSelectedDevice();
   } catch (error) {
     if (signal.aborted) return;
@@ -641,9 +799,9 @@ async function changeSimulatorPower(
 
 // A deliberate open, boot or selection is the user's grant for this session.
 // Passive session restoration and list refreshes must not grant a replacement device.
-async function enableSelectedDevice(): Promise<void> {
+async function enableSelectedDevice(): Promise<boolean> {
   const dev = getSelectedDevice();
-  if (!owner || !dev || dev.state !== 'device' || dev.approvedForSession) return;
+  if (!owner || !dev || dev.state !== 'device' || dev.approvedForSession) return false;
   const { signal } = requests;
   try {
     const result = await deviceRequest<{ approved: boolean }>(
@@ -651,9 +809,14 @@ async function enableSelectedDevice(): Promise<void> {
       signal,
       { serial: dev.serial, approved: true },
     );
-    if (!signal.aborted) dev.approvedForSession = result.approved;
+    // A concurrent refresh can replace the selected list entry while approving.
+    const current = getSelectedDevice();
+    if (!signal.aborted && current?.serial === dev.serial)
+      current.approvedForSession = result.approved;
+    return result.approved;
   } catch (error) {
     if (!signal.aborted) setStatusMessage(String(error), true);
+    return false;
   }
 }
 
@@ -776,171 +939,29 @@ async function recordClip(): Promise<void> {
 }
 
 function sendControlOrBatch(
-  wsPayload: Record<string, unknown>,
-  batchSteps: Array<Record<string, unknown>>,
+  action: 'tap' | 'swipe' | 'text' | 'key',
+  payload: Record<string, unknown>,
 ): void {
-  if (videoStream?.sendControl(wsPayload)) {
+  const dev = getSelectedDevice();
+  if (!isOpen || owner !== $activeSessionId.get() || !canControl(dev)) return;
+  if (isPhysicalIphone(dev?.serial)) {
+    if (surface.touching) return;
+    // Keep input bound to the exact approved stream and display we painted.
+    // A disconnected socket must never fall back to an HTTP retry.
+    const dims = videoStream?.getTouchDimensions();
+    if (!dims?.width || !dims.height) return;
+    if (!videoStream?.sendControl({ type: action, ...payload, ...dims })) {
+      setStatusMessage(t('connect.sidebar.closed'), true);
+    }
     return;
   }
+  if (videoStream?.sendControl({ type: action, ...payload })) return;
   const { signal } = requests;
   const serial = selectedSerial;
   fallbackQueue = fallbackQueue.then(async () => {
-    if (!signal.aborted && serial === selectedSerial && isOpen) await sendBatchSteps(batchSteps);
+    if (!signal.aborted && serial === selectedSerial && isOpen)
+      await sendBatchSteps([{ action, ...payload }]);
   });
-}
-
-function mapPointerToDevice(
-  target: HTMLCanvasElement | HTMLImageElement,
-  clientX: number,
-  clientY: number,
-): { x: number; y: number } | null {
-  if (getEl('android-device-pose')?.hasAttribute('aria-busy')) return null;
-  let touchW = target instanceof HTMLCanvasElement ? target.width : target.naturalWidth;
-  let touchH = target instanceof HTMLCanvasElement ? target.height : target.naturalHeight;
-  if (target instanceof HTMLCanvasElement && videoStream) {
-    const dims = videoStream.getTouchDimensions();
-    touchW = dims.width;
-    touchH = dims.height;
-  }
-  if (touchW <= 0 || touchH <= 0) return null;
-
-  const rect = target.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return null;
-
-  const relX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-  const relY = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-  return {
-    x: Math.round(relX * touchW),
-    y: Math.round(relY * touchH),
-  };
-}
-
-function showTapRipple(target: HTMLElement, clientX: number, clientY: number): void {
-  const ripple = getEl('android-device-ripple');
-  const viewport = target.parentElement;
-  if (!ripple || !viewport) return;
-  const vpRect = viewport.getBoundingClientRect();
-  ripple.style.left = `${clientX - vpRect.left}px`;
-  ripple.style.top = `${clientY - vpRect.top}px`;
-  ripple.classList.remove('hidden');
-  // Restart CSS animation
-  ripple.style.animation = 'none';
-  ripple.getBoundingClientRect();
-  ripple.style.animation = '';
-}
-
-function handleSurfacePointerDown(
-  target: HTMLCanvasElement | HTMLImageElement,
-  event: PointerEvent,
-): void {
-  if (event.button !== 0 || !canControl(getSelectedDevice())) return;
-  const mapped = mapPointerToDevice(target, event.clientX, event.clientY);
-  if (!mapped) return;
-
-  keyboard?.flush();
-  if (event.pointerType === 'mouse') {
-    event.preventDefault();
-    keyboard?.focus();
-  }
-  pointerStart = {
-    clientX: event.clientX,
-    clientY: event.clientY,
-    deviceX: mapped.x,
-    deviceY: mapped.y,
-    startedAt: Date.now(),
-  };
-  target.setPointerCapture(event.pointerId);
-}
-
-function handleSurfacePointerUp(
-  target: HTMLCanvasElement | HTMLImageElement,
-  event: PointerEvent,
-): void {
-  if (!pointerStart) return;
-  const start = pointerStart;
-  pointerStart = null;
-
-  const mapped = mapPointerToDevice(target, event.clientX, event.clientY);
-  if (!mapped) return;
-
-  const dist = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY);
-  showTapRipple(target, event.clientX, event.clientY);
-
-  if (dist > SWIPE_THRESHOLD_PX) {
-    const durationMs = Math.max(120, Math.min(1200, Date.now() - start.startedAt));
-    const swipePayload = {
-      type: 'swipe',
-      x1: start.deviceX,
-      y1: start.deviceY,
-      x2: mapped.x,
-      y2: mapped.y,
-      durationMs,
-    };
-    sendControlOrBatch(swipePayload, [
-      {
-        action: 'swipe',
-        x1: start.deviceX,
-        y1: start.deviceY,
-        x2: mapped.x,
-        y2: mapped.y,
-        durationMs,
-      },
-    ]);
-    return;
-  }
-
-  // A press on a Duo Home Screen icon opens the iOS Split View menu.
-  const held = Date.now() - start.startedAt;
-  const tap = {
-    x: mapped.x,
-    y: mapped.y,
-    durationMs:
-      getSelectedDevice()?.supportsHinge && held >= 500 ? Math.min(held, 1000) : undefined,
-  };
-  sendControlOrBatch({ type: 'tap', ...tap }, [{ action: 'tap', ...tap }]);
-}
-
-function handleSurfaceWheel(target: HTMLCanvasElement | HTMLImageElement, event: WheelEvent): void {
-  if (!canControl(getSelectedDevice()) || Math.abs(event.deltaY) < 4) return;
-  event.preventDefault();
-  const now = Date.now();
-  if (now - lastWheelSwipeAt < 140) return;
-  lastWheelSwipeAt = now;
-
-  const center = mapPointerToDevice(target, event.clientX, event.clientY);
-  if (!center) return;
-  const dims =
-    target instanceof HTMLCanvasElement && videoStream
-      ? videoStream.getTouchDimensions()
-      : { width: target.clientWidth, height: target.clientHeight };
-  const span = Math.max(180, Math.round((dims.height || 1600) * 0.22));
-  const dir = event.deltaY > 0 ? -1 : 1;
-  const y1 = Math.max(40, Math.min((dims.height || 1600) - 40, center.y));
-  const y2 = Math.max(40, Math.min((dims.height || 1600) - 40, y1 + dir * span));
-  sendControlOrBatch({ type: 'swipe', x1: center.x, y1, x2: center.x, y2, durationMs: 180 }, [
-    { action: 'swipe', x1: center.x, y1, x2: center.x, y2, durationMs: 180 },
-  ]);
-}
-
-function bindSurfaceInteraction(target: HTMLCanvasElement | HTMLImageElement | null): void {
-  if (!target) return;
-  const el: HTMLElement = target;
-  el.addEventListener('pointerdown', (event) => {
-    handleSurfacePointerDown(target, event);
-  });
-  el.addEventListener('pointerup', (event) => {
-    handleSurfacePointerUp(target, event);
-  });
-  el.addEventListener('pointercancel', () => {
-    pointerStart = null;
-  });
-  el.addEventListener(
-    'wheel',
-    (event) => {
-      handleSurfaceWheel(target, event);
-    },
-    { passive: false },
-  );
 }
 
 function initResizeGrip(dock: HTMLElement): void {
@@ -975,10 +996,14 @@ function initResizeGrip(dock: HTMLElement): void {
 }
 
 function resetDeviceTarget(): void {
+  videoDismissed = false;
+  window.clearTimeout(offlineRetry);
+  offlineDelay = 500;
   requests.abort();
   setSimulatorPending(false);
   requests = new AbortController();
   busy = false;
+  surface.cancel();
   videoStream?.stop();
   clearDevicePreview();
   displayedSerial = null;
@@ -994,23 +1019,28 @@ function resetDeviceTarget(): void {
   }
 }
 
-function switchDeviceSession(sessionId: string | null): void {
-  if (sessionId === owner) return;
-  const dock = getEl('android-device-dock');
+function rememberDock(dock: HTMLElement | null): void {
   if (owner && $sessions.get()[owner]) {
     sessionDocks.set(owner, {
       open: isOpen,
       serial: selectedSerial,
+      phone: approvedPhone(),
       controls: controlsPopoverOpen,
       width: dock?.style.width ?? '',
     });
   }
+}
+
+function switchDeviceSession(sessionId: string | null): void {
+  if (sessionId === owner) return;
+  const dock = getEl('android-device-dock');
+  rememberDock(dock);
   const wasOpen = isOpen;
   resetDeviceTarget();
-  devices = [];
-  renderDeviceSelect();
   owner = sessionId;
   const saved = sessionId ? sessionDocks.get(sessionId) : undefined;
+  devices = saved?.phone ? [saved.phone] : [];
+  renderDeviceSelect();
   selectedSerial = saved?.serial ?? null;
   if (dock) dock.style.width = saved?.width || `${DOCK_DEFAULT_WIDTH}px`;
   isOpen = false;
@@ -1034,6 +1064,11 @@ export function openAndroidDeviceDock(userOpened = true): void {
   updateAllDockMargins();
   autoResizeAllTerminalsImmediate();
 
+  getEl('android-device-empty')?.classList.add('hidden');
+  setStatusMessage(t('appServerControl.status.connecting'));
+  // An exact, previously approved phone can connect in parallel with discovery.
+  // The socket must still confirm control before the new picture accepts input.
+  if (approvedPhone()) applyActiveDeviceState();
   void refreshDevices(userOpened);
 }
 
@@ -1067,13 +1102,13 @@ function bindNavigationControls(): void {
     if (dev?.state === 'device') void changeSimulatorPower(dev, 'shutdown');
   });
   getButtonEl('android-device-back-btn')?.addEventListener('click', () => {
-    sendControlOrBatch({ type: 'key', key: 'BACK' }, [{ action: 'key', key: 'BACK' }]);
+    sendControlOrBatch('key', { key: 'BACK' });
   });
   getButtonEl('android-device-home-btn')?.addEventListener('click', () => {
-    sendControlOrBatch({ type: 'key', key: 'HOME' }, [{ action: 'key', key: 'HOME' }]);
+    sendControlOrBatch('key', { key: 'HOME' });
   });
   getButtonEl('android-device-recents-btn')?.addEventListener('click', () => {
-    sendControlOrBatch({ type: 'key', key: 'RECENTS' }, [{ action: 'key', key: 'RECENTS' }]);
+    sendControlOrBatch('key', { key: 'RECENTS' });
   });
   getButtonEl('android-device-shot-btn')?.addEventListener('click', () => {
     void captureFreshScreenshot();
@@ -1083,18 +1118,66 @@ function bindNavigationControls(): void {
   });
 }
 
+function updateKeypad(available: boolean): void {
+  getButtonEl('iphone-keypad-toggle')?.classList.toggle('hidden', !available);
+  if (!available) setKeypadOpen(false);
+}
+
+function setKeypadOpen(open: boolean): void {
+  const pad = getEl('iphone-keypad');
+  const toggle = getButtonEl('iphone-keypad-toggle');
+  if (!pad || !toggle) return;
+  pad.hidden = !open;
+  toggle.setAttribute('aria-expanded', String(open));
+  if (open) {
+    setControlsPopoverOpen(false);
+    pad.focus({ preventScroll: true });
+  }
+}
+
+function bindIphoneKeypad(): void {
+  const pad = getEl('iphone-keypad');
+  const toggle = getButtonEl('iphone-keypad-toggle');
+  if (!pad || !toggle) return;
+  toggle.addEventListener('click', () => {
+    if (canControl(approvedPhone())) setKeypadOpen(pad.hasAttribute('hidden'));
+  });
+  // iOS may hide its secure keypad in captured frames. Forward only the
+  // individual key on the approved stream, with no draft, paste or submit.
+  const press = (key: string): void => {
+    if (pad.hidden || !canControl(approvedPhone())) return;
+    if (key === 'Escape') {
+      setKeypadOpen(false);
+      toggle.focus({ preventScroll: true });
+    } else if (key === 'Backspace') sendControlOrBatch('key', { key: 'BACKSPACE' });
+    else if (/^[0-9]$/.test(key)) sendControlOrBatch('text', { text: key });
+  };
+  pad.addEventListener('click', (event) => {
+    const button = (event.target as Element).closest('button');
+    if (!button) return;
+    if (event.detail > 0) pad.focus({ preventScroll: true });
+    press(button.value);
+  });
+  pad.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+    if (event.key !== 'Backspace' && event.key !== 'Escape' && !/^[0-9]$/.test(event.key)) return;
+    event.preventDefault();
+    if (!event.repeat) press(event.key);
+  });
+}
+
 function bindTextInputControls(): void {
   const surfaceInput = document.getElementById('android-device-keyboard');
   if (surfaceInput instanceof HTMLTextAreaElement) {
     keyboard = new DeviceKeyboard(surfaceInput, (action, value) => {
-      if (!isOpen || owner !== $activeSessionId.get() || !canControl(getSelectedDevice())) return;
-      sendControlOrBatch({ type: action, [action]: value }, [{ action, [action]: value }]);
+      sendControlOrBatch(action, { [action]: value });
     });
   }
   const textInput = getInputEl('android-device-text-input');
   const sendTextAction = (): void => {
     const value = textInput?.value ?? '';
-    if (!value) return;
+    if (!value || !canControl(getSelectedDevice())) return;
     if (textInput) textInput.value = '';
     void sendBatchSteps([
       { action: 'text', text: value, delayMs: 120 },
@@ -1126,6 +1209,8 @@ export function initAndroidDeviceDock(selectSession: (id: string) => void): void
   if (!dock) return;
 
   initResizeGrip(dock);
+  bindIphoneAccess();
+  bindIphoneKeypad();
 
   getButtonEl('android-device-close')?.addEventListener('click', () => {
     closeAndroidDeviceDock();
@@ -1136,14 +1221,9 @@ export function initAndroidDeviceDock(selectSession: (id: string) => void): void
   getSelectEl('android-device-select')?.addEventListener('change', (event) => {
     resetDeviceTarget();
     selectedSerial = (event.target as HTMLSelectElement).value || null;
-    const active = getSelectedDevice();
-    const select = event.target as HTMLSelectElement;
-    select.title = active
-      ? `${active.model || active.serial} · ${active.serial} (${active.state})`
-      : '';
-    updateControls(active);
-    applyActiveDeviceState(true);
-    void enableSelectedDevice();
+    if (!getSelectedDevice()) return;
+    renderDeviceSelect();
+    void activateSelection(true);
   });
   for (const action of ['portrait', 'landscape']) {
     getButtonEl(`android-device-${action}`)?.addEventListener('click', () => {
@@ -1173,8 +1253,7 @@ export function initAndroidDeviceDock(selectSession: (id: string) => void): void
     }
   });
   bindPoseControls();
-  bindSurfaceInteraction(getCanvasEl('android-device-canvas'));
-  bindSurfaceInteraction(getImageEl('android-device-screen'));
+  surface.bind(getCanvasEl('android-device-canvas'), getImageEl('android-device-screen'));
   bindNavigationControls();
   bindTextInputControls();
 

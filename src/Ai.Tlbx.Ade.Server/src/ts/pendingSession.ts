@@ -56,6 +56,7 @@ export function createPendingSession(
       programApp: null,
       programMessage: null,
       programProgress: null,
+      swarm: null,
     },
     order: Date.now(),
     parentSessionId: null,

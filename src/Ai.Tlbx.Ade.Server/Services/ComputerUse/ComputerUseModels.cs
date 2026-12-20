@@ -55,6 +55,7 @@ public sealed class ComputerUiNode
 public sealed class ComputerUiTreeRequest
 {
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
     public string? WindowId { get; set; }
     public int MaxNodes { get; set; } = 120;
 }
@@ -71,6 +72,7 @@ public sealed class ComputerUiTreeResponse
 public sealed class ComputerClipboardRequest
 {
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
     /// <summary>Action: read (default) or write.</summary>
     public string Action { get; set; } = "read";
     public string? Text { get; set; }
@@ -110,6 +112,7 @@ public sealed class ComputerMcpImagePayload
 public sealed class ComputerCaptureRequest
 {
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
     public int? MonitorIndex { get; set; }
     public string? WindowId { get; set; }
     public bool ActivateWindow { get; set; }
@@ -130,7 +133,7 @@ public sealed class ComputerCaptureRequest
     /// <summary>Max width/height in pixels for token-efficient inline image (default 1024; 0 = original).</summary>
     public int MaxDimension { get; set; } = 1024;
 
-    /// <summary>Include native MCP ImageContentBlock alongside filePath/artifactUrl (default true).</summary>
+    /// <summary>Return inline image bytes (default true). Captures are never saved.</summary>
     public bool ReturnImage { get; set; } = true;
 
     /// <summary>Optionally run Tesseract OCR on the captured area.</summary>
@@ -151,8 +154,6 @@ public sealed class ComputerCaptureRequest
 
 public sealed class ComputerCaptureResult
 {
-    public string FilePath { get; set; } = string.Empty;
-    public string ArtifactUrl { get; set; } = string.Empty;
     public string MimeType { get; set; } = "image/jpeg";
     public int Width { get; set; }
     public int Height { get; set; }
@@ -194,6 +195,7 @@ public sealed class ComputerOcrLine
 public sealed class ComputerOcrRequest
 {
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
     public int? MonitorIndex { get; set; }
     public string? WindowId { get; set; }
     public bool ActivateWindow { get; set; }
@@ -346,7 +348,10 @@ public sealed class ComputerActionStep
 
 public sealed class ComputerBatchRequest
 {
+    public string? Frame { get; set; }
+    internal bool CaptureOnFailure { get; set; }
     public string? SessionId { get; set; }
+    public string? Reason { get; set; }
 
     /// <summary>Optional default window ID: all step coordinates become relative to this window's top-left unless overridden.</summary>
     public string? WindowId { get; set; }
@@ -447,10 +452,13 @@ public sealed class ComputerStatusResponse
     public string ApprovalState { get; set; } = "disabled";
     public bool IsExecuting { get; set; }
     public string? LastAction { get; set; }
+    public long ActionCount { get; set; }
+    public string? RequestText { get; set; }
     public int? PreferredMonitorIndex { get; set; }
     public bool ProtectSensitiveWindows { get; set; } = true;
     public string KillHotkey { get; set; } = "Ctrl+Alt+Esc";
     public string Platform { get; set; } = string.Empty;
+    public string[] SetupHints { get; set; } = [];
     public bool OcrAvailable { get; set; }
     public string? TesseractPath { get; set; }
     public List<ComputerMonitorInfo> Monitors { get; set; } = [];
@@ -469,6 +477,8 @@ public sealed class ComputerSessionStateItem
     public string ApprovalState { get; set; } = "unapproved";
     public bool IsExecuting { get; set; }
     public string? LastAction { get; set; }
+    public long ActionCount { get; set; }
+    public string? RequestText { get; set; }
     public int? PreferredMonitorIndex { get; set; }
     public bool ProtectSensitiveWindows { get; set; } = true;
     public DateTimeOffset UpdatedAt { get; set; }
@@ -487,6 +497,8 @@ public sealed class ComputerSessionStateMessage
     public string ApprovalState { get; set; } = "unapproved";
     public bool IsExecuting { get; set; }
     public string? LastAction { get; set; }
+    public long ActionCount { get; set; }
+    public string? RequestText { get; set; }
     public int? PreferredMonitorIndex { get; set; }
     public bool ProtectSensitiveWindows { get; set; } = true;
     public DateTimeOffset UpdatedAt { get; set; }
@@ -524,7 +536,6 @@ public sealed class ComputerHelperRequest
     public bool Restore { get; set; } = true;
     public bool Maximize { get; set; }
     public ComputerRect? Bounds { get; set; }
-    public string? OutputPngPath { get; set; }
     public ComputerActionStep? Step { get; set; }
     public string? CommandToLaunch { get; set; }
     public string? CommandArguments { get; set; }
@@ -544,7 +555,8 @@ public sealed class ComputerHelperResponse
 {
     public bool Success { get; set; }
     public string? Error { get; set; }
-    public string? PipeEvent { get; set; }
+    [JsonIgnore]
+    public byte[]? CaptureRgba { get; set; }
     public List<ComputerMonitorInfo>? Monitors { get; set; }
     public List<ComputerWindowInfo>? Windows { get; set; }
     public List<ComputerUiNode>? UiNodes { get; set; }

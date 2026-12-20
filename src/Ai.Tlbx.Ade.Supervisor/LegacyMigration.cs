@@ -232,6 +232,21 @@ public static class LegacyMigration
         return unix;
     }
 
+    internal static readonly string[] LegacyUnits = ["MidTerm.service", "midterm.service", "MidTermHost.service", "midterm-host.service"];
+
+    internal static void CheckForConflictingSystemUnit()
+    {
+        foreach (var unit in LegacyUnits)
+        {
+            if (!File.Exists(Path.Combine("/etc/systemd/system", unit))) continue;
+            if (SetupInstaller.RunQuiet("systemctl", ["show", unit, "-p", "User", "--value"], out var owner) != 0 ||
+                !string.Equals(owner, Environment.UserName, StringComparison.Ordinal)) continue;
+            if (SetupInstaller.RunQuiet("systemctl", ["is-active", "--quiet", unit], out _) == 0 ||
+                SetupInstaller.RunQuiet("systemctl", ["is-enabled", "--quiet", unit], out _) == 0)
+                throw new IOException($"The system unit {unit} runs as {owner}. Stop it before user setup: sudo systemctl disable --now {unit}");
+        }
+    }
+
     private static void StopAndRemoveLegacyServices(bool isSystemMode, List<string> actions, Action<string> log)
     {
         if (OperatingSystem.IsWindows() && isSystemMode)
@@ -251,19 +266,17 @@ public static class LegacyMigration
         }
         else if (OperatingSystem.IsLinux())
         {
-            if (isSystemMode)
+            var unitRoot = isSystemMode ? "/etc/systemd/system" :
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config/systemd/user");
+            foreach (var unit in LegacyUnits)
             {
-                foreach (var unit in new[] { "midterm.service", "midterm-host.service" })
-                {
-                    var unitPath = Path.Combine("/etc/systemd/system", unit);
-                    if (File.Exists(unitPath))
-                    {
-                        RunQuiet("systemctl", ["disable", "--now", unit]);
-                        TlbxRuntimeLayout.TryDeleteFile(unitPath);
-                        actions.Add($"removed legacy systemd unit: {unit}");
-                    }
-                }
-                RunQuiet("systemctl", ["daemon-reload"]);
+                var unitPath = Path.Combine(unitRoot, unit);
+                if (!File.Exists(unitPath)) continue;
+                string[] scope = isSystemMode ? [] : ["--user"];
+                if (SetupInstaller.RunQuiet("systemctl", [.. scope, "--no-ask-password", "disable", "--now", unit], out var error) != 0)
+                    throw new IOException($"Could not disable {unit}: {error}");
+                // Keep the disabled unit file for recovery if the new service cannot start.
+                actions.Add($"disabled legacy systemd unit: {unit}");
             }
         }
         else if (OperatingSystem.IsMacOS())

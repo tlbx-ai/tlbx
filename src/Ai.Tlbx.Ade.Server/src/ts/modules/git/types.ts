@@ -25,6 +25,8 @@ export interface GitStatusResponse {
   recentCommits: GitLogEntry[];
   stashCount: number;
   repoRoot: string;
+  remoteName?: string | null;
+  remoteUrl?: string | null;
   totalAdditions: number;
   totalDeletions: number;
   filesOmitted?: boolean;

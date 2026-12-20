@@ -4,6 +4,8 @@ import { patchHistoryEntry, setSessionNotes as apiSetSessionNotes } from '../../
 import { patchPeerHistoryEntry } from '../history';
 import { icon } from '../../constants';
 import { dom } from '../../state';
+import { syncSidebarComputerUse } from './computerUse';
+import { syncSessionSwarm } from './sessionSwarm';
 import {
   $activeSessionId,
   $currentSettings,
@@ -15,7 +17,16 @@ import {
 } from '../../stores';
 import { getHubSidebarSections } from '../hub/runtime';
 import { t } from '../i18n';
+import { syncMobileTabActionState } from '../sessionTabs/mobileActions';
 import { bindPeerMenu, createPeerLogin, patchPeerMenu } from './remotePeerLogin';
+import {
+  getActiveDesktopForPeer,
+  isDesktopWorkspaceVisible,
+  onDesktopStateChange,
+  patchPeerHeaderDesktopBadge,
+  refreshDesktopPeers,
+  tryActivatePeerDesktop,
+} from './desktop';
 import { addProcessStateListener, getForegroundInfo } from '../process';
 import { addGitRepoCacheListener } from '../git';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
@@ -165,12 +176,13 @@ export function initializeSessionList(): void {
   });
   window.addEventListener('resize', closeMobileSessionActionMenu);
   window.addEventListener('orientationchange', closeMobileSessionActionMenu);
-  $terminalSizeControls.subscribe(() => {
-    renderSessionList();
-  });
+  $terminalSizeControls.subscribe(renderSessionList);
   initSidebarRemotePeers(() => {
+    refreshDesktopPeers();
+    syncMobileTabActionState();
     renderSessionList();
   });
+  onDesktopStateChange(renderSessionList);
 }
 
 export function setSessionListCallbacks(nextCallbacks: SessionListCallbacks): void {
@@ -199,7 +211,7 @@ export function updateEmptyState(): void {
     return;
   }
 
-  if ($settingsOpen.get()) {
+  if ($settingsOpen.get() || isDesktopWorkspaceVisible()) {
     dom.emptyState.classList.add('hidden');
     return;
   }
@@ -235,6 +247,7 @@ function renderSidebarTree(): void {
     destroy: destroySidebarTreeNode,
   });
 
+  syncSidebarComputerUse(host, getAllSidebarSessions);
   const openMenuItem = host.querySelector<HTMLElement>('.session-item.menu-open');
   if (openMenuItem) {
     queueSessionActionMenuPosition(openMenuItem);
@@ -245,7 +258,7 @@ function getSidebarRootItems(): SidebarRootItem[] {
   const items: SidebarRootItem[] = [];
   const visibleSessions = getVisibleSessions();
   const localSessions = visibleSessions.filter((entry) => !entry.session.originPeerNodeId);
-  if (localSessions.length > 0) {
+  if (localSessions.length > 0 || getActiveDesktopForPeer('') !== null) {
     items.push({ kind: 'adhoc', sessions: localSessions });
   }
 
@@ -303,6 +316,7 @@ function createServerHeader(): HTMLButtonElement {
   header.innerHTML =
     '<span class="sidebar-peer-dot" aria-hidden="true"></span>' +
     '<span class="sidebar-peer-name"></span>' +
+    '<span class="sidebar-peer-desktop-badge" hidden></span>' +
     '<span class="sidebar-peer-meta"></span>';
   return header;
 }
@@ -315,7 +329,11 @@ function createRemotePeerCategorySection(nodeId: string): HTMLElement {
   const header = createServerHeader();
   bindPeerMenu(header, nodeId);
   header.addEventListener('click', () => {
-    const id = wrapper.dataset.peerNodeId;
+    const id = wrapper.dataset.peerNodeId ?? '';
+    if (tryActivatePeerDesktop(id)) {
+      callbacks?.onCloseSidebar();
+      return;
+    }
     if (id) toggleSidebarRemotePeer(id);
   });
   wrapper.appendChild(header);
@@ -366,8 +384,15 @@ function patchRemotePeerHeader(
   if (header) {
     header.setAttribute('aria-expanded', expanded ? 'true' : 'false');
     patchPeerMenu(header, peer);
+    patchPeerHeaderDesktopBadge(header, peer.nodeId);
+    const activeDesktop = getActiveDesktopForPeer(peer.nodeId);
     const osSuffix = peer.os ? ` (${peer.os})` : '';
-    const actionHint = expanded ? 'Click to collapse' : 'Click to show remote sessions';
+    const actionHint =
+      activeDesktop && !activeDesktop.visible
+        ? `Click to focus ${activeDesktop.protocol.toUpperCase()} session`
+        : expanded
+          ? 'Click to collapse'
+          : 'Click to show remote sessions';
     header.title = peer.online
       ? `${peer.name}${osSuffix} · ${actionHint}`
       : `${peer.name} (offline)`;
@@ -415,9 +440,7 @@ function patchRemotePeerStatus(
 }
 
 function setElementTextIfChanged(el: HTMLElement | null, text: string): void {
-  if (el && el.textContent !== text) {
-    el.textContent = text;
-  }
+  if (el && el.textContent !== text) el.textContent = text;
 }
 
 function getAllSidebarSessions(): SidebarSessionRef[] {
@@ -438,18 +461,15 @@ function getAllSidebarSessions(): SidebarSessionRef[] {
 
 function getVisibleSessions(): SidebarSessionRef[] {
   const all = getAllSidebarSessions();
-  if (getSearchValue() === '') {
-    return all;
-  }
-  return filterSessionsWithAncestors(all, matchesSidebarSessionSearch);
+  return getSearchValue() === ''
+    ? all
+    : filterSessionsWithAncestors(all, matchesSidebarSessionSearch);
 }
 
 function toggleParentSessionChildren(parentSessionId: string): void {
-  if (collapsedParentSessionIds.has(parentSessionId)) {
+  if (collapsedParentSessionIds.has(parentSessionId))
     collapsedParentSessionIds.delete(parentSessionId);
-  } else {
-    collapsedParentSessionIds.add(parentSessionId);
-  }
+  else collapsedParentSessionIds.add(parentSessionId);
   renderSessionList();
 }
 
@@ -463,7 +483,7 @@ function createSidebarSessionNode(
   const item = document.createElement('div');
   configureSidebarSessionNode(item, entry, reorderScope, isReorderable);
   item.addEventListener('click', (event) => {
-    callbacks?.onSelect(entry.id, { userInitiated: event.isTrusted, returnFromFiles: true });
+    callbacks?.onSelect(entry.id, { userInitiated: event.isTrusted, returnToPrimary: true });
     callbacks?.onCloseSidebar();
   });
 
@@ -511,6 +531,7 @@ function createSidebarSessionNode(
   item.appendChild(createSidebarSessionMenuButton(item, entry));
   syncSidebarSessionTreeChrome(item, tree, toggleParentSessionChildren);
   syncFoldAction(item, entry);
+  syncSessionSwarm(item, entry.session.supervisor?.swarm);
   return item;
 }
 
@@ -545,9 +566,7 @@ function patchSidebarSessionNode(
     notesPane = createSessionNotesPane(entry);
     info.appendChild(notesPane);
   }
-  if (notesPane) {
-    syncSessionNotesPane(notesPane, entry);
-  }
+  if (notesPane) syncSessionNotesPane(notesPane, entry);
 
   const actions = item.querySelector<HTMLDivElement>('.session-actions');
   if (actions) {
@@ -555,6 +574,7 @@ function patchSidebarSessionNode(
   }
   syncSidebarSessionTreeChrome(item, tree, toggleParentSessionChildren);
   syncFoldAction(item, entry);
+  syncSessionSwarm(item, entry.session.supervisor?.swarm);
 }
 
 // Desktop docking uses drag and drop. On a divided touch screen offer the
@@ -651,7 +671,7 @@ function destroySidebarTreeNode(element: HTMLElement): void {
 }
 
 function getSidebarPrimaryTitle(session: Session): string {
-  const topic = normalizeSessionTopic(session.topic);
+  const topic = session.topic?.trim();
   if (topic) return topic;
   const bgTask = session.isBackground ? session.backgroundTask?.trim() : '';
   if (bgTask) return bgTask;
@@ -717,11 +737,6 @@ function syncTerminalSizeControlIndicator(titleRow: HTMLElement, entry: SidebarS
   indicator.className = `session-size-control-indicator ${status.isOwner ? 'owned' : 'remote'}`;
   indicator.title = label;
   indicator.setAttribute('aria-label', label);
-}
-
-function normalizeSessionTopic(value: string | null | undefined): string | null {
-  const normalized = value?.trim();
-  return normalized ? normalized : null;
 }
 
 function configureSidebarSessionNode(
@@ -1231,8 +1246,14 @@ function createAdHocSection(): HTMLElement {
 
   const header = createServerHeader();
   header.classList.add('sidebar-local-header');
+  header.setAttribute('aria-haspopup', 'menu');
+  bindPeerMenu(header, '');
   header.querySelector('.sidebar-peer-dot')?.classList.add('online');
   header.addEventListener('click', () => {
+    if (tryActivatePeerDesktop('')) {
+      callbacks?.onCloseSidebar();
+      return;
+    }
     localSessionsExpanded = !localSessionsExpanded;
     renderSessionList();
   });
@@ -1246,20 +1267,22 @@ function createAdHocSection(): HTMLElement {
 
 function patchAdHocSection(section: HTMLElement, sessions: SidebarSessionRef[]): void {
   const hasRemotePeers = getSidebarRemotePeers().length > 0;
+  const hasLocalDesktop = getActiveDesktopForPeer('') !== null;
   section.className = 'spaces-tree-target spaces-tree-adhoc session-group session-group-flat';
   section.classList.toggle('expanded', localSessionsExpanded);
 
   const header = section.querySelector<HTMLButtonElement>('.sidebar-local-header');
   if (header) {
-    header.hidden = !hasRemotePeers;
+    header.hidden = !hasRemotePeers && !hasLocalDesktop;
     header.setAttribute('aria-expanded', localSessionsExpanded ? 'true' : 'false');
+    patchPeerHeaderDesktopBadge(header, '');
     const local = getSidebarLocalServer();
     const label = local.name
       ? `${local.name} (ui connected here)`
       : t('sessionLauncher.localTargetTitle');
     setElementTextIfChanged(header.querySelector<HTMLElement>('.sidebar-peer-name'), label);
     setElementTextIfChanged(header.querySelector<HTMLElement>('.sidebar-peer-meta'), local.os);
-    header.title = label;
+    header.title = hasLocalDesktop ? `${label} · Click to focus desktop session` : label;
   }
 
   const list = section.querySelector<HTMLElement>('.spaces-tree-adhoc-list');
@@ -1297,7 +1320,7 @@ function matchesSearchTokens(values: Array<string | null | undefined>): boolean 
 }
 
 function getSearchValue(): string {
-  return normalizeSearchValue(sessionFilterController.getFilterValue());
+  return sessionFilterController.getFilterValue().trim().toLowerCase();
 }
 
 function syncSearchControls(): void {
@@ -1305,7 +1328,6 @@ function syncSearchControls(): void {
     dom.sessionFilterInput.placeholder = t('sidebar.filterTerminals');
     dom.sessionFilterInput.setAttribute('aria-label', t('sidebar.filterTerminals'));
   }
-
   if (dom.sessionFilterClear) {
     dom.sessionFilterClear.title = t('sidebar.clearTerminalFilter');
     dom.sessionFilterClear.setAttribute('aria-label', t('sidebar.clearTerminalFilter'));
@@ -1315,14 +1337,12 @@ function syncSearchControls(): void {
 function flushQueuedSidebarSessionProcessInfoUpdates(): void {
   const sessionIds = Array.from(queuedProcessInfoSessionIds);
   queuedProcessInfoSessionIds.clear();
-
   if (isSessionFilterActive()) {
     renderSessionList();
     updateEmptyState();
     updateMobileTitle();
     return;
   }
-
   for (const sessionId of sessionIds) {
     if (!syncSidebarSessionProcessInfo(sessionId)) {
       renderSessionList();
@@ -1331,30 +1351,24 @@ function flushQueuedSidebarSessionProcessInfoUpdates(): void {
       return;
     }
   }
-
   updateMobileTitle();
 }
 
 function queueSidebarSessionProcessInfoUpdate(sessionId: string): void {
   queuedProcessInfoSessionIds.add(sessionId);
-  if (queuedRenderFrameId !== null) {
-    return;
-  }
-
+  if (queuedRenderFrameId !== null) return;
   queuedRenderFrameId = window.requestAnimationFrame(() => {
     queuedRenderFrameId = null;
     flushQueuedSidebarSessionProcessInfoUpdates();
   });
 }
 
-function normalizeSearchValue(value: string): string {
-  return value.trim().toLowerCase();
-}
-
+const HTML_ESCAPE: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+};
 function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return value.replace(/[&<>"]/g, (ch) => HTML_ESCAPE[ch] ?? ch);
 }

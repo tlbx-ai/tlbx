@@ -7,7 +7,7 @@ namespace Ai.Tlbx.Ade.Server.Services.Android;
 
 /// <summary>
 /// macOS iOS Simulator (xcrun simctl + optional idb + native Simulator.app CGEvent fallback)
-/// and physical iPhone (xcrun devicectl) provider that plugs into the unified TLBX Device viewer &amp; MCP surface.
+/// and physical iPhone (Xcode CoreDevice and wired video) provider that plugs into the unified TLBX Device viewer &amp; MCP surface.
 /// Returns empty/unavailable on Windows and Linux without spawning any processes.
 /// </summary>
 public sealed partial class IosMacDeviceService
@@ -17,6 +17,9 @@ public sealed partial class IosMacDeviceService
 
     // A cold idb invocation starts the companion before it can process the command.
     private static readonly TimeSpan IdbTimeout = TimeSpan.FromSeconds(20);
+    private readonly Lock _simulatorLock = new();
+    private Task<List<AndroidDeviceInfo>>? _simulators;
+    private long _simulatorQuery;
 
     public static bool IsIosSerial(string? serial) =>
         !string.IsNullOrWhiteSpace(serial) &&
@@ -40,10 +43,29 @@ public sealed partial class IosMacDeviceService
             return [];
         }
 
+        // A tab can be reopened while the previous simctl call is still running.
+        // Share discovery across callers, but never share their approval flags.
+        Task<List<AndroidDeviceInfo>> simulators;
+        lock (_simulatorLock)
+        {
+            if (_simulators is null || (_simulators.IsCompleted && Stopwatch.GetElapsedTime(_simulatorQuery).TotalMilliseconds >= 750))
+            {
+                _simulatorQuery = Stopwatch.GetTimestamp();
+                _simulators = DiscoverSimulatorsAsync();
+            }
+            simulators = _simulators;
+        }
+        var phones = PhonesAsync(ct);
+        await Task.WhenAll(simulators.WaitAsync(ct), phones).ConfigureAwait(false);
+        var devices = simulators.Result.Select(device => device.CopyForSession()).ToList();
+        devices.AddRange(phones.Result.Select(phone => phone.ToDevice()));
+        return devices;
+    }
+
+    private async Task<List<AndroidDeviceInfo>> DiscoverSimulatorsAsync()
+    {
         var devices = new List<AndroidDeviceInfo>();
-        var physical = new List<AndroidDeviceInfo>();
-        await Task.WhenAll(AppendSimulatorsAsync(devices, ct), AppendPhysicalDevicesAsync(physical, ct)).ConfigureAwait(false);
-        devices.AddRange(physical);
+        await AppendSimulatorsAsync(devices, CancellationToken.None).ConfigureAwait(false);
         return devices;
     }
 
@@ -147,62 +169,6 @@ public sealed partial class IosMacDeviceService
         }
     }
 
-    private static async Task AppendPhysicalDevicesAsync(List<AndroidDeviceInfo> target, CancellationToken ct)
-    {
-        var tempJson = Path.Combine(Path.GetTempPath(), $"tlbx-devicectl-{Guid.NewGuid():N}.json");
-        try
-        {
-            await RunProcessTextAsync("xcrun", ["devicectl", "list", "devices", "--json-output", tempJson], TimeSpan.FromSeconds(6), ct).ConfigureAwait(false);
-            if (!File.Exists(tempJson)) return;
-            var json = await File.ReadAllTextAsync(tempJson, ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
-            if (!doc.RootElement.TryGetProperty("result", out var result) ||
-                !result.TryGetProperty("devices", out var list) ||
-                list.ValueKind != JsonValueKind.Array)
-                return;
-
-            using var listEnum = list.EnumerateArray();
-            foreach (var item in listEnum)
-            {
-                // Recent devicectl versions also report booted simulators as paired devices.
-                if (!item.TryGetProperty("hardwareProperties", out var hp) ||
-                    !hp.TryGetProperty("deviceType", out var type) || type.GetString() != "iPhone" ||
-                    (hp.TryGetProperty("reality", out var reality) && reality.GetString() == "simulated") ||
-                    !item.TryGetProperty("connectionProperties", out var cp) ||
-                    !cp.TryGetProperty("pairingState", out var pairing) || pairing.GetString() != "paired" ||
-                    (cp.TryGetProperty("transportType", out var transport) && transport.GetString() == "sameMachine"))
-                    continue;
-
-                var connected = cp.TryGetProperty("tunnelState", out var tunnel) && tunnel.GetString() == "connected";
-                var udid = hp.TryGetProperty("udid", out var u) ? u.GetString() : null;
-                if (string.IsNullOrWhiteSpace(udid)) continue;
-
-                var name = item.TryGetProperty("deviceProperties", out var dp) &&
-                           dp.TryGetProperty("name", out var n)
-                    ? n.GetString()
-                    : "iPhone";
-                target.Add(new AndroidDeviceInfo
-                {
-                    Serial = PhysicalPrefix + udid,
-                    State = connected ? "device" : "offline",
-                    Model = name ?? "iPhone",
-                    Device = name,
-                    Platform = "ios",
-                    IsEmulator = false,
-                    SupportsTouchControl = false
-                });
-            }
-        }
-        catch when (!ct.IsCancellationRequested)
-        {
-            // devicectl not available
-        }
-        finally
-        {
-            try { if (File.Exists(tempJson)) File.Delete(tempJson); } catch { /* ignore */ }
-        }
-    }
-
     public async Task BootSimulatorAsync(string serial, CancellationToken ct)
     {
         if (!OperatingSystem.IsMacOS())
@@ -239,6 +205,7 @@ public sealed partial class IosMacDeviceService
         }
 
         await RunProcessTextAsync("xcrun", ["simctl", "bootstatus", udid, "-b"], TimeSpan.FromMinutes(2), ct).ConfigureAwait(false);
+        lock (_simulatorLock) _simulators = null;
         if (started && SupportsHinge(serial))
             await CheckBootDisplayAsync(serial, udid, ct).ConfigureAwait(false);
     }
@@ -256,6 +223,7 @@ public sealed partial class IosMacDeviceService
 
         var udid = ExtractUdid(serial);
         await RunProcessTextAsync("xcrun", ["simctl", "shutdown", udid], TimeSpan.FromSeconds(45), ct).ConfigureAwait(false);
+        lock (_simulatorLock) _simulators = null;
     }
 
     public async Task<(byte[] Bytes, string ContentType)> CaptureScreenshotBytesAsync(string serial, bool preferJpeg, CancellationToken ct)
@@ -265,6 +233,13 @@ public sealed partial class IosMacDeviceService
             throw new AdbProtocolException("iOS device capture is only supported when tlbx-server runs on macOS.");
         }
 
+        if (!IsSimulatorSerial(serial) && await TryPhoneScreenshotAsync(serial, ct).ConfigureAwait(false) is { } png)
+            return (png, "image/png");
+        return await CaptureStandardScreenshotAsync(serial, preferJpeg, ct).ConfigureAwait(false);
+    }
+
+    internal async Task<(byte[] Bytes, string ContentType)> CaptureStandardScreenshotAsync(string serial, bool preferJpeg, CancellationToken ct)
+    {
         var udid = ExtractUdid(serial);
         var simulator = IsSimulatorSerial(serial);
         // A live stream may reconnect before the Device tab requests its first list.
@@ -661,7 +636,7 @@ public sealed partial class IosMacDeviceService
 
         if (!isSim)
         {
-            throw new AdbProtocolException("Apple iOS security does not allow raw touch/key injection on physical iPhones without an XCTest runner. Live viewing, screenshots, and app launch are supported.");
+            throw new AdbProtocolException("Unsupported iPhone action. Input requires an approved device session.");
         }
 
         if (FindIdb() is not null)

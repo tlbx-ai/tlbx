@@ -737,6 +737,7 @@ internal sealed class AppServerControlAgentHostServer : IAsyncDisposable
             AgentMetadataUpdated = appServerControlEvent.AgentMetadataUpdated is null ? null : new AppServerControlProviderAgentMetadataPayload
             {
                 AgentName = appServerControlEvent.AgentMetadataUpdated.AgentName,
+                SwarmChange = appServerControlEvent.AgentMetadataUpdated.SwarmChange,
                 Usage = appServerControlEvent.AgentMetadataUpdated.Usage?.Clone(),
                 PromptSuggestion = appServerControlEvent.AgentMetadataUpdated.PromptSuggestion,
                 AvailableCommands = appServerControlEvent.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(appServerControlEvent.AgentMetadataUpdated.AvailableCommands),

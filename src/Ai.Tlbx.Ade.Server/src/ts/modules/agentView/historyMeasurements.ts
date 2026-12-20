@@ -1,14 +1,87 @@
 import { estimateHistoryEntryHeight, resolveHistoryBodyPresentation } from './historyContent';
 import { isFileChangeHistoryEntry } from './historyVisibility';
-import type { AppServerControlHistoryEntry, SessionAppServerControlViewState } from './types';
+import type {
+  HistoryVirtualWindow,
+  AppServerControlHistoryEntry,
+  SessionAppServerControlViewState,
+} from './types';
 import {
+  buildLayoutModel,
+  type LayoutModel,
   activateVirtualizerMeasurementBucket,
   recordMeasuredItemSize,
-  resolveRepresentativeItemSize,
   resolveVirtualizerMeasurementWidthBucket,
   resolveVirtualizerViewportWidth,
   type VirtualizerMeasurementState,
 } from '../../utils/virtualizer';
+
+interface HistoryLayout extends LayoutModel {
+  mounted?: HistoryVirtualWindow;
+  entries: readonly AppServerControlHistoryEntry[];
+  width: number;
+  paddingTop: number;
+  orders: Map<string, number>;
+}
+
+// Only the current retained page is indexed. A new projection or measurement
+// replaces it; ordinary scroll frames and page requests share its prefix sums.
+const historyLayouts = new WeakMap<SessionAppServerControlViewState, HistoryLayout>();
+
+export function clearHistoryLayout(state: SessionAppServerControlViewState): void {
+  historyLayouts.delete(state);
+}
+
+// The host slices the sorted collection by position. Its Order keys can
+// contain gaps after removals and replay. Only a partial snapshot needs
+// the supplied order to locate entries omitted from the response.
+export function historyPositions(
+  snapshot: {
+    historyWindowStart: number;
+    historyWindowEnd: number;
+    history?: readonly { entryId: string; order?: number }[];
+  } | null,
+  projected: readonly AppServerControlHistoryEntry[] = [],
+) {
+  const rows = snapshot?.history ?? [];
+  const start = snapshot?.historyWindowStart ?? 0;
+  const complete = rows.length === (snapshot?.historyWindowEnd ?? 0) - start;
+  const positions = new Map<string, number>();
+  rows.forEach((row, i) => {
+    const position = start + i + 1;
+    positions.set(row.entryId, complete ? position : (row.order ?? position));
+  });
+  // A collapsed group has no row of its own in the server's ordered list.
+  // Its first call is the position used for paging and height compensation.
+  for (const entry of projected) {
+    const call = entry.toolActivityEntries?.[0];
+    const position = call && positions.get(call.id);
+    if (position !== undefined) positions.set(entry.id, position);
+  }
+  return positions;
+}
+
+export function historyLayout(
+  state: SessionAppServerControlViewState,
+  width: number,
+  refresh = false,
+): HistoryLayout {
+  const entries = state.historyEntries;
+  const cached = historyLayouts.get(state);
+  if (!refresh && cached?.entries === entries && cached.width === width) return cached;
+  const viewport = state.historyViewport;
+  const layout = {
+    ...buildLayoutModel(entries, (entry) => resolveHistoryViewportEntryHeight(entry, state, width)),
+    entries,
+    width,
+    paddingTop:
+      viewport && typeof getComputedStyle === 'function'
+        ? parseFloat(getComputedStyle(viewport).paddingTop) || 0
+        : 0,
+    orders: historyPositions(state.snapshot, entries),
+  };
+  historyLayouts.set(state, layout);
+  return layout;
+}
 
 function ensureMeasurementBucketState(state: SessionAppServerControlViewState): void {
   const mutableState = state as {
@@ -97,6 +170,7 @@ export function recordHistoryMeasuredHeight(
   const adapter = createMeasurementStateAdapter(state);
   const changed = recordMeasuredItemSize(adapter, entryId, measuredHeight, clientWidth);
   syncMeasurementStateAdapter(state, adapter);
+  if (changed) historyLayouts.delete(state);
   return changed;
 }
 
@@ -108,12 +182,6 @@ export function retainHistoryMeasurementsAcrossWindowShift(
   // canonical row. Keep exact measurements across overlapping window shifts so revisiting a
   // variable-height row does not fall back to its estimate and move the reader again. The whole
   // measurement state is released when the Agent surface becomes inactive.
-}
-
-export function resolveRepresentativeHistoryEntryHeight(
-  observedHeights?: Iterable<number> | null,
-): number {
-  return resolveRepresentativeItemSize(observedHeights);
 }
 
 export function resolveHistoryEstimatedEntryHeight(

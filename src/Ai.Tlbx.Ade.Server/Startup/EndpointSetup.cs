@@ -689,6 +689,7 @@ Start-Service -Name $serviceName -ErrorAction Stop
                 var currentSettings = settingsService.Load();
                 var previousUpdateChannel = currentSettings.UpdateChannel;
                 var previousComputerUseEnabled = currentSettings.ComputerUseEnabled;
+                var previousAllowElevatedExecution = currentSettings.AllowElevatedExecution;
                 var currentPublicSettings = MidTermSettingsPublic.FromSettings(currentSettings);
                 var publicSettings = partial
                     ? MidTermSettingsPatch.Merge(currentPublicSettings, payload)
@@ -703,6 +704,10 @@ Start-Service -Name $serviceName -ErrorAction Stop
                 if (previousComputerUseEnabled != currentSettings.ComputerUseEnabled)
                 {
                     app.Services.GetService<Services.ComputerUse.ComputerUseService>()?.NotifyGlobalSettingChanged();
+                }
+                if (previousAllowElevatedExecution != currentSettings.AllowElevatedExecution)
+                {
+                    app.Services.GetService<Services.Elevated.ElevatedExecutionService>()?.NotifyGlobalSettingChanged();
                 }
                 if (!currentSettings.AgentWarmPoolEnabled)
                 {
@@ -856,7 +861,9 @@ Start-Service -Name $serviceName -ErrorAction Stop
             browserUiBridge,
             app.Services.GetService<Services.ComputerUse.ComputerUseService>(),
             connectV3Service,
-            peerSessionService);
+            peerSessionService,
+            app.Services.GetService<Services.Elevated.ElevatedExecutionService>(),
+            app.Services.GetService<Services.Secrets.SecretPromptService>());
         var appServerControlHandler = new AppServerControlWebSocketHandler(sessionManager, sessionSupervisor, app.Services.GetRequiredService<SessionAppServerControlRuntimeService>(), app.Services.GetRequiredService<SessionCodexHandoffService>(), app.Services.GetRequiredService<AiCliProfileService>(), authService, shutdownService, connectV3Service, peerSessionService);
         var settingsHandler = new SettingsWebSocketHandler(settingsService, updateService, app.Services.GetRequiredService<Services.Mods.ModStorageService>(), authService, shutdownService);
         var gitHandler = new GitWebSocketHandler(
@@ -943,6 +950,12 @@ Start-Service -Name $serviceName -ErrorAction Stop
             if (path == "/ws/browser")
             {
                 await browserHandler.HandleAsync(context);
+                return;
+            }
+
+            if (path == "/ws/desktop")
+            {
+                await Services.WebSockets.DesktopSocket.HandleAsync(context, authService, connectV3Service);
                 return;
             }
 

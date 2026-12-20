@@ -16,6 +16,38 @@ public sealed class HistoryReplayTests : IDisposable
     public HistoryReplayTests() => _history = new(storeDirectory: _directory, enableScreenLogging: false);
 
     [Fact]
+    public void SwarmLaunchAcknowledgementKeepsWorkerStartedUntilExplicitStop()
+    {
+        void Complete(string id, SwarmChange? change) =>
+            _history.Append(AppServerControlProviderEventCompaction.CloneForRetention(new()
+            {
+                EventId = id,
+                SessionId = Session,
+                Provider = "antigravity",
+                TurnId = "turn",
+                ItemId = id,
+                Type = "item.completed",
+                Item = new() { ItemType = "tool" },
+                AgentMetadataUpdated = change is null ? null : new() { SwarmChange = change }
+            }));
+
+        Complete("1", new("title", "", "", "Review"));
+        Complete("2", new("add", "first", "Read", "", Failed: true));
+        Complete("3", new("add", "second", "Check", ""));
+        Complete("4", null);
+        var swarm = _history.GetSnapshotWindow(Session)!.Session.Swarm!;
+        Assert.Equal("Review", swarm.Title);
+        Assert.Collection(swarm.Workers,
+            worker => Assert.Equal("failed", worker.State),
+            worker => Assert.Equal("started", worker.State));
+        Complete("5", new("kill", "second", "", "", Failed: true));
+        Assert.Equal("stopFailed", _history.GetSnapshotWindow(Session)!.Session.Swarm!.Workers[1].State);
+        Complete("6", new("kill", "second", "", ""));
+        Assert.Equal("ended", _history.GetSnapshotWindow(Session)!.Session.Swarm!.Workers[1].State);
+        Assert.Equal("started", swarm.Workers[1].State);
+    }
+
+    [Fact]
     public void AcpApprovalKeepsPurposeAndScriptSeparateInTheHistoryWindow()
     {
         const string purpose = "Write the approval test marker";

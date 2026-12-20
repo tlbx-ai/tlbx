@@ -647,7 +647,7 @@ public sealed partial class UpdateService : IDisposable
         return LocalReleasePath;
     }
 
-    public async Task<string?> DownloadUpdateAsync(UpdateInfo update)
+    public async Task<string?> DownloadUpdateAsync(UpdateInfo update, Action<string>? reportError = null)
     {
         var assetName = update.AssetName ?? GetAssetNameForPlatform();
         if (!IsDistributionAssetUrl(update.DownloadUrl, "v" + update.LatestVersion.TrimStart('v'), assetName)
@@ -657,8 +657,12 @@ public sealed partial class UpdateService : IDisposable
         try
         {
             using var timeout = new CancellationTokenSource(DownloadTimeout, _timeProvider);
-            tempDir = Path.Combine(Path.GetTempPath(), $"mt-update-{Guid.NewGuid():N}");
-            Directory.CreateDirectory(tempDir);
+            // Linux /tmp is often a small tmpfs or mounted noexec. Keep the archive and
+            // executable preflight on the same persistent volume as the installation.
+            tempDir = OperatingSystem.IsLinux()
+                ? Directory.CreateDirectory(Path.Combine(_settingsService.SettingsDirectory, $"mt-update-{Guid.NewGuid():N}"),
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute).FullName
+                : Directory.CreateTempSubdirectory("mt-update-").FullName;
             var downloadPath = Path.Combine(tempDir, assetName);
             using (var response = await _httpClient.GetAsync(update.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, timeout.Token))
             {
@@ -712,6 +716,7 @@ public sealed partial class UpdateService : IDisposable
         catch (Exception ex)
         {
             Log.Warn(() => $"Update download verification failed: {ex.Message}");
+            reportError?.Invoke(ex.Message);
             return null;
         }
         finally
@@ -991,7 +996,6 @@ public sealed partial class UpdateService : IDisposable
         string? extractedDir;
         UpdateType updateType;
         string? targetVersion = null;
-        var deleteSourceAfter = true;
 
         if (source == "local")
         {
@@ -1004,7 +1008,6 @@ public sealed partial class UpdateService : IDisposable
 
             updateType = localUpdate.Type;
             targetVersion = localUpdate.Version;
-            deleteSourceAfter = false;
         }
         else
         {
@@ -1019,19 +1022,35 @@ public sealed partial class UpdateService : IDisposable
             }
 
             targetVersion = update.LatestVersion;
-            extractedDir = await DownloadUpdateAsync(update);
+            var detail = string.Empty;
+            extractedDir = await DownloadUpdateAsync(update, message => detail = message).ConfigureAwait(false);
             if (string.IsNullOrEmpty(extractedDir))
             {
-                return FailUpdate(artifacts, "Failed to download update");
+                return FailUpdate(artifacts, "Failed to download update", detail);
             }
 
-            // Re-evaluate the authenticated payload, not just discovery metadata.
-            var manifestJson = await File.ReadAllTextAsync(Path.Combine(extractedDir, "version.json"));
-            var manifest = JsonSerializer.Deserialize(manifestJson, VersionManifestContext.Default.VersionManifest)!;
-            updateType = DetermineUpdateType(_installedManifest, manifest);
-            targetVersion = manifest.Web ?? targetVersion;
+            // Only a freshly downloaded payload belongs to this operation. Include
+            // manifest parsing, preflight failures and all staging exits in its lifetime.
+            try
+            {
+                var manifestJson = await File.ReadAllTextAsync(Path.Combine(extractedDir, "version.json")).ConfigureAwait(false);
+                var manifest = JsonSerializer.Deserialize(manifestJson, VersionManifestContext.Default.VersionManifest)!;
+                updateType = DetermineUpdateType(_installedManifest, manifest);
+                return await ApplyPayloadAsync(settingsService, artifacts, extractedDir, updateType,
+                    manifest.Web ?? targetVersion, forceFull).ConfigureAwait(false);
+            }
+            finally
+            {
+                TryDeleteExtractedPayload(extractedDir);
+            }
         }
 
+        return await ApplyPayloadAsync(settingsService, artifacts, extractedDir, updateType, targetVersion, forceFull).ConfigureAwait(false);
+    }
+
+    private async Task<(bool Success, string Message)> ApplyPayloadAsync(SettingsService settingsService,
+        UpdateArtifacts artifacts, string extractedDir, UpdateType updateType, string? targetVersion, bool forceFull)
+    {
         if (forceFull)
         {
             updateType = UpdateType.Full;
@@ -1106,7 +1125,6 @@ public sealed partial class UpdateService : IDisposable
                 managedRoot,
                 extractedDir,
                 resolvedTargetVersion,
-                deleteSourceAfter,
                 artifacts);
             if (!staged.Success)
             {
@@ -1132,7 +1150,6 @@ public sealed partial class UpdateService : IDisposable
             var applied = TryApplyUnixUserUpdateInProcess(
                 extractedDir,
                 updateType,
-                deleteSourceAfter,
                 artifacts);
             if (!applied.Success)
             {
@@ -1160,7 +1177,6 @@ public sealed partial class UpdateService : IDisposable
         string managedRoot,
         string extractedDir,
         string targetVersion,
-        bool deleteSourceAfter,
         UpdateArtifacts artifacts)
     {
         var versionsDir = Ai.Tlbx.Ade.Common.Identity.TlbxRuntimeLayout.GetVersionsDirectory(managedRoot);
@@ -1250,11 +1266,6 @@ public sealed partial class UpdateService : IDisposable
                 Ai.Tlbx.Ade.Common.Identity.TlbxRuntimeLayout.GetPendingPointerPath(managedRoot),
                 targetVersion);
 
-            if (deleteSourceAfter)
-            {
-                TryDeleteExtractedPayload(extractedDir);
-            }
-
             WriteUpdateResult(artifacts, success: true, $"Update to v{targetVersion} staged successfully");
             return (true, $"Update to v{targetVersion} staged");
         }
@@ -1303,7 +1314,6 @@ public sealed partial class UpdateService : IDisposable
     private (bool Success, string Message) TryApplyUnixUserUpdateInProcess(
         string extractedDir,
         UpdateType updateType,
-        bool deleteSourceAfter,
         UpdateArtifacts artifacts)
     {
         string? backupDir = null;
@@ -1319,7 +1329,7 @@ public sealed partial class UpdateService : IDisposable
                 return FailUpdate(artifacts, "Could not determine install directory");
             }
 
-            backupDir = Path.Combine(Path.GetTempPath(), $"midterm-update-backup-{Guid.NewGuid():N}");
+            backupDir = Path.Combine(OperatingSystem.IsLinux() ? Path.GetDirectoryName(artifacts.ResultPath)! : Path.GetTempPath(), $"midterm-update-backup-{Guid.NewGuid():N}");
             Directory.CreateDirectory(backupDir);
             writeLog($"Applying Unix user update in-process from {extractedDir}", "INFO");
 
@@ -1341,11 +1351,6 @@ public sealed partial class UpdateService : IDisposable
             }
 
             ReplaceUnixManagedFile(extractedDir, installDir, "version.json", makeExecutable: false, backupDir, replacedFiles, artifacts, required: true);
-
-            if (deleteSourceAfter)
-            {
-                TryDeleteExtractedPayload(extractedDir);
-            }
 
             WriteUpdateResult(artifacts, success: true, "Update installed successfully");
             writeLog("Unix user update installed in-process; spawning replacement process", "INFO");
@@ -1596,7 +1601,7 @@ public sealed partial class UpdateService : IDisposable
         // 2. For versions supporting --preflight-startup (>= 11.5.41-dev), validate full DI + AOT route mapping before stopping the server.
         if (!string.IsNullOrWhiteSpace(targetVersion) && CompareVersions(targetVersion, "11.5.41-dev") >= 0)
         {
-            var preflightDir = Path.Combine(Path.GetTempPath(), $"mt-preflight-{Guid.NewGuid():N}");
+            var preflightDir = Path.Combine(OperatingSystem.IsLinux() ? Path.GetDirectoryName(artifacts.ResultPath)! : Path.GetTempPath(), $"mt-preflight-{Guid.NewGuid():N}");
             Directory.CreateDirectory(preflightDir);
             try
             {

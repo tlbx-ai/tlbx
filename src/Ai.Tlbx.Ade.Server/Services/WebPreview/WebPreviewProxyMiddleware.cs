@@ -879,7 +879,7 @@ public sealed partial class WebPreviewProxyMiddleware
           window.open=function(u){var a=[].slice.call(arguments);if(typeof u==="string")a[0]=r(u);return wo.apply(this,a);};
           var OWS=window.WebSocket;
           if(OWS&&window.Proxy){
-            try{window.WebSocket=new Proxy(OWS,{construct:function(t,a){if(a&&a.length>0)a[0]=r(a[0]);return Reflect.construct(t,a);}});}catch(e){}
+            try{window.WebSocket=new Proxy(OWS,{construct:function(t,a,n){if(a&&a.length>0)a[0]=r(a[0]);return Reflect.construct(t,a,n);}});}catch(e){}
           }
           var OES=window.EventSource;
           if(OES&&window.Proxy){

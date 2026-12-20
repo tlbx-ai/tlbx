@@ -148,6 +148,7 @@ public sealed partial class MidTermSettingsPublic
             ShowChangelogAfterUpdate = settings.ShowChangelogAfterUpdate,
             ShowUpdateNotification = settings.ShowUpdateNotification,
             ComputerUseEnabled = settings.ComputerUseEnabled,
+            AllowElevatedExecution = settings.AllowElevatedExecution,
             UpdateChannel = settings.UpdateChannel,
             Language = settings.Language,
             RunAsUser = settings.RunAsUser,
@@ -281,6 +282,7 @@ public sealed partial class MidTermSettingsPublic
         settings.ShowChangelogAfterUpdate = ShowChangelogAfterUpdate;
         settings.ShowUpdateNotification = ShowUpdateNotification;
         settings.ComputerUseEnabled = ComputerUseEnabled;
+        settings.AllowElevatedExecution = AllowElevatedExecution;
         if (UpdateChannel is "stable" or "dev")
             settings.UpdateChannel = UpdateChannel;
         settings.Language = Language;

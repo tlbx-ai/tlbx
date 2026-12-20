@@ -145,6 +145,7 @@ import {
   suspendAppServerControlForBrowserBackground,
   showAppServerControlDebugScenario,
 } from './modules/agentView';
+import { initDesktopTabs } from './modules/sidebar/desktop';
 import {
   activateMobileTab,
   bindMobileActionsMenu,
@@ -409,6 +410,9 @@ async function init(): Promise<void> {
 
   registerCallbacks();
   initSessionTabs();
+  initDesktopTabs((id) => {
+    selectSession(id, { focusTerminal: false, openDesktop: true });
+  });
   bindBrowserSurfaceActivityReporting();
   initAgentView();
   initFileBrowser();
@@ -627,6 +631,7 @@ function bindTerminalVisibilitySync(): void {
 function bindBrowserSurfaceActivityReporting(): void {
   const reportActiveSurface = (sessionId: string): void => {
     if ($activeSessionId.get() === sessionId) {
+      syncMobileTabActionState();
       reportBrowserActivity(undefined, true);
     }
   };
@@ -634,6 +639,7 @@ function bindBrowserSurfaceActivityReporting(): void {
   onTabActivated('terminal', reportActiveSurface);
   onTabActivated('agent', reportActiveSurface);
   onTabActivated('files', reportActiveSurface);
+  onTabActivated('desktop', reportActiveSurface);
 }
 
 function bindTabIdentityCollisionRecovery(): void {
@@ -822,7 +828,7 @@ document.addEventListener('tlbx-session-here', (event) => {
   void createSession((event as CustomEvent<string>).detail);
 });
 
-async function createSession(preset?: string): Promise<void> {
+async function createSession(preset?: string, peerId?: string): Promise<void> {
   await runCreateSessionFlow(
     {
       resolveNewSessionDimensions,
@@ -840,6 +846,7 @@ async function createSession(preset?: string): Promise<void> {
       },
     },
     preset,
+    peerId,
   );
 }
 
@@ -1111,6 +1118,9 @@ function clickActiveSessionTabBarControl(selector: string): void {
 }
 
 function bindEvents(): void {
+  document.addEventListener('tlbx-new-session-on-device', (event) => {
+    void createSession(undefined, (event as CustomEvent<string>).detail);
+  });
   bindClick('btn-new-session', () => {
     void createSession();
   });
@@ -1183,12 +1193,21 @@ function bindEvents(): void {
   bindClick('btn-mobile-strip-files', () => {
     activateMobileTab('files');
   });
+  bindClick('btn-mobile-tab-desktop', () => {
+    activateMobileTab('desktop');
+  });
+  bindClick('btn-mobile-strip-desktop', () => {
+    activateMobileTab('desktop');
+  });
   bindClick('btn-mobile-web', () => {
     // Sync the session's preview list first so opening the dock can reuse an
     // existing named preview target instead of the empty default.
     void syncActiveWebPreview().finally(() => {
       clickActiveSessionTabBarControl('[data-action="web"]');
     });
+  });
+  bindClick('btn-mobile-device', () => {
+    clickActiveSessionTabBarControl('[data-action="device"]');
   });
   bindClick('btn-mobile-commands', () => {
     clickActiveSessionTabBarControl('[data-action="commands"]');

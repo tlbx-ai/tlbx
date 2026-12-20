@@ -5,12 +5,12 @@ using System.Text.RegularExpressions;
 
 namespace Ai.Tlbx.Ade.Server.Services.ComputerUse;
 
-internal sealed class ComputerUseOcrService
+internal sealed class ComputerUseOcrService : IDisposable
 {
     internal string? FindTesseractPath()
     {
         var envPath = Environment.GetEnvironmentVariable("TLBX_TESSERACT_PATH");
-        if (!string.IsNullOrWhiteSpace(envPath) && File.Exists(envPath))
+        if (!string.IsNullOrWhiteSpace(envPath) && Path.IsPathFullyQualified(envPath) && File.Exists(envPath))
         {
             return envPath;
         }
@@ -20,12 +20,14 @@ internal sealed class ComputerUseOcrService
         var pathVar = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         foreach (var dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            candidates.Add(Path.Combine(dir, exeName));
+            if (Path.IsPathFullyQualified(dir)) candidates.Add(Path.Combine(dir, exeName));
         }
 
         if (OperatingSystem.IsWindows())
         {
-            candidates.Add(@"C:\Program Files\Tesseract-OCR\tesseract.exe");
+            var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (Path.IsPathFullyQualified(programFiles))
+                candidates.Insert(0, Path.Combine(programFiles, "Tesseract-OCR", "tesseract.exe"));
             candidates.Add(@"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe");
             var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (!string.IsNullOrWhiteSpace(localAppData))
@@ -62,77 +64,173 @@ internal sealed class ComputerUseOcrService
         return null;
     }
 
-    internal async Task<ComputerOcrResult> RecognizeAsync(
-        byte[] pngBytes,
-        ComputerRect captureBounds,
-        string? language,
-        int? psm,
-        CancellationToken ct)
-    {
-        var tesseractPath = FindTesseractPath();
-        if (string.IsNullOrWhiteSpace(tesseractPath))
-        {
-            return new ComputerOcrResult
-            {
-                Available = false,
-                Engine = "tesseract",
-                CaptureBounds = captureBounds,
-                Error = "TLBX_COMPUTER_OCR_UNAVAILABLE: tesseract CLI was not found on PATH or standard install locations. Install Tesseract OCR (or set TLBX_TESSERACT_PATH) to enable OCR."
-            };
-        }
+    private readonly System.Threading.Channels.Channel<ComputerOcrWorker> _workers = CreateWorkers();
 
-        var tempPng = Path.Combine(Path.GetTempPath(), $"tlbx-cu-ocr-{Guid.NewGuid():N}.png");
+    private static System.Threading.Channels.Channel<ComputerOcrWorker> CreateWorkers()
+    {
+        var pool = System.Threading.Channels.Channel.CreateBounded<ComputerOcrWorker>(2);
+        for (var i = 0; i < 2; i++)
+        {
+            ComputerOcrWorker? worker = null;
+            try
+            {
+                worker = new ComputerOcrWorker();
+                if (pool.Writer.TryWrite(worker)) worker = null; // channel owns the worker until drained
+            }
+            finally { worker?.Dispose(); }
+        }
+        return pool;
+    }
+
+    public void Dispose()
+    {
+        _workers.Writer.TryComplete();
+        while (_workers.Reader.TryRead(out var worker)) worker.Dispose();
+    }
+
+    internal Task<ComputerOcrResult> RecognizeAsync(
+        byte[] pngBytes, ComputerRect captureBounds, string? language, int? psm, CancellationToken ct) =>
+        RecognizeCoreAsync(pngBytes, null, 0, 0, captureBounds, language, psm, ct);
+
+    internal Task<ComputerOcrResult> RecognizeRgbaAsync(
+        byte[] processed, int width, int height, ComputerRect captureBounds, string? language, int? psm, CancellationToken ct) =>
+        RecognizeCoreAsync(null, processed, width, height, captureBounds, language, psm, ct);
+
+    private static string DefaultLanguage(string? data)
+    {
+        if (string.IsNullOrEmpty(data)) return "eng";
+        var locale = Environment.GetEnvironmentVariable("LC_ALL");
+        if (string.IsNullOrWhiteSpace(locale)) locale = Environment.GetEnvironmentVariable("LC_MESSAGES");
+        if (string.IsNullOrWhiteSpace(locale)) locale = Environment.GetEnvironmentVariable("LANG");
+        if (string.IsNullOrWhiteSpace(locale)) locale = CultureInfo.CurrentUICulture.Name;
+
+        var separator = locale.AsSpan().IndexOfAny("_-.@".AsSpan());
+        var local = (separator < 0 ? locale : locale[..separator]).ToLowerInvariant() switch
+        {
+            "de" => "deu", "fr" => "fra", "it" => "ita", "es" => "spa", "pt" => "por",
+            "nl" => "nld", "pl" => "pol", "ru" => "rus", "ja" => "jpn", "ko" => "kor",
+            "zh" => locale.Contains("TW", StringComparison.OrdinalIgnoreCase) ? "chi_tra" : "chi_sim",
+            _ => "deu"
+        };
+        bool Installed(string code) => File.Exists(Path.Combine(data, code + ".traineddata"));
+        if (!Installed(local)) local = "deu";
+        return Installed(local) ? (Installed("eng") ? "eng+" + local : local) : "eng";
+    }
+
+    private async Task<ComputerOcrResult> RecognizeCoreAsync(
+        byte[]? png, byte[]? processed, int width, int height,
+        ComputerRect captureBounds, string? language, int? psm, CancellationToken ct)
+    {
+        var path = FindTesseractPath();
+        ComputerOcrResult Failure(string error) => new()
+        {
+            Available = path is not null,
+            CaptureBounds = captureBounds,
+            Language = language,
+            Error = error
+        };
+        if (path is null)
+            return Failure("TLBX_COMPUTER_OCR_UNAVAILABLE: Install Tesseract OCR or set TLBX_TESSERACT_PATH.");
+
+        var root = Path.GetDirectoryName(path);
+        var installation = ComputerOcrWorker.FindInstallation();
+        var configuredData = Environment.GetEnvironmentVariable("TESSDATA_PREFIX");
+        var native = installation is { } location &&
+            string.Equals(root, location.Bin, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
+            (string.IsNullOrEmpty(configuredData) || string.Equals(configuredData, location.Data, StringComparison.Ordinal));
+        var data = !string.IsNullOrEmpty(configuredData) ? configuredData :
+            native ? installation?.Data : root is null ? null : Path.Combine(root, "tessdata");
+        language = language?.Trim();
+        if (string.IsNullOrEmpty(language) || string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase))
+            language = DefaultLanguage(data);
+        if (!ComputerOcrWorker.ValidLanguage(language))
+            return Failure("Invalid OCR language. Use language codes such as eng or deu+eng.");
+
+        var pageMode = psm is >= 0 and <= 13 ? psm.Value : 3;
+        var worker = await _workers.Reader.ReadAsync(ct).ConfigureAwait(false);
         try
         {
-            await File.WriteAllBytesAsync(tempPng, pngBytes, ct).ConfigureAwait(false);
-            var psi = new ProcessStartInfo
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            if (native && processed is not null && pageMode >= 3)
             {
-                FileName = tesseractPath,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-            psi.ArgumentList.Add(tempPng);
-            psi.ArgumentList.Add("stdout");
-            if (!string.IsNullOrWhiteSpace(language))
-            {
-                psi.ArgumentList.Add("-l");
-                psi.ArgumentList.Add(language.Trim());
+                var tsv = await worker.TryRecognizeAsync(processed, width, height, language, pageMode, timeout.Token).ConfigureAwait(false);
+                if (tsv is not null)
+                {
+                    var result = ParseTsv(tsv, captureBounds, language);
+                    result.Engine = "tesseract-worker";
+                    return result;
+                }
             }
-            psi.ArgumentList.Add("--psm");
-            psi.ArgumentList.Add((psm is >= 0 and <= 13 ? psm.Value : 3).ToString(CultureInfo.InvariantCulture));
-            psi.ArgumentList.Add("tsv");
 
-            using var process = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start tesseract process.");
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+            png ??= ComputerUseImageProcessor.EncodePng(processed!, width, height);
+            return await RunCliAsync(path, png, captureBounds, language, pageMode, timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return Failure("Tesseract recognition timed out after 15 seconds.");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Failure("Tesseract failed: " + ex.Message);
+        }
+        finally
+        {
+            if (!_workers.Writer.TryWrite(worker)) worker.Dispose();
+        }
+    }
 
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
-            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+    private static async Task<ComputerOcrResult> RunCliAsync(
+        string path, byte[] png, ComputerRect bounds, string language, int psm, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo(path)
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            ArgumentList = { "stdin", "stdout", "-l", language, "--psm", psm.ToString(CultureInfo.InvariantCulture), "tsv" }
+        };
+        psi.Environment["OMP_THREAD_LIMIT"] = "2";
+        using var process = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start tesseract process.");
+        using var registration = ct.Register(static state => ComputerOcrWorker.Stop((Process)state!), process);
+        try
+        {
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+            var stderrTask = process.StandardError.ReadToEndAsync(ct);
+            try
+            {
+                await process.StandardInput.BaseStream.WriteAsync(png, ct).ConfigureAwait(false);
+            }
+            catch (IOException) when (process.HasExited && process.ExitCode != 0)
+            {
+                // Capture diagnostics for initialization failures before stdin was consumed.
+            }
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(ct).ConfigureAwait(false);
             var stdout = await stdoutTask.ConfigureAwait(false);
             var stderr = await stderrTask.ConfigureAwait(false);
-
+            ct.ThrowIfCancellationRequested();
             if (process.ExitCode != 0)
             {
                 return new ComputerOcrResult
                 {
                     Available = true,
-                    Engine = "tesseract",
                     Language = language,
-                    CaptureBounds = captureBounds,
+                    CaptureBounds = bounds,
                     Error = string.Create(CultureInfo.InvariantCulture, $"Tesseract exited with code {process.ExitCode}: {stderr.Trim()}")
                 };
             }
 
-            return ParseTsv(stdout, captureBounds, language);
+            return ParseTsv(stdout, bounds, language);
         }
         finally
         {
-            try { File.Delete(tempPng); } catch { }
+            ComputerOcrWorker.Stop(process);
         }
     }
 
@@ -143,7 +241,7 @@ internal sealed class ComputerUseOcrService
         var lineOrder = new List<string>();
 
         var rows = tsv.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        for (var i = 1; i < rows.Length; i++)
+        for (var i = 0; i < rows.Length; i++)
         {
             var cols = rows[i].TrimEnd('\r').Split('\t');
             if (cols.Length < 12)

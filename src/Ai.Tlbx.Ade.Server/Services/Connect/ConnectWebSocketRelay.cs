@@ -1,6 +1,8 @@
 using System.IO.Compression;
 using System.Net.WebSockets;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading.Channels;
+using Ai.Tlbx.Ade.Server.Services.WebSockets;
 
 namespace Ai.Tlbx.Ade.Server.Services.Connect;
 
@@ -8,12 +10,21 @@ namespace Ai.Tlbx.Ade.Server.Services.Connect;
 internal sealed class ConnectWebSocketRelay : IAsyncDisposable
 {
     internal const int CompressionThresholdBytes = 256;
+    private const int LargeUpdateBytes = 16 * 1024;
+    private const int CompressionProbeInterval = 16;
+    internal const int DesktopChunkSize = 32 * 1024;
+    // The Mac stream also has frame-level flow control. Leave room for
+    // several compressed updates without a Link round trip per 128 KiB.
+    internal const int DesktopWindow = 4;
+    internal const int MacVncWindow = 24;
+    private readonly Channel<byte>? _unacknowledged;
     private readonly WebSocket _socket;
     private readonly string _id;
     private readonly Func<ConnectEnvelope, CancellationToken, Task> _send;
     private readonly Func<ConnectEnvelope, ReadOnlyMemory<byte>, CancellationToken, Task>? _sendBinary;
     private readonly int _maximumBody;
     private readonly bool _gzipOutbound;
+    private readonly bool _adaptiveGzip;
     private int _closeNotified;
     private int _authenticationExpired;
     private int _disposed;
@@ -22,14 +33,17 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
     // This class takes ownership of socket; its caller must not dispose it separately.
     public ConnectWebSocketRelay(WebSocket socket, string id,
         Func<ConnectEnvelope, CancellationToken, Task> send, int maximumBody, bool gzipOutbound = false,
-        Func<ConnectEnvelope, ReadOnlyMemory<byte>, CancellationToken, Task>? sendBinary = null)
+        Func<ConnectEnvelope, ReadOnlyMemory<byte>, CancellationToken, Task>? sendBinary = null,
+        int desktopWindow = 0, bool adaptiveGzip = false)
     {
         _socket = socket;
         _id = id;
         _send = send;
         _sendBinary = sendBinary;
+        if (desktopWindow > 0) _unacknowledged = Channel.CreateBounded<byte>(desktopWindow);
         _maximumBody = maximumBody;
         _gzipOutbound = gzipOutbound;
+        _adaptiveGzip = adaptiveGzip;
     }
 
     public void ExpireAuthentication()
@@ -40,6 +54,7 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
 
     public void Abort()
     {
+        _unacknowledged?.Writer.TryComplete();
         if (Volatile.Read(ref _disposed) != 0) return;
         try { _socket.Abort(); } catch (ObjectDisposedException) { }
     }
@@ -47,69 +62,65 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
     public async Task ReceiveAsync(CancellationToken ct)
     {
         var buffer = new byte[48 * 1024];
+        using var compressed = _gzipOutbound ? new MemoryStream() : null;
+        var skipCompression = 0;
         var closeCode = 1006;
         var closeReason = "Local connection ended unexpectedly.";
         try
         {
             while (!ct.IsCancellationRequested && _socket.State == WebSocketState.Open)
             {
-                using var message = new MemoryStream();
-                ValueWebSocketReceiveResult result;
-                do
+                var (type, payload) = await WebSocketMessageReader.ReadAsync(_socket, buffer, _maximumBody, ct);
+                if (type == WebSocketMessageType.Close)
                 {
-                    result = await _socket.ReceiveAsync(buffer.AsMemory(), ct);
-                    if (result.MessageType == WebSocketMessageType.Close)
-                    {
-                        closeCode = NormalizeCloseCode((int?)_socket.CloseStatus ?? 1000);
-                        closeReason = closeCode == 1006 ? "Local connection ended unexpectedly." : "Local connection closed.";
-                        return;
-                    }
-                    if (message.Length > _maximumBody - result.Count)
-                        throw new InvalidDataException("Local WebSocket message exceeds the Connect transport limit.");
-                    message.Write(buffer, 0, result.Count);
-                } while (!result.EndOfMessage);
-                var rawLength = checked((int)message.Length);
-                var payloadBuffer = message.GetBuffer();
-                string? bodyEncoding = null;
-                ReadOnlyMemory<byte> outboundPayload = payloadBuffer.AsMemory(0, rawLength);
-                MemoryStream? compressed = null;
-                try
+                    closeCode = NormalizeCloseCode((int?)_socket.CloseStatus ?? 1000);
+                    closeReason = closeCode == 1006 ? "Local connection ended unexpectedly." : "Local connection closed.";
+                    return;
+                }
+                if (_unacknowledged is not null && !_unacknowledged.Writer.TryWrite(0))
                 {
-                    if (_gzipOutbound && rawLength >= CompressionThresholdBytes)
-                    {
-                        compressed = new MemoryStream(rawLength / 2);
-                        using (var gzip = new GZipStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
-                        {
-                            gzip.Write(payloadBuffer, 0, rawLength);
-                        }
+                    // This loop is the only writer. Abort also wakes a full window.
+                    if (!await _unacknowledged.Writer.WaitToWriteAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(30), ct)
+                        || !_unacknowledged.Writer.TryWrite(0)) return;
+                }
+                // JPEG usually fills several large messages. Back off after
+                // an unproductive probe, but keep trying smaller updates (e.g.
+                // a solid background) and sample large messages regularly.
+                var adaptive = _adaptiveGzip && type == WebSocketMessageType.Binary && payload.Length >= LargeUpdateBytes;
+                string? encoding = null;
+                if (adaptive && skipCompression > 0)
+                {
+                    skipCompression--;
+                }
+                else if (compressed is not null && payload.Length >= CompressionThresholdBytes)
+                {
+                    compressed.SetLength(0);
+                    using (var gzip = new GZipStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
+                        gzip.Write(payload.Span);
 
-                        if (compressed.Length < rawLength)
-                        {
-                            bodyEncoding = "gzip";
-                            outboundPayload = compressed.GetBuffer().AsMemory(0, checked((int)compressed.Length));
-                        }
-                    }
-
-                    if (_sendBinary is not null)
+                    // A tiny saving doesn't pay for a second decode at the peer.
+                    if (adaptive && compressed.Length >= payload.Length - payload.Length / 64)
+                        skipCompression = CompressionProbeInterval - 1;
+                    else if (compressed.Length < payload.Length)
                     {
-                        await _sendBinary(new ConnectEnvelope
-                        {
-                            Type = "ws-data", Id = _id, Binary = result.MessageType == WebSocketMessageType.Binary,
-                            BodyEncoding = bodyEncoding
-                        }, outboundPayload, ct);
-                    }
-                    else
-                    {
-                        await _send(new ConnectEnvelope
-                        {
-                            Type = "ws-data", Id = _id, Binary = result.MessageType == WebSocketMessageType.Binary,
-                            Data = Convert.ToBase64String(outboundPayload.Span), BodyEncoding = bodyEncoding
-                        }, ct);
+                        encoding = "gzip";
+                        payload = compressed.GetBuffer().AsMemory(0, checked((int)compressed.Length));
                     }
                 }
-                finally
+
+                var envelope = new ConnectEnvelope
                 {
-                    compressed?.Dispose();
+                    Type = "ws-data", Id = _id, Binary = type == WebSocketMessageType.Binary,
+                    BodyEncoding = encoding, Data = _sendBinary is null ? Convert.ToBase64String(payload.Span) : null
+                };
+                if (_sendBinary is not null) await _sendBinary(envelope, payload, ct);
+                else await _send(envelope, ct);
+
+                // Do not pin a one-off large response to a long-lived socket.
+                if (compressed is { Capacity: > 2 * DesktopChunkSize })
+                {
+                    compressed.SetLength(0);
+                    compressed.Capacity = 0;
                 }
             }
             if (ct.IsCancellationRequested)
@@ -128,7 +139,7 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
             closeCode = 1001;
             closeReason = "Connection closed.";
         }
-        catch (Exception ex) when (ex is WebSocketException or IOException or ObjectDisposedException) { }
+        catch (Exception ex) when (ex is WebSocketException or IOException or ObjectDisposedException or TimeoutException) { }
         finally
         {
             await NotifyCloseAsync(closeCode, closeReason, ct);
@@ -140,6 +151,11 @@ internal sealed class ConnectWebSocketRelay : IAsyncDisposable
     public async Task DispatchAsync(ConnectEnvelope message, CancellationToken ct, ReadOnlyMemory<byte>? rawPayload = null)
     {
         // The companion's stdout reader dispatches incoming peer messages serially.
+        if (message.Type == "ws-ack")
+        {
+            _unacknowledged?.Reader.TryRead(out _);
+            return;
+        }
         if (message.Type == "ws-close")
         {
             // Claim the normal close before Abort wakes the receiver with an I/O error.

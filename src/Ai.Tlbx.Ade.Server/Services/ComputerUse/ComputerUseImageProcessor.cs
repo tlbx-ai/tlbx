@@ -178,7 +178,7 @@ internal static class ComputerUseImageProcessor
         return result;
     }
 
-    private static byte[] ResizeRgbaBilinear(byte[] src, int srcW, int srcH, int dstW, int dstH)
+    internal static byte[] ResizeRgbaBilinear(byte[] src, int srcW, int srcH, int dstW, int dstH)
     {
         var dst = new byte[dstW * dstH * 4];
         var scaleX = (double)srcW / dstW;

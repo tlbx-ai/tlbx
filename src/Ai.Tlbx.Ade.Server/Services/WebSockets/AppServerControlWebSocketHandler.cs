@@ -785,6 +785,7 @@ public sealed class AppServerControlWebSocketHandler
         AppServerControlHistoryPatch next)
     {
         var mergedSession = next.Session;
+        if (next.Thread.ThreadId == previous.Thread.ThreadId) mergedSession.Swarm ??= previous.Session.Swarm;
         if (mergedSession.AvailableCommandsOmitted && !previous.Session.AvailableCommandsOmitted)
         {
             mergedSession.AvailableCommands = previous.Session.AvailableCommands;

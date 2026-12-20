@@ -62,6 +62,7 @@ public sealed partial class IosMacDeviceService : IDisposable
     {
         foreach (var companion in _companions.Values) companion.Dispose();
         _companionGate.Dispose();
+        _discoveryGate.Dispose();
     }
 
     private sealed class SimulatorCompanion : IDisposable

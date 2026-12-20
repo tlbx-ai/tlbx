@@ -34,6 +34,7 @@ $BundleDirectory = Join-Path $WwwRoot "js"
 $EntryBundles = @("terminal.min.js", "login.min.js")
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "../..")
 $NodeModulesRoot = Join-Path $PSScriptRoot "node_modules"
+$vncPatch = Join-Path $PSScriptRoot "patches/@novnc+novnc+1.7.0.patch"
 # Resolve the locked project-local bundler independently of the caller's directory.
 $esbuildCommand = Join-Path $NodeModulesRoot $(if ($IsWindows) { ".bin/esbuild.cmd" } else { ".bin/esbuild" })
 $AssetVersionPlaceholder = "__MIDTERM_ASSET_VERSION__"
@@ -104,6 +105,11 @@ function Get-MissingFrontendDeps {
         if (-not (Test-Path $dep.Path)) {
             $missing += $dep.Name
         }
+    }
+    # Existing dev installs can predate the postinstall patch at the same npm version.
+    $rfb = Join-Path $NodeModulesRoot "@novnc/novnc/core/rfb.js"
+    if (-not (Test-Path -LiteralPath $rfb) -or -not [IO.File]::ReadAllText($rfb).Contains('get updatesPaused()')) {
+        $missing += '@novnc/novnc (patched)'
     }
     return @($missing)
 }
@@ -245,6 +251,7 @@ Write-Host "  api.generated.ts updated" -ForegroundColor DarkGray
 
 $AssetVersion = Get-AssetFingerprint -Paths @(
     $TsSource,
+    $vncPatch,
     $StaticSource,
     $MobileDeviceBridgeSource,
     $OpenApiSpec,
@@ -639,6 +646,36 @@ foreach ($asset in $swaggerTextAssets) {
     else {
         Write-Host "  $($asset.Label)" -ForegroundColor DarkGray
     }
+}
+
+# Load desktop clients on demand. IronRDP embeds WASM as a data URL. Decode
+# it locally instead of widening connect-src to allow data: fetches.
+foreach ($protocol in @('rdp', 'vnc')) {
+    $bundle = Join-Path $BundleDirectory "desktop-$protocol.js"
+    & $esbuildCommand (Join-Path $TsSource "modules/sidebar/$protocol.ts") --bundle --format=esm --minify --target=es2022 "--outfile=$bundle"
+    if ($LASTEXITCODE -ne 0) { throw "Desktop viewer bundle failed: $protocol" }
+    if ($protocol -eq 'rdp') {
+        $js = [IO.File]::ReadAllText($bundle)
+        $inline = [regex]::new('"data:application/wasm;base64,([A-Za-z0-9+/=]+)"')
+        if (!$inline.IsMatch($js)) { throw "Expected embedded IronRDP WASM" }
+        [IO.File]::WriteAllText($bundle, $inline.Replace($js, 'Uint8Array.from(atob("$1"),c=>c.charCodeAt(0))'))
+    }
+    if ($Publish) {
+        $null = Process-TextFile -Source $bundle -Destination $bundle -Compress $true
+        Remove-Item -LiteralPath $bundle -Force
+    }
+}
+$vncLicense = Join-Path $BundleDirectory 'novnc-LICENSE.txt'
+$notices = foreach ($notice in @('LICENSE.txt', 'docs/LICENSE.MPL-2.0', 'docs/LICENSE.BSD-2-Clause', 'docs/LICENSE.BSD-3-Clause', 'vendor/pako/LICENSE')) {
+    Get-Content -Raw -LiteralPath (Join-Path $NodeModulesRoot "@novnc/novnc/$notice")
+}
+$notices += "noVNC 1.7.0 source: https://github.com/novnc/noVNC/tree/v1.7.0"
+$notices += "tlbx modifications to the noVNC core are available under MPL 2.0. Apply this patch to the npm package under node_modules:"
+$notices += Get-Content -Raw -LiteralPath $vncPatch
+[IO.File]::WriteAllText($vncLicense, ($notices -join [Environment]::NewLine))
+if ($Publish) {
+    $null = Process-TextFile -Source $vncLicense -Destination $vncLicense -Compress $true
+    Remove-Item -LiteralPath $vncLicense -Force
 }
 
 # Each sandbox loads only the renderer for the requested file type.

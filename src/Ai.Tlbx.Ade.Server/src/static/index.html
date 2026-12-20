@@ -549,6 +549,9 @@
             >
               <span data-i18n="sessionTabs.files">Files</span>
             </button>
+            <button class="mobile-tab-pill" id="btn-mobile-strip-desktop" aria-haspopup="menu" hidden>
+              <span></span>
+            </button>
           </nav>
           <div class="topbar-actions no-terminal" id="topbar-actions">
             <button
@@ -689,12 +692,36 @@
               </button>
               <button
                 class="mobile-actions-item topbar-btn topbar-action topbar-ide-action"
+                id="btn-mobile-device"
+                data-i18n-title="sessionTabs.device"
+                title="Device"
+              >
+                <svg class="mobile-actions-symbol" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round">
+                  <rect x="6" y="2.5" width="12" height="19" rx="2.2"></rect>
+                  <line x1="10" y1="18" x2="14" y2="18"></line>
+                </svg>
+                <span class="mobile-actions-label" data-i18n="sessionTabs.device">Device</span>
+              </button>
+              <button
+                class="mobile-actions-item topbar-btn topbar-action topbar-ide-action"
                 id="btn-mobile-commands"
                 data-i18n-title="sessionTabs.commands"
                 title="Commands"
               >
                 <span class="mobile-actions-symbol">&#x26A1;</span>
                 <span class="mobile-actions-label" data-i18n="sessionTabs.commands">Commands</span>
+              </button>
+              <button
+                class="mobile-actions-item topbar-btn topbar-action topbar-ide-action"
+                id="btn-mobile-tab-desktop"
+                aria-haspopup="menu"
+                hidden
+              >
+                <svg class="mobile-actions-symbol" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round">
+                  <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+                  <path d="M12 17v4M8 21h8"></path>
+                </svg>
+                <span class="mobile-actions-label"></span>
               </button>
               <button
                 class="mobile-actions-item topbar-btn topbar-action topbar-ide-action"
@@ -2908,6 +2935,17 @@
                   </div>
 
                   <div class="settings-section">
+                    <h3>Elevated / Sudo Execution (MCP)</h3>
+                    <div class="setting-row">
+                      <label for="setting-allow-elevated-execution">Allow human-approved elevated/sudo execution</label>
+                      <input type="checkbox" id="setting-allow-elevated-execution" />
+                    </div>
+                    <p class="setting-hint">
+                      Disabled by default. Allows MCP agents (locally or from linked peers) to request elevated execution via <code>elevated_run</code>. Every single command or snapshotted script requires individual human confirmation in the tlbx UI and cannot be skipped or auto-approved.
+                    </p>
+                  </div>
+
+                  <div class="settings-section">
                     <h3 data-i18n="settings.security.authentication">Authentication</h3>
                     <div class="setting-row">
                       <label data-i18n="settings.security.password">Password</label>
@@ -3146,7 +3184,7 @@
 
                   <div class="settings-section" id="link-machines-section" hidden>
                     <div class="link-section-header">
-                      <h3>Machines in Scope</h3>
+                      <h3>Computers in Scope</h3>
                       <span class="setting-hint" id="link-machines-count"></span>
                     </div>
                     <div id="swarm-diag-peers" class="hub-machine-list"></div>
@@ -3155,13 +3193,28 @@
                   <div class="settings-section" id="link-config-section">
                     <h3 id="link-config-heading">Access &amp; Configuration</h3>
 
+                    <div id="link-server-readonly" class="setting-row" hidden>
+                      <div>
+                        <label>Link Server</label>
+                        <p class="setting-hint">
+                          Self-hostable (AGPL-3.0):
+                          <a
+                            href="https://github.com/tlbx-ai/tlbx-link"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >github.com/tlbx-ai/tlbx-link</a>
+                        </p>
+                      </div>
+                      <span class="link-readonly-value" id="link-server-readonly-value">https://lnk.tlbx.ai</span>
+                    </div>
+
                     <div id="link-policy-readonly" class="setting-row" hidden>
                       <label>Peer MCP Dispatch</label>
                       <span class="link-readonly-value" id="link-policy-readonly-value">Off (Human UI only)</span>
                     </div>
 
                     <p id="link-remote-note" class="setting-hint" hidden>
-                      Link configuration can only be changed locally on localhost.
+                      Link keys and server settings can only be changed locally on <code>https://localhost</code> or from the same LAN segment.
                     </p>
 
                     <div id="swarm-lock-gate" class="link-lock-bar" hidden>
@@ -3185,17 +3238,50 @@
                     <div id="swarm-join-form" class="link-form-stack" hidden>
                       <div class="link-form-grid">
                         <label class="link-field">
-                          <span>Invite token</span>
+                          <span>Link Server URL</span>
+                          <input
+                            id="swarm-server-url"
+                            type="url"
+                            autocomplete="off"
+                            placeholder="https://lnk.tlbx.ai"
+                          />
+                          <span class="setting-hint">
+                            Default: <code>https://lnk.tlbx.ai</code> · Self-host your own Link server (AGPL-3.0):
+                            <a
+                              href="https://github.com/tlbx-ai/tlbx-link"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >github.com/tlbx-ai/tlbx-link</a>
+                          </span>
+                        </label>
+                      </div>
+                      <div id="swarm-qr-panel" style="display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                          <strong>Connect with QR Code (Phone / Key Courier)</strong>
+                          <button id="btn-swarm-pair-qr" class="btn-secondary" type="button">Show Connect QR</button>
+                        </div>
+                        <div id="swarm-qr-stage" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;" hidden>
+                          <canvas id="swarm-pair-qr-canvas" style="background:#fff;padding:6px;border-radius:8px;width:156px;height:156px;"></canvas>
+                          <div style="display:flex;flex-direction:column;gap:6px;min-width:160px;">
+                            <span class="setting-hint">Scan with your phone or enter this code under <strong>Approve Device</strong> on <code>lnk.tlbx.ai</code>:</span>
+                            <code id="swarm-pair-code" style="font-size:18px;letter-spacing:0.14em;font-weight:700;">---- ----</code>
+                            <span id="swarm-pair-status" class="setting-hint">Waiting for approval…</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="link-form-grid">
+                        <label class="link-field">
+                          <span>Or paste manual pairing token</span>
                           <input
                             id="swarm-join-invite"
                             type="text"
                             autocomplete="off"
-                            placeholder="Paste tlbx-i3-... invite from lnk.tlbx.ai"
+                            placeholder="Paste tlbx-i3-... token from lnk.tlbx.ai"
                           />
                         </label>
                         <label class="link-field link-field-narrow">
-                          <span>Machine name</span>
-                          <input id="swarm-box-name" type="text" placeholder="Machine name" />
+                          <span>Computer name</span>
+                          <input id="swarm-box-name" type="text" placeholder="Computer name" />
                         </label>
                       </div>
                       <div class="link-action-row">
@@ -4113,6 +4199,12 @@ Enable terminal key log to capture Enter and modifier events.</pre>
                     <rect x="1" y="4" width="14" height="8" rx="2"/><path d="M6 10h4"/>
                   </svg>
                 </button>
+                <button type="button" id="iphone-keypad-toggle" class="btn-icon hidden"
+                  aria-controls="iphone-keypad" aria-expanded="false" aria-labelledby="iphone-keypad-label"
+                  data-i18n-title="androidDevice.keypad" title="Number pad">
+                  <span aria-hidden="true">123</span>
+                  <span id="iphone-keypad-label" data-i18n="androidDevice.keypad" hidden>Number pad</span>
+                </button>
                 <button
                   type="button"
                   id="android-device-controls-toggle"
@@ -4137,6 +4229,16 @@ Enable terminal key log to capture Enter and modifier events.</pre>
                   ↻
                 </button>
                 <button type="button" id="android-device-close" class="btn-icon" aria-label="Close" title="Close">×</button>
+              </div>
+            </div>
+            <div class="iphone-access" id="iphone-access" hidden>
+              <button type="button" class="android-device-ctrl-btn" id="iphone-approve" data-i18n="androidDevice.approve" hidden>Allow control for this session</button>
+              <div id="iphone-video-permission" hidden>
+                <span id="iphone-video-description" data-i18n="androidDevice.videoPermission">For smoother scrolling over USB, macOS requires Camera access. tlbx streams only the iPhone screen. The camera and microphone stay off.</span>
+                <div class="android-device-nav-row">
+                  <button type="button" class="android-device-ctrl-btn" id="iphone-enable-video" aria-describedby="iphone-video-description" data-i18n="androidDevice.enableVideo">Enable USB video</button>
+                  <button type="button" class="android-device-ctrl-btn" id="iphone-skip-video" data-i18n="androidDevice.notNow">Not now</button>
+                </div>
               </div>
             </div>
             <fieldset id="android-device-pose" class="android-device-controls-popover android-device-pose hidden" aria-labelledby="android-device-pose-label">
@@ -4201,6 +4303,20 @@ Enable terminal key log to capture Enter and modifier events.</pre>
               <img id="android-device-screen" class="android-device-screen hidden" alt="Device screen" />
               <div id="android-device-ripple" class="android-device-ripple hidden"></div>
             </div>
+          </div>
+          <div id="iphone-keypad" class="iphone-keypad" role="group" tabindex="-1" aria-labelledby="iphone-keypad-label" hidden>
+            <button type="button" class="android-device-ctrl-btn" value="1">1</button>
+            <button type="button" class="android-device-ctrl-btn" value="2">2</button>
+            <button type="button" class="android-device-ctrl-btn" value="3">3</button>
+            <button type="button" class="android-device-ctrl-btn" value="4">4</button>
+            <button type="button" class="android-device-ctrl-btn" value="5">5</button>
+            <button type="button" class="android-device-ctrl-btn" value="6">6</button>
+            <button type="button" class="android-device-ctrl-btn" value="7">7</button>
+            <button type="button" class="android-device-ctrl-btn" value="8">8</button>
+            <button type="button" class="android-device-ctrl-btn" value="9">9</button>
+            <button type="button" class="android-device-ctrl-btn" value="Escape" data-i18n-title="dialog.close" title="Close"><span aria-hidden="true">×</span></button>
+            <button type="button" class="android-device-ctrl-btn" value="0">0</button>
+            <button type="button" class="android-device-ctrl-btn" value="Backspace" data-i18n-title="commands.delete" title="Delete"><span aria-hidden="true">⌫</span></button>
           </div>
         </aside>
 

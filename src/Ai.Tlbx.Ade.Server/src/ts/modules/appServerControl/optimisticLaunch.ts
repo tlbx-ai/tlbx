@@ -43,13 +43,16 @@ export function buildWorkerLaunchPayload<TShell>(
   },
   profile: string,
   resumeThreadId: string | null | undefined,
+  agent?: string | null,
 ) {
+  const cleanAgent = agent?.trim();
   return {
     ...base,
     agentControlled: false,
     injectGuidance: true,
     profile,
     resumeThreadId: resumeThreadId ?? null,
+    ...(cleanAgent ? { agent: cleanAgent } : {}),
     appServerControlOnly: true,
     launchDelayMs: 0,
     slashCommands: [] as string[],

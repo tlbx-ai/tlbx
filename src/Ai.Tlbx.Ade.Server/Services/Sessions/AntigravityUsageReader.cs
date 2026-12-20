@@ -1,22 +1,116 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Common.Protocol;
 using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.Sessions;
 
 /// <summary>
-/// Reads Antigravity account quota limits via the local non-interactive CLI
-/// built-in command (<c>agy -p /usage --output-format json</c>, zero model turns)
-/// because <c>agy acp</c> does not currently expose a quota RPC.
-/// Uses <see cref="TtyHostSpawner.TryStartRedirectedProcess"/> so Windows Service
-/// (<c>NT AUTHORITY\SYSTEM</c>) deployments run <c>agy</c> under the configured
-/// session user's token and profile directory.
+/// Reads Antigravity account quota limits via the <c>agy 1.6.0+</c> subcommand
+/// (<c>agy usage --output-format json</c>, zero model turns) because <c>agy acp</c>
+/// does not currently expose a quota RPC.
+/// Also checks the installed <c>agy --version</c> once per executable and logs a
+/// startup warning when running an older Antigravity CLI (&lt; 1.6.0).
 /// </summary>
-internal static class AntigravityUsageReader
+internal static partial class AntigravityUsageReader
 {
+    internal static readonly Version MinimumRecommendedVersion = new(1, 6, 0);
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(12);
-    private static readonly string[] UsageCommandArgs = ["-p", "/usage", "--output-format", "json", "--print-timeout", "10s"];
+    private static readonly string[] UsageCommandArgs = ["usage", "--output-format", "json"];
+    private static readonly string[] VersionCommandArgs = ["--version"];
+    private static readonly ConcurrentDictionary<string, string?> CachedVersionWarnings = new(StringComparer.OrdinalIgnoreCase);
+
+    [GeneratedRegex(@"(?<!\d)(\d+)\.(\d+)\.(\d+)", RegexOptions.None, matchTimeoutMilliseconds: 500)]
+    private static partial Regex SemverRegex();
+
+    public static bool TryParseVersion(string? raw, out Version version)
+    {
+        version = new Version(0, 0, 0);
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var match = SemverRegex().Match(raw);
+        if (!match.Success) return false;
+        if (int.TryParse(match.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var major) &&
+            int.TryParse(match.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minor) &&
+            int.TryParse(match.Groups[3].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var patch))
+        {
+            version = new Version(major, minor, patch);
+            return true;
+        }
+        return false;
+    }
+
+    public static string? BuildOutdatedVersionWarning(string? rawVersionOutput)
+    {
+        if (!TryParseVersion(rawVersionOutput, out var parsed) || parsed >= MinimumRecommendedVersion)
+        {
+            return null;
+        }
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"Google Antigravity CLI v{parsed} detected; tlbx expects agy >= v{MinimumRecommendedVersion} for 'agy usage', '--add-dir', and custom '--agent' support. Run 'agy update' or update Antigravity in System Health.");
+    }
+
+    public static async Task<string?> CheckVersionWarningOnceAsync(
+        MidTermSettings settings,
+        string? workingDirectory,
+        CancellationToken ct)
+    {
+        var userProfileDirectory = ResolveUserProfileDirectory(settings);
+        var executable = AiCliCommandLocator.FindExecutableInPath("agy", userProfileDirectory) ?? "agy";
+        if (CachedVersionWarnings.TryGetValue(executable, out var cached))
+        {
+            return cached;
+        }
+
+        var effectiveWorkingDirectory = !string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory)
+            ? workingDirectory
+            : (!string.IsNullOrWhiteSpace(userProfileDirectory) && Directory.Exists(userProfileDirectory)
+                ? userProfileDirectory
+                : Environment.CurrentDirectory);
+
+        SessionAppServerControlHostRuntimeService.BuildLaunchEnvironment(
+            settings,
+            executable,
+            effectiveWorkingDirectory,
+            null,
+            out var environment,
+            out var pathPrepend);
+
+        var (exitCode, stdout) = await RunCliCommandAsync(
+            executable,
+            VersionCommandArgs,
+            effectiveWorkingDirectory,
+            environment,
+            pathPrepend,
+            settings,
+            headless: true,
+            ct).ConfigureAwait(false);
+
+        if (exitCode == StatusDllInitFailed && OperatingSystem.IsWindows())
+        {
+            (exitCode, stdout) = await RunCliCommandAsync(
+                executable,
+                VersionCommandArgs,
+                effectiveWorkingDirectory,
+                environment,
+                pathPrepend,
+                settings,
+                headless: false,
+                ct).ConfigureAwait(false);
+        }
+
+        var warning = exitCode == 0 ? BuildOutdatedVersionWarning(stdout) : null;
+        CachedVersionWarnings[executable] = warning;
+        if (warning is not null)
+        {
+            Log.Warn(() => $"[Antigravity] {warning}");
+        }
+        return warning;
+    }
 
     public static bool IsAntigravitySession(string? profile, string? provider, string? agentName) =>
         MatchesAntigravity(profile) || MatchesAntigravity(provider) || MatchesAntigravity(agentName);
@@ -50,8 +144,9 @@ internal static class AntigravityUsageReader
             out var environment,
             out var pathPrepend);
 
-        var (exitCode, stdout) = await RunUsageCommandAsync(
+        var (exitCode, stdout) = await RunCliCommandAsync(
             executable,
+            UsageCommandArgs,
             effectiveWorkingDirectory,
             environment,
             pathPrepend,
@@ -61,8 +156,9 @@ internal static class AntigravityUsageReader
 
         if (exitCode == StatusDllInitFailed && OperatingSystem.IsWindows())
         {
-            (exitCode, stdout) = await RunUsageCommandAsync(
+            (exitCode, stdout) = await RunCliCommandAsync(
                 executable,
+                UsageCommandArgs,
                 effectiveWorkingDirectory,
                 environment,
                 pathPrepend,
@@ -75,8 +171,9 @@ internal static class AntigravityUsageReader
         return TryParseQuotaJson(stdout, target);
     }
 
-    private static async Task<(int ExitCode, string? Stdout)> RunUsageCommandAsync(
+    private static async Task<(int ExitCode, string? Stdout)> RunCliCommandAsync(
         string executable,
+        string[] args,
         string workingDirectory,
         IReadOnlyDictionary<string, string?> environment,
         IReadOnlyList<string> pathPrepend,
@@ -90,7 +187,7 @@ internal static class AntigravityUsageReader
         var started = headless
             ? TtyHostSpawner.TryStartHeadlessRedirectedProcess(
                 executable,
-                UsageCommandArgs,
+                args,
                 workingDirectory,
                 environment,
                 pathPrepend,
@@ -100,7 +197,7 @@ internal static class AntigravityUsageReader
                 out _)
             : TtyHostSpawner.TryStartRedirectedProcess(
                 executable,
-                UsageCommandArgs,
+                args,
                 workingDirectory,
                 environment,
                 pathPrepend,

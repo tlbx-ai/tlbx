@@ -18,6 +18,8 @@ public sealed class AndroidDeviceInfo
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? HasCoverDisplay { get; set; }
     public bool ApprovedForSession { get; set; }
+
+    internal AndroidDeviceInfo CopyForSession() => (AndroidDeviceInfo)MemberwiseClone();
 }
 
 public sealed class AndroidDevicesResponse

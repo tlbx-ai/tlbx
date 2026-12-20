@@ -1,7 +1,9 @@
+import { addDesktopActions, getActiveDesktopForPeer, openDesktop } from './desktop';
 import { showAlert } from '../../utils/dialog';
 import { t } from '../i18n';
 import {
-  getSidebarRemotePeers,
+  desktopProtocol,
+  getSidebarServer,
   updateRemotePeerLogin,
   type SidebarRemotePeer,
 } from './remotePeersState';
@@ -58,7 +60,10 @@ export function patchPeerMenu(header: HTMLButtonElement, peer: SidebarRemotePeer
   }
 }
 
-export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
+export function bindPeerMenu(
+  header: HTMLButtonElement,
+  target: string | (() => string | undefined),
+): void {
   let hold: number | undefined;
   let suppressClick = false;
   let originX = 0;
@@ -68,8 +73,11 @@ export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
     hold = undefined;
   };
 
-  const currentPeer = (): SidebarRemotePeer | undefined =>
-    getSidebarRemotePeers().find((p) => p.nodeId === nodeId && canLogOut(p));
+  const onTab = typeof target === 'function';
+  const currentPeer = (): SidebarRemotePeer | undefined => {
+    const nodeId = onTab ? target() : target;
+    return nodeId === undefined ? undefined : getSidebarServer(nodeId);
+  };
 
   const open = (x: number, y: number): void => {
     cancelHold();
@@ -86,19 +94,42 @@ export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
     menu.popover = 'auto';
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', peer.name);
-    const logout = document.createElement('button');
-    logout.type = 'button';
-    logout.setAttribute('role', 'menuitem');
-    logout.textContent = t('settings.security.logout');
-    logout.addEventListener('click', () => {
-      menu.hidePopover();
-      if (!currentPeer()) return;
-      void updateRemotePeerLogin(nodeId, null)
-        .catch(() => false)
-        .then(async (ok) => {
-          if (!ok) await showAlert(t('auth.connectionError'));
-        });
-    });
+    const action = (label: string, run: () => void): void => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.textContent = label;
+      item.addEventListener('click', () => {
+        menu.hidePopover();
+        if (currentPeer()?.nodeId === peer.nodeId) run();
+      });
+      menu.append(item);
+    };
+    const { nodeId } = peer;
+    if (!onTab) {
+      action(t('sidebar.newTerminal'), () => {
+        document.dispatchEvent(new CustomEvent('tlbx-new-session-on-device', { detail: nodeId }));
+      });
+    }
+    const protocol = desktopProtocol(peer);
+    const desktop = getActiveDesktopForPeer(nodeId);
+    if (protocol && !desktop?.visible) {
+      action(onTab ? t('actionGraphs.connect') : protocol.toUpperCase(), () => {
+        if (onTab) header.click();
+        else openDesktop(peer, protocol);
+      });
+    }
+    if (desktop) addDesktopActions(nodeId, action);
+    if (!onTab && nodeId) {
+      action(t('settings.security.logout'), () => {
+        void updateRemotePeerLogin(nodeId, null)
+          .catch(() => false)
+          .then(async (ok) => {
+            if (!ok) await showAlert(t('auth.connectionError'));
+          });
+      });
+    }
+    if (!menu.childElementCount) return;
     menu.addEventListener('keydown', (event) => {
       event.stopPropagation();
       if (event.key === 'Escape') {
@@ -107,19 +138,19 @@ export function bindPeerMenu(header: HTMLButtonElement, nodeId: string): void {
         header.focus({ preventScroll: true });
       }
     });
-    menu.addEventListener('focusout', () => {
+    menu.addEventListener('focusout', (event) => {
+      if (event.relatedTarget instanceof Node && menu.contains(event.relatedTarget)) return;
       if (menu.matches(':popover-open')) menu.hidePopover();
     });
     menu.addEventListener('toggle', () => {
       if (!menu.matches(':popover-open')) menu.remove();
     });
-    menu.append(logout);
     header.after(menu);
     menu.showPopover();
     const rect = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(4, Math.min(x, innerWidth - rect.width - 4))}px`;
     menu.style.top = `${Math.max(4, Math.min(y, innerHeight - rect.height - 4))}px`;
-    logout.focus({ preventScroll: true });
+    menu.querySelector('button')?.focus({ preventScroll: true });
   };
 
   header.addEventListener('contextmenu', (event) => {

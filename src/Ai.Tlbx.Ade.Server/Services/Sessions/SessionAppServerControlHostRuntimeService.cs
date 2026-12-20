@@ -47,6 +47,64 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
     private readonly ConcurrentDictionary<string, HostRuntimeState> _states = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _pendingHandoffEnvelopes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, bool> _pendingForkSessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (string? Agent, string[] AdditionalDirectories)> _sessionLaunchExtras = new(StringComparer.Ordinal);
+
+    public void SetSessionLaunchExtras(string sessionId, string? agent, IReadOnlyList<string>? additionalDirectories)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) return;
+        var cleanAgent = string.IsNullOrWhiteSpace(agent) ? null : agent.Trim();
+        var dirs = additionalDirectories is { Count: > 0 }
+            ? additionalDirectories.Where(static d => !string.IsNullOrWhiteSpace(d)).Select(static d => d.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+            : [];
+        if (cleanAgent is null && dirs.Length == 0)
+        {
+            _sessionLaunchExtras.TryRemove(sessionId, out _);
+            return;
+        }
+        _sessionLaunchExtras[sessionId] = (cleanAgent, dirs);
+    }
+
+    internal static List<string> BuildAntigravityAcpArguments(
+        IReadOnlyList<string>? baseArguments,
+        string? customAgent,
+        IReadOnlyList<string>? additionalDirectories,
+        string? workingDirectory)
+    {
+        var args = baseArguments is not null ? new List<string>(baseArguments) : [];
+        if (!string.IsNullOrWhiteSpace(customAgent))
+        {
+            args.Add("--agent");
+            args.Add(customAgent.Trim());
+        }
+
+        if (additionalDirectories is { Count: > 0 })
+        {
+            var normalizedCwd = !string.IsNullOrWhiteSpace(workingDirectory)
+                ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(workingDirectory))
+                : null;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (normalizedCwd is not null) seen.Add(normalizedCwd);
+
+            foreach (var rawDir in additionalDirectories)
+            {
+                if (string.IsNullOrWhiteSpace(rawDir)) continue;
+                try
+                {
+                    var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rawDir.Trim()));
+                    if (Directory.Exists(full) && seen.Add(full))
+                    {
+                        args.Add("--add-dir");
+                        args.Add(full);
+                    }
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        return args;
+    }
     private readonly ConcurrentDictionary<string, List<AppServerControlHistoryItem>> _handoffHistoryPrefixes = new(StringComparer.Ordinal);
     private readonly SettingsService _settingsService;
     private readonly AcpAgentCatalogService _acpAgentCatalog;
@@ -284,6 +342,12 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         {
             _pendingForkSessions[sessionId] = true;
         }
+    }
+
+    public AppServerControlSwarm? GetSwarm(string sessionId)
+    {
+        if (!_states.TryGetValue(sessionId, out var state)) return null;
+        lock (state.HistoryCacheSync) return state.CachedHistoryWindow?.Session.Swarm;
     }
 
     public AppServerControlHistoryWindowResponse? TryGetCachedHistoryWindow(string sessionId)
@@ -576,6 +640,27 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             state.Status = HostRuntimeStatus.Starting;
             // Native provider attach verifies actual MCP binding. Loaded Codex threads
             // require a scoped idle unsubscribe/resume before new config can take effect.
+            var isAntigravity = string.Equals(profile, "antigravity", StringComparison.Ordinal);
+            if (isAntigravity)
+            {
+                _ = AntigravityUsageReader.CheckVersionWarningOnceAsync(settings, workingDirectory, CancellationToken.None);
+            }
+
+            List<string> ResolveExecutableArguments()
+            {
+                if (!isAntigravity)
+                {
+                    return acpAgent?.Arguments.ToList() ?? [];
+                }
+
+                _sessionLaunchExtras.TryGetValue(sessionId, out var extras);
+                return BuildAntigravityAcpArguments(
+                    acpAgent?.Arguments,
+                    extras.Agent,
+                    extras.AdditionalDirectories,
+                    workingDirectory);
+            }
+
             AppServerControlAttachRuntimeRequest CreateAttach() => new()
                     {
                         SessionId = sessionId,
@@ -587,7 +672,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                         AttachPoint = attachPoint,
                         ExecutablePath = executablePath,
                         AgentName = acpAgent?.Name,
-                        ExecutableArguments = acpAgent?.Arguments.ToList() ?? [],
+                        ExecutableArguments = ResolveExecutableArguments(),
                         EnvironmentVariables = acpAgent?.EnvironmentVariables is { } environment
                             ? new Dictionary<string, string?>(environment, StringComparer.Ordinal) : new(StringComparer.Ordinal),
                         AuthenticationMethodId = acpAgent?.AuthenticationMethodId,
@@ -2703,6 +2788,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             var isHistoryBusy = IsHistoryBusy(updatedHistory);
             var isBusy = IsStateBusyLocked(state, updatedHistory);
             var hasOpenRequest = HasOpenRequest(updatedHistory);
+            if (previousHistory?.Session.Swarm?.Revision != updatedHistory.Session.Swarm?.Revision)
+                notifyStateChanged = true;
             if (wasBusy != isBusy || hadOpenRequest != hasOpenRequest)
             {
                 notifyStateChanged = true;
@@ -2807,7 +2894,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             var isHistoryBusy = IsHistoryBusy(accepted);
             var isBusy = IsStateBusyLocked(state, accepted);
             var hasOpenRequest = HasOpenRequest(accepted);
-            if (wasBusy != isBusy || hadOpenRequest != hasOpenRequest)
+            if (wasBusy != isBusy || hadOpenRequest != hasOpenRequest ||
+                previousHistory?.Session.Swarm?.Revision != accepted.Session.Swarm?.Revision)
             {
                 notifyStateChanged = true;
                 updatedWindow = accepted;
@@ -2853,6 +2941,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
     {
         if (current is not null && patch.LatestSequence < current.LatestSequence) return current;
         var mergedSession = CloneSessionSummary(patch.Session);
+        if (current is not null && current.Thread.ThreadId == patch.Thread.ThreadId)
+            mergedSession.Swarm ??= current.Session.Swarm;
         if (mergedSession.AvailableCommandsOmitted && current is not null)
         {
             mergedSession.AvailableCommands = AppServerControlCommand.CloneMany(current.Session.AvailableCommands);
@@ -3190,6 +3280,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             AgentName = source.AgentName,
             Usage = source.Usage?.Clone(),
             AvailableCommands = AppServerControlCommand.CloneMany(source.AvailableCommands),
+            Swarm = source.Swarm,
             AvailableCommandsOmitted = source.AvailableCommandsOmitted,
             PromptSuggestion = source.PromptSuggestion,
             SupportsSessionList = source.SupportsSessionList,

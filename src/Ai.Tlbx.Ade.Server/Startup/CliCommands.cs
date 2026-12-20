@@ -32,12 +32,6 @@ public static class CliCommands
         }
 
 #if WINDOWS
-        if (args.Length > 0 && args[0] == "computer-use-helper" && OperatingSystem.IsWindows())
-        {
-            Environment.ExitCode = Services.ComputerUse.WindowsComputerUseBackend.RunHelperCli(args[1..]);
-            return true;
-        }
-
         if (args.Length > 0 && args[0] == "computer-use-worker" && OperatingSystem.IsWindows())
         {
             Environment.ExitCode = Services.ComputerUse.WindowsComputerUseBackend.RunWorkerCli(args[1..]);
@@ -115,16 +109,7 @@ public static class CliCommands
                 return true;
             }
 
-            Console.WriteLine($"Downloading {update.LatestVersion}...");
-            var extractedDir = updateService.DownloadUpdateAsync(update).GetAwaiter().GetResult();
-
-            if (string.IsNullOrEmpty(extractedDir))
-            {
-                Console.WriteLine("Failed to download update.");
-                return true;
-            }
-
-            Console.WriteLine("Applying update...");
+            Console.WriteLine($"Downloading and applying {update.LatestVersion}...");
             var settingsService = new SettingsService();
             var applyResult = updateService.ApplyUpdateAsync(settingsService, source: null).GetAwaiter().GetResult();
             if (!applyResult.Success)

@@ -3,6 +3,7 @@ import type {
   AppServerControlHistorySnapshot,
 } from '../../api/client';
 import { computeHistoryVisibleRange } from './historyViewport';
+import { historyPositions } from './historyMeasurements';
 import type {
   HistoryViewportMetrics,
   AppServerControlHistoryEntry,
@@ -385,13 +386,23 @@ export function traceRenderedAppServerControlHistoryWindow(args: {
     args.metrics.clientWidth,
     (entry) => args.resolveEntryHeight(entry),
   );
+  const positions = historyPositions(args.state.snapshot, args.entries);
+  const visible = args.entries.slice(visibleRange.start, visibleRange.end);
+  const orders = visible.flatMap((entry) => {
+    const calls = entry.toolActivityEntries;
+    const last = calls?.[calls.length - 1];
+    return [positions.get(entry.id), last && positions.get(last.id)].filter(
+      (value): value is number => value !== undefined,
+    );
+  });
+  const start = args.state.snapshot.historyWindowStart;
   traceAppServerControlHistoryShow({
     sessionId: args.sessionId,
     historyWindowStart: args.state.snapshot.historyWindowStart,
     historyWindowEnd: args.state.snapshot.historyWindowEnd,
     historyCount: args.state.snapshot.historyCount,
-    visibleStart: args.state.snapshot.historyWindowStart + visibleRange.start,
-    visibleEnd: args.state.snapshot.historyWindowStart + visibleRange.end,
+    visibleStart: orders.length ? Math.min(...orders) - 1 : start,
+    visibleEnd: orders.length ? Math.max(...orders) : start,
     pinnedToBottom: args.state.historyAutoScrollPinned,
   });
 }

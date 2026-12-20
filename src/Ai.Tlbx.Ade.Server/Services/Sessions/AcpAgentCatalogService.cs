@@ -15,7 +15,7 @@ public sealed partial class AcpAgentCatalogService(SettingsService settingsServi
     private static readonly IReadOnlyList<AcpAgentDefinition> BuiltInDefinitions =
     [
         new("grok", "Grok Build", "grok", ["agent", "stdio"], RegistryId: "grok-build"),
-        new("opencode", "OpenCode", "opencode", [], RuntimeKind: "opencode-http", RegistryId: "opencode"),
+        new("opencode", "OpenCode", "opencode", ["acp"], RegistryId: "opencode"),
         new("antigravity", "Google Antigravity", "agy", ["acp"], RegistryId: "antigravity-acp"),
         new("gemini", "Gemini CLI", "gemini", ["--acp"], RegistryId: "gemini"),
         new("copilot", "GitHub Copilot CLI", "copilot", ["--acp"], RegistryId: "github-copilot-cli")

@@ -429,6 +429,13 @@ internal static partial class WindowsComputerUseNative
         using var proc = Process.Start(psi);
     }
 
+    internal static int CaptureByteCount(int width, int height)
+    {
+        if (width <= 0 || height <= 0 || (long)width * height > 64L * 1024 * 1024)
+            throw new InvalidOperationException("Capture exceeds the 64 megapixel limit or has invalid dimensions. Select a smaller area.");
+        return width * height * 4;
+    }
+
     internal static RawScreenCapture Capture(int? monitorIndex, string? windowId, bool activateFirst, ComputerRect? region)
     {
         EnsureDpiAware();
@@ -452,6 +459,7 @@ internal static partial class WindowsComputerUseNative
             }
 
             var winTitle = GetWindowTitle(hwnd);
+            _ = CaptureByteCount(winRect.Width, winRect.Height);
             var rgba = CaptureWindowRgba(hwnd, winRect);
             var screenBounds = winRect;
 
@@ -494,6 +502,7 @@ internal static partial class WindowsComputerUseNative
             captureRect = GetVirtualScreenRect();
         }
 
+        _ = CaptureByteCount(captureRect.Width, captureRect.Height);
         var screenRgba = CaptureScreenRectRgba(captureRect);
         return new RawScreenCapture(screenRgba, captureRect.Width, captureRect.Height, captureRect, null, null);
     }

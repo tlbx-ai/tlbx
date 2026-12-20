@@ -1,4 +1,5 @@
 import type { Session } from '../../types';
+import { isDesktopWorkspaceVisible } from './desktop';
 import { dom } from '../../state';
 import { getSessionHarnessChipLabel } from '../sessionSurface';
 import { getSessionDisplayInfo } from './sessionList';
@@ -18,7 +19,7 @@ export function syncSidebarSessionStructuralClasses(
   // the structural classes derived from session state so hot patches preserve them.
   item.classList.add('session-item', 'two-line', 'spaces-tree-session-item');
   item.tabIndex = 0;
-  item.classList.toggle('active', state.active);
+  item.classList.toggle('active', state.active && !isDesktopWorkspaceVisible());
   item.classList.toggle('spaces-tree-session-item-reorderable', state.reorderable);
   item.classList.toggle('tmux-child', state.child);
   item.classList.toggle('in-layout', state.inLayout);
@@ -103,7 +104,7 @@ export function syncSidebarActiveSessionState(activeSessionId: string | null): b
 
   const items = host.querySelectorAll<HTMLElement>('.session-item[data-session-id]');
   for (const item of items) {
-    const isActive = item.dataset.sessionId === activeSessionId;
+    const isActive = !isDesktopWorkspaceVisible() && item.dataset.sessionId === activeSessionId;
     item.classList.toggle('active', isActive);
     item.setAttribute('aria-current', isActive ? 'true' : 'false');
   }

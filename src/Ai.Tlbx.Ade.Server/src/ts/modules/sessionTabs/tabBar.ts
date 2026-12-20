@@ -2,16 +2,18 @@
  * Session Tab Bar
  *
  * Creates and manages the session bar UI for each session.
- * Tabs: Primary session surface | Files
- * Right-aligned actions: Browser | Share | Git dock toggle
+ * The remote desktop tab sits between Device and Share in the action group.
  */
 
 import type { GitRepoBinding, GitStatusResponse } from '../git/types';
 import { t } from '../i18n';
 import { expandSidebar } from '../sidebar/collapse';
+import { bindPeerMenu } from '../sidebar/remotePeerLogin';
+import { getDesktopTarget } from '../sidebar/remotePeersState';
+import { getSession } from '../../stores';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
 
-export type SessionTabId = 'terminal' | 'agent' | 'files';
+export type SessionTabId = 'terminal' | 'agent' | 'files' | 'desktop';
 
 export type IdeBarActionId = 'git' | 'commands' | 'inputHistory' | 'web' | 'device' | 'share';
 
@@ -61,7 +63,7 @@ const GIT_BUTTON_ICON =
   '<path d="M8.75 18h3a4 4 0 0 0 4-4v-2"></path>' +
   '</svg>';
 
-function getTabLabels(): Record<SessionTabId, string> {
+function getTabLabels(): Record<Exclude<SessionTabId, 'desktop'>, string> {
   return {
     terminal: t('session.terminal'),
     agent: t('sessionTabs.agent'),
@@ -69,7 +71,7 @@ function getTabLabels(): Record<SessionTabId, string> {
   };
 }
 
-function getVisibleTabs(): SessionTabId[] {
+function getVisibleTabs(): Exclude<SessionTabId, 'desktop'>[] {
   return ['terminal', 'agent', 'files'];
 }
 
@@ -640,14 +642,31 @@ export function setInputHistoryClickHandler(
   inputHistoryClickHandler = handler;
 }
 
-export function createTabBar(
-  sessionId: string,
-  onTabSelect: (tab: SessionTabId) => void,
-  initialTab: SessionTabId = 'terminal',
-): HTMLDivElement {
+export function createDesktopTab(
+  getNodeId: () => string | undefined,
+  activate: () => void,
+): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'session-tab ide-bar-btn ide-bar-desktop';
+  button.dataset.tab = 'desktop';
+  button.setAttribute('aria-haspopup', 'menu');
+  const label = createActionLabel('');
+  label.classList.add('session-tab-label');
+  button.append(
+    createActionIcon(
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/></svg>',
+    ),
+    label,
+  );
+  button.addEventListener('click', activate);
+  bindPeerMenu(button, getNodeId);
+  return button;
+}
+
+export function createTabBarShell(): HTMLDivElement {
   const bar = document.createElement('div');
   bar.className = 'session-tab-bar';
-  bar.dataset.sessionId = sessionId;
 
   const expandSidebarBtn = document.createElement('button');
   expandSidebarBtn.type = 'button';
@@ -659,6 +678,16 @@ export function createTabBar(
     expandSidebar();
   });
   bar.appendChild(expandSidebarBtn);
+  return bar;
+}
+
+export function createTabBar(
+  sessionId: string,
+  onTabSelect: (tab: SessionTabId) => void,
+  initialTab: SessionTabId = 'terminal',
+): HTMLDivElement {
+  const bar = createTabBarShell();
+  bar.dataset.sessionId = sessionId;
 
   const cwdSpan = document.createElement('span');
   cwdSpan.className = 'session-cwd';
@@ -724,6 +753,15 @@ export function createTabBar(
   );
   actions.appendChild(deviceBtn);
 
+  actions.appendChild(
+    createDesktopTab(
+      () => getDesktopTarget(getSession(sessionId))?.peer.nodeId,
+      () => {
+        onTabSelect('desktop');
+      },
+    ),
+  );
+
   const shareBtn = createActionButton(
     'share',
     'ide-bar-btn ide-bar-share',
@@ -759,7 +797,12 @@ export function setTabVisible(bar: HTMLDivElement, tabId: SessionTabId, visible:
   if (btn.style.display !== display) btn.style.display = display;
 }
 
-export function setTabLabel(bar: HTMLDivElement, tabId: SessionTabId, label: string): void {
+export function setTabLabel(
+  bar: HTMLDivElement,
+  tabId: SessionTabId,
+  label: string,
+  title = label,
+): void {
   const btn = bar.querySelector<HTMLButtonElement>(`.session-tab[data-tab="${tabId}"]`);
   if (!btn) {
     return;
@@ -770,7 +813,7 @@ export function setTabLabel(bar: HTMLDivElement, tabId: SessionTabId, label: str
     labelNode.textContent = label;
   }
 
-  if (btn.title !== label) btn.title = label;
+  if (btn.title !== title) btn.title = title;
   if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
 }
 

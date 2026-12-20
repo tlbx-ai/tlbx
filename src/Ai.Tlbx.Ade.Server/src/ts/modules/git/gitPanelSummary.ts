@@ -1,5 +1,10 @@
 import type { GitStatusResponse } from './types';
 import { t } from '../i18n';
+import {
+  createExternalLinkIcon,
+  createGitRemoteProviderIcon,
+  parseGitRemotePresentation,
+} from './gitRemote';
 
 interface PillSpec {
   className: string;
@@ -12,6 +17,8 @@ function summarySignature(s: GitStatusResponse): string {
     s.branch,
     s.headHash ?? '',
     s.indexVersion ?? '',
+    s.remoteName ?? '',
+    s.remoteUrl ?? '',
     s.ahead,
     s.behind,
     s.stashCount,
@@ -43,14 +50,18 @@ export function getTotalChangeCount(status: GitStatusResponse): number {
 function ensureSummaryNodes(summaryEl: HTMLElement): {
   titleEl: HTMLElement;
   pillsEl: HTMLElement;
+  metaRowEl: HTMLElement;
   subtitleEl: HTMLElement;
+  remoteLinkEl: HTMLAnchorElement;
 } {
   let titleRow = summaryEl.querySelector<HTMLElement>('.git-panel-summary-title-row');
   let titleEl = summaryEl.querySelector<HTMLElement>('.git-panel-summary-title');
   let pillsEl = summaryEl.querySelector<HTMLElement>('.git-panel-summary-pills');
+  let metaRowEl = summaryEl.querySelector<HTMLElement>('.git-panel-summary-meta');
   let subtitleEl = summaryEl.querySelector<HTMLElement>('.git-panel-summary-subtitle');
+  let remoteLinkEl = summaryEl.querySelector<HTMLAnchorElement>('.git-panel-remote-link');
 
-  if (!titleRow || !titleEl || !pillsEl || !subtitleEl) {
+  if (!titleRow || !titleEl || !pillsEl || !metaRowEl || !subtitleEl || !remoteLinkEl) {
     summaryEl.replaceChildren();
     titleRow = document.createElement('div');
     titleRow.className = 'git-panel-summary-title-row';
@@ -63,13 +74,23 @@ function ensureSummaryNodes(summaryEl: HTMLElement): {
 
     titleRow.append(titleEl, pillsEl);
 
+    metaRowEl = document.createElement('div');
+    metaRowEl.className = 'git-panel-summary-meta';
+
     subtitleEl = document.createElement('div');
     subtitleEl.className = 'git-panel-summary-subtitle';
 
-    summaryEl.append(titleRow, subtitleEl);
+    remoteLinkEl = document.createElement('a');
+    remoteLinkEl.className = 'git-panel-remote-link';
+    remoteLinkEl.target = '_blank';
+    remoteLinkEl.rel = 'noopener noreferrer';
+    remoteLinkEl.hidden = true;
+
+    metaRowEl.append(subtitleEl, remoteLinkEl);
+    summaryEl.append(titleRow, metaRowEl);
   }
 
-  return { titleEl, pillsEl, subtitleEl };
+  return { titleEl, pillsEl, metaRowEl, subtitleEl, remoteLinkEl };
 }
 
 function buildSummaryPills(status: GitStatusResponse): PillSpec[] {
@@ -104,7 +125,7 @@ function buildSummaryPills(status: GitStatusResponse): PillSpec[] {
 }
 
 export function patchSummaryElement(summaryEl: HTMLElement, status: GitStatusResponse): void {
-  const { titleEl, pillsEl, subtitleEl } = ensureSummaryNodes(summaryEl);
+  const { titleEl, pillsEl, metaRowEl, subtitleEl, remoteLinkEl } = ensureSummaryNodes(summaryEl);
 
   const branchText = status.branch || 'HEAD';
   if (titleEl.textContent !== branchText) titleEl.textContent = branchText;
@@ -124,6 +145,7 @@ export function patchSummaryElement(summaryEl: HTMLElement, status: GitStatusRes
     );
   }
 
+  let hasSubtitle = false;
   if (status.repoRoot) {
     const normalized = status.repoRoot.replace(/\\/g, '/');
     const repoName =
@@ -131,8 +153,38 @@ export function patchSummaryElement(summaryEl: HTMLElement, status: GitStatusRes
     subtitleEl.hidden = false;
     if (subtitleEl.textContent !== repoName) subtitleEl.textContent = repoName;
     subtitleEl.title = status.repoRoot;
+    hasSubtitle = true;
   } else {
     subtitleEl.hidden = true;
     subtitleEl.textContent = '';
   }
+
+  const remote = parseGitRemotePresentation(status.remoteUrl);
+  if (remote) {
+    const remoteSig = `${remote.provider}|${remote.href}|${remote.displayLabel}|${status.remoteName ?? ''}`;
+    remoteLinkEl.hidden = false;
+    if (remoteLinkEl.dataset.signature !== remoteSig) {
+      remoteLinkEl.dataset.signature = remoteSig;
+      remoteLinkEl.href = remote.href;
+      const remoteNameSuffix = status.remoteName ? ` (${status.remoteName})` : '';
+      const tooltip = `${remote.providerLabel}${remoteNameSuffix}: ${remote.href}`;
+      remoteLinkEl.title = tooltip;
+      remoteLinkEl.setAttribute('aria-label', tooltip);
+      const labelSpan = document.createElement('span');
+      labelSpan.className = 'git-panel-remote-label';
+      labelSpan.textContent = remote.displayLabel;
+      remoteLinkEl.replaceChildren(
+        createGitRemoteProviderIcon(remote.provider),
+        labelSpan,
+        createExternalLinkIcon(),
+      );
+    }
+  } else {
+    remoteLinkEl.hidden = true;
+    delete remoteLinkEl.dataset.signature;
+    remoteLinkEl.removeAttribute('href');
+    remoteLinkEl.replaceChildren();
+  }
+
+  metaRowEl.hidden = !hasSubtitle && !remote;
 }

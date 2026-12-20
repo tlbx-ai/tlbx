@@ -78,8 +78,20 @@ public class Program
 
     public static async Task Main(string[] args)
     {
+        if (args is ["--computer-terminal-client", var token])
+        {
+            Environment.ExitCode = await Services.ComputerUse.ComputerTerminalClient.RunAsync(token).ConfigureAwait(false);
+            return;
+        }
+
+        if (args is ["--computer-ocr-worker"])
+        {
+            Environment.ExitCode = Services.ComputerUse.ComputerOcrWorker.Run();
+            return;
+        }
+
         var isPreflightStartup = args.Any(static a => string.Equals(a, "--preflight-startup", StringComparison.OrdinalIgnoreCase));
-        var isCliSubcommand = args.Length > 0 && args[0] is "mcp" or "mcp-process-worker" or "connect-worker" or "computer-use-helper" or "computer-use-worker";
+        var isCliSubcommand = args.Length > 0 && args[0] is "mcp" or "mcp-process-worker" or "connect-worker" or "computer-use-worker";
         var skipEventLog = isPreflightStartup || isCliSubcommand;
         try
         {
@@ -453,6 +465,7 @@ public class Program
         EndpointSetup.DetectCodeSigning();
 
         Services.Secrets.VaultEndpoints.Map(app, settingsService, authService);
+        Services.Secrets.SecretPromptEndpoints.Map(app);
         AuthEndpoints.MapAuthEndpoints(app, settingsService, authService);
         Services.Connect.ConnectEndpoints.MapConnectEndpoints(app);
         Services.Voice.VoiceEndpoints.MapVoiceEndpoints(app, settingsService);
@@ -541,6 +554,7 @@ public class Program
             browserUiBridge);
         Ai.Tlbx.Ade.Server.Services.Android.AndroidDeviceEndpoints.Map(app);
         Ai.Tlbx.Ade.Server.Services.ComputerUse.ComputerUseEndpoints.Map(app);
+Ai.Tlbx.Ade.Server.Services.Elevated.ElevatedExecutionEndpoints.Map(app);
         var mainBrowserService = app.Services.GetRequiredService<MainBrowserService>();
         EndpointSetup.MapWebSocketMiddleware(
             app,

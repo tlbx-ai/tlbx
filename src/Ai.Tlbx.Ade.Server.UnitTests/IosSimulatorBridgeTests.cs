@@ -88,6 +88,62 @@ public sealed class IosSimulatorBridgeTests
     }
 
     [Fact]
+    public void PairedIphoneControlRequiresAnActiveDeveloperDigitizer()
+    {
+        const string payload = """
+            {"result":{"devices":[
+              {
+                "identifier":"13af6215-701b-41fd-b632-d9f7f06daeeb",
+                "hardwareProperties":{"deviceType":"iPhone","udid":"0011-AABB"},
+                "connectionProperties":{"pairingState":"paired","tunnelState":"connected","transportType":"wired"},
+                "deviceProperties":{"name":"Lab phone","developerModeStatus":"enabled"},
+                "capabilities":[{"featureIdentifier":"com.apple.coredevice.feature.remote.hid.digitizer"}]
+              },
+              {
+                "hardwareProperties":{"deviceType":"iPhone","udid":"0022-CCDD"},
+                "connectionProperties":{"pairingState":"unpaired","transportType":"wired"}
+              },
+              {
+                "hardwareProperties":{"deviceType":"iPhone","udid":"0033-EEFF","reality":"simulated"},
+                "connectionProperties":{"pairingState":"paired","tunnelState":"connected"}
+              }
+            ]}}
+            """;
+        var target = Assert.Single(IosMacDeviceService.ParsePhones(payload));
+        Assert.Equal("ios-dev:0011-AABB", target.Serial);
+        Assert.True(target.ToDevice().SupportsTouchControl);
+        Assert.False(target.ToDevice().ApprovedForSession);
+
+        foreach (var missing in new[] { "digitizer", "enabled", "connected", "identifier" })
+        {
+            var phone = Assert.Single(IosMacDeviceService.ParsePhones(payload.Replace(missing, "unknown", StringComparison.Ordinal)));
+            Assert.False(phone.ToDevice().SupportsTouchControl);
+            Assert.Equal("device", phone.ToDevice().State);
+        }
+    }
+
+    [Fact]
+    public void ScaledIphoneFeedPreservesTouchPixelsAcrossOrientationChanges()
+    {
+        Assert.Equal((828, 1792), IphoneInput.UsbTouchSize((828, 1792), 540, 1168));
+        Assert.Equal((1792, 828), IphoneInput.UsbTouchSize((828, 1792), 1168, 540));
+        Assert.Throws<InvalidDataException>(() => IphoneInput.UsbTouchSize((828, 1792), 640, 480));
+        var hold = new AndroidBatchStep { Action = "tap", X = 630, Y = 1404, DurationMs = 800 };
+        Assert.Equal("touch 828 1792 630 1404 630 1404 800", IphoneInput.BuildCommand(hold, 828, 1792));
+    }
+
+    [Fact]
+    public void IphoneKeyboardEncodesCompleteHidReportsOrRejectsTheWholeString()
+    {
+        static string Keys(string text) => IphoneInput.BuildCommand(new AndroidBatchStep { Action = "text", Text = text }, 0, 0);
+
+        Assert.Equal("keys 260 536 24 534 40 31", Keys("Aüß\r\n2"));
+        Assert.Throws<ArgumentException>(() => Keys("prefix\0suffix"));
+        Assert.Throws<ArgumentException>(() => Keys("prefix☀"));
+        Assert.Throws<ArgumentException>(() => Keys(new string('a', 513)));
+    }
+
+    [Fact]
     public void SerialHelpersIdentifySimulatorAndPhysicalIosDevices()
     {
         Assert.True(IosMacDeviceService.IsIosSerial("ios-sim:1234"));

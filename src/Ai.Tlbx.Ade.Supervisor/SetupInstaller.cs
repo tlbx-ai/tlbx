@@ -17,7 +17,10 @@ public sealed record SetupRequest(
     bool OpenBrowser,
     bool MigrateLegacy,
     string? InstallRootOverride = null,
-    string? SettingsDirectoryOverride = null);
+    string? SettingsDirectoryOverride = null)
+{
+    internal bool KeepServiceManager { get; init; }
+}
 
 /// <summary>
 /// Cross-platform compiled C# self-installer (tlbx setup / tlbx uninstall).
@@ -184,7 +187,12 @@ public static class SetupInstaller
             RetryFileOperation(() => File.Copy(sourceSupervisor, tmpSup, overwrite: true), log);
             if (!OperatingSystem.IsWindows()) Require("chmod", ["+x", tmpSup]);
 
-            StopExistingRuntime(installRoot, isSystemMode, log);
+            if (!request.KeepServiceManager)
+            {
+                if (OperatingSystem.IsLinux() && !isSystemMode && request.MigrateLegacy)
+                    LegacyMigration.CheckForConflictingSystemUnit();
+                StopExistingRuntime(installRoot, isSystemMode, log);
+            }
             if (request.MigrateLegacy)
             {
                 LegacyMigration.MigrateAndCleanup(settingsDir, isSystemMode, log, preserveOriginals: true);
@@ -221,6 +229,10 @@ public static class SetupInstaller
             TlbxRuntimeLayout.AtomicWriteVersionPointer(TlbxRuntimeLayout.GetPreviousPointerPath(installRoot), previous);
         }
         TlbxRuntimeLayout.AtomicWriteVersionPointer(currentPath, version);
+
+        // An unprivileged process launched by a system unit cannot retire that unit.
+        // Its caller starts the supervisor under the original service instead.
+        if (request.KeepServiceManager) return 0;
 
         // Register PATH / CLI shim, desktop launcher / tray, and OS service or user autostart.
         RegisterCliLink(installRoot, targetSupervisor, isSystemMode, log);
@@ -730,7 +742,7 @@ public static class SetupInstaller
 
     private static int RunQuiet(string fileName, string[] args) => RunQuiet(fileName, args, out _);
 
-    private static int RunQuiet(string fileName, string[] args, out string output)
+    internal static int RunQuiet(string fileName, string[] args, out string output)
     {
         output = string.Empty;
         try

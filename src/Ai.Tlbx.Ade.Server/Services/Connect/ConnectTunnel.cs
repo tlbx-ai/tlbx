@@ -124,7 +124,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
             await SendEnvelopeAsync(new ConnectEnvelope { Type = "pong", Id = message.Id }, _lifetime.Token);
             return;
         }
-        if (message.Type is "ws-data" or "ws-close")
+        if (message.Type is "ws-data" or "ws-close" or "ws-ack")
         {
             await DispatchSocketAsync(message, rawPayload, _lifetime.Token);
             return;
@@ -291,7 +291,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         // meaningful sign-out. Mark only password-backed peer responses.
         if (preview is null && response.IsSuccessStatusCode
             && ((method == "POST" && destination.AbsolutePath is "/api/auth/login" or "/api/auth/logout")
-                || message.Path is "/api/sessions?localOnly=true" or "/api/computer/snapshot"))
+                || message.Path is "/api/sessions?localOnly=true" or "/api/computer/snapshot" or "/api/elevated/snapshot"))
             headers[AuthService.AuthRequiredHeaderName] = _session.GetToken() is null ? "true" : "false";
         if (response.Headers.Location is { IsAbsoluteUri: true } location && location.Authority == destination.Authority)
             headers["Location"] = location.PathAndQuery;
@@ -422,8 +422,15 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         var builder = new UriBuilder(destination) { Scheme = "wss" };
         var socket = new ClientWebSocket();
         var gzipSocket = string.Equals(message.AcceptBodyEncoding, "gzip", StringComparison.OrdinalIgnoreCase);
+        var desktopFlowControl = message.DesktopFlowControl == true && preview is null
+            && destination.AbsolutePath == "/ws/desktop";
+        var macVnc = desktopFlowControl && OperatingSystem.IsMacOS() &&
+            destination.Query.StartsWith("?protocol=vnc&viewWidth=", StringComparison.Ordinal);
+        var desktopWindow = macVnc ? ConnectWebSocketRelay.MacVncWindow :
+            desktopFlowControl ? ConnectWebSocketRelay.DesktopWindow : 0;
         var owner = new ConnectWebSocketRelay(socket, message.Id, SendEnvelopeAsync, MaximumBody,
-            gzipOutbound: gzipSocket, sendBinary: _binaryFrames ? SendBinaryEnvelopeAsync : null);
+            gzipOutbound: gzipSocket, sendBinary: _binaryFrames ? SendBinaryEnvelopeAsync : null,
+            desktopWindow: desktopWindow, adaptiveGzip: macVnc);
         var registered = false;
         var started = false;
         try
@@ -451,7 +458,11 @@ internal sealed class ConnectTunnel : IAsyncDisposable
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
             await socket.ConnectAsync(builder.Uri, timeout.Token);
-            await SendEnvelopeAsync(new ConnectEnvelope { Type = "ws-opened", Id = message.Id, Protocol = socket.SubProtocol }, ct);
+            await SendEnvelopeAsync(new ConnectEnvelope
+            {
+                Type = "ws-opened", Id = message.Id, Protocol = socket.SubProtocol,
+                DesktopFlowControl = desktopFlowControl ? true : null
+            }, ct);
             owner.ReceiveTask = ReceiveSocketAsync(message.Id, owner, token);
             started = true;
         }
@@ -483,7 +494,10 @@ internal sealed class ConnectTunnel : IAsyncDisposable
     internal (Uri Destination, ConnectPreviewClient? Preview) ResolveDestination(ConnectEnvelope message)
     {
         if (message.Surface is null or "main")
-            return (ConnectRequestPolicy.ResolvePath(_origin, message.Path), null);
+        {
+            var method = string.Equals(message.Type, "http", StringComparison.Ordinal) ? message.Method : null;
+            return (ConnectRequestPolicy.ResolvePath(_origin, message.Path, method), null);
+        }
         if (message.Surface != "preview" || _previewOrigin is null)
             throw new InvalidDataException("Unsupported Connect surface.");
         var destination = ConnectRequestPolicy.ResolvePreviewPath(_previewOrigin, message.Path, message.PreviewRouteKey);

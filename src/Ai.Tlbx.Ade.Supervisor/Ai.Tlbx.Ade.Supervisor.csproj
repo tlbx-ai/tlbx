@@ -53,6 +53,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Ai.Tlbx.Ade.Common\Ai.Tlbx.Ade.Common.csproj" />
+    <!-- The migration runs before the server exists. Use the same signed-release verifier. -->
+    <Compile Include="../Ai.Tlbx.Ade.Server/Services/Updates/UpdateVerification.cs" Link="Verification/UpdateVerification.cs" />
+    <Compile Include="../Ai.Tlbx.Ade.Server/Models/Update/VersionManifest.cs" Link="Verification/VersionManifest.cs" />
+    <Compile Include="../Ai.Tlbx.Ade.Server/Services/Updates/VersionManifestContext.cs" Link="Verification/VersionManifestContext.cs" />
   </ItemGroup>
 
   <ItemGroup>

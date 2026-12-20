@@ -33,6 +33,7 @@ export type BootstrapResponse = Schemas['BootstrapResponse'];
 export type BootstrapLoginResponse = Schemas['BootstrapLoginResponse'];
 
 // Sessions
+export type AppServerControlSwarm = Schemas['AppServerControlSwarm'];
 export type SessionInfoDto = Omit<Schemas['SessionInfoDto'], 'notes' | 'topic'> & {
   appServerControlOnly?: boolean;
   profileHint?: string | null;

@@ -237,9 +237,157 @@ internal static class GitCommandRunner
         }
 
         response = ParseStatus(repoRoot, stdout);
-        response.IndexVersion = await GetIndexVersionAsync(repoRoot).ConfigureAwait(false);
+        var indexVersionTask = GetIndexVersionAsync(repoRoot);
+        var remoteTask = GetPrimaryRemoteAsync(repoRoot);
+        await Task.WhenAll(indexVersionTask, remoteTask).ConfigureAwait(false);
+        response.IndexVersion = await indexVersionTask.ConfigureAwait(false);
+        var (remoteName, remoteUrl) = await remoteTask.ConfigureAwait(false);
+        response.RemoteName = remoteName;
+        response.RemoteUrl = remoteUrl;
         response.ReadAt = DateTimeOffset.UtcNow;
         return response;
+    }
+
+    internal static async Task<(string? Name, string? WebUrl)> GetPrimaryRemoteAsync(string repoRoot)
+    {
+        var (exitCode, stdout, _) = await RunGitAsync(repoRoot, "remote", "get-url", "origin").ConfigureAwait(false);
+        if (exitCode == 0)
+        {
+            var webUrl = TryNormalizeRemoteWebUrl(stdout.Trim());
+            if (webUrl is not null)
+            {
+                return ("origin", webUrl);
+            }
+        }
+
+        var (listExit, listOut, _) = await RunGitAsync(repoRoot, "remote").ConfigureAwait(false);
+        if (listExit != 0)
+        {
+            return (null, null);
+        }
+
+        foreach (var rawName in listOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var name = rawName.Trim();
+            if (name.Length == 0 || string.Equals(name, "origin", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var (urlExit, urlOut, _) = await RunGitAsync(repoRoot, "remote", "get-url", name).ConfigureAwait(false);
+            if (urlExit == 0)
+            {
+                var webUrl = TryNormalizeRemoteWebUrl(urlOut.Trim());
+                if (webUrl is not null)
+                {
+                    return (name, webUrl);
+                }
+            }
+        }
+
+        return (null, null);
+    }
+
+    internal static string? TryNormalizeRemoteWebUrl(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return null;
+        }
+
+        var trimmed = rawUrl.Trim();
+
+        // Standard URI schemes: https://, http://, ssh://, git://
+        if (trimmed.Contains("://", StringComparison.Ordinal))
+        {
+            if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+            {
+                return null;
+            }
+
+            var scheme = uri.Scheme.ToLowerInvariant();
+            if (scheme is not ("https" or "http" or "ssh" or "git"))
+            {
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(uri.Host))
+            {
+                return null;
+            }
+
+            var normalizedScheme = scheme == "http" ? "http" : "https";
+            var path = TrimGitSuffix(uri.AbsolutePath);
+
+            // Azure DevOps ssh://git@ssh.dev.azure.com/v3/org/project/repo -> https://dev.azure.com/org/project/_git/repo
+            if (string.Equals(uri.Host, "ssh.dev.azure.com", StringComparison.OrdinalIgnoreCase))
+            {
+                return FormatAzureDevOpsWebUrl(path);
+            }
+
+            var includePort = scheme is "http" or "https" && !uri.IsDefaultPort && uri.Port > 0;
+            var authority = includePort ? $"{uri.Host}:{uri.Port.ToString(CultureInfo.InvariantCulture)}" : uri.Host;
+            return $"{normalizedScheme}://{authority}{path}";
+        }
+
+        // Reject Windows drive paths (e.g. C:\repos\foo) and local filesystem paths (/srv/git/foo)
+        if (trimmed.StartsWith("/", StringComparison.Ordinal) || trimmed.StartsWith("\\", StringComparison.Ordinal) ||
+            (trimmed.Length >= 2 && char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':'))
+        {
+            return null;
+        }
+
+        // SCP-style SSH: [user@]host:path (e.g. git@github.com:owner/repo.git)
+        var colonIndex = trimmed.IndexOf(":", StringComparison.Ordinal);
+        if (colonIndex <= 0 || colonIndex >= trimmed.Length - 1)
+        {
+            return null;
+        }
+
+        var hostPart = trimmed[..colonIndex];
+        var atIndex = hostPart.LastIndexOf("@", StringComparison.Ordinal);
+        if (atIndex >= 0)
+        {
+            hostPart = hostPart[(atIndex + 1)..];
+        }
+
+        hostPart = hostPart.Trim();
+        if (hostPart.Length == 0 ||
+            !hostPart.Contains('.', StringComparison.Ordinal) ||
+            hostPart.Contains('/', StringComparison.Ordinal) ||
+            hostPart.Contains('\\', StringComparison.Ordinal) ||
+            hostPart.Contains(' ', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var repoPath = "/" + TrimGitSuffix(trimmed[(colonIndex + 1)..].TrimStart('/'));
+        if (string.Equals(hostPart, "ssh.dev.azure.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return FormatAzureDevOpsWebUrl(repoPath);
+        }
+
+        return $"https://{hostPart}{repoPath}";
+    }
+
+    private static string TrimGitSuffix(string path)
+    {
+        var cleaned = path.TrimEnd('/');
+        if (cleaned.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
+        {
+            cleaned = cleaned[..^4].TrimEnd('/');
+        }
+        return cleaned;
+    }
+
+    private static string? FormatAzureDevOpsWebUrl(string path)
+    {
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length >= 4 && string.Equals(segments[0], "v3", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"https://dev.azure.com/{segments[1]}/{segments[2]}/_git/{segments[3]}";
+        }
+        return null;
     }
 
     internal static async Task<string?> GetCommittedHeadAsync(string root)

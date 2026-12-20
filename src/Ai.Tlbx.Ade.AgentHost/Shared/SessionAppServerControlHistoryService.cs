@@ -767,6 +767,10 @@ public sealed partial class SessionAppServerControlHistoryService
             state.Thread.Goal = goal.Clone();
         ApplySessionState(state, appServerControlEvent);
         ApplyThreadState(state, appServerControlEvent);
+        if (previousThreadId != state.Thread.ThreadId) state.Session.Swarm = null;
+        if (appServerControlEvent.AgentMetadataUpdated?.SwarmChange is { } change)
+            state.Session.Swarm = ApplySwarmChange(state.Session.Swarm, change, appServerControlEvent.ItemId ?? appServerControlEvent.EventId);
+
 
         if (previousThreadId != state.Thread.ThreadId || appServerControlEvent.TurnStarted is not null ||
             appServerControlEvent.TurnCompleted is { State: not "completed" })
@@ -1064,7 +1068,7 @@ public sealed partial class SessionAppServerControlHistoryService
 
         target.Provider = source.Provider;
 
-        CopySessionSummary(target.Session, source.Session);
+        CopySessionSummary(target.Session, source.Session, target.Thread.ThreadId == source.Thread.ThreadId);
         CopyThreadSummary(target.Thread, source.Thread);
         CopyTurnSummary(target.CurrentTurn, source.CurrentTurn);
         CopyQuickSettingsSummary(target.QuickSettings, source.QuickSettings);
@@ -1212,7 +1216,7 @@ public sealed partial class SessionAppServerControlHistoryService
             GeneratedAt = state.Session.LastEventAt ?? appServerControlEvent.CreatedAt,
             LatestSequence = latestSequence,
             HistoryCount = state.HistoryEntries.Count,
-            Session = CloneSessionSummaryForPatch(state.Session, includeCommands),
+            Session = CloneSessionSummaryForPatch(state.Session, includeCommands, appServerControlEvent.AgentMetadataUpdated?.SwarmChange is not null),
             Thread = CloneThreadSummary(state.Thread),
             CurrentTurn = CloneTurnSummary(state.CurrentTurn),
             QuickSettings = CloneQuickSettingsSummaryForPatch(state.QuickSettings, includeQuickSettingsOptions),
@@ -1958,6 +1962,7 @@ public sealed partial class SessionAppServerControlHistoryService
             AgentMetadataUpdated = source.AgentMetadataUpdated is null ? null : new AppServerControlProviderAgentMetadataPayload
             {
                 AgentName = source.AgentMetadataUpdated.AgentName,
+                SwarmChange = source.AgentMetadataUpdated.SwarmChange,
                 Usage = source.AgentMetadataUpdated.Usage?.Clone(),
                 PromptSuggestion = source.AgentMetadataUpdated.PromptSuggestion,
                 AvailableCommands = source.AgentMetadataUpdated.AvailableCommands is null ? null : AppServerControlCommand.CloneMany(source.AgentMetadataUpdated.AvailableCommands),
@@ -2147,8 +2152,40 @@ public sealed partial class SessionAppServerControlHistoryService
         UpdatedAt = source.UpdatedAt
     };
 
-    private static AppServerControlSessionSummary CloneSessionSummaryForPatch(AppServerControlSessionSummary source, bool includeCommands) => new()
+    internal static AppServerControlSwarm? ApplySwarmChange(AppServerControlSwarm? current, SwarmChange change, string id)
     {
+        if (current?.Revision == id) return current;
+        var ended = current is not null && current.Workers.Count > 0 &&
+            current.Workers.All(static w => w.State is "ended" or "failed");
+        if (change.Action == "title")
+        {
+            if (change.Failed || change.Title.Length == 0) return current;
+            return current is null || ended ? new(id, id, change.Title, []) :
+                current with { Title = change.Title, Revision = id };
+        }
+
+        // Completion of add only acknowledges the launch. A kill is not a verdict on the work.
+        if (change.Action == "add" && (current is null || (ended && current.Workers.All(static w => w.State == "ended")))) current = new(id, id, "", []);
+        if (current is null) return null;
+        var workers = current.Workers.ToList();
+        var index = workers.FindIndex(w => string.Equals(w.Name, change.Name, StringComparison.Ordinal));
+        if (change.Action == "add")
+        {
+            var worker = new AppServerControlSwarmWorker(change.Name, change.Brief, change.Failed ? "failed" : "started");
+            if (index >= 0) workers[index] = worker;
+            else workers.Add(worker);
+        }
+        else if (change.Action == "kill" && index >= 0)
+        {
+            workers[index] = workers[index] with { State = change.Failed ? "stopFailed" : "ended" };
+        }
+        else return current;
+        return current with { Revision = id, Workers = workers };
+    }
+
+    private static AppServerControlSessionSummary CloneSessionSummaryForPatch(AppServerControlSessionSummary source, bool includeCommands, bool includeSwarm) => new()
+    {
+        Swarm = includeSwarm ? source.Swarm : null,
         AgentName = source.AgentName,
         Usage = source.Usage?.Clone(),
         AvailableCommands = includeCommands ? AppServerControlCommand.CloneMany(source.AvailableCommands) : [],
@@ -2172,6 +2209,7 @@ public sealed partial class SessionAppServerControlHistoryService
             AgentName = source.AgentName,
             Usage = source.Usage?.Clone(),
             AvailableCommands = AppServerControlCommand.CloneMany(source.AvailableCommands),
+            Swarm = source.Swarm,
             AvailableCommandsOmitted = source.AvailableCommandsOmitted,
             PromptSuggestion = includeSuggestion ? source.PromptSuggestion : null,
             SupportsSessionList = source.SupportsSessionList,
@@ -2186,8 +2224,9 @@ public sealed partial class SessionAppServerControlHistoryService
         };
     }
 
-    private static void CopySessionSummary(AppServerControlSessionSummary target, AppServerControlSessionSummary source)
+    private static void CopySessionSummary(AppServerControlSessionSummary target, AppServerControlSessionSummary source, bool sameThreadPatch = false)
     {
+        if (!sameThreadPatch || source.Swarm is not null) target.Swarm = source.Swarm;
         target.AgentName = source.AgentName;
         target.PromptSuggestion = source.PromptSuggestion;
         target.Usage = source.Usage?.Clone();

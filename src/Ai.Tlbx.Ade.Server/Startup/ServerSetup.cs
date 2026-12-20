@@ -119,6 +119,7 @@ public static class ServerSetup
         builder.Services.AddSingleton(settingsService);
         builder.Services.AddSingleton(_ => new Services.Secrets.SecretVault(
             settingsService.SettingsDirectory, settingsService.SecretStorage));
+        builder.Services.AddSingleton<Services.Secrets.SecretPromptService>();
         Services.Mcp.TlbxMcpEndpoints.AddServices(builder.Services);
         builder.Services.AddSingleton(runtimeOptions);
         builder.Services.AddSingleton(runtimeOptions.ServiceIdentity);
@@ -159,6 +160,7 @@ public static class ServerSetup
         builder.Services.AddSingleton<Services.Android.IosMacDeviceService>();
         builder.Services.AddSingleton<Services.Android.AndroidDeviceService>();
         builder.Services.AddSingleton<Services.ComputerUse.ComputerUseService>();
+        builder.Services.AddSingleton<Services.Elevated.ElevatedExecutionService>();
         builder.Services.AddSingleton<Services.Android.DeviceStreamWebSocketHandler>();
         builder.Services.AddSingleton<Ai.Tlbx.Ade.Server.Services.Mcp.McpSessionEnvironmentTracker>();
         builder.Services.AddSingleton<SessionLayoutStateService>();

@@ -99,6 +99,134 @@ export function applyCanonicalAppServerControlDelta(
   return requiresWindowRefresh;
 }
 
+export type HistoryRange = { startIndex: number; count: number };
+
+// Retain only the evicted edge and its boundary row. A delta, refresh or
+// hidden-session compaction replaces the array and releases the cache key.
+// The edge has its own array so repeated swaps never form a chain.
+const previousEdges = new WeakMap<
+  AppServerControlHistoryItem[],
+  { width: number; snapshot: AppServerControlHistorySnapshot }
+>();
+
+function rememberHistoryEdge(
+  current: AppServerControlHistorySnapshot,
+  next: AppServerControlHistorySnapshot,
+  width: number,
+): void {
+  const droppedPrefix = next.historyWindowStart > current.historyWindowStart;
+  if (!droppedPrefix && next.historyWindowEnd >= current.historyWindowEnd) return;
+  const start = droppedPrefix ? current.historyWindowStart : next.historyWindowEnd - 1;
+  const end = droppedPrefix ? next.historyWindowStart + 1 : current.historyWindowEnd;
+  const edge = {
+    ...current,
+    historyWindowStart: start,
+    historyWindowEnd: end,
+    history: current.history.slice(
+      start - current.historyWindowStart,
+      end - current.historyWindowStart,
+    ),
+  };
+  retainWindowSummaries(edge);
+  previousEdges.set(next.history, { width, snapshot: edge });
+}
+
+export function previousHistorySlice(
+  current: AppServerControlHistorySnapshot,
+  slice: HistoryRange,
+  width: number,
+  revision: string,
+): AppServerControlHistorySnapshot | null {
+  const cached = previousEdges.get(current.history);
+  if (!cached || cached.width !== width || !sameHistoryVersion(current, cached.snapshot))
+    return null;
+  const edge = cached.snapshot;
+  const offset = slice.startIndex - edge.historyWindowStart;
+  if (offset < 0 || offset + slice.count > edge.history.length) return null;
+  return {
+    ...current,
+    windowRevision: revision,
+    historyWindowStart: slice.startIndex,
+    historyWindowEnd: slice.startIndex + slice.count,
+    history: edge.history.slice(offset, offset + slice.count),
+    items: edge.items,
+    requests: edge.requests,
+  };
+}
+
+// A one-row overlap verifies the boundary. A gap, a partial response or
+// a changed sequence requires an authoritative read of the desired window.
+export function missingHistorySlice(
+  current: AppServerControlHistorySnapshot,
+  target: HistoryRange,
+): HistoryRange | null {
+  const { historyWindowStart: start, historyWindowEnd: end } = current;
+  if (current.history.length !== end - start || !current.history.length) return null;
+  const from = target.startIndex,
+    to = from + target.count;
+  if (from < start && to <= end && to > start + 1)
+    return { startIndex: from, count: start - from + 1 };
+  if (to > end && from >= start && from < end - 1)
+    return { startIndex: end - 1, count: to - end + 1 };
+  return null;
+}
+
+function sameHistoryVersion(
+  current: AppServerControlHistorySnapshot,
+  incoming: AppServerControlHistorySnapshot,
+): boolean {
+  return (
+    incoming.sessionId === current.sessionId &&
+    incoming.thread.threadId === current.thread.threadId &&
+    incoming.latestSequence === current.latestSequence &&
+    incoming.historyCount === current.historyCount
+  );
+}
+
+export function mergeHistorySlice(
+  current: AppServerControlHistorySnapshot,
+  incoming: AppServerControlHistorySnapshot,
+  target: HistoryRange,
+  cacheWidth: number | null,
+): AppServerControlHistorySnapshot | null {
+  const slice = missingHistorySlice(current, target);
+  if (
+    !slice ||
+    !sameHistoryVersion(current, incoming) ||
+    incoming.historyWindowStart !== slice.startIndex ||
+    incoming.historyWindowEnd !== slice.startIndex + slice.count ||
+    incoming.history.length !== slice.count
+  )
+    return null;
+  const from = target.startIndex,
+    to = from + target.count;
+  const prepend = from < current.historyWindowStart;
+  const boundary = incoming.history[prepend ? incoming.history.length - 1 : 0];
+  const known = current.history[prepend ? 0 : current.history.length - 1];
+  if (!known || boundary?.entryId !== known.entryId) return null;
+  const history = prepend
+    ? incoming.history.concat(current.history.slice(1, to - current.historyWindowStart))
+    : current.history.slice(from - current.historyWindowStart, -1).concat(incoming.history);
+  if (
+    history.length !== target.count ||
+    new Set(history.map((row) => row.entryId)).size !== history.length
+  )
+    return null;
+  const merged = {
+    ...incoming,
+    history,
+    historyWindowStart: from,
+    historyWindowEnd: to,
+    hasOlderHistory: from > 0,
+    hasNewerHistory: to < incoming.historyCount,
+    items: upsertSnapshotItems(current.items, incoming.items, []),
+    requests: upsertSnapshotRequests(current.requests, incoming.requests, []),
+  };
+  retainWindowSummaries(merged);
+  if (cacheWidth !== null) rememberHistoryEdge(current, merged, cacheWidth);
+  return merged;
+}
+
 function retainWindowSummaries(snapshot: AppServerControlHistorySnapshot): void {
   const itemIds = new Set(
     snapshot.history.flatMap((entry) => (entry.itemId ? [entry.itemId] : [])),

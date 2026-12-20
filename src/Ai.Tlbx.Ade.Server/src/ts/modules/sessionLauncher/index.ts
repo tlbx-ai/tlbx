@@ -64,6 +64,7 @@ import {
   type LauncherBookmarkItem,
   type LauncherRenderProviderDef,
 } from './launcherRender';
+import { createAntigravityAgentPicker } from './antigravityAgentPicker';
 
 export type LauncherProvider = string;
 export type LauncherLaunchMode = 'new' | 'resume';
@@ -118,6 +119,7 @@ export interface SessionLauncherSelection {
   tuiCommand?: string | null;
   workingDirectory: string | null;
   resumeThreadId?: string | null;
+  agent?: string | null;
   target: SessionLauncherTarget;
   bookmarkEntry?: LaunchEntry | null;
   bookmarkPeerNodeId?: string | null;
@@ -251,11 +253,12 @@ function getLauncherTargetWarning(target: SessionLauncherTarget): string | null 
 
 export async function openSessionLauncher(
   preset?: string,
+  peerId?: string,
 ): Promise<SessionLauncherSelection | null> {
   if (activeLauncherPromise) {
     return null;
   }
-  activeLauncherPromise = openSessionLauncherInternal(preset);
+  activeLauncherPromise = openSessionLauncherInternal(preset, peerId);
   try {
     return await activeLauncherPromise;
   } finally {
@@ -266,21 +269,26 @@ export async function openSessionLauncher(
 /* eslint-disable complexity, max-lines-per-function -- modal controller coordinates keyboard navigation, async directory loading, and cached places in one closure. */
 async function openSessionLauncherInternal(
   preset?: string,
+  peerId?: string,
 ): Promise<SessionLauncherSelection | null> {
+  const initialPeers = peerId ? await fetchScopeBoxPeers() : [];
+  if (peerId && !initialPeers.some((peer) => peer.nodeId === peerId))
+    throw new Error(t('auth.connectionError'));
+  const initialId = peerId ? 'peer:' + peerId : LOCAL_TARGET_ID;
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay session-launcher-overlay';
     overlay.innerHTML = buildLauncherModalShellHtml();
 
-    const cachedInstallations = getCachedInstallations();
+    const cachedInstallations = peerId ? null : getCachedInstallations();
     const rememberedProvider = getRememberedSessionLauncherProvider() ?? 'terminal';
-    const openingPresetPath = preset ?? resolveOpeningPresetPath();
-    const cachedHome = getCachedHomeDefaults(LOCAL_TARGET_ID);
-    const cachedRoots = getCachedTargetRoots(LOCAL_TARGET_ID) ?? [];
+    const openingPresetPath = preset ?? (peerId ? undefined : resolveOpeningPresetPath());
+    const cachedHome = getCachedHomeDefaults(initialId);
+    const cachedRoots = getCachedTargetRoots(initialId) ?? [];
     const initialCandidatePath =
       openingPresetPath ?? cachedHome?.startPath ?? cachedHome?.homePath ?? '';
     const cachedInitialListing = initialCandidatePath
-      ? getCachedDirectoryListing(LOCAL_TARGET_ID, initialCandidatePath)
+      ? getCachedDirectoryListing(initialId, initialCandidatePath)
       : null;
 
     const state: LauncherState = {
@@ -303,8 +311,8 @@ async function openSessionLauncherInternal(
       loadingMessage: null,
       error: null,
       requestToken: 0,
-      targets: buildSessionLauncherTargets(getLaunchableHubMachines()),
-      selectedTargetId: LOCAL_TARGET_ID,
+      targets: buildSessionLauncherTargets(getLaunchableHubMachines(), initialPeers),
+      selectedTargetId: initialId,
       selectedProvider: rememberedProvider,
       surfaceMode: getRememberedSurfaceMode(rememberedProvider),
       agentControllerInstallations: cachedInstallations ?? [],
@@ -319,6 +327,7 @@ async function openSessionLauncherInternal(
     const bookmarksPaneEl = requireEl('[data-role="bookmarks-pane"]');
     const targetsEl = requireEl('[data-role="targets"]');
     const providersEl = requireEl('[data-role="providers"]');
+    const agyAgentPicker = createAntigravityAgentPicker(providersEl);
     const providerHintEl = requireEl('[data-role="provider-hint"]');
     const addressBarEl = requireEl('[data-role="address-bar"]');
     const address = bindAddressBar(
@@ -380,7 +389,7 @@ async function openSessionLauncherInternal(
       return filterLauncherDirectoryEntries(state.entries, state.filterQuery);
     }
 
-    let scopeBoxPeers: ScopeBoxPeerInfo[] = [];
+    let scopeBoxPeers: ScopeBoxPeerInfo[] = initialPeers;
     const remoteBookmarksByPeer = new Map<string, LaunchEntry[]>();
 
     function collectAllBookmarkItems(): LauncherBookmarkItem[] {
@@ -439,6 +448,12 @@ async function openSessionLauncherInternal(
         surfaceMode: effectiveMode,
         isProviderSupported: (provider) => isProviderSupportedOnTarget(provider, target),
         providersLoading: !state.providersLoaded,
+      });
+      agyAgentPicker.sync({
+        provider: state.selectedProvider,
+        surfaceMode: effectiveMode,
+        workingDirectory: state.currentPath,
+        peerNodeId: target.kind === 'hub' ? target.id : null,
       });
 
       const warning = getLauncherTargetWarning(target);
@@ -748,6 +763,7 @@ async function openSessionLauncherInternal(
         tuiCommand: effectiveSurfaceMode === 'tui' ? (activeDef.tuiCommand ?? null) : null,
         workingDirectory,
         resumeThreadId: options?.resumeThreadId?.trim() || null,
+        agent: activeDef.provider === 'antigravity' ? agyAgentPicker.getSelectedAgent() : null,
         target,
       });
     }
@@ -1172,7 +1188,7 @@ async function openSessionLauncherInternal(
     // Background revalidation (non-blocking)
     void loadSelectedTargetBrowser(getSelectedTarget(), openingPresetPath);
     void refreshHubState().catch(() => {});
-    void fetchScopeBoxPeers().then((peers) => {
+    void (peerId ? Promise.resolve(initialPeers) : fetchScopeBoxPeers()).then((peers) => {
       scopeBoxPeers = peers;
       renderTargets();
       for (const peer of peers) {

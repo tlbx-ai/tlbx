@@ -4090,6 +4090,51 @@
           }
         }
       },
+      "AppServerControlSwarm": {
+        "required": [
+          "id",
+          "revision",
+          "title",
+          "workers"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "workers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppServerControlSwarmWorker"
+            }
+          }
+        }
+      },
+      "AppServerControlSwarmWorker": {
+        "required": [
+          "name",
+          "brief",
+          "state"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "brief": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
       "AppServerControlTerminalReplayStep": {
         "required": [
           "kind",
@@ -6842,6 +6887,7 @@
           "showChangelogAfterUpdate",
           "showUpdateNotification",
           "computerUseEnabled",
+          "allowElevatedExecution",
           "updateChannel",
           "language",
           "managerBarButtons",
@@ -7156,6 +7202,9 @@
             "type": "boolean"
           },
           "computerUseEnabled": {
+            "type": "boolean"
+          },
+          "allowElevatedExecution": {
             "type": "boolean"
           },
           "updateChannel": {
@@ -8061,6 +8110,7 @@
       },
       "SessionSupervisorInfoDto": {
         "required": [
+          "swarm",
           "state",
           "profile",
           "needsAttention",
@@ -8080,6 +8130,16 @@
         ],
         "type": "object",
         "properties": {
+          "swarm": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AppServerControlSwarm"
+              }
+            ]
+          },
           "state": {
             "type": "string"
           },
@@ -9628,6 +9688,21 @@
               "null",
               "string"
             ]
+          },
+          "agent": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "additionalDirectories": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
           },
           "backgroundTask": {
             "type": [

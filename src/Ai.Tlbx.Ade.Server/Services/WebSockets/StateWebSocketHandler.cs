@@ -38,6 +38,8 @@ public sealed class StateWebSocketHandler
     private readonly ManagerBarQueueService _managerBarQueueService;
     private readonly SessionDraftSyncService _sessionDraftSyncService;
     private readonly Services.ComputerUse.ComputerUseService? _computerUseService;
+    private readonly Services.Elevated.ElevatedExecutionService? _elevatedExecutionService;
+    private readonly Services.Secrets.SecretPromptService? _secretPromptService;
     private readonly Services.Connect.ConnectV3Service? _connectV3Service;
     private readonly Services.Connect.ConnectV3PeerSessionService? _peerSessionService;
     private readonly TerminalNotificationDeliveryService _terminalNotificationDeliveryService;
@@ -65,7 +67,9 @@ public sealed class StateWebSocketHandler
         BrowserUiBridge? browserUiBridge = null,
         Services.ComputerUse.ComputerUseService? computerUseService = null,
         Services.Connect.ConnectV3Service? connectV3Service = null,
-        Services.Connect.ConnectV3PeerSessionService? peerSessionService = null)
+        Services.Connect.ConnectV3PeerSessionService? peerSessionService = null,
+        Services.Elevated.ElevatedExecutionService? elevatedExecutionService = null,
+        Services.Secrets.SecretPromptService? secretPromptService = null)
     {
         _sessionManager = sessionManager;
         _telemetry = telemetry;
@@ -83,6 +87,8 @@ public sealed class StateWebSocketHandler
         _managerBarQueueService = managerBarQueueService;
         _sessionDraftSyncService = sessionDraftSyncService;
         _computerUseService = computerUseService;
+        _elevatedExecutionService = elevatedExecutionService;
+        _secretPromptService = secretPromptService;
         _connectV3Service = connectV3Service;
         _peerSessionService = peerSessionService;
         _terminalNotificationDeliveryService = terminalNotificationDeliveryService;
@@ -546,6 +552,45 @@ public sealed class StateWebSocketHandler
             SendMergedComputerUseSnapshot();
         }
 
+        void SendMergedElevatedSnapshot()
+        {
+            if (shareAccess is not null || isSizeControlOnly || _elevatedExecutionService is null) return;
+            var elSnapshot = _elevatedExecutionService.GetSnapshot();
+            if (_peerSessionService is not null)
+            {
+                var remoteItems = _peerSessionService.GetRemoteElevatedItems();
+                if (remoteItems.Count > 0)
+                {
+                    elSnapshot.Items.AddRange(remoteItems);
+                }
+            }
+            _ = SendJsonAsync(elSnapshot, AppJsonContext.Default.ElevatedSnapshotMessage);
+        }
+
+        void OnElevatedStateChanged(Services.Elevated.ElevatedStateMessage msg)
+        {
+            if (shareAccess is not null || isSizeControlOnly) return;
+            _ = SendJsonAsync(msg, AppJsonContext.Default.ElevatedStateMessage);
+        }
+
+        void OnRemoteElevatedStatesChanged()
+        {
+            SendMergedElevatedSnapshot();
+        }
+
+        void SendSecretPromptSnapshot()
+        {
+            if (shareAccess is not null || isSizeControlOnly || _secretPromptService is null) return;
+            var spSnapshot = _secretPromptService.GetSnapshot();
+            _ = SendJsonAsync(spSnapshot, AppJsonContext.Default.SecretPromptSnapshotMessage);
+        }
+
+        void OnSecretPromptStateChanged(Services.Secrets.SecretPromptStateMessage msg)
+        {
+            if (shareAccess is not null || isSizeControlOnly) return;
+            _ = SendJsonAsync(msg, AppJsonContext.Default.SecretPromptStateMessage);
+        }
+
         if (shareAccess is null && !isSizeControlOnly)
         {
             _sessionDraftSyncService.OnDraftChanged += OnPromptDraftChanged;
@@ -553,9 +598,18 @@ public sealed class StateWebSocketHandler
             {
                 _computerUseService.OnStateChanged += OnComputerUseStateChanged;
             }
+            if (_elevatedExecutionService is not null)
+            {
+                _elevatedExecutionService.OnStateChanged += OnElevatedStateChanged;
+            }
+            if (_secretPromptService is not null)
+            {
+                _secretPromptService.OnStateChanged += OnSecretPromptStateChanged;
+            }
             if (_peerSessionService is not null)
             {
                 _peerSessionService.ComputerUseStatesChanged += OnRemoteComputerUseStatesChanged;
+                _peerSessionService.ElevatedStatesChanged += OnRemoteElevatedStatesChanged;
             }
         }
 
@@ -761,6 +815,14 @@ public sealed class StateWebSocketHandler
                     {
                         SendMergedComputerUseSnapshot();
                     }
+                    if (_elevatedExecutionService is not null)
+                    {
+                        SendMergedElevatedSnapshot();
+                    }
+                    if (_secretPromptService is not null)
+                    {
+                        SendSecretPromptSnapshot();
+                    }
                 }
             }
 
@@ -852,9 +914,18 @@ public sealed class StateWebSocketHandler
                 {
                     _computerUseService.OnStateChanged -= OnComputerUseStateChanged;
                 }
+                if (_elevatedExecutionService is not null)
+                {
+                    _elevatedExecutionService.OnStateChanged -= OnElevatedStateChanged;
+                }
+                if (_secretPromptService is not null)
+                {
+                    _secretPromptService.OnStateChanged -= OnSecretPromptStateChanged;
+                }
                 if (_peerSessionService is not null)
                 {
                     _peerSessionService.ComputerUseStatesChanged -= OnRemoteComputerUseStatesChanged;
+                    _peerSessionService.ElevatedStatesChanged -= OnRemoteElevatedStatesChanged;
                 }
             }
             _terminalNotificationDeliveryService.NotificationReady -= OnTerminalNotification;

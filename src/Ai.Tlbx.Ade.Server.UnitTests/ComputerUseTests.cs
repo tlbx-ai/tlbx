@@ -105,9 +105,8 @@ public sealed class ComputerUseTests
         try
         {
             var settingsService = new SettingsService(tempDir);
-            var allowlist = new SessionPathAllowlistService();
             var backend = new FakeComputerUseBackend();
-            using var svc = new ComputerUseService(settingsService, allowlist, backend, new ComputerUseOcrService(), TimeSpan.FromMilliseconds(50));
+            using var svc = new ComputerUseService(settingsService, backend, TimeSpan.FromMilliseconds(50));
             var stateEvents = new List<ComputerSessionStateMessage>();
             svc.OnStateChanged += msg => stateEvents.Add(msg);
 
@@ -119,7 +118,7 @@ public sealed class ComputerUseTests
             settings.ComputerUseEnabled = true;
             settingsService.Save(settings);
 
-            using var waitingSvc = new ComputerUseService(settingsService, allowlist, backend, new ComputerUseOcrService(), TimeSpan.FromSeconds(5));
+            using var waitingSvc = new ComputerUseService(settingsService, backend, TimeSpan.FromSeconds(5));
             var waitEvents = new List<ComputerSessionStateMessage>();
             waitingSvc.OnStateChanged += msg => waitEvents.Add(msg);
             var waitingTask = waitingSvc.ListWindowsAsync("sess-wait", null, null, false, requireApproval: true, CancellationToken.None);
@@ -148,10 +147,9 @@ public sealed class ComputerUseTests
                 DrawGrid = true,
                 DrawMarks = true
             }, requireApproval: true, CancellationToken.None);
-            Assert.True(File.Exists(cap.FilePath));
+            Assert.NotEmpty(Convert.FromBase64String(Assert.Single(cap.McpImages!).Data));
             Assert.Equal("image/jpeg", cap.MimeType);
             Assert.NotNull(cap.McpImages);
-            Assert.Single(cap.McpImages);
             Assert.NotNull(cap.Marks);
             Assert.Equal(2, cap.Marks.Count);
 
@@ -205,9 +203,8 @@ public sealed class ComputerUseTests
             settings.ComputerUseEnabled = true;
             settingsService.Save(settings);
 
-            var allowlist = new SessionPathAllowlistService();
             var backend = new FakeComputerUseBackend();
-            using var svc = new ComputerUseService(settingsService, allowlist, backend, new ComputerUseOcrService(), TimeSpan.FromMilliseconds(50));
+            using var svc = new ComputerUseService(settingsService, backend, TimeSpan.FromMilliseconds(50));
 
             // Approve with preferredMonitorIndex = 1 and protectSensitiveWindows = true (default)
             var approval = svc.SetSessionApproval("sess-v2", approved: true, preferredMonitorIndex: 1, protectSensitiveWindows: true);
@@ -294,8 +291,22 @@ public sealed class ComputerUseTests
         Assert.Contains("computer_batch", ops);
         Assert.Equal("computer", TlbxMcpCatalog.ClassifyDomain("computer_batch"));
         Assert.Equal("computer", TlbxMcpCatalog.ClassifyDomain("computer_ui_tree"));
-        var batchOp = TlbxMcpApiTools.Operations().Single(static o => o.Name == "computer_batch");
-        Assert.Contains("faster model", batchOp.Description, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("computer_see", ops);
+        Assert.Contains("computer_watch", ops);
+        Assert.Contains("computer_do", ops);
+    }
+
+    [Fact]
+    public void CompactRowsRespectActionLimitAndKeepInputLiteral()
+    {
+        var request = new ComputerDoRequest { Ops = ["fill $1|$2"], Rows = [["Field", "click #7 | $1"]] };
+        var expanded = request.Expand(mac: false);
+        Assert.Equal("click_anchor", expanded.Actions[0].Action);
+        Assert.Equal("Field", expanded.Actions[0].Text);
+        Assert.Equal("text_input", expanded.Actions[3].Action);
+        Assert.Equal("click #7 | $1", expanded.Actions[3].Text);
+        request.Rows = Enumerable.Repeat(new[] { "Field", "Value" }, 11).ToArray();
+        Assert.Throws<ArgumentException>(() => request.Expand(mac: false));
     }
 
     private sealed class FakeComputerUseBackend : IComputerUseBackend

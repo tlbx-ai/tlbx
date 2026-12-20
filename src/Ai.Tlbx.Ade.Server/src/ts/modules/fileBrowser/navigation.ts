@@ -114,8 +114,10 @@ export class BrowserNavigation {
       const button = pickerPart(toolbar, '[data-action="' + action + '"]') as HTMLButtonElement;
       button.dataset.browserNavigation = action;
       button.addEventListener('click', () => {
-        if (action === 'refresh') void this.refresh();
-        else void this.navigateAction(action);
+        if (action === 'refresh') {
+          this.places.activate();
+          void this.refresh();
+        } else void this.navigateAction(action);
       });
       this.buttons.set(action, button);
     }

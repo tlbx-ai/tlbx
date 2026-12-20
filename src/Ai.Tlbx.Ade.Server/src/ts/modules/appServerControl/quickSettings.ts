@@ -402,7 +402,8 @@ export function getAppServerControlStartupState(sessionId: string): AppServerCon
   const state = sessionStates.get(sessionId);
   if (state?.resuming) return 'resuming';
   if (state?.startupFailed) return 'failed';
-  return state?.runtime?.initialTarget ? 'ready' : 'loading';
+  // A previous connection's first snapshot cannot authorize a send while reattaching.
+  return state?.runtime?.initialTarget && state.runtime.target?.connected ? 'ready' : 'loading';
 }
 
 export function waitForAppServerControlSessionReady(sessionId: string): Promise<void> {
