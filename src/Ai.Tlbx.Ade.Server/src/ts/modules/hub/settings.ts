@@ -76,13 +76,31 @@ let bound = false;
 const DEFAULT_LINK_SERVER_URL = 'https://lnk.tlbx.ai';
 const LINK_SERVER_STORAGE_KEY = 'tlbx.link.serverUrl';
 
+function sanitizeLinkServerUrl(raw: string | null | undefined): string {
+  const trimmed = raw?.trim();
+  if (!trimmed) return DEFAULT_LINK_SERVER_URL;
+  try {
+    const parsed = new URL(trimmed);
+    const isLoopback =
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === '[::1]';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
+      return DEFAULT_LINK_SERVER_URL;
+    }
+    return parsed.origin;
+  } catch {
+    return DEFAULT_LINK_SERVER_URL;
+  }
+}
+
 function getConfiguredLinkServerUrl(): string {
   const input = document.getElementById('swarm-server-url') as HTMLInputElement | null;
   const fromInput = input?.value.trim();
-  if (fromInput) return fromInput.replace(/\/+$/, '');
+  if (fromInput) return sanitizeLinkServerUrl(fromInput);
   try {
     const saved = localStorage.getItem(LINK_SERVER_STORAGE_KEY)?.trim();
-    if (saved) return saved.replace(/\/+$/, '');
+    if (saved) return sanitizeLinkServerUrl(saved);
   } catch {
     // Ignore storage errors
   }
@@ -90,9 +108,9 @@ function getConfiguredLinkServerUrl(): string {
 }
 
 function saveConfiguredLinkServerUrl(url: string): void {
-  const clean = url.trim().replace(/\/+$/, '');
+  const clean = sanitizeLinkServerUrl(url);
   try {
-    if (!clean || clean === DEFAULT_LINK_SERVER_URL) {
+    if (clean === DEFAULT_LINK_SERVER_URL) {
       localStorage.removeItem(LINK_SERVER_STORAGE_KEY);
     } else {
       localStorage.setItem(LINK_SERVER_STORAGE_KEY, clean);
@@ -360,16 +378,17 @@ function mobilePairingTarget(
 }
 
 function syncPortalLink(serverUrl: string): void {
+  const safeUrl = sanitizeLinkServerUrl(serverUrl);
   const serverInput = document.getElementById('swarm-server-url') as HTMLInputElement | null;
-  if (serverInput && !serverInput.value) serverInput.value = serverUrl;
+  if (serverInput && !serverInput.value) serverInput.value = safeUrl;
   const readonlyServer = byId('link-server-readonly-value');
-  if (readonlyServer) readonlyServer.textContent = serverUrl;
+  if (readonlyServer) readonlyServer.textContent = safeUrl;
   const portalLink = byId('link-open-portal') as HTMLAnchorElement | null;
   if (!portalLink) return;
-  portalLink.href = serverUrl;
+  portalLink.setAttribute('href', safeUrl);
   const labelNode = portalLink.firstChild;
   if (labelNode?.nodeType === Node.TEXT_NODE) {
-    labelNode.textContent = `Open ${formatServerHost(serverUrl)} `;
+    labelNode.textContent = `Open ${formatServerHost(safeUrl)} `;
   }
 }
 
@@ -732,7 +751,8 @@ export function bindHubSettings(): void {
 
   byId('swarm-server-url')?.addEventListener('change', (evt) => {
     const input = evt.currentTarget as HTMLInputElement;
-    const url = input.value.trim() || DEFAULT_LINK_SERVER_URL;
+    const url = sanitizeLinkServerUrl(input.value);
+    input.value = url;
     saveConfiguredLinkServerUrl(url);
     syncPortalLink(url);
   });
