@@ -27900,6 +27900,275 @@ button.tree-expand {
   }
 }
 
+/* Session scheduling uses the agent workspace palette in all themes. */
+.session-automation-dialog {
+  --text-primary: var(--workspace-reading-text-primary, #d4d7e8);
+  --text-secondary: var(--workspace-reading-text-secondary, #a0a4b8);
+  box-sizing: border-box;
+  width: min(540px, calc(100vw - 24px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  background: var(--bg-elevated-opaque);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  box-shadow: 0 16px 64px #0008;
+  font: 13px/1.45 var(--font-ui);
+}
+
+.session-automation-dialog::backdrop {
+  background: #0006;
+}
+
+.session-automation-dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+
+.session-automation-dialog [hidden],
+.sidebar-automation-list[hidden] {
+  display: none !important;
+}
+
+.session-automation-dialog header,
+.session-automation-dialog footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+}
+
+.session-automation-dialog header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.session-automation-dialog h2 {
+  margin: 0 0 2px;
+  font: 600 16px/1.35 var(--font-ui);
+}
+
+.session-automation-dialog header > div {
+  min-width: 0;
+}
+
+.automation-session {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.automation-session,
+.automation-stats,
+.automation-hint {
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.automation-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.automation-body > * {
+  flex-shrink: 0;
+}
+
+.automation-body p {
+  margin: 0;
+}
+
+.automation-body label,
+.automation-pause {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  font-weight: 500;
+}
+
+.automation-body :is(input:not([type='checkbox']), textarea, select) {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  font: inherit;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.automation-body textarea {
+  min-height: 80px;
+  resize: vertical;
+}
+
+.session-automation-dialog :focus-visible,
+.automation-buttons button:focus-visible,
+.sidebar-automation-toggle:focus-visible {
+  outline: 2px solid var(--btn-primary);
+  outline-offset: 1px;
+}
+
+.automation-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px 16px;
+}
+
+.automation-inline,
+.automation-body .automation-toggle,
+.automation-times,
+.automation-times > span,
+.automation-daily {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.automation-inline select {
+  flex: 1 0 58%;
+}
+
+.automation-body .automation-toggle {
+  cursor: pointer;
+}
+
+.automation-toggle input {
+  margin: 0;
+  accent-color: var(--btn-primary);
+}
+
+.automation-pause:has(.automation-quiet-times[hidden]) {
+  align-self: stretch;
+  align-items: center;
+  padding-top: 21px;
+}
+
+.automation-daily,
+.automation-limits .automation-hint {
+  grid-column: 1 / -1;
+}
+
+.automation-times,
+.automation-daily {
+  flex-wrap: wrap;
+}
+
+.automation-daily + .automation-pause {
+  grid-column: 2;
+}
+
+.automation-daily:not([hidden]) + .automation-pause {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 0;
+}
+
+.automation-times > span:only-child button {
+  display: none;
+}
+
+.automation-preview {
+  min-height: 18px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.automation-limits {
+  border-top: 1px solid var(--border-color);
+  padding-top: 12px;
+  row-gap: 5px;
+}
+
+.session-automation-dialog footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--border-color);
+  flex-wrap: wrap;
+}
+
+.session-automation-dialog button {
+  cursor: pointer;
+  font: inherit;
+}
+
+.session-automation-dialog footer button {
+  padding: 8px 14px;
+  font-weight: 500;
+}
+
+.session-automation-dialog :is(.automation-close, .automation-remove, .automation-daily button) {
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.session-automation-dialog .automation-close {
+  padding: 0;
+  font-size: 23px;
+  width: 32px;
+  flex-shrink: 0;
+}
+
+.session-automation-dialog .automation-add {
+  color: var(--btn-primary);
+}
+
+.session-automation-dialog .automation-remove,
+.session-automation-dialog [role='alert'] {
+  color: var(--accent-red);
+}
+
+.session-automation-dialog .automation-remove {
+  margin-inline-end: auto;
+}
+
+.session-automation-dialog button:disabled,
+.automation-buttons button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+@media (max-width: 500px) {
+  .automation-grid:not(.automation-limits) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .automation-daily + .automation-pause {
+    grid-column: 1;
+    padding-top: 0;
+  }
+
+  .session-automation-dialog :is(header, footer, .automation-body) {
+    padding: 12px;
+  }
+
+  .session-automation-dialog footer button {
+    padding: 8px 10px;
+  }
+
+  .automation-body :is(input, select, textarea) {
+    font-size: 16px;
+  }
+}
+
 /* Independent native Goal editor: the normal composer retains its own draft. */
 .modal-overlay > .modal.agent-goal-editor {
   width: min(94vw, 620px);
@@ -29469,6 +29738,87 @@ button.tree-expand {
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sidebar-server-heading {
+  display: flex;
+  align-items: center;
+}
+
+.sidebar-server-heading:has(.sidebar-automation-toggle) .sidebar-peer-header {
+  min-width: 0;
+  width: auto;
+}
+
+.sidebar-automation-toggle,
+.automation-buttons button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  color: var(--sidebar-readable-muted-text-color);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.sidebar-automation-toggle {
+  width: 22px;
+  height: 20px;
+  margin-right: 5px;
+  font: 700 11px/1 var(--font-ui);
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+}
+
+.sidebar-automation-toggle:hover,
+.sidebar-automation-toggle[aria-expanded='true'],
+.automation-buttons button:hover {
+  background: color-mix(in srgb, var(--btn-primary) 20%, transparent);
+  color: var(--sidebar-readable-text-color);
+}
+
+.sidebar-automation-list {
+  border-inline-start: 2px solid var(--btn-primary);
+  margin: 2px 0;
+}
+
+.automation-buttons {
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin-right: 26px;
+}
+
+.automation-buttons button {
+  width: 24px;
+  height: 26px;
+}
+
+.automation-buttons svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+
+.automation-buttons .icon {
+  font-size: 14px;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .sidebar-automation-toggle {
+    width: 32px;
+    height: 30px;
+  }
+
+  .automation-buttons {
+    margin-right: 0;
+  }
+
+  .automation-buttons button {
+    width: 34px;
+    height: 40px;
+  }
 }
 
 .sidebar-peer-category {

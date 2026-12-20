@@ -22,6 +22,8 @@ import type {
   MidTermSettingsUpdate,
   CreateSessionRequest,
   SessionInfoDto,
+  SessionAutomationConfig,
+  SessionAutomationView,
   WorkerBootstrapRequest,
   WorkerBootstrapResponse,
   ProviderResumeCatalogEntryDto,
@@ -625,6 +627,35 @@ export async function setSessionBookmark(
     params: { path: { id } },
     body: { bookmarkId },
   });
+}
+
+export async function sessionAutomation(
+  id: string,
+  action:
+    | { type: 'get' | 'remove' }
+    | { type: 'save' | 'preview'; config: SessionAutomationConfig }
+    | { type: 'pause'; paused: boolean },
+  signal?: AbortSignal,
+): Promise<SessionAutomationView> {
+  const suffix =
+    action.type === 'pause'
+      ? `/pause?paused=${String(action.paused)}`
+      : action.type === 'preview'
+        ? '/preview'
+        : '';
+  const methods = { get: 'GET', remove: 'DELETE', save: 'PUT', preview: 'POST', pause: 'POST' };
+  const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/automation${suffix}`, {
+    method: methods[action.type],
+    ...(signal ? { signal } : {}),
+    ...('config' in action
+      ? {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(action.config),
+        }
+      : {}),
+  });
+  if (!response.ok) await throwApiProblem(response, 'Could not update session automation.');
+  return (await response.json()) as SessionAutomationView;
 }
 
 export async function setSessionNotes(id: string, notes: string | null): Promise<SessionInfoDto> {

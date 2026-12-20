@@ -24,11 +24,14 @@ public sealed partial class SessionUpdateStateService
     private static readonly TimeSpan RestoredAgentStartTimeout = TimeSpan.FromSeconds(6);
     private readonly string _statePath;
     private readonly SessionControlStateService? _sessionControlState;
+    private readonly ManagerBarQueueService? _queue;
 
-    public SessionUpdateStateService(SettingsService settingsService, SessionControlStateService? sessionControlState = null)
+    public SessionUpdateStateService(SettingsService settingsService, SessionControlStateService? sessionControlState = null,
+        ManagerBarQueueService? queue = null)
         : this(settingsService.SettingsDirectory)
     {
         _sessionControlState = sessionControlState;
+        _queue = queue;
     }
 
     public SessionUpdateStateService(string settingsDirectory)
@@ -69,6 +72,10 @@ public sealed partial class SessionUpdateStateService
         ArgumentNullException.ThrowIfNull(gitWatcher);
 
         var decorations = CaptureSessionDecorations(sessionManager, gitWatcher, fullUpdate ? resolveProviderResumeState : null);
+        if (_queue is not null)
+        {
+            await _queue.CaptureAutomationsForUpdateAsync(decorations, ct).ConfigureAwait(false);
+        }
         var state = new SessionUpdateState
         {
             SavedAt = DateTimeOffset.UtcNow,
@@ -170,6 +177,20 @@ public sealed partial class SessionUpdateStateService
         }
 
         DeleteStateFile();
+    }
+
+    internal async Task CancelAutomationUpdateAsync()
+    {
+        if (_queue?.CancelAutomationUpdate() != true) return;
+        // A failed handoff must not arm a stale schedule on an unrelated future restart.
+        var state = await LoadAsync(CancellationToken.None).ConfigureAwait(false);
+        if (state is null || state.Sessions.TrueForAll(static s => s.Automation is null)) return;
+        foreach (var session in state.Sessions) session.Automation = null;
+        foreach (var resume in state.PendingResumeSessions)
+        {
+            if (resume.Decoration is { } decoration) decoration.Automation = null;
+        }
+        await PersistAsync(state, CancellationToken.None).ConfigureAwait(false);
     }
 
     internal static string? TryBuildResumeCommand(
@@ -1025,6 +1046,10 @@ public sealed partial class SessionUpdateStateService
         }
         sessionManager.SetWorkspacePath(targetSessionId, decoration.WorkspacePath);
         sessionManager.SetSurface(targetSessionId, decoration.Surface);
+        if (decoration.AppServerControlOnly && decoration.Automation is { } checkpoint)
+        {
+            _queue?.RestoreAutomation(targetSessionId, checkpoint);
+        }
 
         if (decoration.Hidden)
         {
@@ -1454,6 +1479,9 @@ public sealed class SessionUpdateState
     public SessionLayoutState? Layout { get; set; }
 }
 
+public sealed record SessionAutomationCheckpoint(
+    SessionAutomationConfig Config, SessionAutomationStatus Status, DateTimeOffset? Nominal);
+
 public sealed class SessionDecorationState
 {
     public string SessionId { get; set; } = "";
@@ -1473,6 +1501,8 @@ public sealed class SessionDecorationState
     public string? Surface { get; set; }
     public bool AgentControlled { get; set; }
     public bool AppServerControlOnly { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SessionAutomationCheckpoint? Automation { get; set; }
     public string? ProfileHint { get; set; }
     public string? AppServerControlResumeThreadId { get; set; }
     public string? AppServerControlResumePermissionMode { get; set; }

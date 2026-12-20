@@ -93,6 +93,7 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
 
     public async Task DiscoverExistingSessionsAsync(
         TtyHostSessionManager sessionManager,
+        Func<string, bool>? isRestoringAutomation = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(sessionManager);
@@ -109,6 +110,7 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
                 continue;
             }
 
+            var scheduled = session.AppServerControlOnly && isRestoringAutomation?.Invoke(session.Id) == true;
             if (_hostRuntime.MayHaveRecoverableHost(session.Id))
             {
                 try
@@ -116,6 +118,7 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
                     if (await _hostRuntime.RecoverExistingHostAsync(session.Id, profile, session, ct: ct).ConfigureAwait(false))
                     {
                         recovered++;
+                        continue;
                     }
                 }
                 catch (Exception ex)
@@ -124,10 +127,11 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
                     await _hostRuntime.DetachAsync(session.Id, ct).ConfigureAwait(false);
                 }
 
-                continue;
+                if (!scheduled) continue;
             }
 
-            if (session.AppServerControlOnly && !string.IsNullOrWhiteSpace(session.AppServerControlResumeThreadId))
+            // Before the first scheduled prompt a fresh controller may not yet have a native thread ID.
+            if (scheduled || (session.AppServerControlOnly && !string.IsNullOrWhiteSpace(session.AppServerControlResumeThreadId)))
             {
                 pendingAutoResume.Add(session);
             }
@@ -790,6 +794,12 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
 
         return await _hostRuntime.StartTurnAsync(sessionId, request, ct).ConfigureAwait(false);
     }
+
+    internal bool IsAutomationIdle(string sessionId) => _hostRuntime.IsAutomationIdle(sessionId);
+
+    internal Task<bool> TryStartAutomationTurnAsync(
+        string sessionId, string prompt, Func<bool> stillDue, CancellationToken ct) =>
+        _hostRuntime.TryStartAutomationTurnAsync(sessionId, prompt, stillDue, ct);
 
     public async Task<AppServerControlTurnStartResponse> SendComposerTurnAsync(
         string sessionId,

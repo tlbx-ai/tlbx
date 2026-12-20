@@ -277,6 +277,8 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(ManagerBarQueueEntryDto))]
 [JsonSerializable(typeof(List<ManagerBarQueueEntryDto>))]
 [JsonSerializable(typeof(ManagerBarQueueEnqueueRequest))]
+[JsonSerializable(typeof(SessionAutomationConfig))]
+[JsonSerializable(typeof(SessionAutomationView))]
 [JsonSerializable(typeof(InputHistoryEntry))]
 [JsonSerializable(typeof(List<InputHistoryEntry>))]
 [JsonSerializable(typeof(InputHistoryListResponse))]

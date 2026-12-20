@@ -444,6 +444,7 @@ public class Program
 #pragma warning disable IDISP013 // Update capture intentionally runs during the app lifetime before restart.
         var sessionGitMetadata = app.Services.GetRequiredService<SessionGitMetadataService>();
         var updateAgentHosts = app.Services.GetRequiredService<SessionAppServerControlHostRuntimeService>();
+        updateService.AfterFailedUpdateAsync = sessionUpdateStateService.CancelAutomationUpdateAsync;
         updateService.BeforeApplyUpdateAsync = async (updateType, ct) =>
         {
             await sessionGitMetadata.ReconcileAllAsync(requireHosts: true, ct);
@@ -592,7 +593,15 @@ Ai.Tlbx.Ade.Server.Services.Elevated.ElevatedExecutionEndpoints.Map(app);
             {
                 // MCP binding validation calls this server's HTTP endpoint. Do
                 // not wait for it before Kestrel has begun accepting requests.
-                await appServerControlRuntime.DiscoverExistingSessionsAsync(sessionManager, shutdownService.Token);
+                try
+                {
+                    await appServerControlRuntime.DiscoverExistingSessionsAsync(
+                        sessionManager, managerBarQueueService.IsRestoringAutomation, shutdownService.Token);
+                }
+                finally
+                {
+                    managerBarQueueService.CompleteControllerRecovery();
+                }
                 controlPlaneService.ReleaseMissingSessions(sessionId => sessionManager.GetSession(sessionId) is not null);
                 await sessionGitMetadata.ReconcileAllAsync(ct: shutdownService.Token);
             }

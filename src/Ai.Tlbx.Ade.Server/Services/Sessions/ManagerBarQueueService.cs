@@ -7,7 +7,7 @@ using System.Globalization;
 
 namespace Ai.Tlbx.Ade.Server.Services.Sessions;
 
-public sealed class ManagerBarQueueService : IAsyncDisposable
+public sealed partial class ManagerBarQueueService : IAsyncDisposable
 {
     private const string AutomationQueueKind = "automation";
     private const string PromptQueueKind = "prompt";
@@ -300,6 +300,7 @@ public sealed class ManagerBarQueueService : IAsyncDisposable
             {
                 PersistLocked();
             }
+            removed |= _automations.Remove(sessionId);
         }
 
         if (removed)
@@ -334,6 +335,7 @@ public sealed class ManagerBarQueueService : IAsyncDisposable
             {
                 PersistLocked();
             }
+            removed |= PruneAutomationsLocked(validSet);
         }
 
         if (removed)
@@ -413,6 +415,8 @@ public sealed class ManagerBarQueueService : IAsyncDisposable
             {
                 PersistLocked();
             }
+
+            changed |= ProcessAutomationsLocked(validSessionIds, now, cancellationToken);
         }
 
         if (changed)
@@ -1284,6 +1288,7 @@ public sealed class ManagerBarQueueService : IAsyncDisposable
     private bool CanDispatchImmediatelyLocked(string sessionId)
     {
         if (_entries.Any(entry => string.Equals(entry.SessionId, sessionId, StringComparison.Ordinal)) ||
+            _automationDispatches.ContainsKey(sessionId) ||
             _activeImmediateDispatchSessions.Contains(sessionId))
         {
             return false;
@@ -1311,6 +1316,7 @@ public sealed class ManagerBarQueueService : IAsyncDisposable
             }
         }
 
+        await WaitForAutomationDispatchesAsync(CancellationToken.None).ConfigureAwait(false);
         _shutdownCts.Dispose();
     }
 

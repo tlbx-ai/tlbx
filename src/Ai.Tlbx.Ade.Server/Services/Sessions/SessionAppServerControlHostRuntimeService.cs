@@ -829,11 +829,35 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         AppServerControlTurnRequest request,
         CancellationToken ct = default)
     {
+        return (await StartTurnCoreAsync(sessionId, request, null, ct).ConfigureAwait(false))!;
+    }
+
+    internal async Task<bool> TryStartAutomationTurnAsync(
+        string sessionId, string prompt, Func<bool> stillDue, CancellationToken ct)
+    {
+        var request = new AppServerControlTurnRequest { Text = prompt, Attachments = [] };
+        return await StartTurnCoreAsync(sessionId, request, stillDue, ct).ConfigureAwait(false) is not null;
+    }
+
+    private async Task<AppServerControlTurnStartResponse?> StartTurnCoreAsync(
+        string sessionId, AppServerControlTurnRequest request, Func<bool>? stillDue, CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(request);
         var state = await AcquireReadyStateAsync(sessionId, ct).ConfigureAwait(false);
+        var marked = false;
         try
         {
+            if (stillDue is not null)
+            {
+                // A manual turn or approval may have arrived after the queue checked the cache.
+                // Recheck under the same gate as the composer. Never steer an existing turn.
+                if (IsBusy(sessionId)) return null;
+                var current = await ReadCurrentTurnAsync(state, sessionId, ct).ConfigureAwait(false);
+                if (HasOpenRequest(current) || IsHistoryBusy(current) || !stillDue()) return null;
+            }
+
             MarkPendingTurnStart(state);
+            marked = true;
             var effectiveRequest = ApplyPendingHandoffIfEligible(sessionId, request, out var deliveredPendingHandoff);
             var result = await SendCommandAsync(
                 state,
@@ -858,13 +882,30 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         }
         catch
         {
-            ClearPendingTurnStart(state);
+            if (marked) ClearPendingTurnStart(state);
             throw;
         }
         finally
         {
             state.Gate.Release();
         }
+    }
+
+    private async Task<AppServerControlHistoryWindowResponse> ReadCurrentTurnAsync(
+        HostRuntimeState state, string sessionId, CancellationToken ct)
+    {
+        var result = await SendCommandAsync(state, id => new AppServerControlHostCommandEnvelope
+        {
+            CommandId = id,
+            SessionId = sessionId,
+            Type = "history.window.get",
+            HistoryWindow = new AppServerControlHostHistoryWindowRequest { Count = 1 }
+        }, ct).ConfigureAwait(false);
+        if (result.HistoryWindow?.CurrentTurn is null)
+        {
+            throw new InvalidOperationException("Agent Controller host did not return current turn metadata.");
+        }
+        return result.HistoryWindow;
     }
 
     public async Task<AppServerControlTurnStartResponse> SendComposerTurnAsync(
@@ -879,15 +920,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             MarkPendingTurnStart(state);
             // Read authoritative turn metadata under the same dispatch gate.
             // This also covers a second send before the first start patch arrives.
-            var current = await SendCommandAsync(state, id => new AppServerControlHostCommandEnvelope
-            {
-                CommandId = id,
-                SessionId = sessionId,
-                Type = "history.window.get",
-                HistoryWindow = new AppServerControlHostHistoryWindowRequest { Count = 1 }
-            }, ct).ConfigureAwait(false);
-            var turn = current.HistoryWindow?.CurrentTurn
-                ?? throw new InvalidOperationException("Agent Controller host did not return current turn metadata.");
+            var current = await ReadCurrentTurnAsync(state, sessionId, ct).ConfigureAwait(false);
+            var turn = current.CurrentTurn;
             var running = turn.State?.Trim().ToLowerInvariant() is "running" or "in_progress" or "started" or "submitted";
             if (running && string.IsNullOrWhiteSpace(turn.TurnId))
             {
@@ -919,9 +953,9 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             return sent.TurnStarted ?? new AppServerControlTurnStartResponse
             {
                 SessionId = sessionId, Provider = state.Profile ?? string.Empty,
-                ThreadId = current.HistoryWindow!.Thread.ThreadId ?? string.Empty,
+                ThreadId = current.Thread.ThreadId ?? string.Empty,
                 TurnId = sent.Accepted?.TurnId ?? turn.TurnId,
-                QuickSettings = current.HistoryWindow.QuickSettings
+                QuickSettings = current.QuickSettings
             };
         }
         catch
@@ -1763,6 +1797,17 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         lock (state.HistoryCacheSync)
         {
             return IsStateBusyLocked(state, state.CachedHistoryWindow);
+        }
+    }
+
+    internal bool IsAutomationIdle(string sessionId)
+    {
+        if (!_states.TryGetValue(sessionId, out var state) || !state.ProviderReady ||
+            state.ReaderTask?.IsCompleted == true) return false;
+        lock (state.HistoryCacheSync)
+        {
+            var history = state.CachedHistoryWindow;
+            return !HasOpenRequest(history) && !IsStateBusyLocked(state, history);
         }
     }
 

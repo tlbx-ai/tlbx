@@ -66,6 +66,7 @@ public sealed partial class UpdateService : IDisposable
     public string CurrentVersion => _currentVersion;
     public VersionManifest InstalledManifest => _installedManifest;
     public Func<UpdateType, CancellationToken, Task>? BeforeApplyUpdateAsync { get; set; }
+    public Func<Task>? AfterFailedUpdateAsync { get; set; }
 
     public UpdateService() : this(new SettingsService(), null)
     {
@@ -976,7 +977,21 @@ public sealed partial class UpdateService : IDisposable
         finally
         {
             // Keep ownership through the detached installer handoff until this server exits.
-            if (!success) Interlocked.Exchange(ref _updateInProgress, 0);
+            if (!success)
+            {
+                try
+                {
+                    if (AfterFailedUpdateAsync is { } cleanup) await cleanup().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(() => $"Could not clear the failed update handoff: {ex.Message}");
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _updateInProgress, 0);
+                }
+            }
         }
     }
 

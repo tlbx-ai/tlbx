@@ -667,6 +667,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
             IsAdHoc = true,
             AgentControlled = remote.AgentControlled,
             AppServerControlOnly = remote.AppServerControlOnly,
+            Automation = remote.Automation,
             ProfileHint = remote.ProfileHint,
             AppServerControlResumeThreadId = remote.AppServerControlResumeThreadId,
             HasAppServerControlHistory = remote.HasAppServerControlHistory,
@@ -698,6 +699,8 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
               .Append(s.ForegroundName).Append('|')
               .Append(s.AgentControlled ? '1' : '0').Append('|')
               .Append(s.AppServerControlOnly ? '1' : '0').Append('|')
+              .Append(s.Automation?.Paused).Append('|').Append(s.Automation?.NextRunAt?.UtcTicks).Append('|')
+              .Append(s.Automation?.Runs).Append('|').Append(s.Automation?.Queued).Append('|').Append(s.Automation?.Dropped).Append('|')
               .Append(s.Supervisor?.State).Append('|').Append(s.Supervisor?.Swarm?.Revision).Append(';');
         }
         return sb.ToString();
