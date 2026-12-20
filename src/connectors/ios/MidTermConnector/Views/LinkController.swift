@@ -260,6 +260,15 @@ final class LinkController: UIViewController {
         showHome(false)
     }
 
+    func openPairingURL(_ urlString: String) {
+        guard let url = URL(string: urlString), session.origin.allows(url, workspace: false) else {
+            return
+        }
+        managing = true
+        showHome(false)
+        browser?.web.load(URLRequest(url: url))
+    }
+
     func overview(_ groups: [Connection], workspace: Bool) {
         model.connections = groups
         model.ready = true

@@ -10,10 +10,27 @@ import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import org.json.JSONObject
 
-/** Check invitation type, server and expiry before handing it to Link for signature verification. */
+private const val LINK_URL_SCOPE = "__link_url__"
+
+/** Check pairing QR URL (/c/... or /p/...), Recovery Kit (tlbx-s3-...), or legacy invite (tlbx-i3-...). */
 private fun invitationScope(token: String, origin: String): String? = runCatching {
     fun decode(value: String) = JSONObject(String(Base64.decode(value, Base64.URL_SAFE), Charsets.UTF_8))
-    if (token.length >= 16384 || !token.startsWith("tlbx-i3-")) return null
+    if (token.length >= 16384) return null
+    if (token.startsWith("https://", ignoreCase = true)) {
+        val uri = java.net.URI.create(token)
+        val normalized = TunnelStore.normalizeOrigin(token)
+        val path = uri.rawPath.orEmpty()
+        if (normalized == origin && (path.startsWith("/c/") || path.startsWith("/p/"))) {
+            return LINK_URL_SCOPE
+        }
+        return null
+    }
+    if (token.startsWith("tlbx-s3-")) {
+        val envelope = decode(token.removePrefix("tlbx-s3-"))
+        if (envelope.getInt("v") != 3 || envelope.getString("origin") != origin) return null
+        return envelope.getString("scopeId").takeIf { it.isNotBlank() }
+    }
+    if (!token.startsWith("tlbx-i3-")) return null
     val envelope = decode(token.removePrefix("tlbx-i3-"))
     if (envelope.getInt("v") != 3 || envelope.getString("origin") != origin) return null
     val grant = decode(envelope.getString("grant"))
@@ -103,9 +120,13 @@ internal class Pairing(private val host: MainActivity) : AppViews(host) {
             if (key == null) {
                 cameraError.visible(true)
             } else {
-                val valid = invitationScope(key, host.store.serverOrigin) != null
-                input.setText(if (valid) key else "")
-                error.visible(!valid)
+                val scope = invitationScope(key, host.store.serverOrigin)
+                if (scope == LINK_URL_SCOPE) {
+                    host.openPairingUrl(key.trim())
+                } else {
+                    input.setText(if (scope != null) key else "")
+                    error.visible(scope == null)
+                }
             }
         }
         scanner = view
@@ -131,6 +152,11 @@ internal class Pairing(private val host: MainActivity) : AppViews(host) {
         val scope = invitationScope(key, host.store.serverOrigin)
         if (scope == null) {
             error.visible(true)
+            return
+        }
+        if (scope == LINK_URL_SCOPE) {
+            input.dismissKeyboard()
+            host.openPairingUrl(key)
             return
         }
         input.dismissKeyboard()

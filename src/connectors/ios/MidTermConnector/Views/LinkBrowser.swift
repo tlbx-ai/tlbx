@@ -22,7 +22,7 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         self.session = session
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        config.applicationNameForUserAgent = "tlbx-ios/3.0"
+        config.applicationNameForUserAgent = "tlbx-ios/3.1"
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         // The workspace iframe uses a service worker to serve the encrypted session.
@@ -115,9 +115,9 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
           const sync = () => {
             if (!root.children.length) return;
             const groups = Array.from(root.querySelectorAll('.scope-section'), section => ({
-              id: section.querySelector('[data-action="remove-scope"]')?.dataset.scope || '',
+              id: section.querySelector('[data-action="remove-scope"], [data-action="end-temp"]')?.dataset.scope || '',
               name: section.querySelector('.scope-name')?.textContent || '',
-              computers: Array.from(section.querySelectorAll('.box-card'), card => ({
+              computers: Array.from(section.querySelectorAll('.box-card:not(.device-card)'), card => ({
                 node: card.dataset.node || '',
                 name: card.querySelector('.box-name')?.textContent || '',
                 platform: card.querySelector('.box-sub')?.textContent.split(' · ')[1] || '',

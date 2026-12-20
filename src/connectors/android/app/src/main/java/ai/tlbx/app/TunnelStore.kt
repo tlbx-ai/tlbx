@@ -42,7 +42,7 @@ internal class TunnelStore(context: Context) {
         val first = parts.firstOrNull()?.lowercase()
         if (first == null || first == "index.html") {
             showComputers()
-        } else if (parts.size <= 2 && first !in setOf("api", "__connect", "ws", "workspace.html", "p", ".", "..")) {
+        } else if (parts.size <= 2 && first !in setOf("api", "__connect", "ws", "workspace.html", "p", "c", ".", "..")) {
             prefs.edit().putString("last_path", "/" + parts.joinToString("/")).apply()
         }
     }

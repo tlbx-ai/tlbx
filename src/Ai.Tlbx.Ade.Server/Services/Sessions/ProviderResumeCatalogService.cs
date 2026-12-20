@@ -93,6 +93,11 @@ public sealed partial class ProviderResumeCatalogService
             return GetAntigravityCandidates(workingDirectory, includeAllDirectories, ct);
         }
 
+        if (string.Equals(normalizedProvider, "copilot", StringComparison.Ordinal))
+        {
+            return GetCopilotCandidates(workingDirectory, includeAllDirectories, ct);
+        }
+
         var isCodex = normalizedProvider == AiCliProfileService.CodexProfile;
         if (!isCodex && normalizedProvider != AiCliProfileService.ClaudeProfile)
         {
@@ -146,6 +151,91 @@ public sealed partial class ProviderResumeCatalogService
         }
 
         return candidates.OrderByDescending(static candidate => candidate.UpdatedAtUtc).ToList();
+    }
+
+    internal IReadOnlyList<ProviderResumeCatalogEntryDto> GetCopilotCandidates(
+        string? workingDirectory,
+        bool includeAllDirectories,
+        CancellationToken ct = default)
+    {
+        var home = _resolveProfileDirectory("copilot");
+        if (string.IsNullOrWhiteSpace(home)) return [];
+        var sessionStateDir = Path.Combine(home, ".copilot", "session-state");
+        if (!Directory.Exists(sessionStateDir)) return [];
+
+        var normalizedFilter = includeAllDirectories || string.IsNullOrWhiteSpace(workingDirectory)
+            ? null
+            : NormalizePathOrNull(workingDirectory);
+        var entries = new List<ProviderResumeCatalogEntryDto>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        IEnumerable<string> workspaceFiles;
+        try
+        {
+            workspaceFiles = Directory.EnumerateFiles(sessionStateDir, "workspace.yaml", SearchOption.AllDirectories)
+                .Take(MaxScannedFiles);
+        }
+        catch (IOException) { return []; }
+        catch (UnauthorizedAccessException) { return []; }
+
+        foreach (var file in workspaceFiles)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                string? id = null, cwd = null, summary = null;
+                DateTimeOffset? createdAt = null, updatedAt = null;
+                foreach (var rawLine in File.ReadLines(file))
+                {
+                    var colon = rawLine.IndexOf(':', StringComparison.Ordinal);
+                    if (colon <= 0) continue;
+                    var key = rawLine[..colon].Trim();
+                    var val = rawLine[(colon + 1)..].Trim().Trim('"');
+                    if (string.IsNullOrEmpty(val)) continue;
+                    switch (key)
+                    {
+                        case "id": id = val; break;
+                        case "cwd": cwd = val; break;
+                        case "summary": summary = val; break;
+                        case "created_at":
+                            if (DateTimeOffset.TryParse(val, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var c)) createdAt = c;
+                            break;
+                        case "updated_at":
+                            if (DateTimeOffset.TryParse(val, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var u)) updatedAt = u;
+                            break;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) continue;
+                var sessionCwd = string.IsNullOrWhiteSpace(cwd) ? string.Empty : cwd;
+                if (normalizedFilter is not null &&
+                    !string.Equals(NormalizePathOrNull(sessionCwd), normalizedFilter, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var updated = updatedAt ?? createdAt ?? new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero);
+                var title = string.IsNullOrWhiteSpace(summary)
+                    ? (string.IsNullOrWhiteSpace(sessionCwd) ? id : Path.GetFileName(sessionCwd.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)))
+                    : summary;
+                entries.Add(new ProviderResumeCatalogEntryDto
+                {
+                    Provider = "copilot",
+                    SessionId = id,
+                    WorkingDirectory = sessionCwd,
+                    Title = title.Length > TitleLength ? title[..TitleLength] : title,
+                    PreviewText = summary is { Length: > PreviewLength } ? summary[..PreviewLength] : summary,
+                    UpdatedAtUtc = updated.UtcDateTime
+                });
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        return entries
+            .OrderByDescending(static e => e.UpdatedAtUtc)
+            .Take(MaxCandidates)
+            .ToArray();
     }
 
     internal IReadOnlyList<ProviderResumeCatalogEntryDto> GetAntigravityCandidates(

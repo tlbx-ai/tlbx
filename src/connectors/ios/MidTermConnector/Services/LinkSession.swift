@@ -32,7 +32,7 @@ final class LinkSession {
             defaults.removeObject(forKey: "link.path")
             return
         }
-        guard parts.count <= 2, !["api", "__connect", "ws", "workspace.html"].contains(String(first))
+        guard parts.count <= 2, !["api", "__connect", "ws", "workspace.html", "p", "c"].contains(String(first))
         else { return }
         defaults.set("/" + parts.joined(separator: "/"), forKey: "link.path")
     }

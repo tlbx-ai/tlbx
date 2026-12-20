@@ -48,9 +48,9 @@
     const sync = () => {
       if (!root.children.length) return;
       const groups = Array.from(root.querySelectorAll('.scope-section'), section => ({
-        id: section.querySelector('[data-action="remove-scope"]')?.dataset.scope || '',
+        id: section.querySelector('[data-action="remove-scope"], [data-action="end-temp"]')?.dataset.scope || '',
         name: section.querySelector('.scope-name')?.textContent || '',
-        computers: Array.from(section.querySelectorAll('.box-card'), card => ({
+        computers: Array.from(section.querySelectorAll('.box-card:not(.device-card)'), card => ({
           node: card.dataset.node || '',
           name: card.querySelector('.box-name')?.textContent || '',
           platform: card.querySelector('.box-sub')?.textContent.split(' · ')[1] || '',
