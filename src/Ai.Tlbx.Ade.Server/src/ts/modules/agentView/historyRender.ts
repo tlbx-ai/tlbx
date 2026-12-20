@@ -1452,7 +1452,11 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       renderPlan.visibleEntries.some((visibleEntry) => {
         const rendered = state.historyRenderedNodes.get(visibleEntry.key);
         if (!rendered?.node.isConnected) return false;
-        if (!state.historyObservedNodes?.has(rendered.node)) return false;
+        // During scroll (viewportOnly), let ResizeObserver measure newly scrolled-in
+        // rows asynchronously. On content updates (new messages / tool calls), measure
+        // newly mounted unmeasured rows synchronously before paint so the canvas does
+        // not paint an estimated-height frame and jump 1-2 frames later.
+        if (viewportOnly && !state.historyObservedNodes?.has(rendered.node)) return false;
         return (
           !state.historyMeasuredHeights.has(visibleEntry.key) ||
           rendered.lastMeasuredWidthBucket !== activeWidthBucket
