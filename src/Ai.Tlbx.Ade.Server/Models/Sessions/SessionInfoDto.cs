@@ -35,6 +35,7 @@ public sealed class SessionInfoDto
     public bool IsAdHoc { get; set; }
     public bool AgentControlled { get; set; }
     public bool AppServerControlOnly { get; set; }
+    public SessionAutomationStatus? Automation { get; set; }
     public string? ProfileHint { get; set; }
     public string? AppServerControlResumeThreadId { get; set; }
     public bool HasAppServerControlHistory { get; set; }

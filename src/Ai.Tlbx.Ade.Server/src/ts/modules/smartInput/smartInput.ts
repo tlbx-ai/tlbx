@@ -77,6 +77,7 @@ import {
   setSession,
 } from '../../stores';
 import { GOAL_CHANGED_EVENT, openAppServerControlGoalEditor } from '../appServerControl/goals';
+import { openSessionAutomation } from '../agentView/sessionAutomation';
 import { t } from '../i18n';
 import { sendCommandBayPrompt } from '../commandBay/queue';
 import { submitSessionText } from '../input/submit';
@@ -1014,6 +1015,7 @@ const SESSION_TOOL_HANDLERS: Record<
   handoff: (sid) => {
     appServerControlHandoffHandler?.(sid);
   },
+  automate: openSessionAutomation,
   resume: async (sid) => {
     const resumeArgs = getAppServerControlResumeArgs(sid);
     if (resumeArgs && appServerControlResumeConversationHandler) {
@@ -3744,8 +3746,8 @@ async function sendQuestionComposerAnswer(args: {
   isCurrentDocument: () => boolean;
 }): Promise<boolean> {
   const { sessionId, ta, draft, attachments, text, isCurrentDocument } = args;
-  // A local handoff can open in parallel while the source waits for an answer.
-  if (attachments.length === 0 && text.trim().toLowerCase() === '/handoff') return false;
+  // Local dialogs must never be treated as an answer to a pending controller request.
+  if (attachments.length === 0 && /^\/(?:handoff|automate)$/i.test(text.trim())) return false;
   const answerTarget = getQuestionAnswer(sessionId);
   if (answerTarget) {
     if (!answerTarget.isCurrent()) throw new Error(t('appServerControl.request.noLongerOpen'));

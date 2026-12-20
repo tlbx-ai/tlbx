@@ -34,7 +34,11 @@ export type BootstrapLoginResponse = Schemas['BootstrapLoginResponse'];
 
 // Sessions
 export type AppServerControlSwarm = Schemas['AppServerControlSwarm'];
-export type SessionInfoDto = Omit<Schemas['SessionInfoDto'], 'notes' | 'topic'> & {
+export type SessionAutomationConfig = Schemas['SessionAutomationConfig'];
+export type SessionAutomationStatus = Schemas['SessionAutomationStatus'];
+export type SessionAutomationView = Schemas['SessionAutomationView'];
+export type SessionInfoDto = Omit<Schemas['SessionInfoDto'], 'notes' | 'topic' | 'automation'> & {
+  automation?: SessionAutomationStatus | null;
   appServerControlOnly?: boolean;
   profileHint?: string | null;
   appServerControlResumeThreadId?: string | null;

@@ -46,6 +46,26 @@ public static class SessionEndpointDefinitions
             await handler.DeleteSessionAsync(id))
             .Produces(StatusCodes.Status200OK);
 
+        app.MapGet("/api/sessions/{id}/automation", (string id, ISessionHandler handler) =>
+            handler.GetAutomation(id))
+            .Produces<SessionAutomationView>();
+
+        app.MapPost("/api/sessions/{id}/automation/preview", (string id, SessionAutomationConfig config, ISessionHandler handler) =>
+            handler.PreviewAutomation(id, config))
+            .Produces<SessionAutomationView>();
+
+        app.MapPut("/api/sessions/{id}/automation", (string id, SessionAutomationConfig config, ISessionHandler handler) =>
+            handler.SaveAutomation(id, config))
+            .Produces<SessionAutomationView>();
+
+        app.MapPost("/api/sessions/{id}/automation/pause", (string id, bool paused, ISessionHandler handler) =>
+            handler.PauseAutomation(id, paused))
+            .Produces<SessionAutomationView>();
+
+        app.MapDelete("/api/sessions/{id}/automation", (string id, ISessionHandler handler) =>
+            handler.RemoveAutomation(id))
+            .Produces<SessionAutomationView>();
+
         app.MapPost("/api/sessions/{id}/resize", async (string id, ResizeRequest request, ISessionHandler handler) =>
             await handler.ResizeSessionAsync(id, request))
             .Produces<ResizeResponse>(StatusCodes.Status200OK, "application/json");

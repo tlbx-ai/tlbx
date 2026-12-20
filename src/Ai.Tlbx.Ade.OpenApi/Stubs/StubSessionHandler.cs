@@ -20,6 +20,13 @@ public class StubSessionHandler : ISessionHandler
     public IResult GetSessions() =>
         Results.Json(new SessionListDto());
 
+    public IResult GetAutomation(string id) =>
+        Results.Json(new SessionAutomationView("UTC", DateTimeOffset.UtcNow, null, null));
+    public IResult PreviewAutomation(string id, SessionAutomationConfig config) => GetAutomation(id);
+    public IResult SaveAutomation(string id, SessionAutomationConfig config) => GetAutomation(id);
+    public IResult PauseAutomation(string id, bool paused) => GetAutomation(id);
+    public IResult RemoveAutomation(string id) => GetAutomation(id);
+
     public IResult GetSessionAttention(bool agentOnly) =>
         Results.Json(new SessionAttentionResponse { AgentOnly = agentOnly });
 

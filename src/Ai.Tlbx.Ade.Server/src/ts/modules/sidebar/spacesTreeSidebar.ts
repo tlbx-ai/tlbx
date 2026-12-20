@@ -7,6 +7,12 @@ import { dom } from '../../state';
 import { syncSidebarComputerUse } from './computerUse';
 import { syncSessionSwarm } from './sessionSwarm';
 import {
+  createServerHeader,
+  automationSection,
+  syncAutomationButtons,
+  type SidebarSessionRef,
+} from './automationSection';
+import {
   $activeSessionId,
   $currentSettings,
   $sessionList,
@@ -89,12 +95,6 @@ export interface SessionListCallbacks {
   onLaunchRecent?: (machineId: string | null, entry: LaunchEntry) => void;
 }
 
-interface SidebarSessionRef {
-  id: string;
-  machineId: string | null;
-  session: Session;
-}
-
 interface SidebarSessionNodeOptions {
   reorderScope?: string | null;
 }
@@ -111,6 +111,14 @@ let revealedRemoteSessionId: string | null = null;
 const queuedProcessInfoSessionIds = new Set<string>();
 const expandedNotesSessionIds = new Set<string>();
 const collapsedParentSessionIds = new Set<string>();
+const patchAutomations = automationSection(
+  reconcileSidebarSessions,
+  renderSessionList,
+  () => {
+    localSessionsExpanded = true;
+  },
+  getSearchValue,
+);
 const pendingNoteSaveTimers = new Map<string, number>();
 
 const SESSION_FILTER_STORAGE_KEY = 'midterm.sidebar.sessionFilter';
@@ -309,24 +317,12 @@ function patchSidebarRootNode(node: HTMLElement, item: SidebarRootItem): void {
   patchRemotePeerCategorySection(node, item.peer, item.sessions);
 }
 
-function createServerHeader(): HTMLButtonElement {
-  const header = document.createElement('button');
-  header.type = 'button';
-  header.className = 'sidebar-peer-header';
-  header.innerHTML =
-    '<span class="sidebar-peer-dot" aria-hidden="true"></span>' +
-    '<span class="sidebar-peer-name"></span>' +
-    '<span class="sidebar-peer-desktop-badge" hidden></span>' +
-    '<span class="sidebar-peer-meta"></span>';
-  return header;
-}
-
 function createRemotePeerCategorySection(nodeId: string): HTMLElement {
   const wrapper = document.createElement('section');
   wrapper.className = 'sidebar-peer-category session-group session-group-flat';
   wrapper.dataset.peerNodeId = nodeId;
 
-  const header = createServerHeader();
+  const header = createServerHeader(wrapper);
   bindPeerMenu(header, nodeId);
   header.addEventListener('click', () => {
     const id = wrapper.dataset.peerNodeId ?? '';
@@ -336,7 +332,6 @@ function createRemotePeerCategorySection(nodeId: string): HTMLElement {
     }
     if (id) toggleSidebarRemotePeer(id);
   });
-  wrapper.appendChild(header);
 
   const list = document.createElement('div');
   list.className = 'sidebar-peer-sessions session-group-items';
@@ -357,7 +352,8 @@ function patchRemotePeerCategorySection(
 ): void {
   wrapper.dataset.peerNodeId = peer.nodeId;
   const expanded = isSidebarRemotePeerExpanded(peer.nodeId);
-  const hasVisibleSessions = expanded && !peer.requiresLogin && sessions.length > 0;
+  const regular = patchAutomations(wrapper, peer.nodeId, sessions, expanded && !peer.requiresLogin);
+  const hasVisibleSessions = expanded && !peer.requiresLogin && regular.length > 0;
   wrapper.classList.toggle('expanded', expanded);
   wrapper.classList.toggle('offline', !peer.online);
   wrapper.classList.toggle('is-empty', !hasVisibleSessions);
@@ -367,7 +363,7 @@ function patchRemotePeerCategorySection(
   const list = wrapper.querySelector<HTMLElement>('.sidebar-peer-sessions');
   if (list) {
     list.hidden = !hasVisibleSessions;
-    reconcileSidebarSessions(list, hasVisibleSessions ? sessions : [], {
+    reconcileSidebarSessions(list, hasVisibleSessions ? regular : [], {
       reorderScope: null,
     });
   }
@@ -529,6 +525,7 @@ function createSidebarSessionNode(
   item.appendChild(info);
   item.appendChild(createSidebarSessionActions(entry, tree.isCompactChild));
   item.appendChild(createSidebarSessionMenuButton(item, entry));
+  syncAutomationButtons(item, entry);
   syncSidebarSessionTreeChrome(item, tree, toggleParentSessionChildren);
   syncFoldAction(item, entry);
   syncSessionSwarm(item, entry.session.supervisor?.swarm);
@@ -572,6 +569,7 @@ function patchSidebarSessionNode(
   if (actions) {
     patchSidebarSessionActions(actions, entry, tree.isCompactChild);
   }
+  syncAutomationButtons(item, entry);
   syncSidebarSessionTreeChrome(item, tree, toggleParentSessionChildren);
   syncFoldAction(item, entry);
   syncSessionSwarm(item, entry.session.supervisor?.swarm);
@@ -1244,7 +1242,7 @@ function createAdHocSection(): HTMLElement {
   const section = document.createElement('section');
   section.className = 'spaces-tree-target spaces-tree-adhoc session-group session-group-flat';
 
-  const header = createServerHeader();
+  const header = createServerHeader(section);
   header.classList.add('sidebar-local-header');
   header.setAttribute('aria-haspopup', 'menu');
   bindPeerMenu(header, '');
@@ -1257,7 +1255,6 @@ function createAdHocSection(): HTMLElement {
     localSessionsExpanded = !localSessionsExpanded;
     renderSessionList();
   });
-  section.appendChild(header);
 
   const list = document.createElement('div');
   list.className = 'spaces-tree-adhoc-list session-group-items';
@@ -1268,12 +1265,15 @@ function createAdHocSection(): HTMLElement {
 function patchAdHocSection(section: HTMLElement, sessions: SidebarSessionRef[]): void {
   const hasRemotePeers = getSidebarRemotePeers().length > 0;
   const hasLocalDesktop = getActiveDesktopForPeer('') !== null;
+  const hasAutomations = sessions.some((entry) => entry.session.automation);
+  const showList = (!hasRemotePeers && !hasAutomations) || localSessionsExpanded;
+  const regular = patchAutomations(section, '', sessions, showList);
   section.className = 'spaces-tree-target spaces-tree-adhoc session-group session-group-flat';
   section.classList.toggle('expanded', localSessionsExpanded);
 
   const header = section.querySelector<HTMLButtonElement>('.sidebar-local-header');
   if (header) {
-    header.hidden = !hasRemotePeers && !hasLocalDesktop;
+    header.hidden = !hasRemotePeers && !hasLocalDesktop && !hasAutomations;
     header.setAttribute('aria-expanded', localSessionsExpanded ? 'true' : 'false');
     patchPeerHeaderDesktopBadge(header, '');
     const local = getSidebarLocalServer();
@@ -1287,9 +1287,8 @@ function patchAdHocSection(section: HTMLElement, sessions: SidebarSessionRef[]):
 
   const list = section.querySelector<HTMLElement>('.spaces-tree-adhoc-list');
   if (list) {
-    const showList = !hasRemotePeers || localSessionsExpanded;
     list.hidden = !showList;
-    reconcileSidebarSessions(list, showList ? sessions : [], { reorderScope: 'adhoc' });
+    reconcileSidebarSessions(list, showList ? regular : [], { reorderScope: 'adhoc' });
   }
 }
 
