@@ -95,7 +95,7 @@ public sealed partial class SystemHealthService : IDisposable
             : TlbxMcpInstallation.ResolveStableLauncherCommand(processPath);
 
         var specs = BuildHarnessSpecs();
-        var harnessTasks = specs.Select(spec => ProbeHarnessAsync(spec, userProfileDir, resolvedWorkspace, launcherPath, ct)).ToArray();
+        var harnessTasks = specs.Select(spec => ProbeHarnessSafeAsync(spec, userProfileDir, resolvedWorkspace, launcherPath, ct)).ToArray();
         var harnesses = (await Task.WhenAll(harnessTasks).ConfigureAwait(false)).ToList();
 
         var updateInfo = _updateService.LatestUpdate;
@@ -255,6 +255,39 @@ public sealed partial class SystemHealthService : IDisposable
             specs.Add(new(def.Profile, def.Name, "ACP", def.CommandName, RequiresNode: false));
         }
         return specs;
+    }
+
+    private async Task<HarnessHealthDto> ProbeHarnessSafeAsync(
+        HarnessSpec spec,
+        string? userProfileDir,
+        string? workspace,
+        string stableLauncherPath,
+        CancellationToken ct)
+    {
+        try
+        {
+            return await ProbeHarnessAsync(spec, userProfileDir, workspace, stableLauncherPath, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new HarnessHealthDto
+            {
+                Profile = spec.Profile,
+                Name = spec.Name,
+                Protocol = spec.Protocol,
+                Installed = false,
+                DependencyIssue = $"Health probe failed: {ex.Message}",
+                Mcp = new HarnessMcpWiringDto
+                {
+                    Status = "warning",
+                    Detail = "Probe failed temporarily."
+                }
+            };
+        }
     }
 
     private async Task<HarnessHealthDto> ProbeHarnessAsync(
