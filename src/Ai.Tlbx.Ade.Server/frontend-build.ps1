@@ -89,6 +89,7 @@ $requiredNodeDeps = @(
     @{ Name = "esbuild"; Path = Join-Path $NodeModulesRoot "esbuild" },
     @{ Name = "prettier"; Path = Join-Path $NodeModulesRoot "prettier" },
     @{ Name = "openapi-typescript"; Path = Join-Path $NodeModulesRoot "openapi-typescript" },
+    @{ Name = "three"; Path = Join-Path $NodeModulesRoot "three/build/three.module.js" },
     @{ Name = "pdfjs-dist"; Path = Join-Path $NodeModulesRoot "pdfjs-dist/package.json" },
     @{ Name = "swagger-ui-dist"; Path = Join-Path $NodeModulesRoot "swagger-ui-dist/package.json" }
 )
@@ -677,6 +678,18 @@ if ($Publish) {
     $null = Process-TextFile -Source $vncLicense -Destination $vncLicense -Compress $true
     Remove-Item -LiteralPath $vncLicense -Force
 }
+
+# Mods can import('/js/three.module.js') on demand without a CDN or import map.
+$threeBundle = Join-Path $BundleDirectory 'three.module.js'
+$threeLicense = Get-Content -Raw (Join-Path $NodeModulesRoot 'three/LICENSE')
+& $esbuildCommand (Join-Path $NodeModulesRoot 'three/build/three.module.js') --bundle --format=esm --minify --target=es2022 "--outfile=$threeBundle"
+if ($LASTEXITCODE -ne 0) { throw 'Three.js module bundle failed' }
+[IO.File]::WriteAllText($threeBundle, "/*! $threeLicense */`n" + [IO.File]::ReadAllText($threeBundle))
+if ($Publish) {
+    $null = Process-TextFile -Source $threeBundle -Destination $threeBundle -Compress $true
+    Remove-Item -LiteralPath $threeBundle -Force
+}
+
 
 # Each sandbox loads only the renderer for the requested file type.
 $officeOutput = Join-Path $WwwRoot 'js/office'
