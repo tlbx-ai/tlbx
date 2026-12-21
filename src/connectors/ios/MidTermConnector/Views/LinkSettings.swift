@@ -15,7 +15,7 @@ struct LinkSettings: View {
         NavigationStack {
             Form {
                 Section {
-                    Button("Show computers") { connect(.init(server) ?? .standard, true, false) }
+                    Button("Show tlbx Hosts") { connect(.init(server) ?? .standard, true, false) }
                         .disabled(LinkOrigin(server)?.isAppBound != true)
                     NavigationLink("Privacy") { PrivacyDetails() }
                     Link("Support", destination: TlbxApp.supportURL)

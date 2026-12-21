@@ -16,7 +16,7 @@ struct Pairing: View {
             Form {
                 Section("How to connect") {
                     Text(
-                        "On a signed-in device, open lnk.tlbx.ai and choose “+ Add Device”. Scan the QR code or paste the pairing token. You can also use your Recovery Kit."
+                        "Open lnk.tlbx.ai in a signed-in browser → + Add Browser / App, then scan the QR code or paste a pairing token / Recovery Kit."
                     )
                     Link("Set up tlbx", destination: TlbxApp.supportURL)
                 }
@@ -84,7 +84,7 @@ struct Pairing: View {
             }
             .disabled(busy)
             .interactiveDismissDisabled(busy)
-            .navigationTitle("Connect a computer")
+            .navigationTitle("Connect to a Scope")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
