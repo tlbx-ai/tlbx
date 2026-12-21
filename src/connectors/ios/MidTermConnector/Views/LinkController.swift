@@ -73,7 +73,7 @@ final class LinkController: UIViewController {
             connecting.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             connecting.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
-        portalBack.setTitle(String(localized: "Return to computers"), for: .normal)
+        portalBack.setTitle(String(localized: "Return to tlbx Hosts"), for: .normal)
         portalBack.setImage(UIImage(systemName: "chevron.backward"), for: .normal)
         portalBack.addAction(UIAction { [weak self] _ in self?.refresh() }, for: .touchUpInside)
         portalBack.translatesAutoresizingMaskIntoConstraints = false
