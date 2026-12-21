@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+using Ai.Tlbx.Ade.Server.Models.Sessions;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Xunit;
 
@@ -46,6 +48,39 @@ public sealed class SystemHealthServiceTests : IDisposable
     }
 
     [Fact]
+    public void ClaudeTerminalWithoutProjectEntryIsReportedAsNotConfigured()
+    {
+        Directory.CreateDirectory(_root);
+        var launcher = Path.Combine(_root, "tlbx");
+        File.WriteAllText(launcher, "");
+        HarnessMcpWiringDto Inspect() => SystemHealthService.InspectClaudeMcpWiring(installed: true, _root, launcher);
+        var configPath = Path.Combine(_root, ".mcp.json");
+
+        Assert.Equal(("not_configured", true), (Inspect().Status, Inspect().CanRepair));
+        File.WriteAllText(configPath, """{"mcpServers":{"other":{"command":"x"}}}""");
+        Assert.Equal(("not_configured", true), (Inspect().Status, Inspect().CanRepair));
+        File.WriteAllText(configPath, "{ broken");
+        Assert.Equal(("broken", false), (Inspect().Status, Inspect().CanRepair));
+        File.WriteAllText(configPath, new JsonObject { ["mcpServers"] = new JsonObject { ["tlbx"] = new JsonObject { ["command"] = launcher } } }.ToJsonString());
+        Assert.Equal("ok", Inspect().Status);
+        Assert.Contains("approve", Inspect().Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ForeignClaudeEntryIsReplacedWithoutTouchingOtherServers()
+    {
+        Directory.CreateDirectory(_root);
+        var configPath = Path.Combine(_root, ".mcp.json");
+        File.WriteAllText(configPath, """{"mcpServers":{"other":{"command":"x"},"tlbx":{"command":"old","args":["--credentials-file","mine"]}}}""");
+
+        SystemHealthService.RemoveForeignClaudeTlbxEntry(configPath, "mine");
+        Assert.Contains("old", File.ReadAllText(configPath), StringComparison.Ordinal);
+        SystemHealthService.RemoveForeignClaudeTlbxEntry(configPath, "different");
+        var servers = JsonNode.Parse(File.ReadAllText(configPath))!["mcpServers"]!.AsObject();
+        Assert.Equal(["other"], servers.Select(server => server.Key));
+    }
+
+    [Fact]
     public void RemoveUnmanagedCodexTlbxTablePreservesOtherSections()
     {
         var toml = """
@@ -82,7 +117,7 @@ public sealed class SystemHealthServiceTests : IDisposable
     [Theory]
     [InlineData("codex", null, "npm install -g @openai/codex@latest")]
     [InlineData("claude", @"C:\Users\johan\.local\bin\claude.exe", "claude update")]
-    [InlineData("copilot", @"C:\Users\johan\AppData\Local\Microsoft\WinGet\Links\copilot.exe", "winget upgrade --id GitHub.Copilot")]
+    [InlineData("copilot", @"C:\Users\johan\AppData\Local\Microsoft\WinGet\Links\copilot.exe", "copilot update")]
     [InlineData("antigravity", @"C:\Users\johan\AppData\Local\agy\bin\agy.exe", "agy update")]
     [InlineData("grok", @"C:\Users\johan\.grok\bin\grok.exe", "grok update")]
     [InlineData("opencode", @"C:\ProgramData\chocolatey\bin\opencode.exe", "choco upgrade opencode -y")]

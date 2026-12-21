@@ -36,7 +36,6 @@ export interface SystemHealthRepairResponse {
   success: boolean;
   message: string;
   configPath?: string | null;
-  backupPath?: string | null;
   report?: SystemHealthReport | null;
 }
 

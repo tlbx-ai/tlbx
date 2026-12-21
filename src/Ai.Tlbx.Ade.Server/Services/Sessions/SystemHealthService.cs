@@ -175,13 +175,25 @@ public sealed partial class SystemHealthService : IDisposable
             ? Path.Combine(workspace, ".codex", "config.toml")
             : Path.Combine(workspace, ".mcp.json");
 
-        string? backupPath = null;
+        var baseUrl = new UriBuilder("https", "localhost", _port).Uri.GetLeftPart(UriPartial.Authority);
+        var options = new McpStdioOptions
+        {
+            Origin = new Uri(baseUrl.TrimEnd('/') + "/"),
+            BaseUrl = baseUrl,
+            CookieSeed = _authService.CreateSessionToken(),
+            CertificateSha256 = cert.GetCertHashString(HashAlgorithmName.SHA256)
+        };
+        var storage = ResolveMcpStorageDirectory();
+        var credentialsPath = TlbxMcpInstallation.GetCredentialsPath(workspace, storage, options);
+        byte[]? previousConfig = null;
+        byte[]? previousCredentials = null;
         try
         {
-            if (File.Exists(configPath))
+            previousConfig = File.Exists(configPath) ? await File.ReadAllBytesAsync(configPath, ct).ConfigureAwait(false) : null;
+
+            if (profile == AiCliProfileService.ClaudeProfile && previousConfig is not null)
             {
-                backupPath = configPath + ".bak." + DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-                File.Copy(configPath, backupPath, overwrite: true);
+                RemoveForeignClaudeTlbxEntry(configPath, credentialsPath);
             }
 
             // Defensively handle an unmanaged [mcp_servers.tlbx] table in .codex/config.toml
@@ -197,44 +209,79 @@ public sealed partial class SystemHealthService : IDisposable
                 }
             }
 
-            var baseUrl = new UriBuilder("https", "localhost", _port).Uri.GetLeftPart(UriPartial.Authority);
-            var options = new McpStdioOptions
-            {
-                Origin = new Uri(baseUrl.TrimEnd('/') + "/"),
-                BaseUrl = baseUrl,
-                CookieSeed = _authService.CreateSessionToken(),
-                CertificateSha256 = cert.GetCertHashString(HashAlgorithmName.SHA256)
-            };
-
-            var storage = ResolveMcpStorageDirectory();
+            previousCredentials = TakeManagedCredentials(credentialsPath);
             var writtenPath = TlbxMcpInstallation.Install(profile, workspace, storage, options, command, prefix);
-            EnsureInteractiveUserCredentialsAcl(storage, workspace, baseUrl);
+            EnsureInteractiveUserCredentialsAcl(credentialsPath);
             var report = await GetHealthAsync(workspace, refresh: true, ct).ConfigureAwait(false);
             return new SystemHealthRepairResponseDto
             {
                 Success = true,
-                Message = $"Repaired tlbx MCP configuration for {profile} in {writtenPath}.",
+                Message = profile == AiCliProfileService.ClaudeProfile
+                    ? $"Configured tlbx MCP in {writtenPath}. Restart or resume Claude in this project and approve the tlbx server when asked."
+                    : $"Configured tlbx MCP in {writtenPath}. Restart or resume Codex in this project to load it.",
                 ConfigPath = writtenPath,
-                BackupPath = backupPath,
                 Report = report
             };
         }
         catch (Exception ex)
         {
-            // Restore backup defensively if we mutated the config before failing.
-            if (backupPath is not null && File.Exists(backupPath))
+            var restored = true;
+            try
             {
-                try { File.Copy(backupPath, configPath, overwrite: true); } catch { /* best effort */ }
+                if (previousConfig is not null) File.WriteAllBytes(configPath, previousConfig);
+                if (previousCredentials is not null && !File.Exists(credentialsPath))
+                {
+                    File.WriteAllBytes(credentialsPath, previousCredentials);
+                    EnsureInteractiveUserCredentialsAcl(credentialsPath);
+                }
+            }
+            catch (Exception restoreError) when (restoreError is IOException or UnauthorizedAccessException)
+            {
+                restored = false;
             }
 
             return new SystemHealthRepairResponseDto
             {
                 Success = false,
-                Message = $"Repair failed safely (original file preserved): {ex.Message}",
-                ConfigPath = configPath,
-                BackupPath = backupPath
+                Message = restored
+                    ? $"MCP setup failed; the previous configuration is unchanged: {ex.Message}"
+                    : $"MCP setup failed and {configPath} could not be restored: {ex.Message}",
+                ConfigPath = configPath
             };
         }
+    }
+
+    /// <summary>Removes only a tlbx entry that uses other credentials. Other MCP servers stay untouched.</summary>
+    internal static void RemoveForeignClaudeTlbxEntry(string configPath, string credentialsPath)
+    {
+        if (JsonNode.Parse(File.ReadAllText(configPath)) is not JsonObject root ||
+            root["mcpServers"] is not JsonObject servers ||
+            servers["tlbx"] is not { } entry)
+        {
+            return;
+        }
+
+        var managed = entry is JsonObject && entry["args"] is JsonArray args &&
+            args.Any(value => value is JsonValue text && text.TryGetValue<string>(out var argument) && argument == credentialsPath);
+        if (managed) return;
+
+        servers.Remove("tlbx");
+        File.WriteAllText(configPath, TlbxMcpInstallation.FormatJson(root), new UTF8Encoding(false));
+    }
+
+    // The service runs as LocalSystem and cannot re-validate a file owned by the interactive user.
+    // Take the old seed out first, so that the installer writes a fresh one.
+    private static byte[]? TakeManagedCredentials(string credentialsPath)
+    {
+        if (!File.Exists(credentialsPath)) return null;
+        if (((File.GetAttributes(credentialsPath) | File.GetAttributes(Path.GetDirectoryName(credentialsPath)!)) & FileAttributes.ReparsePoint) != 0)
+        {
+            throw new UnauthorizedAccessException("The MCP credential path must not be a link.");
+        }
+
+        var previous = File.ReadAllBytes(credentialsPath);
+        File.Delete(credentialsPath);
+        return previous;
     }
 
     private sealed record HarnessSpec(string Profile, string Name, string Protocol, string CommandName, bool RequiresNode);
@@ -450,6 +497,9 @@ public sealed partial class SystemHealthService : IDisposable
         }
     }
 
+    private const string ClaudeNotConfiguredDetail =
+        "No tlbx entry in .mcp.json. Claude in a terminal has no tlbx MCP here; Agent Controller sessions receive it automatically.";
+
     internal static HarnessMcpWiringDto InspectClaudeMcpWiring(bool installed, string? workspace, string stableLauncherPath)
     {
         if (!installed)
@@ -467,7 +517,7 @@ public sealed partial class SystemHealthService : IDisposable
             {
                 Status = "auto",
                 CommandPath = stableLauncherPath,
-                Detail = "Native MCP injected automatically in Agent Controller sessions."
+                Detail = "Agent Controller sessions receive MCP automatically. Open a workspace session to check the terminal setup."
             };
         }
 
@@ -476,10 +526,10 @@ public sealed partial class SystemHealthService : IDisposable
         {
             return new HarnessMcpWiringDto
             {
-                Status = "auto",
+                Status = "not_configured",
                 ConfigPath = configPath,
-                CanRepair = false,
-                Detail = "Native MCP injected automatically by tlbx."
+                CanRepair = true,
+                Detail = ClaudeNotConfiguredDetail
             };
         }
 
@@ -491,10 +541,10 @@ public sealed partial class SystemHealthService : IDisposable
             {
                 return new HarnessMcpWiringDto
                 {
-                    Status = "auto",
+                    Status = "not_configured",
                     ConfigPath = configPath,
-                    CanRepair = false,
-                    Detail = "Native MCP injected automatically by tlbx."
+                    CanRepair = true,
+                    Detail = ClaudeNotConfiguredDetail
                 };
             }
 
@@ -512,7 +562,12 @@ public sealed partial class SystemHealthService : IDisposable
                 }
             }
 
-            return EvaluateConfiguredMcp(configPath, command, credentialsFile, stableLauncherPath, canRepair: true);
+            var wiring = EvaluateConfiguredMcp(configPath, command, credentialsFile, stableLauncherPath, canRepair: true);
+            if (wiring.Status == "ok")
+            {
+                wiring.Detail += ". Claude loads it after you approve the tlbx server for this project (/mcp).";
+            }
+            return wiring;
         }
         catch (Exception ex)
         {
@@ -520,8 +575,8 @@ public sealed partial class SystemHealthService : IDisposable
             {
                 Status = "broken",
                 ConfigPath = configPath,
-                CanRepair = true,
-                Detail = $"Could not parse .mcp.json: {ex.Message}"
+                CanRepair = false,
+                Detail = $"Could not read .mcp.json; correct the file first: {ex.Message}"
             };
         }
     }
@@ -913,7 +968,7 @@ public sealed partial class SystemHealthService : IDisposable
 
             return new SystemHealthUpdateResponseDto
             {
-                Success = ok,
+                Success = ok && !versionUnchanged,
                 Command = updateSpec.DisplayCommand,
                 Output = combined,
                 Message = message,
@@ -982,7 +1037,7 @@ public sealed partial class SystemHealthService : IDisposable
         }
     }
 
-    private void EnsureInteractiveUserCredentialsAcl(string storage, string workspace, string baseUrl)
+    private void EnsureInteractiveUserCredentialsAcl(string filePath)
     {
         if (!OperatingSystem.IsWindows()) return;
         var settings = _settingsService.Load();
@@ -990,10 +1045,8 @@ public sealed partial class SystemHealthService : IDisposable
 
         try
         {
-            var identity = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(workspace) + "\n" + baseUrl)));
-            var dirPath = Path.Combine(storage, identity);
-            var filePath = Path.Combine(dirPath, "credentials.json");
             if (!File.Exists(filePath)) return;
+            var dirPath = Path.GetDirectoryName(filePath)!;
 
             var userSid = new SecurityIdentifier(settings.RunAsUserSid);
             var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);

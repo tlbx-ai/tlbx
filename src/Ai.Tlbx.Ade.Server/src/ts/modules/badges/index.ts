@@ -13,11 +13,14 @@ let connectionBadge: HTMLElement | null = null;
 let pasteBadge: HTMLElement | null = null;
 let dataLossBadge: HTMLElement | null = null;
 let dataLossTimer: number | null = null;
+let connectionTimer: number | null = null;
 let initialized = false;
 let unsubscribeConnectionStatus: (() => void) | null = null;
 let unsubscribeDataLoss: (() => void) | null = null;
 
 const DATA_LOSS_DISPLAY_MS = 10000;
+// Most interruptions end before anyone would notice them.
+const CONNECTION_BADGE_DELAY_MS = 2000;
 
 /**
  * Initialize all global badges. Call once during bootstrap.
@@ -31,18 +34,16 @@ export function initBadges(): void {
   dataLossBadge = document.getElementById('data-loss-warning');
 
   unsubscribeConnectionStatus = $connectionStatus.subscribe((status) => {
-    if (!connectionBadge) return;
-
-    const text =
-      status === 'connected'
-        ? ''
-        : status === 'disconnected'
-          ? 'Server disconnected'
-          : 'Reconnecting...';
-
-    connectionBadge.className = `status-badge connection-status ${status}`;
-    connectionBadge.textContent = text;
+    if (status === 'connected') {
+      cancelConnectionTimer();
+      renderConnectionBadge();
+    } else if (connectionBadge?.textContent) {
+      renderConnectionBadge();
+    } else {
+      startConnectionTimer();
+    }
   });
+  document.addEventListener('visibilitychange', restartConnectionDelay);
 
   unsubscribeDataLoss = $dataLossDetected.subscribe((loss) => {
     if (!loss) {
@@ -53,7 +54,42 @@ export function initBadges(): void {
   });
 }
 
+function renderConnectionBadge(): void {
+  if (!connectionBadge) return;
+  const status = $connectionStatus.get();
+  connectionBadge.className = `status-badge connection-status ${status}`;
+  connectionBadge.textContent =
+    status === 'connected'
+      ? ''
+      : t(status === 'disconnected' ? 'badges.disconnected' : 'badges.reconnecting');
+}
+
+function startConnectionTimer(): void {
+  connectionTimer ??= window.setTimeout(() => {
+    connectionTimer = null;
+    if (!document.hidden) renderConnectionBadge();
+  }, CONNECTION_BADGE_DELAY_MS);
+}
+
+function cancelConnectionTimer(): void {
+  if (connectionTimer !== null) window.clearTimeout(connectionTimer);
+  connectionTimer = null;
+}
+
+// Returning to a tab starts its recovery. Give that the same quiet period.
+function restartConnectionDelay(): void {
+  if (document.hidden || $connectionStatus.get() === 'connected') return;
+  cancelConnectionTimer();
+  if (connectionBadge) {
+    connectionBadge.className = 'status-badge connection-status connected';
+    connectionBadge.textContent = '';
+  }
+  startConnectionTimer();
+}
+
 export function cleanupBadges(): void {
+  document.removeEventListener('visibilitychange', restartConnectionDelay);
+  cancelConnectionTimer();
   unsubscribeConnectionStatus?.();
   unsubscribeConnectionStatus = null;
   unsubscribeDataLoss?.();
