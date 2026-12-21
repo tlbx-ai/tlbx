@@ -40,6 +40,7 @@ public sealed class ConnectV3Service : BackgroundService
     private readonly SemaphoreSlim _signalWriter = new(1, 1);
     private volatile ConcurrentDictionary<string, PeerState> _peers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IncomingTunnelOwner> _incoming = new(StringComparer.Ordinal);
+    private readonly ConnectResumeRegistry _resumable = new();
     private readonly ConcurrentDictionary<string, OutgoingTunnelOwner> _outgoingByConnId = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, OutgoingTunnelOwner> _outgoingByPeer = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<OutgoingTunnelOwner>> _pendingOutgoing = new(StringComparer.Ordinal);
@@ -889,6 +890,7 @@ public sealed class ConnectV3Service : BackgroundService
             if (revokedSet.Contains(kv.Value.PeerNodeId) && _incoming.TryRemove(kv.Key, out var owner))
                 await owner.DisposeAsync();
         }
+        await _resumable.EndPeersAsync(revokedSet.Contains);
     }
 
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Ownership transfers to IncomingTunnelOwner or is disposed in catch.")]
@@ -970,7 +972,11 @@ public sealed class ConnectV3Service : BackgroundService
                 ct: ct,
                 sendBulk: (frame, token) => transport.SendBulkAsync(auth.SealBulk(frame), token),
                 bulkOpen: () => transport.BulkOpen,
-                onSignedIn: peer.Kind == "browser" ? standby.Prepare : null);
+                onSignedIn: peer.Kind == "browser" ? standby.Prepare : null,
+                claimResumable: token => _resumable.Claim(peerNodeId, token),
+                registerResumable: created => _resumable.Register(peerNodeId, created),
+                onDetached: _resumable.Detached,
+                onEnded: token => _ = _resumable.EndAsync(token));
 
             var owner = new IncomingTunnelOwner(peerNodeId, transport, tunnel, auth, identity);
             if (!_incoming.TryAdd(connId, owner))
@@ -1477,6 +1483,7 @@ public sealed class ConnectV3Service : BackgroundService
     {
         foreach (var key in _incoming.Keys.ToArray())
             await RemoveIncomingAsync(key);
+        await _resumable.EndPeersAsync(static _ => true);
     }
 
     private bool IsNodeRevoked(string nodeId)
@@ -1758,7 +1765,7 @@ public sealed class ConnectV3Service : BackgroundService
         [SuppressMessage("IDisposableAnalyzers.Correctness", "IDISP007:Don't dispose injected", Justification = "IncomingTunnelOwner explicitly takes ownership of per-connection resources.")]
         public async ValueTask DisposeAsync()
         {
-            await tunnel.DisposeAsync();
+            await tunnel.CloseLinkAsync();
             await Transport.DisposeAsync();
             Auth.Dispose();
             identity.Dispose();

@@ -2,17 +2,17 @@
 export const SOCKET_PROGRESS_TIMEOUT_MS = 1500;
 export const RESUME_PROBE_TIMEOUT_MS = 1000;
 
-// A Link socket includes browser message ports, WebRTC and host dispatch.
-// Keep direct-local recovery fast without treating relay latency as failure.
+// Link probes its own carrier and resumes sockets across a carrier change. A socket
+// is only replaced here when it stays silent for longer than such a change takes.
 export function socketProgressTimeoutMs(): number {
   return typeof window !== 'undefined' && window.__tlbxConnectPreview
-    ? 5000
+    ? 15000
     : SOCKET_PROGRESS_TIMEOUT_MS;
 }
 
 export function resumeProbeTimeoutMs(): number {
   return typeof window !== 'undefined' && window.__tlbxConnectPreview
-    ? 3500
+    ? 20000
     : RESUME_PROBE_TIMEOUT_MS;
 }
 
