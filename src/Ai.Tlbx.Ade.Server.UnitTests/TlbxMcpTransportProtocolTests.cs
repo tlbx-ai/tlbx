@@ -854,6 +854,29 @@ public sealed class TlbxMcpTransportProtocolTests
     }
 
     [Fact]
+    public void PinMismatchFailureNamesTheInterceptingCertificateIssuer()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var foreign = new CertificateRequest("CN=tlbx", key, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(5));
+        var options = new McpStdioOptions { Origin = new Uri("https://localhost:2000/"), BaseUrl = "https://localhost:2000", CertificateSha256 = new string('A', 64) };
+        using var handler = TlbxMcpStdioCommand.CreateHttpHandler(options, new CookieContainer());
+        using var request = new HttpRequestMessage();
+        var tlsFailure = new HttpRequestException("ssl", new System.Security.Authentication.AuthenticationException("custom validation"));
+        Assert.Same(tlsFailure, TlbxMcpStdioCommand.ExplainPinMismatch(options, tlsFailure));
+
+        Assert.False(handler.ServerCertificateCustomValidationCallback!(request, foreign, null, SslPolicyErrors.None));
+
+        var explained = TlbxMcpStdioCommand.ExplainPinMismatch(options, tlsFailure);
+        Assert.StartsWith("TLBX_MCP_TLS_INTERCEPTED:", explained.Message, StringComparison.Ordinal);
+        Assert.Contains("'tlbx'", explained.Message, StringComparison.Ordinal);
+        Assert.Contains("https://127.0.0.1:2000/*", explained.Message, StringComparison.Ordinal);
+        Assert.Same(tlsFailure, explained.InnerException);
+        var unrelated = new HttpRequestException("refused");
+        Assert.Same(unrelated, TlbxMcpStdioCommand.ExplainPinMismatch(options, unrelated));
+    }
+
+    [Fact]
     public void RunWritesStartupErrorBreadcrumbNextToCredentialsFileOnFailure()
     {
         var directory = Path.Combine(Path.GetTempPath(), "tlbx-mcp-err-" + Guid.NewGuid().ToString("N"));

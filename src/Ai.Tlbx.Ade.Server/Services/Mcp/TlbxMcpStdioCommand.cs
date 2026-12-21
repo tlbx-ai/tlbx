@@ -120,9 +120,17 @@ internal static class TlbxMcpStdioCommand
             },
             credentials,
             options);
-        if (context is not null) await context.EnsureAsync(force: true, lifetime.Token).ConfigureAwait(false);
         await using var upstreamSession = new McpStdioUpstreamSession(cookies, credentials, options, context, freshness);
-        var initialUpstream = await upstreamSession.ConnectAsync(lifetime.Token).ConfigureAwait(false);
+        McpClient initialUpstream;
+        try
+        {
+            if (context is not null) await context.EnsureAsync(force: true, lifetime.Token).ConfigureAwait(false);
+            initialUpstream = await upstreamSession.ConnectAsync(lifetime.Token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (ExplainPinMismatch(options, error) is var explained && explained != error)
+        {
+            throw explained;
+        }
         var services = new ServiceCollection();
         services.AddLogging();
         var proxy = services.AddMcpServer(server =>
@@ -518,9 +526,29 @@ internal static class TlbxMcpStdioCommand
         if (options.CertificateSha256 is not null)
         {
             handler.ServerCertificateCustomValidationCallback = (_, certificate, _, errors) =>
-                ValidatePinnedCertificate(certificate, errors, options.CertificateSha256);
+            {
+                if (ValidatePinnedCertificate(certificate, errors, options.CertificateSha256)) return true;
+                if (certificate is not null) options.RecordPinMismatch(certificate);
+                return false;
+            };
         }
         return handler;
+    }
+
+    /// <summary>Names the foreign certificate behind a TLS pin failure; antivirus HTTPS scanning commonly re-signs loopback traffic.</summary>
+    internal static Exception ExplainPinMismatch(McpStdioOptions options, Exception error) =>
+        options.PinMismatchIssuer is { } issuer && FindInChain<System.Security.Authentication.AuthenticationException>(error)
+            ? new InvalidOperationException(
+                $"TLBX_MCP_TLS_INTERCEPTED: {options.Origin.GetLeftPart(UriPartial.Authority)} presented a certificate issued by '{issuer}' instead of the pinned tlbx certificate. " +
+                $"Antivirus HTTPS scanning or a proxy is likely intercepting loopback traffic: exclude https://127.0.0.1:{options.Origin.Port}/* from HTTPS scanning, or stop the other process serving this port.",
+                error)
+            : error;
+
+    private static bool FindInChain<T>(Exception? error) where T : Exception
+    {
+        for (; error is not null; error = error.InnerException)
+            if (error is T) return true;
+        return false;
     }
 
     internal static bool ValidatePinnedCertificate(X509Certificate2? certificate, SslPolicyErrors errors, string fingerprint) =>
@@ -538,6 +566,11 @@ internal sealed class McpStdioOptions
     internal string? CertificateSha256 { get; init; }
     internal bool OperatorMode { get; init; }
     internal string? CacheDirectory { get; init; }
+
+    private string? _pinMismatchIssuer;
+    internal string? PinMismatchIssuer => Volatile.Read(ref _pinMismatchIssuer);
+    internal void RecordPinMismatch(X509Certificate2 certificate) =>
+        Volatile.Write(ref _pinMismatchIssuer, certificate.GetNameInfo(X509NameType.SimpleName, forIssuer: true));
 
     internal static McpStdioOptions Parse(string[] args)
     {
@@ -890,7 +923,8 @@ internal sealed class McpStdioUpstreamSession(
                 }
             }
             throw new InvalidOperationException(
-                "TLBX_MCP_RECONNECT_FAILED: Could not reconnect to tlbx MCP server after restart/standby: " + (lastError?.Message ?? "unknown error"));
+                "TLBX_MCP_RECONNECT_FAILED: Could not reconnect to tlbx MCP server after restart/standby: " +
+                (lastError is null ? "unknown error" : TlbxMcpStdioCommand.ExplainPinMismatch(options, lastError).Message));
         }
         finally { _gate.Release(); }
     }
