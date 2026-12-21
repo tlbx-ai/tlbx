@@ -1236,132 +1236,132 @@
         }
       }
     },
-    "Computers": {
+    "tlbx Hosts": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Computers"
+            "value": "tlbx Hosts"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Computer"
+            "value": "tlbx Hosts"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ordenadores"
+            "value": "Hosts de tlbx"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ordinateurs"
+            "value": "Hôtes tlbx"
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Computadores"
+            "value": "Hosts do tlbx"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Компьютеры"
+            "value": "Хосты tlbx"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "コンピュータ"
+            "value": "tlbx ホスト"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "电脑"
+            "value": "tlbx 主机"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "कंप्यूटर"
+            "value": "tlbx होस्ट"
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "কম্পিউটার"
+            "value": "tlbx হোস্ট"
           }
         }
       }
     },
-    "Connect a computer": {
+    "Connect to a Scope": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect a computer"
+            "value": "Connect to a Scope"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Computer verbinden"
+            "value": "Mit Scope verbinden"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Conectar un ordenador"
+            "value": "Conectar a un Scope"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connecter un ordinateur"
+            "value": "Se connecter à un Scope"
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Conectar um computador"
+            "value": "Conectar a um Scope"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Подключить компьютер"
+            "value": "Подключиться к Scope"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "コンピュータを接続"
+            "value": "Scope に接続"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "连接电脑"
+            "value": "连接到 Scope"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "कंप्यूटर जोड़ें"
+            "value": "Scope से कनेक्ट करें"
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "কম্পিউটার যুক্ত করুন"
+            "value": "Scope-এ সংযুক্ত করুন"
           }
         }
       }
@@ -1626,67 +1626,67 @@
         }
       }
     },
-    "On a signed-in device, open lnk.tlbx.ai and choose “+ Add Device”. Scan the QR code or paste the pairing token. You can also use your Recovery Kit.": {
+    "Open lnk.tlbx.ai in a signed-in browser → + Add Browser / App, then scan the QR code or paste a pairing token / Recovery Kit.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "On a signed-in device, open lnk.tlbx.ai and choose “+ Add Device”. Scan the QR code or paste the pairing token. You can also use your Recovery Kit."
+            "value": "On a signed-in device, open lnk.tlbx.ai and choose “+ Add Browser / App”. Scan the QR code or paste the pairing token. You can also use your Recovery Kit."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Öffne lnk.tlbx.ai auf einem angemeldeten Gerät und wähle „+ Add Device“. Scanne den QR-Code oder füge den Pairing-Token ein. Du kannst auch dein Recovery Kit verwenden."
+            "value": "Öffne lnk.tlbx.ai in einem angemeldeten Browser und wähle „+ Add Browser / App“. Scanne den QR-Code oder füge den Pairing-Token ein. Du kannst auch dein Recovery Kit verwenden."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "En un dispositivo donde ya hayas iniciado sesión, abre lnk.tlbx.ai y elige «+ Add Device». Escanea el código QR o pega el token de enlace. También puedes usar tu kit de recuperación."
+            "value": "En un dispositivo donde ya hayas iniciado sesión, abre lnk.tlbx.ai y elige «+ Add Browser / App». Escanea el código QR o pega el token de enlace. También puedes usar tu kit de recuperación."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sur un appareil déjà connecté, ouvrez lnk.tlbx.ai et choisissez « + Add Device ». Scannez le code QR ou collez le jeton de jumelage. Vous pouvez aussi utiliser votre kit de récupération."
+            "value": "Sur un appareil déjà connecté, ouvrez lnk.tlbx.ai et choisissez « + Add Browser / App ». Scannez le code QR ou collez le jeton de jumelage. Vous pouvez aussi utiliser votre kit de récupération."
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Em um dispositivo em que você já iniciou sessão, abra lnk.tlbx.ai e selecione “+ Add Device”. Escaneie o código QR ou cole o token de emparelhamento. Você também pode usar o kit de recuperação."
+            "value": "Em um dispositivo em que você já iniciou sessão, abra lnk.tlbx.ai e selecione “+ Add Browser / App”. Escaneie o código QR ou cole o token de emparelhamento. Você também pode usar o kit de recuperação."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "На устройстве, где уже выполнен вход, откройте lnk.tlbx.ai и выберите «+ Add Device». Отсканируйте QR-код или вставьте токен сопряжения. Также можно использовать комплект восстановления."
+            "value": "На устройстве, где уже выполнен вход, откройте lnk.tlbx.ai и выберите «+ Add Browser / App». Отсканируйте QR-код или вставьте токен сопряжения. Также можно использовать комплект восстановления."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ログイン済みの端末で lnk.tlbx.ai を開き、「+ Add Device」を選択します。QR コードを読み取るか、ペアリングトークンを貼り付けてください。リカバリーキットも使えます。"
+            "value": "ログイン済みの端末で lnk.tlbx.ai を開き、「+ Add Browser / App」を選択します。QR コードを読み取るか、ペアリングトークンを貼り付けてください。リカバリーキットも使えます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在已登录的设备上打开 lnk.tlbx.ai，选择“+ Add Device”。请扫描二维码或粘贴配对令牌。你也可以使用恢复工具包。"
+            "value": "在已登录的设备上打开 lnk.tlbx.ai，选择“+ Add Browser / App”。请扫描二维码或粘贴配对令牌。你也可以使用恢复工具包。"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "जिस डिवाइस पर आपने साइन इन किया है, उस पर lnk.tlbx.ai खोलें और “+ Add Device” चुनें। QR कोड स्कैन करें या पेयरिंग टोकन पेस्ट करें। आप अपनी रिकवरी किट का भी इस्तेमाल कर सकते हैं।"
+            "value": "जिस डिवाइस पर आपने साइन इन किया है, उस पर lnk.tlbx.ai खोलें और “+ Add Browser / App” चुनें। QR कोड स्कैन करें या पेयरिंग टोकन पेस्ट करें। आप अपनी रिकवरी किट का भी इस्तेमाल कर सकते हैं।"
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "যে ডিভাইসে সাইন ইন করা আছে, সেখানে lnk.tlbx.ai খুলে “+ Add Device” বেছে নিন। QR কোড স্ক্যান করুন বা পেয়ারিং টোকেন পেস্ট করুন। আপনার রিকভারি কিটও ব্যবহার করতে পারেন।"
+            "value": "যে ডিভাইসে সাইন ইন করা আছে, সেখানে lnk.tlbx.ai খুলে “+ Add Browser / App” বেছে নিন। QR কোড স্ক্যান করুন বা পেয়ারিং টোকেন পেস্ট করুন। আপনার রিকভারি কিটও ব্যবহার করতে পারেন।"
           }
         }
       }
@@ -3511,67 +3511,67 @@
         }
       }
     },
-    "Return to computers": {
+    "Return to tlbx Hosts": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Return to computers"
+            "value": "Return to tlbx Hosts"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zurück zu den Computern"
+            "value": "Zurück zu tlbx Hosts"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Volver a los ordenadores"
+            "value": "Volver a los hosts de tlbx"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Revenir aux ordinateurs"
+            "value": "Retour aux hôtes tlbx"
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Voltar aos computadores"
+            "value": "Voltar aos hosts do tlbx"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Вернуться к компьютерам"
+            "value": "Вернуться к хостам tlbx"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "コンピュータ一覧に戻る"
+            "value": "tlbx ホストに戻る"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "返回电脑列表"
+            "value": "返回 tlbx 主机列表"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "कंप्यूटर सूची पर लौटें"
+            "value": "tlbx होस्ट पर लौटें"
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "কম্পিউটারের তালিকায় ফিরুন"
+            "value": "tlbx হোস্টে ফিরুন"
           }
         }
       }
@@ -4811,67 +4811,67 @@
         }
       }
     },
-    "Show computers": {
+    "Show tlbx Hosts": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show computers"
+            "value": "Show tlbx Hosts"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Computer anzeigen"
+            "value": "tlbx Hosts anzeigen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mostrar ordenadores"
+            "value": "Mostrar hosts de tlbx"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Afficher les ordinateurs"
+            "value": "Afficher les hôtes tlbx"
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mostrar computadores"
+            "value": "Mostrar hosts do tlbx"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Показать компьютеры"
+            "value": "Показать хосты tlbx"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "コンピュータを表示"
+            "value": "tlbx ホストを表示"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "显示电脑"
+            "value": "显示 tlbx 主机"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "कंप्यूटर दिखाएँ"
+            "value": "tlbx होस्ट दिखाएँ"
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "কম্পিউটার দেখান"
+            "value": "tlbx হোস্ট দেখুন"
           }
         }
       }
@@ -5201,67 +5201,67 @@
         }
       }
     },
-    "No computers yet": {
+    "No tlbx hosts yet": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No computers yet"
+            "value": "No tlbx hosts yet"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Noch keine Computer"
+            "value": "Noch keine tlbx Hosts"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aún no hay ordenadores"
+            "value": "Aún no hay hosts de tlbx"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aucun ordinateur pour l’instant"
+            "value": "Aucun hôte tlbx pour le moment"
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nenhum computador ainda"
+            "value": "Nenhum host do tlbx ainda"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Пока нет компьютеров"
+            "value": "Хостов tlbx пока нет"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "まだコンピュータがありません"
+            "value": "tlbx ホストはまだありません"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "尚未添加电脑"
+            "value": "暂无 tlbx 主机"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "अभी कोई कंप्यूटर नहीं है"
+            "value": "अभी कोई tlbx होस्ट नहीं है"
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "এখনও কোনো কম্পিউটার নেই"
+            "value": "এখনও কোনো tlbx হোস্ট নেই"
           }
         }
       }
