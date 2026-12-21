@@ -1402,13 +1402,23 @@ public sealed class WebPreviewService
             || host.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string NormalizeUrl(string url)
+    internal static string NormalizeUrl(string url)
     {
         url = url.Trim();
+        if (url.Length >= 2 && ((url[0] == '"' && url[^1] == '"') || (url[0] == '\'' && url[^1] == '\'')))
+        {
+            url = url[1..^1].Trim();
+        }
 
         if (url.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
         {
-            return url;
+            return url.Replace('\\', '/');
+        }
+
+        // Auto-convert local Windows drive paths (e.g. C:\Users\...\file.html) or Unix absolute paths (/home/.../file.html).
+        if (IsLocalFilePath(url))
+        {
+            return ToFileUriString(url);
         }
 
         if (!url.Contains("://", StringComparison.Ordinal))
@@ -1426,6 +1436,29 @@ public sealed class WebPreviewService
         }
 
         return url;
+    }
+
+    private static bool IsLocalFilePath(string value)
+    {
+        if (value.Length >= 3 && char.IsAsciiLetter(value[0]) && value[1] == ':' && value[2] is '\\' or '/')
+        {
+            return true;
+        }
+        return value.Length >= 2 && value[0] == '/' && value[1] != '/';
+    }
+
+    private static string ToFileUriString(string localPath)
+    {
+        var normalized = localPath.Replace('\\', '/');
+        var isWindowsDrive = normalized.Length >= 3 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':' && normalized[2] == '/';
+        if (isWindowsDrive)
+        {
+            var drive = normalized[..2];
+            var rest = normalized[3..].Split('/').Select(Uri.EscapeDataString);
+            return $"file:///{drive}/{string.Join('/', rest)}";
+        }
+        var segments = normalized.TrimStart('/').Split('/').Select(Uri.EscapeDataString);
+        return $"file:///{string.Join('/', segments)}";
     }
 
     private static bool TryParseCookie(string rawCookie, Uri target, out Cookie cookie)

@@ -143,19 +143,21 @@ public sealed class BrowserPreviewOperations(
             if (!previews.SetTarget(sessionId, previewName, url))
                 return new BrowserPreviewOperationResult(false, 400,
                     "Invalid URL. Must be http://, https://, or a local file:/// URL, and cannot point to this server.");
-            var revision = previews.GetPreviewSession(sessionId, previewName)?.TargetRevision;
+            var targetSession = previews.GetPreviewSession(sessionId, previewName);
+            var normalizedUrl = targetSession?.Url ?? WebPreviewService.NormalizeUrl(url);
+            var revision = targetSession?.TargetRevision;
             owners.ResolveOwnerBrowserId(sessionId, previewName);
-            var opened = await ui.RequestOpenWhenAvailableAsync(sessionId, previewName, url, activateSession,
+            var opened = await ui.RequestOpenWhenAvailableAsync(sessionId, previewName, normalizedUrl, activateSession,
                 targetRevision: revision, cancellationToken: cancellationToken).ConfigureAwait(false);
             if (!opened.Success)
                 return new BrowserPreviewOperationResult(false, 409, opened.Error + "\n");
 
-            var status = await commands.WaitForControllableAsync(url, sessionId, previewName,
+            var status = await commands.WaitForControllableAsync(normalizedUrl, sessionId, previewName,
                 requireClientConnectedAfterUtc: started, requirePanelVisibleClient: activateSession,
                 connectedUiClientCountProvider: () => ui.ConnectedBrowserCount,
                 cancellationToken: cancellationToken, requiredTargetRevision: revision,
                 previousDocumentId: previousDocumentId).ConfigureAwait(false);
-            var text = commands.GetStatusText(url, sessionId, previewName, connectedUiClientCount: ui.ConnectedBrowserCount);
+            var text = commands.GetStatusText(normalizedUrl, sessionId, previewName, connectedUiClientCount: ui.ConnectedBrowserCount);
             var ready = status.Controllable && owners.GetGeneration(sessionId, previewName) == opened.OwnershipGeneration
                 && (!activateSession || (status.DefaultClient?.IsPanelVisible ?? status.DefaultClient?.IsVisible) == true);
             if (ready)

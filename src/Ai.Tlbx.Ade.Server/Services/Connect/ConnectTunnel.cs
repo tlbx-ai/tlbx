@@ -309,20 +309,21 @@ internal sealed class ConnectTunnel : IAsyncDisposable
             }, ct);
             return false;
         }
-        var gzip = !eventStream && message.AcceptBodyEncoding == "gzip" && contentLength is not < 1024
-            && (mediaType?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true
-                || mediaType is "application/javascript" or "application/json" or "application/xml" or "application/wasm" or "image/svg+xml");
-
         // Content-agnostic streaming for any large or unbounded response when the peer supports streaming.
         // Never stream null-body status codes (204/205/304): browsers reject `new Response(stream, { status: 204 })`.
+        // Decide streaming before whole-body gzip so large text/HTML documents (> StreamThreshold, e.g. local HTML
+        // files with embedded assets) stream cleanly instead of hitting the 20 MB non-streaming buffer cap.
         var isNullBodyStatus = response.StatusCode is HttpStatusCode.NoContent
             or HttpStatusCode.ResetContent
             or HttpStatusCode.NotModified;
         var shouldStream = message.AcceptStream == true
-            && !gzip
             && !isNullBodyStatus
             && method != "HEAD"
             && (eventStream || contentLength is null || contentLength > StreamThreshold);
+        var gzip = !shouldStream && !eventStream && !isNullBodyStatus
+            && message.AcceptBodyEncoding == "gzip" && contentLength is not < 1024
+            && (mediaType?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true
+                || mediaType is "application/javascript" or "application/json" or "application/xml" or "application/wasm" or "image/svg+xml");
 
         if (shouldStream)
         {
