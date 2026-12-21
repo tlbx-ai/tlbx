@@ -27,14 +27,21 @@ final class LinkScene: UIResponder, UIWindowSceneDelegate {
     ) {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIViewController()
         self.window = window
-        window.makeKeyAndVisible()
-        appLock.obscure(scene)
         if options.shortcutItem != nil {
             showSettingsOnActivation = true
         } else if let url = options.userActivities.first?.webpageURL {
             pendingURL = url
+        }
+        // Start WebKit as the scene connects, but never start a locked workspace
+        // until device authentication has completed.
+        if appLock.locked {
+            window.rootViewController = UIViewController()
+            window.makeKeyAndVisible()
+            appLock.obscure(scene)
+        } else {
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
         }
     }
 

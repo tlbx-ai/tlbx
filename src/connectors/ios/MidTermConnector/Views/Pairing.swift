@@ -16,7 +16,7 @@ struct Pairing: View {
             Form {
                 Section("How to connect") {
                     Text(
-                        "Open lnk.tlbx.ai on a signed-in device → + Add Device, then scan the QR code or paste a pairing token / Recovery Kit."
+                        "On a signed-in device, open lnk.tlbx.ai and choose “+ Add Device”. Scan the QR code or paste the pairing token. You can also use your Recovery Kit."
                     )
                     Link("Set up tlbx", destination: TlbxApp.supportURL)
                 }
@@ -43,11 +43,11 @@ struct Pairing: View {
                             "Open Settings",
                             destination: URL(string: UIApplication.openSettingsURLString)!)
                     }
-                    SecureField("Paste pairing token or code", text: $key)
+                    SecureField("Pairing token or Recovery Kit", text: $key)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                         .onChange(of: key) { _ in failed = false }
                     if failed {
-                        Text("Pairing token expired or invalid. Generate a fresh code on lnk.tlbx.ai.")
+                        Text("Couldn’t connect. Get a new pairing token on lnk.tlbx.ai or check your Recovery Kit.")
                             .foregroundStyle(.orange)
                     }
                 }

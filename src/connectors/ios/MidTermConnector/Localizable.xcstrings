@@ -1626,67 +1626,67 @@
         }
       }
     },
-    "On your computer, open Link → Add Mobile Device and follow the steps. Scan the QR code or paste the invitation.": {
+    "On a signed-in device, open lnk.tlbx.ai and choose “+ Add Device”. Scan the QR code or paste the pairing token. You can also use your Recovery Kit.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "On your computer, open Link → Add Mobile Device and follow the steps. Scan the QR code or paste the invitation."
+            "value": "On a signed-in device, open lnk.tlbx.ai and choose “+ Add Device”. Scan the QR code or paste the pairing token. You can also use your Recovery Kit."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Öffne auf deinem Computer Link → Mobilgerät hinzufügen und folge den Anweisungen. Scanne den QR-Code oder füge die Einladung ein."
+            "value": "Öffne lnk.tlbx.ai auf einem angemeldeten Gerät und wähle „+ Add Device“. Scanne den QR-Code oder füge den Pairing-Token ein. Du kannst auch dein Recovery Kit verwenden."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "En tu ordenador, abre Link → Añadir dispositivo móvil y sigue los pasos. Escanea el código QR o pega la invitación."
+            "value": "En un dispositivo donde ya hayas iniciado sesión, abre lnk.tlbx.ai y elige «+ Add Device». Escanea el código QR o pega el token de enlace. También puedes usar tu kit de recuperación."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sur votre ordinateur, ouvrez Link → Ajouter un appareil mobile et suivez les instructions. Scannez le code QR ou collez l’invitation."
+            "value": "Sur un appareil déjà connecté, ouvrez lnk.tlbx.ai et choisissez « + Add Device ». Scannez le code QR ou collez le jeton de jumelage. Vous pouvez aussi utiliser votre kit de récupération."
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "No computador, abra Link → Adicionar dispositivo móvel e siga as instruções. Leia o código QR ou cole o convite."
+            "value": "Em um dispositivo em que você já iniciou sessão, abra lnk.tlbx.ai e selecione “+ Add Device”. Escaneie o código QR ou cole o token de emparelhamento. Você também pode usar o kit de recuperação."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "На компьютере откройте Link → Добавить мобильное устройство и следуйте инструкциям. Отсканируйте QR-код или вставьте приглашение."
+            "value": "На устройстве, где уже выполнен вход, откройте lnk.tlbx.ai и выберите «+ Add Device». Отсканируйте QR-код или вставьте токен сопряжения. Также можно использовать комплект восстановления."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "コンピュータで「Link」→「モバイル端末を追加」を開き、手順に従います。QR コードを読み取るか、招待キーを貼り付けてください。"
+            "value": "ログイン済みの端末で lnk.tlbx.ai を開き、「+ Add Device」を選択します。QR コードを読み取るか、ペアリングトークンを貼り付けてください。リカバリーキットも使えます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在电脑上打开“Link”→“添加移动设备”，按照提示操作。扫描二维码或粘贴邀请。"
+            "value": "在已登录的设备上打开 lnk.tlbx.ai，选择“+ Add Device”。请扫描二维码或粘贴配对令牌。你也可以使用恢复工具包。"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "कंप्यूटर पर Link → मोबाइल डिवाइस जोड़ें खोलें और निर्देशों का पालन करें। QR कोड स्कैन करें या आमंत्रण पेस्ट करें।"
+            "value": "जिस डिवाइस पर आपने साइन इन किया है, उस पर lnk.tlbx.ai खोलें और “+ Add Device” चुनें। QR कोड स्कैन करें या पेयरिंग टोकन पेस्ट करें। आप अपनी रिकवरी किट का भी इस्तेमाल कर सकते हैं।"
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "কম্পিউটারে Link → মোবাইল ডিভাইস যোগ করুন খুলে নির্দেশনা অনুসরণ করুন। QR কোড স্ক্যান করুন অথবা আমন্ত্রণ পেস্ট করুন।"
+            "value": "যে ডিভাইসে সাইন ইন করা আছে, সেখানে lnk.tlbx.ai খুলে “+ Add Device” বেছে নিন। QR কোড স্ক্যান করুন বা পেয়ারিং টোকেন পেস্ট করুন। আপনার রিকভারি কিটও ব্যবহার করতে পারেন।"
           }
         }
       }
@@ -1756,67 +1756,67 @@
         }
       }
     },
-    "Paste invitation key": {
+    "Pairing token or Recovery Kit": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paste invitation key"
+            "value": "Pairing token or Recovery Kit"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Einladungsschlüssel einfügen"
+            "value": "Pairing-Token oder Recovery Kit"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pegar clave de invitación"
+            "value": "Token o kit de recuperación"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Coller la clé d’invitation"
+            "value": "Jeton ou kit de récupération"
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Colar chave de convite"
+            "value": "Token ou kit de recuperação"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Вставить ключ приглашения"
+            "value": "Токен или комплект восстановления"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "招待キーをペースト"
+            "value": "トークンまたはリカバリーキット"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "粘贴邀请密钥"
+            "value": "配对令牌或恢复工具包"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "आमंत्रण कुंजी पेस्ट करें"
+            "value": "पेयरिंग टोकन या रिकवरी किट"
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "আমন্ত্রণের কী পেস্ট করুন"
+            "value": "পেয়ারিং টোকেন বা রিকভারি কিট"
           }
         }
       }
@@ -2341,6 +2341,331 @@
         }
       }
     },
+    "Lock grace period": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lock grace period"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sperren nach"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloquear después de"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Délai de verrouillage"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloquear após"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Задержка блокировки"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ロックまでの時間"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动锁定时间"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "लॉक होने तक का समय"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "লক হওয়ার সময়"
+          }
+        }
+      }
+    },
+    "Immediate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Immediate"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sofort"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inmediatamente"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Immédiatement"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imediatamente"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сразу"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すぐに"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "तुरंत"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "সঙ্গে সঙ্গে"
+          }
+        }
+      }
+    },
+    "1 minute": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 minute"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 Minute"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 minuto"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 minute"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 minuto"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 минута"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1分"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 分钟"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 मिनट"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "১ মিনিট"
+          }
+        }
+      }
+    },
+    "5 minutes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5 minutes"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5 Minuten"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5 minutos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5 minutes"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5 minutos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5 минут"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5分"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5 分钟"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5 मिनट"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "৫ মিনিট"
+          }
+        }
+      }
+    },
+    "15 minutes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "15 minutes"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "15 Minuten"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "15 minutos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "15 minutes"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "15 minutos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "15 минут"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "15分"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "15 分钟"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "15 मिनट"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "১৫ মিনিট"
+          }
+        }
+      }
+    },
     "Unlock tlbx": {
       "extractionState": "manual",
       "localizations": {
@@ -2861,67 +3186,67 @@
         }
       }
     },
-    "Scan a tlbx invitation": {
+    "Scan pairing QR code": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scan a tlbx invitation"
+            "value": "Scan pairing QR code"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "tlbx-Einladung scannen"
+            "value": "QR-Code zum Koppeln"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Escanear una invitación de tlbx"
+            "value": "Escanear código QR de enlace"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scanner une invitation tlbx"
+            "value": "Scanner le code QR de jumelage"
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ler um convite do tlbx"
+            "value": "Ler QR de emparelhamento"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сканировать приглашение tlbx"
+            "value": "Сканировать QR-код сопряжения"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "tlbx の招待をスキャン"
+            "value": "ペアリング用 QR コードを読み取る"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "扫描 tlbx 邀请码"
+            "value": "扫描配对二维码"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "tlbx आमंत्रण स्कैन करें"
+            "value": "पेयरिंग का QR कोड स्कैन करें"
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "tlbx আমন্ত্রণ স্ক্যান করুন"
+            "value": "পেয়ারিং QR কোড স্ক্যান করুন"
           }
         }
       }
@@ -2991,67 +3316,67 @@
         }
       }
     },
-    "Use a fresh browser invitation from your Link server.": {
+    "Couldn’t connect. Get a new pairing token on lnk.tlbx.ai or check your Recovery Kit.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use a fresh browser invitation from your Link server."
+            "value": "Couldn’t connect. Get a new pairing token on lnk.tlbx.ai or check your Recovery Kit."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Verwende eine neue Browsereinladung von deinem Link-Server."
+            "value": "Verbindung fehlgeschlagen. Erstelle auf lnk.tlbx.ai einen neuen Pairing-Token oder prüfe dein Recovery Kit."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usa una nueva invitación de navegador de tu servidor de Link."
+            "value": "No se pudo conectar. Genera un token de enlace en lnk.tlbx.ai o comprueba tu kit de recuperación."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Utilisez une nouvelle invitation de navigateur créée sur votre serveur Link."
+            "value": "Connexion impossible. Générez un nouveau jeton sur lnk.tlbx.ai ou vérifiez votre kit de récupération."
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use um novo convite de navegador do seu servidor do Link."
+            "value": "Não foi possível conectar. Gere um novo token em lnk.tlbx.ai ou confira o kit de recuperação."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Используйте новое приглашение для браузера с вашего сервера Link."
+            "value": "Не удалось подключиться. Получите новый токен на lnk.tlbx.ai или проверьте комплект восстановления."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Link サーバで新しく作成したブラウザ用の招待キーを使用してください。"
+            "value": "接続できません。lnk.tlbx.ai で新しいペアリングトークンを取得するか、リカバリーキットを確認してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请使用 Link 服务器新生成的浏览器邀请。"
+            "value": "无法连接。请前往 lnk.tlbx.ai 获取新的配对令牌，或检查你的恢复工具包。"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "अपने Link सर्वर से नया ब्राउज़र आमंत्रण लेकर इस्तेमाल करें।"
+            "value": "कनेक्ट नहीं हो पाया। lnk.tlbx.ai पर नया पेयरिंग टोकन बनाएँ या अपनी रिकवरी किट जाँचें।"
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "আপনার Link সার্ভার থেকে নতুন ব্রাউজার আমন্ত্রণ ব্যবহার করুন।"
+            "value": "সংযোগ করা যায়নি। lnk.tlbx.ai থেকে নতুন পেয়ারিং টোকেন নিন অথবা আপনার রিকভারি কিট পরীক্ষা করুন।"
           }
         }
       }
