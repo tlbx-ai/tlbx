@@ -330,10 +330,14 @@ internal sealed class ConnectTunnel : IAsyncDisposable
             if (contentLength is >= 0)
                 headers["Content-Length"] = contentLength.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+            // Keep all frames of a single HTTP stream ordered on the same DataChannel.
+            // Use the bulk DataChannel when open so large preview/file streams do not block interactive traffic.
+            var useBulk = !eventStream && _sendBulk is not null && _bulkOpen?.Invoke() == true;
+
             await SendEnvelopeAsync(new ConnectEnvelope
             {
                 Type = "http-head", Id = message.Id, Status = (int)response.StatusCode, Headers = headers
-            }, ct);
+            }, useBulk, ct);
 
             using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             using var lease = token is null ? null : _session.TrackLifetime(token, () =>
@@ -354,14 +358,14 @@ internal sealed class ConnectTunnel : IAsyncDisposable
                         await SendBinaryEnvelopeAsync(new ConnectEnvelope
                         {
                             Type = "http-chunk", Id = message.Id
-                        }, buffer.AsMemory(0, read), streamToken);
+                        }, buffer.AsMemory(0, read), useBulk, streamToken);
                     }
                     else
                     {
                         await SendEnvelopeAsync(new ConnectEnvelope
                         {
                             Type = "http-chunk", Id = message.Id, Body = Convert.ToBase64String(buffer, 0, read)
-                        }, streamToken);
+                        }, useBulk, streamToken);
                     }
                 }
             }
@@ -382,7 +386,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
                             Reason = streamToken.IsCancellationRequested && !ct.IsCancellationRequested
                                 ? "Authentication required."
                                 : PreviewProxyFailure.Describe(ex, message.Surface == "preview" && _previewOrigin is not null ? _previewOrigin : _origin, "Link tunnel stream to local tlbx listener")
-                        }, _lifetime.Token);
+                        }, useBulk, _lifetime.Token);
                     }
                     catch (Exception sendEx) when (sendEx is IOException or OperationCanceledException or ObjectDisposedException) { }
                 }
@@ -393,7 +397,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
                 ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
             }
 
-            await SendEnvelopeAsync(new ConnectEnvelope { Type = "http-end", Id = message.Id }, ct);
+            await SendEnvelopeAsync(new ConnectEnvelope { Type = "http-end", Id = message.Id }, useBulk, ct);
             return true;
         }
 
@@ -532,20 +536,26 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         await owner.DispatchAsync(message, ct, rawPayload);
     }
 
-    private async Task SendEnvelopeAsync(ConnectEnvelope envelope, CancellationToken ct)
+    private Task SendEnvelopeAsync(ConnectEnvelope envelope, CancellationToken ct) =>
+        SendEnvelopeAsync(envelope, forceBulk: false, ct);
+
+    private async Task SendEnvelopeAsync(ConnectEnvelope envelope, bool forceBulk, CancellationToken ct)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, ConnectJsonContext.Default.ConnectEnvelope);
-        if (envelope.Type == "http-result" && bytes.Length > ConnectFrameSender.InteractiveMessageSize && _sendBulk is not null && _bulkOpen?.Invoke() == true)
+        if ((forceBulk || (envelope.Type == "http-result" && bytes.Length > ConnectFrameSender.InteractiveMessageSize)) && _sendBulk is not null && _bulkOpen?.Invoke() == true)
             await _sender.SendBulkAsync(bytes, _sendBulk, ct);
         else
             await _sender.SendAsync(bytes, ct);
     }
 
-    private async Task SendBinaryEnvelopeAsync(ConnectEnvelope envelope, ReadOnlyMemory<byte> payload, CancellationToken ct)
+    private Task SendBinaryEnvelopeAsync(ConnectEnvelope envelope, ReadOnlyMemory<byte> payload, CancellationToken ct) =>
+        SendBinaryEnvelopeAsync(envelope, payload, forceBulk: false, ct);
+
+    private async Task SendBinaryEnvelopeAsync(ConnectEnvelope envelope, ReadOnlyMemory<byte> payload, bool forceBulk, CancellationToken ct)
     {
         var metaBytes = JsonSerializer.SerializeToUtf8Bytes(envelope, ConnectJsonContext.Default.ConnectEnvelope);
         var packed = ConnectFrames.PackBinaryEnvelope(metaBytes, payload.Span);
-        if (envelope.Type == "http-result" && packed.Length > ConnectFrameSender.InteractiveMessageSize && _sendBulk is not null && _bulkOpen?.Invoke() == true)
+        if ((forceBulk || (envelope.Type == "http-result" && packed.Length > ConnectFrameSender.InteractiveMessageSize)) && _sendBulk is not null && _bulkOpen?.Invoke() == true)
             await _sender.SendBulkAsync(packed, _sendBulk, ct, ConnectFrames.BinaryEnvelopeVersion);
         else
             await _sender.SendAsync(packed, ct, ConnectFrames.BinaryEnvelopeVersion);

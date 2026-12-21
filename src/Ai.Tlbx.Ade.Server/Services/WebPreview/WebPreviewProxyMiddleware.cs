@@ -1,5 +1,6 @@
 using Ai.Tlbx.Ade.Server.Startup;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Net.WebSockets;
@@ -2773,7 +2774,12 @@ public sealed partial class WebPreviewProxyMiddleware
 
         // A document URL is already the correct base for relative resources. Keeping
         // its filename and query also makes fragment-only links stay on this page.
-        return routePrefix.TrimEnd('/') + finalUri.PathAndQuery;
+        // Windows file:///C:/... URIs return PathAndQuery without a leading slash ("C:/..."),
+        // so always ensure a "/" separator between routePrefix and PathAndQuery.
+        var pathAndQuery = finalUri.PathAndQuery;
+        if (!pathAndQuery.StartsWith('/', StringComparison.Ordinal))
+            pathAndQuery = "/" + pathAndQuery;
+        return routePrefix.TrimEnd('/') + pathAndQuery;
     }
 
     internal static string? BuildRedirectedProxyPath(
@@ -3629,24 +3635,130 @@ public sealed partial class WebPreviewProxyMiddleware
         }
 
         var contentType = GetContentType(localPath);
-        context.Response.StatusCode = StatusCodes.Status200OK;
-        context.Response.ContentType = contentType;
-        context.Response.ContentLength = new FileInfo(localPath).Length;
+        var fileLength = new FileInfo(localPath).Length;
         ApplyForcedReloadHeaders(context.Request, context.Response);
 
+        if (contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.StatusCode = StatusCodes.Status200OK;
+            context.Response.ContentType = contentType;
+            if (HttpMethods.IsHead(context.Request.Method))
+            {
+                context.Response.ContentLength = fileLength;
+                return;
+            }
+            await ProxyLocalHtmlResponseAsync(context, routeKey, requestedFileUri, localPath);
+            return;
+        }
+
+        context.Response.Headers.AcceptRanges = "bytes";
+        context.Response.ContentType = contentType;
+
+        if (TryParseSingleByteRange(context.Request.Headers.Range.ToString(), fileLength, out var rangeStart, out var rangeEnd, out var invalidRange))
+        {
+            var rangeLength = rangeEnd - rangeStart + 1;
+            context.Response.StatusCode = StatusCodes.Status206PartialContent;
+            context.Response.Headers.ContentRange = string.Create(CultureInfo.InvariantCulture, $"bytes {rangeStart}-{rangeEnd}/{fileLength}");
+            context.Response.ContentLength = rangeLength;
+            if (HttpMethods.IsHead(context.Request.Method))
+            {
+                return;
+            }
+            await using var rangeStream = File.OpenRead(localPath);
+            rangeStream.Seek(rangeStart, SeekOrigin.Begin);
+            await CopyBoundedRangeAsync(rangeStream, context.Response.Body, rangeLength, context.RequestAborted);
+            return;
+        }
+
+        if (invalidRange)
+        {
+            context.Response.StatusCode = StatusCodes.Status416RangeNotSatisfiable;
+            context.Response.Headers.ContentRange = string.Create(CultureInfo.InvariantCulture, $"bytes */{fileLength}");
+            return;
+        }
+
+        context.Response.StatusCode = StatusCodes.Status200OK;
+        context.Response.ContentLength = fileLength;
         if (HttpMethods.IsHead(context.Request.Method))
         {
             return;
         }
 
-        if (contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase))
-        {
-            await ProxyLocalHtmlResponseAsync(context, routeKey, requestedFileUri, localPath);
-            return;
-        }
-
         await using var stream = File.OpenRead(localPath);
         await stream.CopyToAsync(context.Response.Body, context.RequestAborted);
+    }
+
+    private static bool TryParseSingleByteRange(string? rangeHeader, long fileLength, out long start, out long end, out bool invalid)
+    {
+        start = 0;
+        end = 0;
+        invalid = false;
+        if (string.IsNullOrWhiteSpace(rangeHeader) || !rangeHeader.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (fileLength <= 0)
+        {
+            invalid = true;
+            return false;
+        }
+        var spec = rangeHeader["bytes=".Length..].Trim();
+        var comma = spec.IndexOf(',', StringComparison.Ordinal);
+        if (comma >= 0) spec = spec[..comma].Trim();
+        var dash = spec.IndexOf('-', StringComparison.Ordinal);
+        if (dash < 0)
+        {
+            invalid = true;
+            return false;
+        }
+        var startPart = spec[..dash].Trim();
+        var endPart = spec[(dash + 1)..].Trim();
+        if (string.IsNullOrEmpty(startPart))
+        {
+            if (!long.TryParse(endPart, NumberStyles.None, CultureInfo.InvariantCulture, out var suffix) || suffix <= 0)
+            {
+                invalid = true;
+                return false;
+            }
+            start = Math.Max(0, fileLength - suffix);
+            end = fileLength - 1;
+            return true;
+        }
+        if (!long.TryParse(startPart, NumberStyles.None, CultureInfo.InvariantCulture, out start) || start < 0 || start >= fileLength)
+        {
+            invalid = true;
+            return false;
+        }
+        if (string.IsNullOrEmpty(endPart))
+        {
+            end = fileLength - 1;
+            return true;
+        }
+        if (!long.TryParse(endPart, NumberStyles.None, CultureInfo.InvariantCulture, out end) || end < start)
+        {
+            invalid = true;
+            return false;
+        }
+        if (end >= fileLength) end = fileLength - 1;
+        return true;
+    }
+
+    private static async Task CopyBoundedRangeAsync(Stream source, Stream destination, long remaining, CancellationToken ct)
+    {
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(65536);
+        try
+        {
+            while (remaining > 0)
+            {
+                var toRead = (int)Math.Min(buffer.Length, remaining);
+                var read = await source.ReadAsync(buffer.AsMemory(0, toRead), ct);
+                if (read <= 0) break;
+                await destination.WriteAsync(buffer.AsMemory(0, read), ct);
+                remaining -= read;
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     private async Task ProxyLocalHtmlResponseAsync(HttpContext context, string routeKey, Uri requestedFileUri, string localPath)
@@ -3655,28 +3767,54 @@ public sealed partial class WebPreviewProxyMiddleware
         var reloadToken = GetPreviewReloadToken(context.Request.Query);
 
         var routePrefix = PreviewProxyAuthorization.GetProxyPrefix(context, routeKey);
-        html = RootRelativeAttrRegex().Replace(html, m => RewriteRootRelativeAttributeUrl(m, routePrefix, reloadToken));
-        html = RewriteSrcsetAttributes(html, routePrefix, Uri.UriSchemeHttps, null, reloadToken);
-        html = RootRelativeCssUrlRegex().Replace(html, m => RewriteRootRelativeCssUrl(m, routePrefix, reloadToken));
-        html = RewriteCssImports(html, routePrefix, Uri.UriSchemeHttps, null, reloadToken);
-
-        html = MetaRefreshRegex().Replace(html, m =>
-        {
-            var prefix = m.Groups[1].Value;
-            var url = m.Groups[2].Value;
-            if (url.StartsWith('/', StringComparison.Ordinal) && !url.StartsWith(routePrefix + "/", StringComparison.Ordinal))
-                return prefix + AppendReloadTokenToProxyUrl(routePrefix + url, reloadToken);
-            return m.Value;
-        });
-
-        html = ExistingBaseTagRegex().Replace(html, "");
-        html = UpstreamSecurityMetaTagRegex().Replace(html, "");
-
+        const int LargeLocalHtmlFastPathChars = 2 * 1024 * 1024;
         var baseHref = ComputeBaseHref(routePrefix, requestedFileUri.ToString());
         var targetOrigin = $"{context.Request.Scheme}://{context.Request.Host}";
         var originScript = $"<script>window.__mtTargetOrigin=\"{targetOrigin}\";</script>";
-        html = MarkSubframeSources(html);
-        html = InjectHeadContent(html, $"<base href=\"{WebUtility.HtmlEncode(baseHref)}\">{originScript}" + GetUrlRewriteScript(routePrefix, upstreamHtml: html));
+
+        if (html.Length <= LargeLocalHtmlFastPathChars)
+        {
+            html = RootRelativeAttrRegex().Replace(html, m => RewriteRootRelativeAttributeUrl(m, routePrefix, reloadToken));
+            html = RewriteSrcsetAttributes(html, routePrefix, Uri.UriSchemeHttps, null, reloadToken);
+            html = RootRelativeCssUrlRegex().Replace(html, m => RewriteRootRelativeCssUrl(m, routePrefix, reloadToken));
+            html = RewriteCssImports(html, routePrefix, Uri.UriSchemeHttps, null, reloadToken);
+
+            html = MetaRefreshRegex().Replace(html, m =>
+            {
+                var prefix = m.Groups[1].Value;
+                var url = m.Groups[2].Value;
+                if (url.StartsWith('/', StringComparison.Ordinal) && !url.StartsWith(routePrefix + "/", StringComparison.Ordinal))
+                    return prefix + AppendReloadTokenToProxyUrl(routePrefix + url, reloadToken);
+                return m.Value;
+            });
+
+            html = ExistingBaseTagRegex().Replace(html, "");
+            html = UpstreamSecurityMetaTagRegex().Replace(html, "");
+            html = MarkSubframeSources(html);
+            html = InjectHeadContent(html, $"<base href=\"{WebUtility.HtmlEncode(baseHref)}\">{originScript}" + GetUrlRewriteScript(routePrefix, upstreamHtml: html));
+        }
+        else
+        {
+            // Fast path for multi-MB self-contained local HTML files (e.g. inline media/base64):
+            // avoid scanning tens of megabytes with full-document regexes; rewrite only the <head>
+            // slice and let <base href> + runtime bridge script handle relative/dynamic URLs.
+            var headEnd = html.IndexOf("</head>", StringComparison.OrdinalIgnoreCase);
+            var sliceLen = headEnd > 0 ? Math.Min(headEnd + 7, 262_144) : Math.Min(html.Length, 65_536);
+            var headSlice = html[..sliceLen];
+            var tailSlice = html[sliceLen..];
+            headSlice = MetaRefreshRegex().Replace(headSlice, m =>
+            {
+                var prefix = m.Groups[1].Value;
+                var url = m.Groups[2].Value;
+                if (url.StartsWith('/', StringComparison.Ordinal) && !url.StartsWith(routePrefix + "/", StringComparison.Ordinal))
+                    return prefix + AppendReloadTokenToProxyUrl(routePrefix + url, reloadToken);
+                return m.Value;
+            });
+            headSlice = ExistingBaseTagRegex().Replace(headSlice, "");
+            headSlice = UpstreamSecurityMetaTagRegex().Replace(headSlice, "");
+            headSlice = InjectHeadContent(headSlice, $"<base href=\"{WebUtility.HtmlEncode(baseHref)}\">{originScript}" + GetUrlRewriteScript(routePrefix, upstreamHtml: headSlice));
+            html = headSlice + tailSlice;
+        }
 
         var htmlBytes = Encoding.UTF8.GetBytes(html);
         context.Response.ContentType = "text/html; charset=utf-8";
