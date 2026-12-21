@@ -33,6 +33,8 @@ const loadingPeers = new Set<string>();
 const federatedPeers = new Set<string>();
 const federationBackoffUntil = new Map<string, number>();
 const FEDERATION_RETRY_BACKOFF_MS = 60_000;
+const PEER_POLL_FAILURE_BACKOFF_MS = 30_000;
+let peerPollBackoffUntil = 0;
 let pollTimer: number | null = null;
 let initialized = false;
 let refreshRevision = 0;
@@ -129,33 +131,42 @@ export function updateRemotePeerRevision(
   }
 }
 
-async function refreshScopePeers(): Promise<void> {
+function syncExpandedPeerFederations(peers: readonly SidebarRemotePeer[]): void {
+  for (const peer of peers) {
+    if (peer.online && !peer.requiresLogin && expandedPeers.has(peer.nodeId)) {
+      if (!federatedPeers.has(peer.nodeId)) {
+        void notifyServerFederation(peer.nodeId, true);
+      }
+    } else {
+      federatedPeers.delete(peer.nodeId);
+    }
+  }
+}
+
+async function refreshScopePeers(force = false): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (!force && Date.now() < peerPollBackoffUntil) return;
   const revision = ++refreshRevision;
   try {
     const response = await fetch('/api/connect/v3/peers', {
       cache: 'no-store',
       signal: AbortSignal.timeout(8000),
     });
-    if (!response.ok) return;
+    if (!response.ok) {
+      peerPollBackoffUntil = Date.now() + PEER_POLL_FAILURE_BACKOFF_MS;
+      return;
+    }
+    peerPollBackoffUntil = 0;
     const data = (await response.json()) as ScopePeersApiResponse;
     // A poll started before a login or logout can arrive after it.
     if (revision !== refreshRevision) return;
     const nextPeers = data.enrolled && Array.isArray(data.peers) ? data.peers : [];
     localServer = { name: data.localName ?? '', os: data.localOs ?? '' };
     cachedPeers = nextPeers;
-
-    for (const peer of nextPeers) {
-      if (peer.online && !peer.requiresLogin && expandedPeers.has(peer.nodeId)) {
-        if (!federatedPeers.has(peer.nodeId)) {
-          void notifyServerFederation(peer.nodeId, true);
-        }
-      } else {
-        federatedPeers.delete(peer.nodeId);
-      }
-    }
+    syncExpandedPeerFederations(nextPeers);
     onChangeCallback?.();
   } catch {
-    // Ignore transient network errors.
+    peerPollBackoffUntil = Date.now() + PEER_POLL_FAILURE_BACKOFF_MS;
   }
 }
 
@@ -164,9 +175,11 @@ export function initSidebarRemotePeers(onChange: () => void): void {
   if (initialized) return;
   initialized = true;
   const refreshOnResume = (): void => {
-    if (document.visibilityState === 'visible') void refreshScopePeers();
+    peerPollBackoffUntil = 0;
+    if (document.visibilityState === 'visible') void refreshScopePeers(true);
   };
   window.addEventListener('online', refreshOnResume);
+  window.addEventListener('tlbx-link-restored', refreshOnResume);
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) refreshOnResume();
   });

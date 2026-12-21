@@ -9,9 +9,18 @@ public static class SystemHealthEndpoints
         SystemHealthService healthService)
     {
         app.MapGet("/api/system-health", async (string? workspace, bool? refresh, CancellationToken ct) =>
-            Results.Json(
-                await healthService.GetHealthAsync(workspace, refresh ?? false, ct).ConfigureAwait(false),
-                AppJsonContext.Default.SystemHealthReportDto));
+        {
+            try
+            {
+                return Results.Json(
+                    await healthService.GetHealthAsync(workspace, refresh ?? false, ct).ConfigureAwait(false),
+                    AppJsonContext.Default.SystemHealthReportDto);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(499);
+            }
+        });
 
         app.MapPost("/api/system-health/repair-mcp", async (SystemHealthRepairRequestDto request, CancellationToken ct) =>
         {
