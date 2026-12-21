@@ -368,6 +368,25 @@ public sealed class ConnectTunnelHttpBodyTests
         }
     }
 
+    [Fact]
+    public async Task LargeHtmlResponseStreamsInsteadOfBufferingIntoGzipLimit()
+    {
+        var largeHtml = new byte[22 * 1024 * 1024];
+        Array.Fill(largeHtml, (byte)'a');
+        using var handler = new CaptureHandler(largeHtml, knownLength: true, mediaType: "text/html");
+        var head = await RoundTripAsync(handler, new ConnectEnvelope
+        {
+            Id = "large-local-html",
+            Type = "http",
+            Method = "GET",
+            Path = "/api/version",
+            AcceptStream = true,
+            AcceptBodyEncoding = "gzip"
+        });
+        Assert.Equal("http-head", head.Type);
+        Assert.Equal(200, head.Status);
+    }
+
     [Theory]
     [InlineData("/api/auth/login", "POST", false, "true")]
     [InlineData("/api/auth/logout", "POST", true, "true")]

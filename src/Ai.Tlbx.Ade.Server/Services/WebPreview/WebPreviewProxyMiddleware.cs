@@ -3678,9 +3678,10 @@ public sealed partial class WebPreviewProxyMiddleware
         html = MarkSubframeSources(html);
         html = InjectHeadContent(html, $"<base href=\"{WebUtility.HtmlEncode(baseHref)}\">{originScript}" + GetUrlRewriteScript(routePrefix, upstreamHtml: html));
 
-        context.Response.Headers.Remove("Content-Length");
+        var htmlBytes = Encoding.UTF8.GetBytes(html);
         context.Response.ContentType = "text/html; charset=utf-8";
-        await context.Response.WriteAsync(html, context.RequestAborted);
+        context.Response.ContentLength = htmlBytes.Length;
+        await context.Response.Body.WriteAsync(htmlBytes, context.RequestAborted);
     }
 
     private async Task ProxyExternalWebSocketAsync(HttpContext context, string routeKey)
