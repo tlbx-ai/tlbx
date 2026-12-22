@@ -148,6 +148,39 @@ public sealed class ConnectWebSocketRelayTests
         Assert.Equal(1000, Assert.Single(messages, message => message.Type == "ws-close").Code);
     }
 
+    [Theory]
+    [InlineData("/ws/desktop?protocol=rdp")]
+    [InlineData("/ws/desktop?protocol=vnc")]
+    [InlineData("/ws/desktop?protocol=vnc&viewWidth=800&viewHeight=600")]
+    public async Task DesktopViewerKeepsAScreenUpdateThatArrivesFasterThanTheBrowserReads(string path)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var acknowledged = 0;
+        Func<string, CancellationToken, Task> acknowledge = (_, _) =>
+        {
+            acknowledged++;
+            return Task.CompletedTask;
+        };
+        await using var viewer = new ConnectOutgoingWebSocket("desktop", (_, _, _, _) => Task.CompletedTask,
+            (_, _, _) => Task.CompletedTask, boundedStream: true,
+            sendAck: ConnectOutgoingTunnel.UsesDesktopFlowControl(path) ? acknowledge : null);
+        viewer.MarkOpened(null, desktopFlowControl: true);
+
+        for (var index = 0; index < 100; index++)
+        {
+            var chunk = new byte[ConnectWebSocketRelay.DesktopChunkSize];
+            chunk[0] = (byte)index;
+            viewer.PushMessage(chunk, true);
+        }
+        for (var index = 0; index < 100; index++)
+        {
+            var message = await viewer.Incoming.ReadAsync(ct);
+            Assert.Equal((byte)index, message.Payload[0]);
+            await viewer.AcknowledgeAsync(ct);
+        }
+        Assert.Equal(100, acknowledged);
+    }
+
     [Fact]
     public async Task BrowserCloseReceivesOneNormalAcknowledgementEvenWhenAbortWakesReceiver()
     {
