@@ -1,6 +1,6 @@
 {
-  "web": "12.24.18-dev",
-  "pty": "12.24.18-dev",
+  "web": "12.24.19-dev",
+  "pty": "12.24.19-dev",
   "protocol": 1,
-  "minCompatiblePty": "12.24.18-dev"
+  "minCompatiblePty": "12.24.19-dev"
 }
