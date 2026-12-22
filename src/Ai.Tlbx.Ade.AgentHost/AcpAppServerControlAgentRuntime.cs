@@ -214,6 +214,9 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
             // mt reconnects to this persistent host after a web-server restart.
             // Its ownership handshake must not create another provider conversation.
             // Keep the AIR capabilities negotiated at initialize until this process exits.
+            // The running MCP child keeps reading this file, so a server restart or password change must reach it.
+            if (attach.McpServer is not null && _mcpCredentials?.CanRefresh(attach.McpServer) == true)
+                _mcpCredentials.Refresh(attach.McpServer);
             return Accepted(command.CommandId, command.SessionId);
         }
 

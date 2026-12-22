@@ -1593,6 +1593,14 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     );
     const contentHeightPx =
       layout?.totalSize ?? sumHistoryEntryHeights(entries, 0, entries.length, resolveEntryHeight);
+    if (
+      !viewportOnly &&
+      state?.historyAutoScrollPinned &&
+      state.historyPendingJumpTargetIndex === null
+    )
+      // A fetched window can be shorter or taller than the one on screen. Rows picked at the old
+      // position would leave one empty frame before the viewport follows to the new end.
+      renderScrollTop = Math.max(0, contentHeightPx + paddingTop - metrics.clientHeight);
     let wheelAnchor: HistoryRenderPlan['wheelAnchor'];
     if (
       state?.historyViewportCommitPending &&
