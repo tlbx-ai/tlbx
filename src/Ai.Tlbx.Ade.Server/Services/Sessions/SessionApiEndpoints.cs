@@ -1598,10 +1598,10 @@ public static partial class SessionApiEndpoints
         var usageHistoryService = app.Services.GetRequiredService<UsageHistoryService>();
         var sideQuestionService = app.Services.GetRequiredService<AgentSideQuestionService>();
         app.Services.GetRequiredService<SessionAppServerControlHostRuntimeService>().UsageObserved +=
-            (sessionId, provider, threadId, model, cwd, usage) =>
+            (sessionId, provider, threadId, model, cwd, usage, counterScope) =>
             {
                 var topic = sessionManager.GetSession(sessionId)?.Topic;
-                usageHistoryService.RecordUsage(sessionId, provider, threadId, model, cwd, topic, usage);
+                usageHistoryService.RecordUsage(sessionId, provider, threadId, model, cwd, topic, usage, counterScope);
             };
 
         app.MapGet("/api/usage/history", (int? days) =>

@@ -42,7 +42,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
     public event Action<string>? StateChanged;
     public event Action<TerminalNotificationMessage>? NotificationRequested;
     public event Action<string, string, string, AppServerControlHistoryWindowResponse>? HistoryWindowCached;
-    public event Action<string, string, string?, string?, string?, AppServerControlUsageSummary>? UsageObserved;
+    public event Action<string, string, string?, string?, string?, AppServerControlUsageSummary, string?>? UsageObserved;
 
     private readonly ConcurrentDictionary<string, HostRuntimeState> _states = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _pendingHandoffEnvelopes = new(StringComparer.Ordinal);
@@ -2257,9 +2257,15 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         }
         if (!string.IsNullOrWhiteSpace(profile))
         {
-            UsageObserved?.Invoke(sessionId, profile, threadId, model, cwd, usage.Clone());
+            UsageObserved?.Invoke(sessionId, profile, threadId, model, cwd, usage.Clone(), GetUsageCounterScope(state));
         }
     }
+
+    // Claude counts tokens per provider process, other providers per conversation.
+    private static string? GetUsageCounterScope(HostRuntimeState state) =>
+        string.Equals(state.Profile, "claude", StringComparison.OrdinalIgnoreCase) && state.HostPid > 0
+            ? $"{state.SessionId}:{state.HostPid.ToString(CultureInfo.InvariantCulture)}"
+            : null;
 
     private async Task<AppServerControlHostCommandResultEnvelope> ReadHostStateAsync(
         string sessionId, string type, AppServerControlHostHistoryWindowRequest? historyWindow, CancellationToken ct)
@@ -2914,7 +2920,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                     state.CachedHistoryWindow.Thread?.ThreadId,
                     state.CachedHistoryWindow.QuickSettings?.Model ?? state.CachedHistoryWindow.CurrentTurn?.Model,
                     state.WorkingDirectory,
-                    observedUsage.Clone());
+                    observedUsage.Clone(),
+                    GetUsageCounterScope(state));
             }
         }
         if (notifyStateChanged)
@@ -2994,7 +3001,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                     state.CachedHistoryWindow.Thread?.ThreadId,
                     state.CachedHistoryWindow.QuickSettings?.Model ?? state.CachedHistoryWindow.CurrentTurn?.Model,
                     state.WorkingDirectory,
-                    observedUsage.Clone());
+                    observedUsage.Clone(),
+                    GetUsageCounterScope(state));
             }
         }
         if (notifyStateChanged)
