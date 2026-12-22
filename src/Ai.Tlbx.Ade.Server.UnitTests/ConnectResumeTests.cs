@@ -80,7 +80,7 @@ public sealed class ConnectResumeTests
         var foreign = host.Connect("other-node");
         await foreign.HandshakeAsync(token);
         Assert.Null(foreign.Single("authOk").Resumed);
-        Assert.NotEqual(token, foreign.Single("authOk").Resume);
+        Assert.NotEqual(token, foreign.Single("authOk").Resume, StringComparer.Ordinal);
 
         await first.SendAsync(new ConnectEnvelope { Type = "session-end" });
         var afterEnd = host.Connect();

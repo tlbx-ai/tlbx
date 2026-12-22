@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -12,6 +11,7 @@ using Ai.Tlbx.Ade.Server.Services.Mcp;
 using Ai.Tlbx.Ade.Server.Services.Updates;
 using Ai.Tlbx.Ade.Server.Settings;
 using Ai.Tlbx.Ade.Server.Startup;
+using Microsoft.Win32.SafeHandles;
 
 namespace Ai.Tlbx.Ade.Server.Services.Sessions;
 
@@ -185,12 +185,41 @@ public sealed partial class SystemHealthService : IDisposable
         };
         var storage = ResolveMcpStorageDirectory();
         var credentialsPath = TlbxMcpInstallation.GetCredentialsPath(workspace, storage, options);
-        byte[]? previousConfig = null;
-        byte[]? previousCredentials = null;
+        string writtenPath;
         try
         {
-            previousConfig = File.Exists(configPath) ? await File.ReadAllBytesAsync(configPath, ct).ConfigureAwait(false) : null;
+            GrantInteractiveUserStorageAccess(Path.GetDirectoryName(credentialsPath)!);
+            writtenPath = RunAsInteractiveUser(() => WriteMcpSetup(profile, workspace, storage, options, command, prefix, configPath, credentialsPath));
+        }
+        catch (Exception ex)
+        {
+            return new SystemHealthRepairResponseDto
+            {
+                Success = false,
+                Message = $"MCP setup failed: {ex.Message}",
+                ConfigPath = configPath
+            };
+        }
 
+        var report = await GetHealthAsync(workspace, refresh: true, ct).ConfigureAwait(false);
+        return new SystemHealthRepairResponseDto
+        {
+            Success = true,
+            Message = profile == AiCliProfileService.ClaudeProfile
+                ? $"Configured tlbx MCP in {writtenPath}. Restart or resume Claude in this project and approve the tlbx server when asked."
+                : $"Configured tlbx MCP in {writtenPath}. Restart or resume Codex in this project to load it.",
+            ConfigPath = writtenPath,
+            Report = report
+        };
+    }
+
+    private static string WriteMcpSetup(
+        string profile, string workspace, string storage, McpStdioOptions options, string command, string[] prefix,
+        string configPath, string credentialsPath)
+    {
+        var previousConfig = File.Exists(configPath) ? File.ReadAllBytes(configPath) : null;
+        try
+        {
             if (profile == AiCliProfileService.ClaudeProfile && previousConfig is not null)
             {
                 RemoveForeignClaudeTlbxEntry(configPath, credentialsPath);
@@ -198,56 +227,23 @@ public sealed partial class SystemHealthService : IDisposable
 
             // Defensively handle an unmanaged [mcp_servers.tlbx] table in .codex/config.toml
             // by removing only that table before TlbxMcpInstallation writes the managed block.
-            if (profile == AiCliProfileService.CodexProfile && File.Exists(configPath))
+            if (profile == AiCliProfileService.CodexProfile && previousConfig is not null)
             {
                 var existing = File.ReadAllText(configPath);
                 if (!existing.Contains("# BEGIN tlbx managed MCP", StringComparison.Ordinal) &&
                     UnmanagedCodexTlbxTableRegex().IsMatch(existing))
                 {
-                    var cleaned = RemoveUnmanagedCodexTlbxTable(existing);
-                    File.WriteAllText(configPath, cleaned, new UTF8Encoding(false));
+                    File.WriteAllText(configPath, RemoveUnmanagedCodexTlbxTable(existing), new UTF8Encoding(false));
                 }
             }
 
-            previousCredentials = TakeManagedCredentials(credentialsPath);
-            var writtenPath = TlbxMcpInstallation.Install(profile, workspace, storage, options, command, prefix);
-            EnsureInteractiveUserCredentialsAcl(credentialsPath);
-            var report = await GetHealthAsync(workspace, refresh: true, ct).ConfigureAwait(false);
-            return new SystemHealthRepairResponseDto
-            {
-                Success = true,
-                Message = profile == AiCliProfileService.ClaudeProfile
-                    ? $"Configured tlbx MCP in {writtenPath}. Restart or resume Claude in this project and approve the tlbx server when asked."
-                    : $"Configured tlbx MCP in {writtenPath}. Restart or resume Codex in this project to load it.",
-                ConfigPath = writtenPath,
-                Report = report
-            };
+            DeleteUnreadableCredentials(credentialsPath);
+            return TlbxMcpInstallation.Install(profile, workspace, storage, options, command, prefix);
         }
-        catch (Exception ex)
+        catch
         {
-            var restored = true;
-            try
-            {
-                if (previousConfig is not null) File.WriteAllBytes(configPath, previousConfig);
-                if (previousCredentials is not null && !File.Exists(credentialsPath))
-                {
-                    File.WriteAllBytes(credentialsPath, previousCredentials);
-                    EnsureInteractiveUserCredentialsAcl(credentialsPath);
-                }
-            }
-            catch (Exception restoreError) when (restoreError is IOException or UnauthorizedAccessException)
-            {
-                restored = false;
-            }
-
-            return new SystemHealthRepairResponseDto
-            {
-                Success = false,
-                Message = restored
-                    ? $"MCP setup failed; the previous configuration is unchanged: {ex.Message}"
-                    : $"MCP setup failed and {configPath} could not be restored: {ex.Message}",
-                ConfigPath = configPath
-            };
+            if (previousConfig is not null) File.WriteAllBytes(configPath, previousConfig);
+            throw;
         }
     }
 
@@ -269,19 +265,61 @@ public sealed partial class SystemHealthService : IDisposable
         File.WriteAllText(configPath, TlbxMcpInstallation.FormatJson(root), new UTF8Encoding(false));
     }
 
-    // The service runs as LocalSystem and cannot re-validate a file owned by the interactive user.
-    // Take the old seed out first, so that the installer writes a fresh one.
-    private static byte[]? TakeManagedCredentials(string credentialsPath)
+    // The installer refuses credentials it cannot validate. The installer replaces readable ones itself.
+    internal static void DeleteUnreadableCredentials(string credentialsPath)
     {
-        if (!File.Exists(credentialsPath)) return null;
-        if (((File.GetAttributes(credentialsPath) | File.GetAttributes(Path.GetDirectoryName(credentialsPath)!)) & FileAttributes.ReparsePoint) != 0)
+        try
         {
-            throw new UnauthorizedAccessException("The MCP credential path must not be a link.");
+            if (File.Exists(credentialsPath)) _ = McpStdioOptions.ReadCredentialsFile(credentialsPath);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or ArgumentException or JsonException)
+        {
+            File.Delete(credentialsPath);
+        }
+    }
+
+    private T RunAsInteractiveUser<T>(Func<T> action)
+    {
+        if (!OperatingSystem.IsWindows() || !_settingsService.IsRunningAsService) return action();
+
+        var settings = _settingsService.Load();
+        if (!TtyHostSpawner.TryGetUserToken(settings.RunAsUser, settings.RunAsUserSid, out var rawToken, out _))
+        {
+            throw new InvalidOperationException("The Windows user session is unavailable. Sign in to Windows and try again.");
         }
 
-        var previous = File.ReadAllBytes(credentialsPath);
-        File.Delete(credentialsPath);
-        return previous;
+        using var token = new SafeAccessTokenHandle(rawToken);
+        return WindowsIdentity.RunImpersonated(token, action);
+    }
+
+    /// <summary>Opens storage which an earlier repair created for the service account only.</summary>
+    private void GrantInteractiveUserStorageAccess(string credentialsDirectory)
+    {
+        if (!OperatingSystem.IsWindows() || !_settingsService.IsRunningAsService) return;
+
+        var userSid = RunAsInteractiveUser(() => OperatingSystem.IsWindows() ? WindowsIdentity.GetCurrent().User : null)
+            ?? throw new InvalidOperationException("Cannot identify the Windows user.");
+        var storage = Path.GetDirectoryName(credentialsDirectory)!;
+        foreach (var directory in new[] { Path.GetDirectoryName(storage)!, storage, credentialsDirectory })
+        {
+            if (Directory.Exists(directory) && !RunAsInteractiveUser(() => CanListDirectory(directory)))
+            {
+                DirectoryAccessGrant.Apply(directory, userSid);
+            }
+        }
+    }
+
+    private static bool CanListDirectory(string directory)
+    {
+        try
+        {
+            _ = Directory.GetFileSystemEntries(directory);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private sealed record HarnessSpec(string Profile, string Name, string Protocol, string CommandName, bool RequiresNode);
@@ -380,7 +418,7 @@ public sealed partial class SystemHealthService : IDisposable
             updateAvailable = true;
         }
 
-        var mcp = InspectMcpWiring(spec.Profile, installed, workspace, stableLauncherPath);
+        var mcp = InspectMcpWiringAsInteractiveUser(spec.Profile, installed, workspace, stableLauncherPath);
 
         return new HarnessHealthDto
         {
@@ -397,6 +435,19 @@ public sealed partial class SystemHealthService : IDisposable
             DependencyIssue = dependencyIssue,
             Mcp = mcp
         };
+    }
+
+    private HarnessMcpWiringDto InspectMcpWiringAsInteractiveUser(
+        string profile, bool installed, string? workspace, string stableLauncherPath)
+    {
+        try
+        {
+            return RunAsInteractiveUser(() => InspectMcpWiring(profile, installed, workspace, stableLauncherPath));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new HarnessMcpWiringDto { Status = "warning", Detail = ex.Message };
+        }
     }
 
     internal static HarnessMcpWiringDto InspectMcpWiring(
@@ -613,8 +664,25 @@ public sealed partial class SystemHealthService : IDisposable
 
         if (!string.IsNullOrWhiteSpace(credentialsFile))
         {
-            var credCheck = CheckCredentialsFileExistsAndReadable(credentialsFile);
-            if (credCheck == CredentialsFileCheck.Missing)
+            string? problem = null;
+            try
+            {
+                _ = McpStdioOptions.ReadCredentialsFile(credentialsFile);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                problem = $"Credentials file missing: {credentialsFile}";
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                problem = $"Your user account cannot use the MCP credentials: {ex.Message}";
+            }
+            catch (Exception ex)
+            {
+                problem = $"Credentials file invalid: {ex.Message}";
+            }
+
+            if (problem is not null)
             {
                 return new HarnessMcpWiringDto
                 {
@@ -622,31 +690,8 @@ public sealed partial class SystemHealthService : IDisposable
                     ConfigPath = configPath,
                     CommandPath = command,
                     CanRepair = canRepair,
-                    Detail = $"Credentials file missing: {credentialsFile}"
+                    Detail = problem
                 };
-            }
-
-            if (credCheck == CredentialsFileCheck.Readable)
-            {
-                try
-                {
-                    _ = McpStdioOptions.ReadCredentialsFile(credentialsFile);
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    // Running as LocalSystem service while file is owner-only for the interactive user.
-                }
-                catch (Exception ex)
-                {
-                    return new HarnessMcpWiringDto
-                    {
-                        Status = "broken",
-                        ConfigPath = configPath,
-                        CommandPath = command,
-                        CanRepair = canRepair,
-                        Detail = $"Credentials file invalid: {ex.Message}"
-                    };
-                }
             }
         }
 
@@ -1015,68 +1060,6 @@ public sealed partial class SystemHealthService : IDisposable
         return TtyHostSpawner.TryStartRedirectedProcess(
             exePath, arguments, workingDirectory, environment, paths,
             settings.RunAsUser, settings.RunAsUserSid, out var handle, out _) ? handle : null;
-    }
-
-    private enum CredentialsFileCheck { Missing, Readable, OwnerProtected }
-
-    private static CredentialsFileCheck CheckCredentialsFileExistsAndReadable(string path)
-    {
-        if (File.Exists(path)) return CredentialsFileCheck.Readable;
-        try
-        {
-            _ = File.GetAttributes(path);
-            return CredentialsFileCheck.Readable;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return CredentialsFileCheck.OwnerProtected;
-        }
-        catch
-        {
-            return CredentialsFileCheck.Missing;
-        }
-    }
-
-    private void EnsureInteractiveUserCredentialsAcl(string filePath)
-    {
-        if (!OperatingSystem.IsWindows()) return;
-        var settings = _settingsService.Load();
-        if (string.IsNullOrWhiteSpace(settings.RunAsUserSid)) return;
-
-        try
-        {
-            if (!File.Exists(filePath)) return;
-            var dirPath = Path.GetDirectoryName(filePath)!;
-
-            var userSid = new SecurityIdentifier(settings.RunAsUserSid);
-            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-            var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-
-            var dirInfo = new DirectoryInfo(dirPath);
-            var dirSec = new DirectorySecurity();
-            dirSec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            dirSec.SetOwner(userSid);
-            dirSec.AddAccessRule(new FileSystemAccessRule(userSid, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            dirSec.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            dirSec.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            dirInfo.SetAccessControl(dirSec);
-
-            var fileInfo = new FileInfo(filePath);
-            var fileSec = new FileSecurity();
-            fileSec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            fileSec.SetOwner(userSid);
-            fileSec.AddAccessRule(new FileSystemAccessRule(userSid, FileSystemRights.FullControl, AccessControlType.Allow));
-            fileSec.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, AccessControlType.Allow));
-            fileSec.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl, AccessControlType.Allow));
-            fileInfo.SetAccessControl(fileSec);
-        }
-        catch
-        {
-            // Best effort; non-service installs already own the file as the interactive user.
-        }
     }
 
     private async Task<string?> FetchNpmLatestVersionAsync(string packageName, CancellationToken ct)

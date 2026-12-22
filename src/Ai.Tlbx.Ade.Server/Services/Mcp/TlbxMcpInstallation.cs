@@ -161,7 +161,12 @@ internal static partial class TlbxMcpInstallation
                 if (Directory.GetFileSystemEntries(directory).Length > 0) _ = McpStdioOptions.ReadCredentialsFile(path);
                 new DirectoryInfo(directory).SetAccessControl(acl);
             }
-            else new DirectoryInfo(directory).Create(acl);
+            else
+            {
+                // Create(acl) would apply this project's rules to missing parents as well.
+                Directory.CreateDirectory(Path.GetDirectoryName(directory)!);
+                new DirectoryInfo(directory).Create(acl);
+            }
         }
         else
         {
