@@ -282,6 +282,7 @@ public sealed partial class SystemHealthService : IDisposable
     {
         if (!OperatingSystem.IsWindows() || !_settingsService.IsRunningAsService) return action();
 
+#if WINDOWS
         var settings = _settingsService.Load();
         if (!TtyHostSpawner.TryGetUserToken(settings.RunAsUser, settings.RunAsUserSid, out var rawToken, out _))
         {
@@ -290,6 +291,9 @@ public sealed partial class SystemHealthService : IDisposable
 
         using var token = new SafeAccessTokenHandle(rawToken);
         return WindowsIdentity.RunImpersonated(token, action);
+#else
+        return action();
+#endif
     }
 
     /// <summary>Opens storage which an earlier repair created for the service account only.</summary>
