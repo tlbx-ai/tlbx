@@ -75,7 +75,7 @@
     "dompurify": "3.4.17",
     "exceljs": "4.4.0",
     "fflate": "0.8.4",
-    "markdown-it": "15.0.3",
+    "markdown-it": "15.1.1",
     "nanostores": "^1.5.5",
     "openapi-fetch": "^0.17.0",
     "pdfjs-dist": "6.4.299",
