@@ -405,6 +405,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
                     SessionLabel = item.SessionLabel,
                     Purpose = item.Purpose,
                     State = item.State,
+                    RequiresPassword = item.RequiresPassword,
                     HostPrivilegeLabel = item.HostPrivilegeLabel,
                     Platform = item.Platform,
                     Executable = item.Executable,
@@ -746,6 +747,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
             sb.Append(item.OriginPeerNodeId).Append('|')
               .Append(item.RequestId).Append('|')
               .Append(item.State).Append('|')
+              .Append(item.RequiresPassword).Append('|')
               .Append(item.Purpose).Append('|')
               .Append(item.ScriptSha256).Append(';');
         }

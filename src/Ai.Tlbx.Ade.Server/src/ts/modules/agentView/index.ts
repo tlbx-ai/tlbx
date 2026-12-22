@@ -153,6 +153,9 @@ import { clearAgentTileComposerDraft, syncAgentTileComposer } from './tileCompos
 
 const log = createLogger('agentView');
 const viewStates = new Map<string, SessionAppServerControlViewState>();
+const MAX_HIDDEN_RENDERED_SESSIONS = 4;
+/** Oldest first. */
+const hiddenRenderedSessions = new Set<string>();
 const activationFlights = new Map<string, Promise<void>>();
 
 interface AgentHistoryWheelMetrics {
@@ -610,6 +613,7 @@ export function initAgentView(): void {
     }
 
     closeAppServerControlStream(sessionId);
+    hiddenRenderedSessions.delete(sessionId);
     releaseHiddenAppServerControlRenderState(state);
     void compactHiddenAppServerControlSessionHistory(sessionId, state);
   });
@@ -663,6 +667,7 @@ export function destroyAgentView(sessionId: string, detachRuntime = true): void 
 
   removeAgentSessionTools(sessionId);
   viewStates.delete(sessionId);
+  hiddenRenderedSessions.delete(sessionId);
   activationFlights.delete(sessionId);
   resetAppServerControlHistoryTrace(sessionId);
   clearAgentTileComposerDraft(sessionId);
@@ -1759,7 +1764,7 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
     state.historyViewportResizeObserver ??= new ResizeObserver(() => {
       const current = viewStates.get(sessionId);
       const currentViewport = current?.historyViewport;
-      if (!current || !currentViewport) {
+      if (!current || !currentViewport || currentViewport.clientHeight === 0) {
         return;
       }
 
@@ -1776,7 +1781,11 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
       );
       syncHistoryProgressNavigator(sessionId, { refreshVisibleRange: true });
       syncLiveHistoryWindowViewport(sessionId, current);
-      scheduleHistoryRender(sessionId);
+      if (current.renderDirty) {
+        renderHistoryViewportNow(sessionId, current);
+      } else {
+        scheduleHistoryRender(sessionId);
+      }
     });
     state.historyViewportResizeObserver.observe(viewport);
   }
@@ -2534,7 +2543,27 @@ function closeAppServerControlStream(sessionId: string): void {
   disconnectAppServerControlQuickSettingsRuntime(sessionId);
 }
 
-function releaseHiddenAppServerControlRenderState(state: SessionAppServerControlViewState): void {
+/**
+ * Recently left sessions keep their rendered rows, so switching back shows them as they were
+ * instead of rebuilding the history from estimated heights. Older ones are released.
+ */
+function suspendHiddenAppServerControlRenderState(
+  sessionId: string,
+  state: SessionAppServerControlViewState,
+): void {
+  if (!state.historyCanvas || hiddenRenderedSessions.has(sessionId)) return;
+  hiddenRenderedSessions.add(sessionId);
+  pauseAppServerControlRendering(state);
+  while (hiddenRenderedSessions.size > MAX_HIDDEN_RENDERED_SESSIONS) {
+    const oldest = hiddenRenderedSessions.values().next().value;
+    if (oldest === undefined) break;
+    hiddenRenderedSessions.delete(oldest);
+    const oldestState = viewStates.get(oldest);
+    if (oldestState) releaseHiddenAppServerControlRenderState(oldestState);
+  }
+}
+
+function pauseAppServerControlRendering(state: SessionAppServerControlViewState): void {
   state.historyPendingWheelDeltaPx = 0;
   clearPendingHistoryRenderBatch(state);
   clearPendingHistoryViewportRender(state);
@@ -2544,11 +2573,18 @@ function releaseHiddenAppServerControlRenderState(state: SessionAppServerControl
   state.historyPendingViewportSnapshot = null;
   state.historyViewportCommitPending = false;
   state.historyWindowOnlyRenderPending = false;
-  delete state.historyLastRenderedSequence;
-  clearHistoryLayout(state);
-  state.historyEntries = [];
+  // A hidden panel reports zero-height rows. The next render observes them again.
   state.historyMeasurementObserver?.disconnect();
   state.historyObservedNodes?.clear();
+  state.renderDirty = true;
+}
+
+function releaseHiddenAppServerControlRenderState(state: SessionAppServerControlViewState): void {
+  pauseAppServerControlRendering(state);
+  delete state.historyLastRenderedSequence;
+  state.historyViewportSize = null;
+  clearHistoryLayout(state);
+  state.historyEntries = [];
   state.historyRenderedNodes.clear();
   state.historyRetainedNodes?.clear();
   state.historyCanvas = null;
@@ -2569,7 +2605,6 @@ function releaseHiddenAppServerControlRenderState(state: SessionAppServerControl
   state.historyViewportSyncPending = false;
   state.historyViewportSyncForcePending = false;
   state.historyViewportSyncSuppressUntil = 0;
-  state.renderDirty = true;
 
   const historyHost = state.panel.querySelector<HTMLElement>('[data-agent-field="history"]');
   historyHost?.replaceChildren();
@@ -3093,6 +3128,17 @@ function renderCurrentAgentView(
   commitAgentViewRender(sessionId, options.force === true);
 }
 
+/**
+ * A session switch renders before the panel is laid out. Without a height every retained row
+ * would be swapped for placeholders, so keep them; the resize observer renders before paint.
+ */
+function keepRowsUntilPanelHasLayout(state: SessionAppServerControlViewState): boolean {
+  if (!state.historyCanvas?.isConnected || state.historyViewport?.clientHeight !== 0) return false;
+  state.renderDirty = true;
+  state.historyViewportSize = null;
+  return true;
+}
+
 function commitAgentViewRender(sessionId: string, force = false): void {
   const state = viewStates.get(sessionId);
   if (!state) {
@@ -3102,6 +3148,8 @@ function commitAgentViewRender(sessionId: string, force = false): void {
   if (!force && !isAppServerControlViewVisible(sessionId)) {
     return;
   }
+
+  if (!force && keepRowsUntilPanelHasLayout(state)) return;
 
   if (!force && hasActiveAppServerControlSelectionInPanel(state.panel)) {
     state.renderDirty = true;
@@ -3245,10 +3293,11 @@ function bindActiveAppServerControlSessionRendering(): void {
     const tiledIds = getTilingLayoutSessionIdSet();
     for (const [candidateSessionId, candidateState] of viewStates) {
       if (candidateSessionId === sessionId || tiledIds.has(candidateSessionId)) {
+        hiddenRenderedSessions.delete(candidateSessionId);
         continue;
       }
 
-      releaseHiddenAppServerControlRenderState(candidateState);
+      suspendHiddenAppServerControlRenderState(candidateSessionId, candidateState);
       void compactHiddenAppServerControlSessionHistory(candidateSessionId, candidateState);
     }
 
@@ -3333,9 +3382,12 @@ function bindActiveAppServerControlSessionRendering(): void {
     for (const [candidateSessionId, candidateState] of viewStates) {
       const isVisible = tiledIds.has(candidateSessionId) || candidateSessionId === activeId;
       if (!isVisible) {
-        releaseHiddenAppServerControlRenderState(candidateState);
+        suspendHiddenAppServerControlRenderState(candidateSessionId, candidateState);
         void compactHiddenAppServerControlSessionHistory(candidateSessionId, candidateState);
-      } else if (getActiveTab(candidateSessionId) === 'agent') {
+        continue;
+      }
+      hiddenRenderedSessions.delete(candidateSessionId);
+      if (getActiveTab(candidateSessionId) === 'agent') {
         syncAgentTileComposer(
           candidateState.panel,
           candidateSessionId,

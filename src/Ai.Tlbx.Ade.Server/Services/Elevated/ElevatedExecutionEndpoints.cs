@@ -79,14 +79,21 @@ internal static class ElevatedExecutionEndpoints
             return Results.Json(script, AppJsonContext.Default.ElevatedScriptResponse);
         });
 
-        app.MapPost("/api/elevated/{requestId}/approve", (HttpContext ctx, string requestId) =>
+        app.MapPost("/api/elevated/{requestId}/approve", async (HttpContext ctx, string requestId, ElevatedApprovalRequest? request, CancellationToken ct) =>
         {
             if (RejectIfMcpCaller(ctx) is { } forbidden) return forbidden;
             var svc = ctx.RequestServices.GetRequiredService<ElevatedExecutionService>();
             try
             {
-                var item = svc.Approve(requestId);
+                var item = await svc.ApproveAsync(requestId, request, ct).ConfigureAwait(false);
                 return Results.Json(item, AppJsonContext.Default.ElevatedRequestItem);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Json(
+                    new ElevatedErrorResponse { ErrorCode = "TLBX_ELEVATED_INVALID_ARGUMENT", Error = ex.Message },
+                    AppJsonContext.Default.ElevatedErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
             }
             catch (ElevatedAccessException ex)
             {
@@ -109,6 +116,35 @@ internal static class ElevatedExecutionEndpoints
                     AppJsonContext.Default.ElevatedErrorResponse,
                     statusCode: StatusCodes.Status409Conflict);
             }
+        });
+
+        app.MapPost("/api/elevated/sudo-password", async (HttpContext ctx, ElevatedApprovalRequest request, CancellationToken ct) =>
+        {
+            if (RejectIfMcpCaller(ctx) is { } forbidden) return forbidden;
+            var svc = ctx.RequestServices.GetRequiredService<ElevatedExecutionService>();
+            try
+            {
+                await svc.StoreSudoPasswordAsync(request.SudoPassword, ct).ConfigureAwait(false);
+                return Results.NoContent();
+            }
+            catch (Exception ex) when (ex is ElevatedAccessException or ArgumentException or InvalidOperationException)
+            {
+                return Results.Json(
+                    new ElevatedErrorResponse
+                    {
+                        ErrorCode = (ex as ElevatedAccessException)?.ErrorCode ?? "TLBX_ELEVATED_INVALID_ARGUMENT",
+                        Error = ex.Message,
+                    },
+                    AppJsonContext.Default.ElevatedErrorResponse,
+                    statusCode: ex is ElevatedAccessException ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapDelete("/api/elevated/sudo-password", (HttpContext ctx) =>
+        {
+            if (RejectIfMcpCaller(ctx) is { } forbidden) return forbidden;
+            ctx.RequestServices.GetRequiredService<ElevatedExecutionService>().DeleteSudoPassword();
+            return Results.NoContent();
         });
 
         app.MapPost("/api/elevated/{requestId}/deny", (HttpContext ctx, string requestId, ElevatedDecisionRequest? request) =>

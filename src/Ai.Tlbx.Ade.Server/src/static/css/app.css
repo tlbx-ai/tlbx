@@ -29303,6 +29303,41 @@ button.tree-expand {
   font-size: var(--fs-xs);
 }
 
+.elevated-bar-password {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.elevated-bar-password[hidden],
+.elevated-bar-remember[hidden] {
+  display: none;
+}
+
+.elevated-bar-password .elevated-bar-reason-input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.elevated-bar-password .secret-prompt-error {
+  flex-basis: 100%;
+}
+
+.elevated-bar-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.sudo-password-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .elevated-script-modal-backdrop {
   position: fixed;
   inset: 0;

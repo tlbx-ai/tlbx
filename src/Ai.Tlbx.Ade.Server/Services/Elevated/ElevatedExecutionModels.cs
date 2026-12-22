@@ -4,6 +4,9 @@ public sealed class ElevatedStatusResponse
 {
     public bool GlobalEnabled { get; set; }
     public bool IsElevatedHost { get; set; }
+    public bool Available { get; set; }
+    public bool UsesSudo { get; set; }
+    public bool SudoPasswordStored { get; set; }
     public string HostPrivilegeLabel { get; set; } = "user";
     public string Platform { get; set; } = "";
     public string? UnavailableReason { get; set; }
@@ -48,6 +51,7 @@ public sealed class ElevatedRequestItem
     public string? SessionLabel { get; set; }
     public string Purpose { get; set; } = "";
     public string State { get; set; } = "pending";
+    public bool RequiresPassword { get; set; }
     public string HostPrivilegeLabel { get; set; } = "user";
     public string Platform { get; set; } = "";
     public string Executable { get; set; } = "";
@@ -83,6 +87,12 @@ public sealed class ElevatedStateMessage
     public bool Removed { get; set; }
     public ElevatedRequestItem? Item { get; set; }
     public string? OriginPeerNodeId { get; set; }
+}
+
+public sealed class ElevatedApprovalRequest
+{
+    public string? SudoPassword { get; set; }
+    public bool RememberSudoPassword { get; set; }
 }
 
 public sealed class ElevatedDecisionRequest

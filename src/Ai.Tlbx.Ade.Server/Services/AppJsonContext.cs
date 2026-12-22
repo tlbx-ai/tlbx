@@ -455,6 +455,7 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(List<Services.Elevated.ElevatedRequestItem>))]
 [JsonSerializable(typeof(Services.Elevated.ElevatedSnapshotMessage))]
 [JsonSerializable(typeof(Services.Elevated.ElevatedStateMessage))]
+[JsonSerializable(typeof(Services.Elevated.ElevatedApprovalRequest))]
 [JsonSerializable(typeof(Services.Elevated.ElevatedDecisionRequest))]
 [JsonSerializable(typeof(Services.Elevated.ElevatedScriptResponse))]
 [JsonSerializable(typeof(Services.Elevated.ElevatedErrorResponse))]
