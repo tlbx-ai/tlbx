@@ -7033,6 +7033,7 @@
           "scrollbackProtection",
           "mobileKineticTerminalScroll",
           "mobileDenseTerminalMode",
+          "mobilePictureInPicture",
           "keepSystemAwakeWithActiveSessions",
           "runtimePriorityClass",
           "resumeMode",
@@ -7301,6 +7302,9 @@
             "type": "boolean"
           },
           "mobileDenseTerminalMode": {
+            "type": "boolean"
+          },
+          "mobilePictureInPicture": {
             "type": "boolean"
           },
           "keepSystemAwakeWithActiveSessions": {

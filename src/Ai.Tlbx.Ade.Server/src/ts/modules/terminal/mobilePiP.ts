@@ -10,7 +10,7 @@
 
 import { ASSET_VERSION, MOBILE_BREAKPOINT, MOBILE_PIP_ACTIVE_CHANGED_EVENT } from '../../constants';
 import { sessionTerminals } from '../../state';
-import { $activeSessionId, $sessionList } from '../../stores';
+import { $activeSessionId, $currentSettings, $sessionList } from '../../stores';
 import { getDisplayedSessionHeat, getSessionHeat } from '../sidebar/heatIndicator';
 import { t } from '../i18n';
 import { createLogger } from '../logging';
@@ -49,6 +49,7 @@ interface SessionHeatReading {
 
 let initialized = false;
 let autoPiPDisabled = false;
+let pipHandlerRegistered = false;
 let pipWindow: Window | null = null;
 let pipRoot: HTMLDivElement | null = null;
 let pipTitleEl: HTMLDivElement | null = null;
@@ -74,17 +75,7 @@ export function initMobilePiP(): void {
   trackedSessionId = $activeSessionId.get();
   resetHeatTracking(trackedSessionId);
 
-  if ('mediaSession' in navigator) {
-    try {
-      /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- MediaSession PiP action typing is still incomplete, so this cast is isolated to the feature-detection call site. */
-      (navigator.mediaSession as any).setActionHandler('enterpictureinpicture', () => {
-        void openPiPIfEligibleAsync();
-      });
-      /* eslint-enable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access */
-    } catch {
-      // Browser doesn't support this action handler — PiP from visibilitychange won't work.
-    }
-  }
+  $currentSettings.subscribe(syncPiPSetting);
 
   document.addEventListener('visibilitychange', handleVisibilityChange);
   window.addEventListener('pageshow', handlePageShow);
@@ -98,6 +89,30 @@ export function initMobilePiP(): void {
   $sessionList.subscribe(() => {
     updatePiPContent();
   });
+}
+
+function isPiPEnabled(): boolean {
+  return $currentSettings.get()?.mobilePictureInPicture === true;
+}
+
+function syncPiPSetting(): void {
+  const enabled = isPiPEnabled();
+  if (!enabled) closePiPWindow();
+  if (enabled === pipHandlerRegistered) return;
+  pipHandlerRegistered = enabled;
+
+  if ('mediaSession' in navigator) {
+    try {
+      /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- MediaSession PiP action typing is still incomplete, so this cast is isolated to the feature-detection call site. */
+      (navigator.mediaSession as any).setActionHandler(
+        'enterpictureinpicture',
+        enabled ? () => void openPiPIfEligibleAsync() : null,
+      );
+      /* eslint-enable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access */
+    } catch {
+      // Browser doesn't support this action handler — PiP from visibilitychange won't work.
+    }
+  }
 }
 
 export function isMobilePiPActive(): boolean {
@@ -135,6 +150,7 @@ function shouldOpenPiP(): boolean {
 
 async function openPiPIfEligibleAsync(): Promise<void> {
   if (pipWindow !== null) return;
+  if (!isPiPEnabled()) return;
   if (autoPiPDisabled) return;
   if (!shouldOpenPiP()) return;
 
@@ -148,7 +164,7 @@ async function openPiPIfEligibleAsync(): Promise<void> {
       preferInitialWindowPlacement: true,
     });
 
-    if (document.visibilityState !== 'hidden') {
+    if (document.visibilityState !== 'hidden' || !isPiPEnabled()) {
       win.close();
       return;
     }

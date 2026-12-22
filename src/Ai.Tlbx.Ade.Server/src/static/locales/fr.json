@@ -1377,6 +1377,8 @@
   "settings.behavior.managerBar": "Barre d'automatisation",
   "settings.behavior.mobileKineticTerminalScroll": "Mobile kinetic scroll",
   "settings.behavior.mobileKineticTerminalScrollHint": "Lets quick finger flings continue through terminal history on touch devices. Disable if touch scrolling feels too aggressive.",
+  "settings.behavior.mobilePictureInPicture": "Image dans l’image sur mobile",
+  "settings.behavior.mobilePictureInPictureHint": "Affiche le terminal actif dans une petite fenêtre flottante lorsque vous quittez tlbx sur un appareil tactile. Nécessite un navigateur compatible.",
   "settings.behavior.notificationPriority": "Priorité des notifications",
   "settings.behavior.notificationPriorityHint": "Important utilise une notification urgente native de Windows pour demander la livraison pendant Ne pas déranger. Windows contrôle l’autorisation ; tlbx utilise une notification persistante du navigateur si la livraison native est indisponible.",
   "settings.behavior.preserveTerminalCursorControl": "Preserve app cursor control",

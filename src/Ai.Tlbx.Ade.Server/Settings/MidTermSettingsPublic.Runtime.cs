@@ -124,6 +124,7 @@ public sealed partial class MidTermSettingsPublic
             ScrollbackProtection = settings.ScrollbackProtection,
             MobileKineticTerminalScroll = settings.MobileKineticTerminalScroll,
             MobileDenseTerminalMode = settings.MobileDenseTerminalMode,
+            MobilePictureInPicture = settings.MobilePictureInPicture,
             KeepSystemAwakeWithActiveSessions = settings.KeepSystemAwakeWithActiveSessions,
             RuntimePriorityClass = settings.RuntimePriorityClass,
             ResumeMode = settings.ResumeMode,
@@ -248,6 +249,7 @@ public sealed partial class MidTermSettingsPublic
         settings.ScrollbackProtection = ScrollbackProtection;
         settings.MobileKineticTerminalScroll = MobileKineticTerminalScroll;
         settings.MobileDenseTerminalMode = MobileDenseTerminalMode;
+        settings.MobilePictureInPicture = MobilePictureInPicture;
         settings.KeepSystemAwakeWithActiveSessions = KeepSystemAwakeWithActiveSessions;
         settings.RuntimePriorityClass = Ai.Tlbx.Ade.Common.Process.MidTermProcessPriority
             .ResolvePriorityClass(RuntimePriorityClass) switch

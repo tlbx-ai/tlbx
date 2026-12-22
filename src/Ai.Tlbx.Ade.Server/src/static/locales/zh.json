@@ -1377,6 +1377,8 @@
   "settings.behavior.managerBar": "自动化栏",
   "settings.behavior.mobileKineticTerminalScroll": "Mobile kinetic scroll",
   "settings.behavior.mobileKineticTerminalScrollHint": "Lets quick finger flings continue through terminal history on touch devices. Disable if touch scrolling feels too aggressive.",
+  "settings.behavior.mobilePictureInPicture": "Picture-in-picture on mobile",
+  "settings.behavior.mobilePictureInPictureHint": "Shows the active terminal in a small floating window when you leave tlbx on a touch device. Requires browser support.",
   "settings.behavior.notificationPriority": "通知优先级",
   "settings.behavior.notificationPriorityHint": "“重要”会使用 Windows 原生紧急通知，请求在“请勿打扰”期间送达。权限由 Windows 控制；原生送达不可用时，tlbx 会回退到常驻浏览器通知。",
   "settings.behavior.preserveTerminalCursorControl": "Preserve app cursor control",
