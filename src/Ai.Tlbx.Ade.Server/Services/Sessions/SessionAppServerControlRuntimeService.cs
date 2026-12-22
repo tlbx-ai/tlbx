@@ -98,9 +98,17 @@ public sealed class SessionAppServerControlRuntimeService : IAsyncDisposable, IS
     {
         ArgumentNullException.ThrowIfNull(sessionManager);
 
+        var sessions = sessionManager.GetSessionList(includeHidden: true).Sessions;
+        var orphaned = await _hostRuntime.TerminateOrphanedHostsAsync(
+            sessions.Select(static session => session.Id).ToHashSet(StringComparer.Ordinal), ct).ConfigureAwait(false);
+        if (orphaned > 0)
+        {
+            Log.Info(() => string.Create(CultureInfo.InvariantCulture, $"Ended {orphaned} agent hosts without a session."));
+        }
+
         var recovered = 0;
         var pendingAutoResume = new List<SessionInfoDto>();
-        foreach (var session in sessionManager.GetSessionList(includeHidden: true).Sessions)
+        foreach (var session in sessions)
         {
             ct.ThrowIfCancellationRequested();
 

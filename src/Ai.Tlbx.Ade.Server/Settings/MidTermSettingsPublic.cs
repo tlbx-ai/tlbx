@@ -22,7 +22,6 @@ public sealed partial class MidTermSettingsPublic
     public string AgentCodeFontFamily { get; set; } = "terminal";
     public bool ShowAgentMessageTimestamps { get; set; } = false;
     public bool ShowAgentTechnicalDetails { get; set; } = false;
-    public bool AgentWarmPoolEnabled { get; set; } = true;
     public bool AcpPromptSuggestionsViaAir { get; set; }
     public int ToolCallOutputLines { get; set; } = 5;
     public int AgentImagePreviewWidth { get; set; } = 520;

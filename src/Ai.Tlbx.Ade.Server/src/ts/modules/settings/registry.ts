@@ -171,12 +171,6 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
       applyMode: 'immediate',
     },
   ),
-  controlEntry('agentWarmPoolEnabled', 'setting-agent-warm-pool-enabled', 'checkbox', true, {
-    editable: true,
-    storage: 'settings.json',
-    validation: 'boolean',
-    applyMode: 'immediate',
-  }),
   controlEntry(
     'acpPromptSuggestionsViaAir',
     'setting-acp-prompt-suggestions-via-air',

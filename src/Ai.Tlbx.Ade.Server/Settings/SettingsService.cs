@@ -396,11 +396,6 @@ public sealed class SettingsService
             settings.ShowBookmarks = true;
         }
 
-        if (!json.Contains("\"agentWarmPoolEnabled\"", StringComparison.OrdinalIgnoreCase))
-        {
-            settings.AgentWarmPoolEnabled = true;
-        }
-
         if (!json.Contains("\"hideBackgroundImageOnMobile\"", StringComparison.OrdinalIgnoreCase))
         {
             settings.HideBackgroundImageOnMobile = true;
@@ -577,7 +572,6 @@ public sealed class SettingsService
         current.CodexYoloDefault = old.CodexYoloDefault;
         current.CodexDefaultAppServerControlModel = old.CodexDefaultAppServerControlModel;
         current.CodexEnvironmentVariables = old.CodexEnvironmentVariables;
-        current.AgentWarmPoolEnabled = old.AgentWarmPoolEnabled;
         current.AcpPromptSuggestionsViaAir = old.AcpPromptSuggestionsViaAir;
         current.FontSize = old.FontSize;
         current.FontFamily = old.FontFamily;
