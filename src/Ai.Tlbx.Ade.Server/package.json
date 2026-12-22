@@ -84,7 +84,7 @@
     "prosemirror-inputrules": "1.5.1",
     "prosemirror-keymap": "1.2.3",
     "prosemirror-markdown": "1.14.1",
-    "prosemirror-model": "1.25.12",
+    "prosemirror-model": "1.25.13",
     "prosemirror-schema-basic": "1.2.5",
     "prosemirror-schema-list": "1.6.1",
     "prosemirror-state": "1.4.4",
