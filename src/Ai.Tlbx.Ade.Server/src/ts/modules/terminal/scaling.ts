@@ -841,12 +841,12 @@ function prepareTerminalPresentation(state: TerminalState, context: TerminalScal
     actionState: getTerminalPresentationActionState(state),
   });
   const mode =
-    scale < 1 ? 'scaled-down' : context.shouldApplyUndersizedState ? 'undersized' : 'natural';
+    scale !== 1 ? 'scaled' : context.shouldApplyUndersizedState ? 'undersized' : 'natural';
   return {
     snapshot,
     hasOwner: ownership?.hasOwner ?? false,
     label:
-      scale < 1 ? buildScaledOverlayLabel(container, scale) : t('terminal.scaledViewExplanation'),
+      scale !== 1 ? buildScaledOverlayLabel(container, scale) : t('terminal.scaledViewExplanation'),
     mode,
     scaleOwner: shouldScaleTerminalOwner(state, ownsSize),
   } as const;
@@ -883,6 +883,7 @@ function createTerminalScalingContext(state: TerminalState): TerminalScalingCont
   }
 
   const sessionId = getTerminalSessionId(container);
+  const ownsSize = sessionId ? hasTerminalSizeControl(sessionId) : false;
   return {
     container,
     xterm,
@@ -893,8 +894,10 @@ function createTerminalScalingContext(state: TerminalState): TerminalScalingCont
       measurements.termWidth,
       measurements.termHeight,
       hasOptimalSizeMismatch,
+      // The owner resizes its grid. A follower fills its space with the owner's grid.
+      ownsSize ? 1 : Infinity,
     ),
-    ownsSize: sessionId ? hasTerminalSizeControl(sessionId) : false,
+    ownsSize,
     shouldApplyUndersizedState: shouldApplyUndersizedTerminalState(
       viewportMismatch,
       measurements.termWidth,
@@ -937,8 +940,9 @@ function normalizeTerminalScalingFactor(
   termWidth: number,
   termHeight: number,
   hasOptimalSizeMismatch: boolean,
+  maximumScale: number,
 ): number {
-  const scale = Math.min(availWidth / termWidth, availHeight / termHeight, 1);
+  const scale = Math.min(availWidth / termWidth, availHeight / termHeight, maximumScale);
   if (!hasOptimalSizeMismatch && scale > SCALE_TOLERANCE && termHeight <= availHeight) {
     return 1;
   }
@@ -981,7 +985,7 @@ function fitOwnedTerminalToCurrentContainer(sessionId: string, container: HTMLEl
 
 /**
  * Apply CSS scaling to a terminal to fit within its container.
- * Scales down terminals that are larger than the available space.
+ * Followers scale the owner's grid up or down; owners only shrink an unfit minimum grid.
  */
 export function applyTerminalScaling(_sessionId: string, state: TerminalState): void {
   scheduleTerminalPresentationFrame(state, () => {

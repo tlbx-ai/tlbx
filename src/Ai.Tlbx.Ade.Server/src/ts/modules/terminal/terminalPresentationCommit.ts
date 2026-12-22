@@ -2,7 +2,7 @@ import type {
   TerminalPresentationActionState,
   TerminalPresentationSnapshot,
 } from './terminalPresentation';
-import { clearTerminalGapFillers, updateTerminalGapFillers } from './terminalGapFillers';
+import { updateTerminalGapFillers } from './terminalGapFillers';
 import { createScalingOverlay, positionScalingOverlay } from './sizeControlOverlay';
 
 type FitOwnedTerminal = (sessionId: string, container: HTMLElement) => void;
@@ -13,7 +13,7 @@ export interface TerminalPresentationCommitPlan {
   snapshot: TerminalPresentationSnapshot;
   hasOwner: boolean;
   label: string;
-  mode: 'scaled-down' | 'undersized' | 'natural';
+  mode: 'scaled' | 'undersized' | 'natural';
   scaleOwner: boolean;
   fitOwnedTerminal: FitOwnedTerminal;
   setActionState: (actionState: TerminalPresentationActionState) => void;
@@ -25,7 +25,7 @@ export function commitTerminalPresentationDom(plan: TerminalPresentationCommitPl
   // A desktop owner keeps natural cell size while reading history or waiting
   // for its resize acknowledgement. Only dense mode or an unfit minimum-row
   // viewport opts into owner scaling; ordinary height changes preserve cell width.
-  const shouldScale = plan.mode === 'scaled-down' && (!ownsSize || plan.scaleOwner);
+  const shouldScale = plan.mode === 'scaled' && (!ownsSize || plan.scaleOwner);
 
   if (shouldScale) {
     xterm.style.transform = `scale(${snapshot.passiveScale})`;
@@ -36,8 +36,7 @@ export function commitTerminalPresentationDom(plan: TerminalPresentationCommitPl
     xterm.style.transform = '';
     xterm.style.transformOrigin = '';
     container.classList.remove('scaled');
-    clearTerminalGapFillers(container);
-    if (plan.mode !== 'scaled-down') updateTerminalGapFillers(container, xterm, 1);
+    updateTerminalGapFillers(container, xterm, 1);
   }
 
   let overlay = container.querySelector<HTMLButtonElement>('.scaled-overlay');

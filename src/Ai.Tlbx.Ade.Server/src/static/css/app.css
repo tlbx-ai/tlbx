@@ -3503,7 +3503,8 @@ body::before {
 }
 
 /* Drag and drop file upload indicator (shared across TUI & ACP session panels) */
-.session-file-dropzone {
+/* Only a fallback for the overlay: hosts such as .terminal-container keep their own positioning. */
+:where(.session-file-dropzone) {
   position: relative;
 }
 
@@ -15394,7 +15395,7 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   justify-content: flex-end;
   flex-wrap: nowrap;
   position: relative;
-  min-width: 0;
+  min-width: 36px;
   overflow: visible;
 }
 
@@ -15409,9 +15410,11 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   overflow: hidden;
 }
 
+/* Same width for "+" and "+1", so the label never changes how many chips fit. */
 .git-indicator-overflow {
   flex: 0 0 auto;
-  min-width: 28px;
+  justify-content: center;
+  min-width: 36px;
   padding-inline: 7px;
   font-family: var(--font-mono);
 }
@@ -15419,6 +15422,19 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 .git-repo-chip {
   max-width: 154px;
   padding-block: 3px;
+  overflow: hidden;
+}
+
+/* The path beside the group must not react to the number of visible chips. */
+@container session-tabs (width >= 960px) {
+  .git-indicator-group {
+    contain: inline-size;
+    min-width: 192px;
+  }
+
+  .git-repo-chip {
+    min-width: 72px;
+  }
 }
 
 .git-indicator-meta {
