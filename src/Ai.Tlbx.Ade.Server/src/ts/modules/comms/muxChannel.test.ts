@@ -524,6 +524,7 @@ describe('muxChannel', () => {
 
   afterEach(() => {
     stores.removeTerminalSizeControlSource('local');
+    stores.forgetTerminalOutputGrid('sess1234');
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -2360,7 +2361,10 @@ describe('muxChannel', () => {
       for (const [frame] of ws.send.mock.calls as [Uint8Array][]) {
         if (![0x02, 0x14, 0x15].includes(frame[0]!)) continue;
         expect(new TextDecoder().decode(frame.subarray(1, constants.MUX_HEADER_SIZE))).toBe(alias);
-        frames.push([frame[0]!, new TextDecoder().decode(frame.subarray(constants.MUX_HEADER_SIZE))]);
+        frames.push([
+          frame[0]!,
+          new TextDecoder().decode(frame.subarray(constants.MUX_HEADER_SIZE)),
+        ]);
       }
       return frames;
     }
@@ -2393,7 +2397,11 @@ describe('muxChannel', () => {
       announce(ws, 3);
       sendTerminalResponse(alias, '\x1b[1;1R');
       sendInput(alias, 'now\r');
-      expect(peerInput(ws)).toEqual([[0x15, 'old Ä'], [0x02, '\x1b[1;1R'], [0x14, 'now\r']]);
+      expect(peerInput(ws)).toEqual([
+        [0x15, 'old Ä'],
+        [0x02, '\x1b[1;1R'],
+        [0x14, 'now\r'],
+      ]);
       expect(request).toHaveBeenCalledOnce();
     });
 
