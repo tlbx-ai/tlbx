@@ -709,10 +709,6 @@ Start-Service -Name $serviceName -ErrorAction Stop
                 {
                     app.Services.GetService<Services.Elevated.ElevatedExecutionService>()?.NotifyGlobalSettingChanged();
                 }
-                if (!currentSettings.AgentWarmPoolEnabled)
-                {
-                    _ = app.Services.GetService<SessionAppServerControlHostRuntimeService>()?.DrainWarmPoolAsync();
-                }
                 return Results.Ok();
             }
             catch (ArgumentException ex)

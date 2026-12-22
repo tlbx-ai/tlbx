@@ -5227,7 +5227,6 @@ export interface components {
       agentCodeFontFamily: string;
       showAgentMessageTimestamps: boolean;
       showAgentTechnicalDetails: boolean;
-      agentWarmPoolEnabled: boolean;
       acpPromptSuggestionsViaAir: boolean;
       /** Format: int32 */
       toolCallOutputLines: number;

@@ -1287,8 +1287,6 @@
   "settings.agentUi.showMessageTimestamps": "Show Timestamps On Agent Messages",
   "settings.agentUi.title": "Agent UI",
   "settings.agentUi.toolCallOutputLines": "Tool call output lines",
-  "settings.agentUi.warmPoolEnabled": "Предварительный прогрев ACP-агентов",
-  "settings.agentUi.warmPoolHint": "Держать 1 резервный runtime для каждого использованного ACP-агента для быстрого запуска",
   "settings.aiAgents": "AI Agents",
   "settings.aiAgents.claudeDefaults": "Claude Defaults",
   "settings.aiAgents.codexDefaults": "Codex Defaults",

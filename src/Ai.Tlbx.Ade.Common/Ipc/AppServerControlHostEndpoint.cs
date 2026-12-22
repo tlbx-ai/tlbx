@@ -37,11 +37,11 @@ public static class AppServerControlHostEndpoint
 
         var remainder = name[Prefix.Length..];
         var segments = remainder.Split('-', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length != 3 || !int.TryParse(segments[2], CultureInfo.InvariantCulture, out var pid))
+        if (segments.Length < 3 || !int.TryParse(segments[^1], CultureInfo.InvariantCulture, out var pid))
         {
             return null;
         }
 
-        return (segments[0], segments[1], pid);
+        return (segments[0], string.Join('-', segments[1..^1]), pid);
     }
 }

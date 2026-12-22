@@ -6981,7 +6981,6 @@
           "agentCodeFontFamily",
           "showAgentMessageTimestamps",
           "showAgentTechnicalDetails",
-          "agentWarmPoolEnabled",
           "acpPromptSuggestionsViaAir",
           "toolCallOutputLines",
           "agentImagePreviewWidth",
@@ -7111,9 +7110,6 @@
             "type": "boolean"
           },
           "showAgentTechnicalDetails": {
-            "type": "boolean"
-          },
-          "agentWarmPoolEnabled": {
             "type": "boolean"
           },
           "acpPromptSuggestionsViaAir": {
