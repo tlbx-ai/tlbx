@@ -78,6 +78,7 @@ public sealed partial class MidTermSettingsPublic
     public bool ScrollbackProtection { get; set; } = false;
     public bool MobileKineticTerminalScroll { get; set; } = true;
     public bool MobileDenseTerminalMode { get; set; } = false;
+    public bool MobilePictureInPicture { get; set; } = false;
     public bool KeepSystemAwakeWithActiveSessions { get; set; } = false;
     public string RuntimePriorityClass { get; set; } = "aboveNormal";
     public TerminalResumeModeSetting ResumeMode { get; set; } = TerminalResumeModeSetting.QuickResume;

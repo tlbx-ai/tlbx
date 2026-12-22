@@ -513,6 +513,12 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
       applyMode: 'immediate',
     },
   ),
+  controlEntry('mobilePictureInPicture', 'setting-mobile-picture-in-picture', 'checkbox', false, {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'boolean',
+    applyMode: 'immediate',
+  }),
   preserveEntry('mobileDenseTerminalMode', false, {
     editable: true,
     storage: 'settings.json',

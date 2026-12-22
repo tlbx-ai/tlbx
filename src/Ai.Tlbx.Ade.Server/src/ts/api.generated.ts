@@ -5299,6 +5299,7 @@ export interface components {
       scrollbackProtection: boolean;
       mobileKineticTerminalScroll: boolean;
       mobileDenseTerminalMode: boolean;
+      mobilePictureInPicture: boolean;
       keepSystemAwakeWithActiveSessions: boolean;
       runtimePriorityClass: string;
       resumeMode: components['schemas']['TerminalResumeModeSetting'];

@@ -1377,6 +1377,8 @@
   "settings.behavior.managerBar": "Automation Bar",
   "settings.behavior.mobileKineticTerminalScroll": "Mobile kinetic scroll",
   "settings.behavior.mobileKineticTerminalScrollHint": "Lets quick finger flings continue through terminal history on touch devices. Disable if touch scrolling feels too aggressive.",
+  "settings.behavior.mobilePictureInPicture": "Picture-in-picture on mobile",
+  "settings.behavior.mobilePictureInPictureHint": "Shows the active terminal in a small floating window when you leave tlbx on a touch device. Requires browser support.",
   "settings.behavior.notificationPriority": "सूचना प्राथमिकता",
   "settings.behavior.notificationPriorityHint": "महत्वपूर्ण मोड परेशान न करें के दौरान डिलीवरी का अनुरोध करने के लिए Windows की मूल अत्यावश्यक सूचना का उपयोग करता है। अनुमति Windows नियंत्रित करता है; मूल डिलीवरी उपलब्ध न होने पर tlbx स्थायी ब्राउज़र सूचना का उपयोग करता है।",
   "settings.behavior.preserveTerminalCursorControl": "Preserve app cursor control",

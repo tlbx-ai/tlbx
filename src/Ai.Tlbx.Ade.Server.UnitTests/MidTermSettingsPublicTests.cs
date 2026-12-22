@@ -34,6 +34,30 @@ public sealed class MidTermSettingsPublicTests
     }
 
     [Fact]
+    public void MobilePictureInPicture_IsOffForExistingInstallationsUntilEnabled()
+    {
+        var directory = Directory.CreateTempSubdirectory("tlbx-pip-settings-");
+        try
+        {
+            File.WriteAllText(Path.Combine(directory.FullName, "settings.json"), """{"mobileDenseTerminalMode":true}""");
+            var service = new SettingsService(directory.FullName);
+            var settings = service.Load();
+            Assert.True(settings.MobileDenseTerminalMode);
+            Assert.False(MidTermSettingsPublic.FromSettings(settings).MobilePictureInPicture);
+
+            using var enable = JsonDocument.Parse("""{"mobilePictureInPicture":true}""");
+            MidTermSettingsPatch.Merge(MidTermSettingsPublic.FromSettings(settings), enable.RootElement).ApplyTo(settings);
+            service.Save(settings);
+            var saved = new SettingsService(directory.FullName).Load();
+            Assert.True(MidTermSettingsPublic.FromSettings(saved).MobilePictureInPicture);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
     public void AcpPromptSuggestionsViaAir_SettingsControlOnlyEligibleAdapters()
     {
         var directory = Directory.CreateTempSubdirectory("tlbx-acp-settings-");
