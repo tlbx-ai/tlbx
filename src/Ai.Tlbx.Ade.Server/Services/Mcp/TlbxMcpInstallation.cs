@@ -158,10 +158,16 @@ internal static partial class TlbxMcpInstallation
                 // Never narrow or replace another user's existing directory or follow a link.
                 if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
                     throw new UnauthorizedAccessException("TLBX_MCP_INSTALL: Credential directory must not be a link.");
-                if (Directory.GetFileSystemEntries(directory).Length > 0) _ = McpStdioOptions.ReadCredentialsFile(path);
+                if (Directory.EnumerateFileSystemEntries(directory).Any(entry => Path.GetFileName(entry) != TlbxMcpStdioCommand.StartupErrorFileName))
+                    _ = McpStdioOptions.ReadCredentialsFile(path);
                 new DirectoryInfo(directory).SetAccessControl(acl);
             }
-            else new DirectoryInfo(directory).Create(acl);
+            else
+            {
+                // Create(acl) would apply this project's rules to missing parents as well.
+                Directory.CreateDirectory(Path.GetDirectoryName(directory)!);
+                new DirectoryInfo(directory).Create(acl);
+            }
         }
         else
         {
