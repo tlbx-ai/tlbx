@@ -16,6 +16,7 @@ import { stopLatencyMeasurement } from '../diagnostics';
 import { refreshTerminalPresentation } from '../terminal/scaling';
 import { createLogger } from '../logging';
 import { bindApiKeyControls, fetchApiKeys } from './apiKeys';
+import { bindSudoPasswordControls, refreshSudoPasswordSettings } from './sudoPassword';
 import {
   addFirewallRule,
   getFirewallRuleStatus,
@@ -86,8 +87,10 @@ export function openSettings(): void {
   bindRegenerateCertButton();
   bindFirewallButtons();
   bindApiKeyControls();
+  bindSudoPasswordControls();
   void fetchFirewallRuleStatus();
   void fetchApiKeys();
+  void refreshSudoPasswordSettings();
 }
 
 /**

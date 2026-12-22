@@ -2958,6 +2958,20 @@
                     <p class="setting-hint">
                       Disabled by default. Allows MCP agents (locally or from linked peers) to request elevated execution via <code>elevated_run</code>. Every single command or snapshotted script requires individual human confirmation in the tlbx UI and cannot be skipped or auto-approved.
                     </p>
+                    <div id="elevated-sudo-settings" hidden>
+                      <div class="setting-row">
+                        <label for="sudo-password-input">sudo password: <span id="sudo-password-status"></span></label>
+                        <form id="sudo-password-form" class="sudo-password-form">
+                          <input type="password" id="sudo-password-input" autocomplete="off" />
+                          <button type="submit" id="btn-save-sudo-password" class="btn-secondary">Check and store</button>
+                          <button type="button" id="btn-remove-sudo-password" class="btn-secondary" hidden>Remove</button>
+                        </form>
+                      </div>
+                      <div id="sudo-password-error" class="secret-prompt-error" role="alert" hidden></div>
+                      <p class="setting-hint">
+                        tlbx runs without root privileges here and uses sudo for approved commands. Without a stored password, tlbx asks for it with each approval. A stored password sits in the secret store of the user account tlbx runs as. Agents get no tool to read it, but programs running under the same account could access that store.
+                      </p>
+                    </div>
                   </div>
 
                   <div class="settings-section">

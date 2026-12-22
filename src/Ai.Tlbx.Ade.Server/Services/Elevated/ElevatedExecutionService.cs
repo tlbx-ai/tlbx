@@ -6,6 +6,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Ai.Tlbx.Ade.Common.Logging;
+using Ai.Tlbx.Ade.Server.Services.Secrets;
 using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.Elevated;
@@ -38,13 +39,14 @@ public sealed class ElevatedExecutionService
     private readonly Func<bool> _isElevatedHostProbe;
     private readonly Func<string> _privilegeLabelProbe;
     private readonly Func<ProcessStartInfo, CancellationToken, Task<ProcessRunOutcome>> _processRunner;
+    private readonly ISudoElevation _sudo;
     private readonly ConcurrentDictionary<string, PendingElevatedRequest> _requests = new(StringComparer.Ordinal);
     private readonly object _auditLock = new();
 
     public event Action<ElevatedStateMessage>? OnStateChanged;
 
     public ElevatedExecutionService(SettingsService settingsService)
-        : this(settingsService, DetectIsElevatedHost, DetectPrivilegeLabel, RunProcessCoreAsync)
+        : this(settingsService, DetectIsElevatedHost, DetectPrivilegeLabel, RunProcessCoreAsync, SudoElevation.Detect())
     {
     }
 
@@ -52,12 +54,14 @@ public sealed class ElevatedExecutionService
         SettingsService settingsService,
         Func<bool> isElevatedHostProbe,
         Func<string> privilegeLabelProbe,
-        Func<ProcessStartInfo, CancellationToken, Task<ProcessRunOutcome>>? processRunner = null)
+        Func<ProcessStartInfo, CancellationToken, Task<ProcessRunOutcome>>? processRunner = null,
+        ISudoElevation? sudo = null)
     {
         _settingsService = settingsService;
         _isElevatedHostProbe = isElevatedHostProbe;
         _privilegeLabelProbe = privilegeLabelProbe;
         _processRunner = processRunner ?? RunProcessCoreAsync;
+        _sudo = sudo ?? new SudoElevation(null);
     }
 
     internal sealed record ProcessRunOutcome(int ExitCode, string Stdout, string Stderr, bool OutputTruncated);
@@ -74,11 +78,13 @@ public sealed class ElevatedExecutionService
         public int KilledFlag;
     }
 
-    private sealed record UserDecision(bool Approved, string? DenialReason);
+    private sealed record UserDecision(bool Approved, string? DenialReason, string? SudoPassword = null);
 
     public bool IsGlobalEnabled => _settingsService.Load().AllowElevatedExecution;
     public bool IsElevatedHost => _isElevatedHostProbe();
-    public string HostPrivilegeLabel => _privilegeLabelProbe();
+    public bool UsesSudo => !IsElevatedHost && _sudo.IsAvailable;
+    public string HostPrivilegeLabel => UsesSudo ? "root via sudo" : _privilegeLabelProbe();
+    private string? StoredSudoPassword => _settingsService.SecretStorage.GetSecret(SecretKeys.SudoPassword);
     public static string CurrentPlatform =>
         OperatingSystem.IsWindows() ? "windows" :
         OperatingSystem.IsMacOS() ? "macos" : "linux";
@@ -105,12 +111,13 @@ public sealed class ElevatedExecutionService
     {
         var enabled = IsGlobalEnabled;
         var elevated = IsElevatedHost;
+        var sudo = UsesSudo;
         string? unavailableReason = null;
-        if (!elevated)
+        if (!elevated && !sudo)
         {
             unavailableReason = OperatingSystem.IsWindows()
                 ? "tlbx is running in user mode. Install/run tlbx as a Windows service to enable human-approved elevated execution."
-                : "tlbx is running without root privileges. Run the tlbx system service as root to enable human-approved elevated execution.";
+                : "tlbx is running without root privileges and sudo is not installed on this machine.";
         }
         else if (!enabled)
         {
@@ -121,6 +128,9 @@ public sealed class ElevatedExecutionService
         {
             GlobalEnabled = enabled,
             IsElevatedHost = elevated,
+            Available = unavailableReason is null,
+            UsesSudo = sudo,
+            SudoPasswordStored = sudo && StoredSudoPassword is not null,
             HostPrivilegeLabel = HostPrivilegeLabel,
             Platform = CurrentPlatform,
             UnavailableReason = unavailableReason,
@@ -137,7 +147,7 @@ public sealed class ElevatedExecutionService
 
     private List<ElevatedRequestItem> GetActiveItems() =>
         _requests.Values
-            .Select(static r => CloneItem(r.Item))
+            .Select(r => CloneItem(r.Item))
             .OrderBy(static i => i.CreatedAt)
             .ToList();
 
@@ -165,7 +175,7 @@ public sealed class ElevatedExecutionService
         };
     }
 
-    public ElevatedRequestItem Approve(string requestId)
+    public async Task<ElevatedRequestItem> ApproveAsync(string requestId, ElevatedApprovalRequest? approval, CancellationToken ct)
     {
         EnsureEnabledAndElevated();
         var pending = GetRequiredRequest(requestId);
@@ -174,12 +184,82 @@ public sealed class ElevatedExecutionService
             throw new InvalidOperationException("This elevated request is no longer awaiting approval.");
         }
 
-        if (!pending.DecisionTcs.TrySetResult(new UserDecision(true, null)))
+        var password = UsesSudo ? await ResolveSudoPasswordAsync(approval, ct).ConfigureAwait(false) : null;
+        if (!pending.DecisionTcs.TrySetResult(new UserDecision(true, null, password)))
         {
             throw new InvalidOperationException("This elevated request has already been decided.");
         }
 
         return CloneItem(pending.Item);
+    }
+
+    public async Task StoreSudoPasswordAsync(string? password, CancellationToken ct)
+    {
+        if (!UsesSudo)
+        {
+            throw new InvalidOperationException("This machine does not use sudo for elevated execution.");
+        }
+
+        if (string.IsNullOrEmpty(password))
+        {
+            throw new ArgumentException("A sudo password is required.", nameof(password));
+        }
+
+        await ResolveSudoPasswordAsync(new ElevatedApprovalRequest { SudoPassword = password, RememberSudoPassword = true }, ct).ConfigureAwait(false);
+    }
+
+    public void DeleteSudoPassword()
+    {
+        _settingsService.SecretStorage.DeleteSecret(SecretKeys.SudoPassword);
+        EmitPendingItems();
+    }
+
+    private async Task<string?> ResolveSudoPasswordAsync(ElevatedApprovalRequest? approval, CancellationToken ct)
+    {
+        var entered = string.IsNullOrEmpty(approval?.SudoPassword) ? null : approval.SudoPassword;
+        if (entered?.AsSpan().ContainsAny('\n', '\r', '\0') == true)
+        {
+            throw new ArgumentException("The sudo password must be a single line.");
+        }
+
+        var password = entered ?? StoredSudoPassword;
+        string? rejection;
+        try
+        {
+            rejection = await _sudo.VerifyAsync(password, ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new ElevatedAccessException("TLBX_ELEVATED_SUDO_TIMEOUT", ex.Message);
+        }
+
+        if (rejection is not null)
+        {
+            if (password is null)
+            {
+                throw new ElevatedAccessException("TLBX_ELEVATED_SUDO_PASSWORD_REQUIRED", "Enter the sudo password of the user tlbx runs as.");
+            }
+
+            // Retrying a stale stored password on every request could lock the account.
+            if (entered is null) DeleteSudoPassword();
+            throw new ElevatedAccessException("TLBX_ELEVATED_SUDO_REJECTED", rejection);
+        }
+
+        if (entered is not null && approval!.RememberSudoPassword)
+        {
+            _settingsService.SecretStorage.SetSecret(SecretKeys.SudoPassword, entered);
+            EmitPendingItems();
+        }
+
+        return password;
+    }
+
+    private void EmitPendingItems()
+    {
+        foreach (var pending in _requests.Values)
+        {
+            EmitItemState(pending.Item);
+        }
     }
 
     public ElevatedRequestItem Deny(string requestId, string? reason)
@@ -251,6 +331,8 @@ public sealed class ElevatedExecutionService
         string[] displayArgs;
         string runnerExecutable;
         string[] runnerArgs;
+        SudoCommand? sudoCommand = null;
+        var usesSudo = UsesSudo;
 
         try
         {
@@ -299,13 +381,20 @@ public sealed class ElevatedExecutionService
                 scriptLanguage = InferLanguage(scriptFileName, request.Interpreter);
 
                 var safeExt = NormalizeSnapshotExtension(Path.GetExtension(scriptFileName), request.Interpreter);
-                snapshotPath = Path.Combine(snapshotDir, requestId + safeExt);
-                await File.WriteAllBytesAsync(snapshotPath, scriptBytes, ct).ConfigureAwait(false);
+                if (!usesSudo)
+                {
+                    snapshotPath = Path.Combine(snapshotDir, requestId + safeExt);
+                    await File.WriteAllBytesAsync(snapshotPath, scriptBytes, ct).ConfigureAwait(false);
+                }
 
-                (runnerExecutable, runnerArgs) = BuildScriptInvocation(request.Interpreter, snapshotPath, safeExt);
+                (runnerExecutable, runnerArgs) = BuildScriptInvocation(request.Interpreter, snapshotPath ?? scriptFileName, safeExt);
                 displayExecutable = runnerExecutable;
                 displayArgs = runnerArgs;
-                if (workingDirectory is not null)
+                if (usesSudo)
+                {
+                    sudoCommand = new SudoCommand(runnerExecutable, runnerArgs[..^1], scriptBytes, safeExt, workingDirectory);
+                }
+                else if (workingDirectory is not null)
                 {
                     var cwdWrapperExt = OperatingSystem.IsWindows() ? ".ps1" : ".sh";
                     var cwdWrapperPath = Path.Combine(snapshotDir, requestId + "-cwd" + cwdWrapperExt);
@@ -325,12 +414,20 @@ public sealed class ElevatedExecutionService
                 var wrapperBytes = Utf8NoBom.GetBytes(wrapperScript);
                 scriptSha256 = Convert.ToHexString(SHA256.HashData(wrapperBytes)).ToLowerInvariant();
                 var safeExt = OperatingSystem.IsWindows() ? ".ps1" : ".sh";
-                snapshotPath = Path.Combine(snapshotDir, requestId + safeExt);
-                await File.WriteAllBytesAsync(snapshotPath, wrapperBytes, ct).ConfigureAwait(false);
+                if (!usesSudo)
+                {
+                    snapshotPath = Path.Combine(snapshotDir, requestId + safeExt);
+                    await File.WriteAllBytesAsync(snapshotPath, wrapperBytes, ct).ConfigureAwait(false);
+                }
+
                 (runnerExecutable, runnerArgs) = BuildScriptInvocation(
                     OperatingSystem.IsWindows() ? "pwsh" : "sh",
-                    snapshotPath,
+                    snapshotPath ?? string.Empty,
                     safeExt);
+                if (usesSudo)
+                {
+                    sudoCommand = new SudoCommand(runnerExecutable, runnerArgs[..^1], wrapperBytes, safeExt, null);
+                }
             }
 
             var item = new ElevatedRequestItem
@@ -446,7 +543,9 @@ public sealed class ElevatedExecutionService
 
             try
             {
-                var outcome = await _processRunner(psi, execCts.Token).ConfigureAwait(false);
+                var outcome = sudoCommand is null
+                    ? await _processRunner(psi, execCts.Token).ConfigureAwait(false)
+                    : await _sudo.RunAsync(decision.SudoPassword, sudoCommand, execCts.Token).ConfigureAwait(false);
                 sw.Stop();
                 var resp = new ElevatedRunResponse
                 {
@@ -534,13 +633,13 @@ public sealed class ElevatedExecutionService
 
     private void EnsureEnabledAndElevated()
     {
-        if (!IsElevatedHost)
+        if (!IsElevatedHost && !UsesSudo)
         {
             throw new ElevatedAccessException(
                 "TLBX_ELEVATED_HOST_NOT_PRIVILEGED",
                 OperatingSystem.IsWindows()
                     ? "tlbx is running in user mode (not as a Windows service) and cannot run elevated commands."
-                    : "tlbx is running without root privileges and cannot run elevated commands.");
+                    : "tlbx is running without root privileges and sudo is not installed on this machine.");
         }
 
         if (!IsGlobalEnabled)
@@ -637,8 +736,8 @@ public sealed class ElevatedExecutionService
             }
         });
 
-        var stdoutTask = ReadBoundedAsync(process.StandardOutput, MaxOutputBytes, ct);
-        var stderrTask = ReadBoundedAsync(process.StandardError, MaxOutputBytes, ct);
+        var stdoutTask = ReadBoundedAsync(process.StandardOutput, ct);
+        var stderrTask = ReadBoundedAsync(process.StandardError, ct);
 
         await process.WaitForExitAsync(ct).ConfigureAwait(false);
         var (stdout, outTrunc) = await stdoutTask.ConfigureAwait(false);
@@ -647,7 +746,7 @@ public sealed class ElevatedExecutionService
         return new ProcessRunOutcome(process.ExitCode, stdout, stderr, outTrunc || errTrunc);
     }
 
-    private static async Task<(string Text, bool Truncated)> ReadBoundedAsync(StreamReader reader, int maxChars, CancellationToken ct)
+    internal static async Task<(string Text, bool Truncated)> ReadBoundedAsync(StreamReader reader, CancellationToken ct)
     {
         var sb = new StringBuilder();
         var buffer = new char[4096];
@@ -660,7 +759,7 @@ public sealed class ElevatedExecutionService
                 break;
             }
 
-            var remaining = maxChars - sb.Length;
+            var remaining = MaxOutputBytes - sb.Length;
             if (remaining > 0)
             {
                 var toAppend = Math.Min(read, remaining);
@@ -824,13 +923,14 @@ public sealed class ElevatedExecutionService
         return count;
     }
 
-    private static ElevatedRequestItem CloneItem(ElevatedRequestItem src) => new()
+    private ElevatedRequestItem CloneItem(ElevatedRequestItem src) => new()
     {
         RequestId = src.RequestId,
         SessionId = src.SessionId,
         SessionLabel = src.SessionLabel,
         Purpose = src.Purpose,
         State = src.State,
+        RequiresPassword = string.Equals(src.State, "pending", StringComparison.Ordinal) && UsesSudo && StoredSudoPassword is null,
         HostPrivilegeLabel = src.HostPrivilegeLabel,
         Platform = src.Platform,
         Executable = src.Executable,

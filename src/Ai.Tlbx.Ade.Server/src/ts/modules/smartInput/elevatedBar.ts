@@ -10,6 +10,7 @@ export interface ElevatedRequestItem {
   sessionLabel: string | null;
   purpose: string;
   state: 'pending' | 'running';
+  requiresPassword: boolean;
   hostPrivilegeLabel: string;
   platform: string;
   executable: string;
@@ -28,6 +29,13 @@ export interface ElevatedRequestItem {
   originPeerPlatform: string | null;
 }
 
+interface ApprovalControls {
+  root: HTMLElement;
+  input: HTMLInputElement;
+  remember: HTMLInputElement;
+  error: HTMLElement;
+}
+
 interface ElevatedScriptResponse {
   requestId: string;
   fileName: string;
@@ -40,6 +48,8 @@ interface ElevatedScriptResponse {
 
 const activeRequests = new Map<string, ElevatedRequestItem>();
 const expandedRequestKeys = new Set<string>();
+/** Kept across re-renders so a peer update never discards a half-typed password. */
+const approvalControls = new Map<string, ApprovalControls>();
 const CHANGED_EVENT = 'tlbx:elevated-state-changed';
 
 function dispatchChanged(): void {
@@ -68,6 +78,7 @@ function parseElevatedItem(raw: Record<string, unknown>): ElevatedRequestItem | 
     sessionLabel: parseOptionalString(raw.sessionLabel),
     purpose: parseOptionalString(raw.purpose) ?? '',
     state: raw.state === 'running' ? 'running' : 'pending',
+    requiresPassword: raw.requiresPassword === true,
     hostPrivilegeLabel: parseOptionalString(raw.hostPrivilegeLabel) ?? 'elevated',
     platform: parseOptionalString(raw.platform) ?? '',
     executable: parseOptionalString(raw.executable) ?? '',
@@ -108,6 +119,9 @@ function applyElevatedSnapshot(items: unknown): void {
   for (const key of Array.from(expandedRequestKeys)) {
     if (!activeRequests.has(key)) expandedRequestKeys.delete(key);
   }
+  for (const key of Array.from(approvalControls.keys())) {
+    if (activeRequests.get(key)?.state !== 'pending') approvalControls.delete(key);
+  }
   dispatchChanged();
 }
 
@@ -123,6 +137,7 @@ function applyElevatedState(data: {
     const key = `${peerId ?? 'local'}:${reqId}`;
     activeRequests.delete(key);
     expandedRequestKeys.delete(key);
+    approvalControls.delete(key);
     dispatchChanged();
     return;
   }
@@ -170,6 +185,7 @@ export function getActiveElevatedRequests(): ElevatedRequestItem[] {
 export function clearElevatedRequestsForTest(): void {
   activeRequests.clear();
   expandedRequestKeys.clear();
+  approvalControls.clear();
 }
 
 function buildElevatedApiUrl(item: ElevatedRequestItem, suffix: string): string {
@@ -183,7 +199,7 @@ function buildElevatedApiUrl(item: ElevatedRequestItem, suffix: string): string 
 
 async function postElevatedAction(
   item: ElevatedRequestItem,
-  action: 'approve' | 'deny' | 'kill',
+  action: 'deny' | 'kill',
   body?: Record<string, unknown>,
 ): Promise<boolean> {
   const init: RequestInit = {
@@ -196,6 +212,87 @@ async function postElevatedAction(
   }
   const response = await fetch(buildElevatedApiUrl(item, `/${action}`), init);
   return response.ok;
+}
+
+function createApprovalControls(item: ElevatedRequestItem): ApprovalControls {
+  const root = document.createElement('div');
+  root.className = 'elevated-bar-password';
+
+  const input = document.createElement('input');
+  input.type = 'password';
+  input.className = 'elevated-bar-reason-input';
+  input.autocomplete = 'off';
+  input.placeholder = `sudo password on ${item.originPeerName ?? 'this machine'} (leave empty if none is needed)`;
+  input.setAttribute('aria-label', input.placeholder);
+  input.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+  });
+
+  const rememberLabel = document.createElement('label');
+  rememberLabel.className = 'elevated-bar-remember';
+  const remember = document.createElement('input');
+  remember.type = 'checkbox';
+  rememberLabel.append(remember, 'Store in secret store');
+
+  const error = document.createElement('div');
+  error.className = 'secret-prompt-error';
+  error.setAttribute('role', 'alert');
+  error.hidden = true;
+
+  root.append(input, rememberLabel, error);
+  return { root, input, remember, error };
+}
+
+function syncApprovalControls(controls: ApprovalControls, item: ElevatedRequestItem): void {
+  controls.input.hidden = !item.requiresPassword;
+  const rememberLabel = controls.remember.parentElement;
+  if (rememberLabel) rememberLabel.hidden = !item.requiresPassword;
+  controls.root.hidden = !item.requiresPassword && controls.error.hidden;
+}
+
+function bindApproval(
+  item: ElevatedRequestItem,
+  controls: ApprovalControls,
+  button: HTMLButtonElement,
+  onApproved?: () => void,
+): void {
+  const approve = async (): Promise<void> => {
+    button.disabled = true;
+    controls.error.hidden = true;
+    try {
+      const response = await fetch(buildElevatedApiUrl(item, '/approve'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sudoPassword: controls.input.value || null,
+          rememberSudoPassword: controls.remember.checked,
+        }),
+      });
+      controls.input.value = '';
+      if (response.ok) {
+        onApproved?.();
+        return;
+      }
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? `HTTP ${response.status}`);
+    } catch (err) {
+      controls.error.textContent = err instanceof Error ? err.message : String(err);
+      controls.error.hidden = false;
+      controls.root.hidden = false;
+      button.disabled = false;
+      dispatchChanged();
+    }
+  };
+
+  button.addEventListener('click', () => {
+    void approve();
+  });
+  controls.input.onkeydown = (event) => {
+    if (event.key !== 'Enter' || event.isComposing || button.disabled) return;
+    event.preventDefault();
+    void approve();
+  };
 }
 
 function formatCommandLine(executable: string, args: string[]): string {
@@ -288,15 +385,14 @@ function openScriptSnapshotModal(item: ElevatedRequestItem, onDecisionDone: () =
     approveBtn.type = 'button';
     approveBtn.className = 'elevated-bar-btn elevated-bar-btn-approve';
     approveBtn.textContent = `Approve & Run (${item.hostPrivilegeLabel})`;
-    approveBtn.addEventListener('click', () => {
-      approveBtn.disabled = true;
-      void postElevatedAction(item, 'approve').finally(() => {
-        overlay.remove();
-        onDecisionDone();
-      });
+    const controls = createApprovalControls(item);
+    syncApprovalControls(controls, item);
+    bindApproval(item, controls, approveBtn, () => {
+      overlay.remove();
+      onDecisionDone();
     });
 
-    actionsRight.append(denyBtn, approveBtn);
+    actionsRight.append(controls.root, denyBtn, approveBtn);
   }
 
   footer.append(copyBtn, actionsRight);
@@ -452,6 +548,7 @@ function renderElevatedCard(item: ElevatedRequestItem, rerender: () => void): HT
   }
 
   const expanded = isExpanded ? buildElevatedDetails(item) : null;
+  let controls: ApprovalControls | null = null;
 
   if (item.state === 'pending') {
     const denyBtn = document.createElement('button');
@@ -468,10 +565,10 @@ function renderElevatedCard(item: ElevatedRequestItem, rerender: () => void): HT
     approveBtn.type = 'button';
     approveBtn.className = 'elevated-bar-btn elevated-bar-btn-approve';
     approveBtn.textContent = 'Approve';
-    approveBtn.addEventListener('click', () => {
-      approveBtn.disabled = true;
-      void postElevatedAction(item, 'approve');
-    });
+    controls = approvalControls.get(key) ?? createApprovalControls(item);
+    approvalControls.set(key, controls);
+    syncApprovalControls(controls, item);
+    bindApproval(item, controls, approveBtn);
 
     actions.append(denyBtn, approveBtn);
   } else {
@@ -488,6 +585,7 @@ function renderElevatedCard(item: ElevatedRequestItem, rerender: () => void): HT
 
   mainRow.append(info, actions);
   card.appendChild(mainRow);
+  if (controls) card.appendChild(controls.root);
   if (expanded) card.appendChild(expanded.details);
   return card;
 }
@@ -507,7 +605,9 @@ export function initializeElevatedBar(args: {
     const items = getActiveElevatedRequests();
     const visible = items.length > 0;
     stack.hidden = !visible;
+    const focused = document.activeElement;
     stack.replaceChildren(...items.map((item) => renderElevatedCard(item, render)));
+    if (focused instanceof HTMLInputElement && stack.contains(focused)) focused.focus();
 
     if (visible !== lastVisible) {
       lastVisible = visible;
