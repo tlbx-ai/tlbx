@@ -608,6 +608,13 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime : IAppServerCon
                 if (GetString(root, "requestId") is { } usageId && _usageReceipts.TryGetValue(usageId, out var usageReceipt))
                     usageReceipt.TrySetResult(root.Clone());
                 break;
+            case "bridge.context":
+                lock (_usageSync)
+                {
+                    ApplyClaudeContext(root);
+                    if (_usage is not null) EmitClaudeUsage(root, rawLine);
+                }
+                break;
             case "bridge.configured":
             {
                 if (GetString(root, "requestId") is { } configurationId &&

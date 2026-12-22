@@ -320,6 +320,15 @@ async function startRuntime(command) {
   })();
 }
 
+async function readContext() {
+  try {
+    const context = await runtime.getContextUsage({ detail: "summary" });
+    return { usedTokens: context.totalTokens, windowTokens: context.rawMaxTokens };
+  } catch {
+    return undefined;
+  }
+}
+
 async function handle(command, isCancelled = () => false, signal) {
   switch (command.type) {
     case "initialize":
@@ -377,18 +386,21 @@ async function handle(command, isCancelled = () => false, signal) {
         commands: initialized.commands ?? [],
         mcpServers,
       });
+      // The provider reports usage only with a response; new and resumed sessions need it before that.
+      void readContext().then((context) => context && emit({ type: "bridge.context", context }));
       goals.setSupported((initialized.commands ?? []).some((command) =>
         (typeof command === "string" ? command : command.name)?.replace(/^\//, "") === "goal"));
       return;
     case "usage.read": {
       if (!runtime) throw new Error("Claude bridge is not initialized.");
       try {
-        const [usage, account] = await Promise.all([
+        const [usage, account, context] = await Promise.all([
           runtime.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
           runtime.accountInfo(),
+          readContext(),
         ]);
         emit({ type: "bridge.usage", requestId: command.requestId,
-          available: usage.rate_limits_available, limits: usage.rate_limits,
+          available: usage.rate_limits_available, limits: usage.rate_limits, context,
           account: { email: account.email, apiProvider: account.apiProvider, subscriptionType: account.subscriptionType } });
       } catch {
         emit({ type: "bridge.usage", requestId: command.requestId, available: false });
