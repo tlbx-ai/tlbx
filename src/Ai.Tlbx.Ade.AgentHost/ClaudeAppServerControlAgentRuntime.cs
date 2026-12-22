@@ -129,6 +129,9 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime : IAppServerCon
                 (!string.IsNullOrWhiteSpace(attach.ResumeThreadId) &&
                  !string.Equals(_providerThreadId, attach.ResumeThreadId, StringComparison.Ordinal)))
                 throw new InvalidOperationException("Claude is already attached to another session, directory or native thread.");
+            // The running MCP child keeps reading this file, so a server restart or password change must reach it.
+            if (attach.McpServer is not null && _mcpCredentials?.CanRefresh(attach.McpServer) == true)
+                _mcpCredentials.Refresh(attach.McpServer);
             return Accepted(command.CommandId, command.SessionId);
         }
 

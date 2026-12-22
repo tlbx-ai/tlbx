@@ -538,6 +538,7 @@ internal sealed class McpStdioOptions
     internal string? CertificateSha256 { get; init; }
     internal bool OperatorMode { get; init; }
     internal string? CacheDirectory { get; init; }
+    internal string? CredentialsFile { get; init; }
 
     internal static McpStdioOptions Parse(string[] args)
     {
@@ -581,7 +582,8 @@ internal sealed class McpStdioOptions
         {
             Origin = origin, BaseUrl = url.TrimEnd('/'), ApiKey = key, CookieSeed = cookie, OperatorMode = operatorMode,
             BootstrapToken = Value("TLBX_MCP_BOOTSTRAP"), CertificateSha256 = fingerprint,
-            CacheDirectory = Value("TLBX_CLI_AUTH_CACHE_DIR")
+            CacheDirectory = Value("TLBX_CLI_AUTH_CACHE_DIR"),
+            CredentialsFile = files.Length == 1 ? args[files[0].index + 1] : null
         };
     }
 
@@ -650,7 +652,7 @@ internal sealed class McpStdioRuntimeContext : IDisposable
     private HttpClient ActiveHttp => _ownedHttp ?? _injectedHttp!;
 
     private bool HasReusableLaunchCapability =>
-        _options.BootstrapToken?.StartsWith("TLBXMCP-LAUNCH1.", StringComparison.Ordinal) == true;
+        _credentials.BootstrapToken?.StartsWith("TLBXMCP-LAUNCH1.", StringComparison.Ordinal) == true;
 
     internal McpStdioRuntimeContext(HttpClient http, McpStdioCredentials credentials, McpStdioOptions options)
     { _injectedHttp = http; _credentials = credentials; _options = options; }
@@ -679,7 +681,7 @@ internal sealed class McpStdioRuntimeContext : IDisposable
             _credentials.ThrowIfRejected();
             if (!force && _binding is { } binding && binding.ExpiresAt > DateTimeOffset.UtcNow.AddMinutes(1)) return binding.ContextToken;
 
-            var reusableBootstrap = HasReusableLaunchCapability || !_bootstrapUsed ? _options.BootstrapToken : null;
+            var reusableBootstrap = HasReusableLaunchCapability || !_bootstrapUsed ? _credentials.BootstrapToken : null;
             var request = new McpContextRequest
             {
                 ProcessId = Environment.ProcessId,
@@ -697,7 +699,7 @@ internal sealed class McpStdioRuntimeContext : IDisposable
                 {
                     ProcessId = Environment.ProcessId,
                     ContextToken = null,
-                    BootstrapToken = HasReusableLaunchCapability ? _options.BootstrapToken : null
+                    BootstrapToken = HasReusableLaunchCapability ? _credentials.BootstrapToken : null
                 };
                 using var fallbackResponse = await SendPreflightAsync(rebindRequest, ct).ConfigureAwait(false);
                 if (fallbackResponse.IsSuccessStatusCode)
@@ -780,6 +782,16 @@ internal sealed class McpStdioRuntimeContext : IDisposable
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Correctness", "IDISP017:Prefer using", Justification = "Successful/final response ownership transfers to the caller; only discarded retry responses are disposed here.")]
     private async Task<HttpResponseMessage> SendPreflightAsync(McpContextRequest request, CancellationToken ct)
+    {
+        var response = await SendPreflightCoreAsync(request, ct).ConfigureAwait(false);
+        if (response.IsSuccessStatusCode || !_credentials.TryUseRenewedFile()) return response;
+        response.Dispose();
+        if (request.BootstrapToken is not null) request.BootstrapToken = _credentials.BootstrapToken;
+        return await SendPreflightCoreAsync(request, ct).ConfigureAwait(false);
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Correctness", "IDISP017:Prefer using", Justification = "Successful/final response ownership transfers to the caller; only discarded retry responses are disposed here.")]
+    private async Task<HttpResponseMessage> SendPreflightCoreAsync(McpContextRequest request, CancellationToken ct)
     {
         // Only renew/rebind an already established identity. No application request has
         // been dispatched, and renewal cannot change the canonical runtime mode.
@@ -1005,26 +1017,37 @@ internal sealed class McpStdioCredentials
     private readonly Lock _gate = new();
     private readonly McpStdioOptions _options;
     private readonly CookieContainer _cookies;
-    private readonly string? _cache;
+    private string? _cache;
+    private string? _seed;
     private bool _rejected;
+
+    internal string? BootstrapToken { get; private set; }
 
     internal McpStdioCredentials(McpStdioOptions options, CookieContainer cookies)
     {
-        _options = options; _cookies = cookies;
+        _options = options; _cookies = cookies; BootstrapToken = options.BootstrapToken;
         if (!string.IsNullOrWhiteSpace(options.ApiKey)) return;
-        var directory = options.CacheDirectory ?? (OperatingSystem.IsWindows()
+        UseSeed(options.CookieSeed);
+    }
+
+    private void UseSeed(string? seed)
+    {
+        var directory = _options.CacheDirectory ?? (OperatingSystem.IsWindows()
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "tlbx", "cli-auth")
             : Path.Combine(Environment.GetEnvironmentVariable("XDG_STATE_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state"), "tlbx", "cli-auth"));
         Directory.CreateDirectory(directory);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(options.BaseUrl + "\nmm-session=" + options.CookieSeed)));
-        _cache = Path.Combine(directory, key + ".cookies");
-        var cached = File.Exists(_cache) ? ReadCookieRecord(File.ReadAllLines(_cache), options.Origin) : null;
-        var cookie = File.Exists(_cache) ? cached?.Value : options.CookieSeed;
+        var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(_options.BaseUrl + "\nmm-session=" + seed)));
+        var cache = Path.Combine(directory, key + ".cookies");
+        var cached = File.Exists(cache) ? ReadCookieRecord(File.ReadAllLines(cache), _options.Origin) : null;
+        var cookie = File.Exists(cache) ? cached?.Value : seed;
         if (string.IsNullOrWhiteSpace(cookie)) throw new InvalidOperationException("TLBX_MCP_AUTH_REJECTED: The shared CLI credential cache is empty or expired. Sign in again; the rejected seed will not be replayed.");
         if (cookie.Any(c => char.IsControl(c) || c is ';' or ',' or '"' or '\\'))
             throw new InvalidOperationException("TLBX_MCP_AUTH_REJECTED: The session credential is malformed.");
-        _cookies.Add(options.Origin, new Cookie(AuthService.SessionCookieName, cookie, cached?.Path ?? "/") { Secure = true, HttpOnly = true });
+        foreach (Cookie previous in _cookies.GetCookies(_options.Origin)) previous.Expired = true;
+        _cookies.Add(_options.Origin, new Cookie(AuthService.SessionCookieName, cookie, cached?.Path ?? "/") { Secure = true, HttpOnly = true });
+        _cache = cache;
+        _seed = seed;
     }
 
     internal void Configure(HttpClient http)
@@ -1039,7 +1062,34 @@ internal sealed class McpStdioCredentials
     internal void ThrowIfRejected()
     {
         lock (_gate)
-            if (_rejected) throw new InvalidOperationException("TLBX_MCP_AUTH_REJECTED: Authentication was explicitly rejected. No seed credential or application request will be retried.");
+            if (_rejected && !TryUseRenewedFile())
+                throw new InvalidOperationException("TLBX_MCP_AUTH_REJECTED: tlbx no longer accepts this sign-in, for example after a password change. Renew the MCP setup (Repair in tlbx System Health or .tlbx/install-mcp); this connection then continues without a restart. No application request will be retried.");
+    }
+
+    /// <summary>
+    /// A rejected credential is never replayed. Only a different one, written to the same
+    /// private file for the same server since then, may take its place.
+    /// </summary>
+    internal bool TryUseRenewedFile()
+    {
+        lock (_gate)
+        {
+            if (!_rejected || _options.CredentialsFile is null) return false;
+            try
+            {
+                var values = McpStdioOptions.ReadCredentialsFile(_options.CredentialsFile);
+                var seed = values.GetValueOrDefault("MT_TOKEN");
+                if (string.IsNullOrWhiteSpace(seed) || seed == _seed || values["MT_BASE_URL"].TrimEnd('/') != _options.BaseUrl) return false;
+                UseSeed(seed);
+                BootstrapToken = values.GetValueOrDefault("TLBX_MCP_BOOTSTRAP");
+                _rejected = false;
+                return true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or JsonException)
+            {
+                return false;
+            }
+        }
     }
 
     internal void Observe(HttpResponseMessage response)

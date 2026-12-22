@@ -321,8 +321,7 @@ public sealed class TlbxMcpTransportProtocolTests
             "operator.example\tFALSE\t/tlbx-sibling/\tTRUE\t4102444800\tmm-session\tsibling"], origin));
     }
 
-    [Fact]
-    public void PrivateCredentialFileAcceptsOnlyTheExplicitAuthoritySchema()
+    private static string CreatePrivateDirectory()
     {
         var directory = Path.Combine(Path.GetTempPath(), "tlbx-mcp-reader-test-" + Guid.NewGuid().ToString("N"));
         if (OperatingSystem.IsWindows())
@@ -336,6 +335,58 @@ public sealed class TlbxMcpTransportProtocolTests
             new DirectoryInfo(directory).Create(security);
         }
         else Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return directory;
+    }
+
+    [Fact]
+    public void RejectedConnectionContinuesOnlyWithADifferentCredentialFromItsPrivateFile()
+    {
+        var directory = CreatePrivateDirectory();
+        var file = Path.Combine(directory, "credentials.json");
+        void Write(string origin, string token)
+        {
+            File.WriteAllText(file, JsonSerializer.Serialize(new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["MT_BASE_URL"] = origin, ["MT_TOKEN"] = token, ["TLBX_MCP_BOOTSTRAP"] = "TLBXMCP-LAUNCH1." + token,
+                ["TLBX_CLI_AUTH_CACHE_DIR"] = Path.Combine(directory, "cache")
+            }));
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        try
+        {
+            Write("https://localhost:2000", "old");
+            var options = McpStdioOptions.Parse(["--stdio", "--credentials-file", file]);
+            var cookies = new CookieContainer();
+            var credentials = new McpStdioCredentials(options, cookies);
+            using var rejection = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            rejection.Headers.Add(AuthService.AuthRequiredHeaderName, "true");
+            credentials.Observe(rejection);
+
+            Assert.Throws<InvalidOperationException>(credentials.ThrowIfRejected);
+            Write("https://localhost:2001", "other-server");
+            Assert.Throws<InvalidOperationException>(credentials.ThrowIfRejected);
+            File.Delete(file);
+            Assert.Throws<InvalidOperationException>(credentials.ThrowIfRejected);
+
+            Write("https://localhost:2000", "new");
+            credentials.ThrowIfRejected();
+            Assert.Equal("new", Assert.Single(cookies.GetCookies(options.Origin)).Value);
+            Assert.Equal("TLBXMCP-LAUNCH1.new", credentials.BootstrapToken);
+
+            credentials.Observe(rejection);
+            Assert.Throws<InvalidOperationException>(credentials.ThrowIfRejected);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PrivateCredentialFileAcceptsOnlyTheExplicitAuthoritySchema()
+    {
+        var directory = CreatePrivateDirectory();
         var path = Path.Combine(directory, "credentials.json");
         try
         {
