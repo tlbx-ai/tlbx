@@ -232,7 +232,6 @@ export function initBench(selectSession: (id: string) => void): () => void {
   const list = required(document.getElementById('bench-items'));
   const error = required(document.getElementById('bench-error'));
   const blank = required(document.getElementById('bench-blank'));
-  const done = document.getElementById('bench-done') as HTMLInputElement;
   const launch = required(document.getElementById('bench-start'));
   const cwd = document.getElementById('bench-directory') as HTMLInputElement;
   const prompt = document.getElementById('bench-instruction') as HTMLTextAreaElement;
@@ -253,6 +252,7 @@ export function initBench(selectSession: (id: string) => void): () => void {
   const interrupt = required(document.getElementById('bench-interrupt'));
   const jot = required(document.getElementById('bench-jot'));
   const folded = new Set<string>();
+  let showCompleted = false;
   const arrivals = new Map<string, string>();
   let snapshot: Item[] | undefined;
   let previous: HTMLElement | null = null;
@@ -379,10 +379,7 @@ export function initBench(selectSession: (id: string) => void): () => void {
         const focused = document.activeElement === current;
         const start = current.selectionStart;
         const end = current.selectionEnd;
-        const onblur = current.onblur;
-        current.onblur = null;
         dest.append(current);
-        current.onblur = onblur;
         if (focused) current.focus({ preventScroll: true });
         current.setSelectionRange(start, end);
       }
@@ -516,9 +513,22 @@ export function initBench(selectSession: (id: string) => void): () => void {
       note.style.height = String(note.scrollHeight + 2) + 'px';
     };
     note.oninput = fit;
+    function dismiss(): void {
+      note.onblur = null;
+      if (activeLine === note) activeLine = null;
+      note.remove();
+      updateDraftJump();
+    }
     note.onblur = () => {
-      if (host !== jot && note !== previous && (!note.value.trim() || note.value === original))
-        note.remove();
+      // Removing or moving a focused textarea fires blur during the DOM operation.
+      // Let that operation finish before deciding whether the line is abandoned.
+      const parent = note.parentElement;
+      window.setTimeout(() => {
+        if (note.parentElement !== parent || !note.isConnected || document.activeElement === note)
+          return;
+        if (host !== jot && note !== previous && (!note.value.trim() || note.value === original))
+          dismiss();
+      }, 0);
     };
     function capture(text: string, e: KeyboardEvent): void {
       const quick = host === jot;
@@ -529,7 +539,7 @@ export function initBench(selectSession: (id: string) => void): () => void {
       const targetTopic = quick ? undefined : topic;
       const body = { topic: prefix ? undefined : targetTopic, text: value, pinned };
       if (quick) {
-        note.remove();
+        dismiss();
         resume();
       } else {
         note.value = '';
@@ -579,7 +589,7 @@ export function initBench(selectSession: (id: string) => void): () => void {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        note.remove();
+        dismiss();
         if (host === jot) resume();
         return;
       }
@@ -592,6 +602,10 @@ export function initBench(selectSession: (id: string) => void): () => void {
         capture(text, e);
         return;
       }
+      if (text === original) {
+        dismiss();
+        return;
+      }
       note.readOnly = true;
       const prefix = /^([^:\r\n]{1,120}):\s+/.exec(text);
       void request('write', {
@@ -601,7 +615,7 @@ export function initBench(selectSession: (id: string) => void): () => void {
         text: text.slice(prefix?.[0].length ?? 0),
       })
         .then(() => {
-          note.remove();
+          dismiss();
           void refresh();
         })
         .catch(report)
@@ -632,7 +646,6 @@ export function initBench(selectSession: (id: string) => void): () => void {
     if (!document.hidden) void refresh();
   });
   wireBlank(blank);
-  done.onchange = () => void refresh();
   toggle.onclick = () => {
     open(timer === undefined);
   };
@@ -656,6 +669,7 @@ export function initBench(selectSession: (id: string) => void): () => void {
       activeLine = previous = null;
       arrivals.clear();
       folded.clear();
+      showCompleted = false;
       own.clear();
       showArrivals();
       cancelLaunch();
@@ -666,9 +680,6 @@ export function initBench(selectSession: (id: string) => void): () => void {
 
   function render(items: Item[]): void {
     showArrivals();
-    const completed = items.filter((i) => i.done).length;
-    const label = required(document.querySelector('#bench-done + span'));
-    label.textContent = t('chat.toolsDone') + (completed ? ' · ' + String(completed) : '');
     reconcileKeyedChildren(
       pins,
       items.filter((i) => i.pinned && !i.done),
@@ -685,16 +696,22 @@ export function initBench(selectSession: (id: string) => void): () => void {
         },
       },
     );
-    const groups = new Map<string, Item[]>();
+    const groups = new Map<string | null, Item[]>();
+    const completed: Item[] = [];
     // The API is newest-first. A page of notes reads in the opposite direction.
     for (const item of [...items].reverse()) {
-      if (item.done && !done.checked) continue;
+      if (item.done) {
+        completed.push(item);
+        continue;
+      }
       const key = item.topic.toLowerCase();
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)?.push(item);
     }
+    if (completed.length) groups.set(null, completed);
+    else showCompleted = false;
     reconcileKeyedChildren(list, [...groups], {
-      key: ([key]) => 'topic:' + key,
+      key: ([key]) => (key === null ? 'completed' : 'topic:' + key),
       create: () => {
         const group = document.createElement('section');
         const header = el('div', group, 'bench-row bench-topic');
@@ -707,32 +724,35 @@ export function initBench(selectSession: (id: string) => void): () => void {
       },
       patch: (group, [key, rows]) => {
         const topic = rows[0]?.topic ?? '';
-        const title = topic || t('bench.ungrouped');
-        const count = rows.filter((r) => !r.done).length;
+        const title = key === null ? t('chat.toolsDone') : topic || t('bench.ungrouped');
+        const count = rows.length;
         const fold = required(group.querySelector<HTMLButtonElement>('.bench-fold'));
         const add = required(group.querySelector<HTMLButtonElement>('.bench-add'));
         const run = required(group.querySelector<HTMLButtonElement>('.bench-launch'));
         const line = required(group.querySelector<HTMLElement>('.bench-line'));
         const content = required(group.querySelector<HTMLElement>('.bench-rows'));
         function expand(visible: boolean): void {
-          if (visible) folded.delete(key);
+          if (key === null) showCompleted = visible;
+          else if (visible) folded.delete(key);
           else folded.add(key);
           fold.setAttribute('aria-expanded', String(visible));
-          content.hidden = line.hidden = !visible;
+          content.hidden = !visible;
+          line.hidden = !visible || key === null;
         }
-        expand(!folded.has(key));
+        expand(key === null ? showCompleted : !folded.has(key));
         fold.textContent = title + ' · ' + String(count);
         fold.onclick = () => {
-          expand(folded.has(key));
+          expand(fold.getAttribute('aria-expanded') !== 'true');
           updateDraftJump();
         };
+        add.hidden = key === null;
         add.title = t('bench.add') + ' · ' + title;
         add.onclick = () => {
           expand(true);
           compose(line, topic);
           line.scrollIntoView({ block: 'nearest' });
         };
-        run.hidden = count === 0;
+        run.hidden = key === null;
         run.onclick = () => {
           start({ topic }, title + ' · ' + t('bench.open') + ' (' + String(count) + ')');
         };
@@ -770,11 +790,13 @@ export function initBench(selectSession: (id: string) => void): () => void {
                   void refresh();
                 });
             };
-            if (text.textContent !== r.text) text.textContent = r.text;
+            const caption = r.done && r.topic ? r.topic + ': ' + r.text : r.text;
+            if (text.textContent !== caption) text.textContent = caption;
             text.onclick = () => {
               compose(required(text.parentElement), r.topic, r);
             };
             const pin = required(row.querySelector<HTMLButtonElement>('.bench-pin'));
+            pin.hidden = r.done;
             pin.textContent = r.pinned ? '★' : '☆';
             pin.title = t(r.pinned ? 'bench.unpin' : 'bench.pin');
             pin.setAttribute('aria-pressed', String(r.pinned));
@@ -789,11 +811,15 @@ export function initBench(selectSession: (id: string) => void): () => void {
             };
             const details = required(row.querySelector<HTMLButtonElement>('.bench-details'));
             details.classList.toggle('has-data', r.hasDetail || r.files.length > 0);
-            details.textContent =
-              (r.hasDetail ? '≡' : '⌄') + (r.files.length ? ' ' + String(r.files.length) : '');
+            details.textContent = r.files.length ? String(r.files.length) : '';
+            details.setAttribute(
+              'aria-expanded',
+              String(Boolean(row.querySelector('.bench-editor'))),
+            );
             details.title = t('fileBrowser.details');
             details.onclick = () => {
               const editor = row.querySelector('.bench-editor');
+              details.setAttribute('aria-expanded', String(!editor));
               if (editor) editor.remove();
               else void edit(row, r.id, refresh, error, report);
             };
