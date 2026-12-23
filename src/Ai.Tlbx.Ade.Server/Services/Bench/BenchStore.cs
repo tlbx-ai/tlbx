@@ -8,6 +8,7 @@ public sealed record BenchFile(string Id, string Name, int Size);
 public sealed record BenchItem(string Id, string Text, string Topic, string? Detail, bool Done,
     List<BenchFile> Files, string? SessionId, long Revision)
 {
+    public bool Pinned { get; init; }
     public bool HasDetail { get; init; }
 }
 
@@ -27,6 +28,7 @@ public sealed class BenchWriteRequest
     public string? Text { get; set; }
     public string? Topic { get; set; }
     public string? Detail { get; set; }
+    public bool? Pinned { get; set; }
     public bool? Done { get; set; }
     public bool Delete { get; set; }
     public string? SessionId { get; set; }
@@ -160,7 +162,11 @@ public sealed class BenchStore(SettingsService settings, TtyHostSessionManager s
 
             var item = new BenchItem(old?.Id ?? Guid.NewGuid().ToString("N"), text, topic, detail,
                 patch.Done ?? old?.Done ?? false, files, patch.SessionId ?? old?.SessionId,
-                (old?.Revision ?? 0) + 1) { HasDetail = !string.IsNullOrEmpty(detail) };
+                (old?.Revision ?? 0) + 1)
+            {
+                HasDetail = !string.IsNullOrEmpty(detail),
+                Pinned = patch.Pinned ?? old?.Pinned ?? false
+            };
             if (old == null) next.Insert(0, item);
             else next[next.IndexOf(old)] = item;
             try

@@ -32947,11 +32947,11 @@ html[data-tlbx-android][data-tlbx-prompt-only]
   display: flex;
   flex-direction: column;
   width: min(var(--bench-width, 340px), 60vw);
-  min-width: 240px;
+  min-width: 260px;
   flex: none;
   background: var(--bg-sidebar);
   color: var(--text-primary);
-  font-size: var(--fs-md);
+  font-size: max(14px, var(--fs-md));
   line-height: 1.55;
   overflow-wrap: anywhere;
   container-type: inline-size;
@@ -32977,6 +32977,7 @@ html[data-tlbx-android][data-tlbx-prompt-only]
 }
 
 #bench-page {
+  contain: paint;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -33019,10 +33020,13 @@ html[data-tlbx-android][data-tlbx-prompt-only]
 #bench header {
   align-items: center;
   padding: 12px clamp(14px, 5cqw, 32px) 6px;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 #bench header strong {
-  font-size: 1.15em;
+  min-width: max-content;
+  font-size: 1.05em;
 }
 
 #bench header label {
@@ -33032,8 +33036,9 @@ html[data-tlbx-android][data-tlbx-prompt-only]
 }
 
 #bench-done {
-  position: absolute;
-  opacity: 0;
+  vertical-align: middle;
+  margin-right: 4px;
+  accent-color: var(--accent-blue);
 }
 
 #bench-done:is(:checked, :focus-visible) + span {
@@ -33117,10 +33122,107 @@ html[data-tlbx-android][data-tlbx-prompt-only]
 }
 
 @media (hover: hover) and (pointer: fine) {
-  #bench .bench-row:not(:hover, :focus-within) :is(.bench-run, .bench-details:not(.has-data)),
-  #bench .bench-topic:not(:hover, :focus-within) button {
+  #bench .bench-row:not(:hover, :focus-within) :is(.bench-run, .bench-pin[aria-pressed='false'], .bench-details:not(.has-data)) {
     opacity: 0;
   }
+}
+
+#bench .bench-topic {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-sidebar-opaque, var(--bg-sidebar));
+  align-items: center;
+}
+
+#bench .bench-fold {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.bench-fold::before {
+  content: '›';
+  display: inline-block;
+  text-align: center;
+  width: 14px;
+  margin-right: 6px;
+}
+
+.bench-fold[aria-expanded='true']::before {
+  transform: rotate(90deg);
+}
+
+#bench .bench-add,
+#bench #bench-quick,
+#bench .bench-launch {
+  padding: 3px 6px;
+  font-size: 1.15em;
+}
+
+#bench-interrupt,
+#bench-pins {
+  padding: 0 clamp(14px, 5cqw, 32px);
+  flex: none;
+  overflow: auto;
+  max-height: 25%;
+}
+
+#bench #bench-saved,
+#bench #bench-draft {
+  padding: 3px 5%;
+  font-size: 0.88em;
+  color: var(--accent-blue);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  flex: none;
+}
+
+#bench header:has(#bench-saved:not([hidden])) strong {
+  display: none;
+}
+
+#bench #bench-saved {
+  min-width: 0;
+  padding-inline: 0;
+  flex: 1;
+  color: var(--accent-green);
+}
+
+#bench #bench-resume {
+  font-size: 0.85em;
+  color: var(--text-secondary);
+}
+
+#bench-pins:empty {
+  display: none;
+}
+
+#bench #bench-pins button {
+  width: 100%;
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  text-align: left;
+}
+
+#bench #bench-pins button,
+#bench .bench-pin[aria-pressed='true'] {
+  color: var(--accent-orange);
+}
+
+#bench #bench-incoming {
+  color: var(--accent-blue);
+  font-size: 0.9em;
+}
+
+#bench article:has(.bench-text:focus-visible) {
+  background: var(--bg-hover);
 }
 
 #bench-error,
@@ -33137,8 +33239,9 @@ html[data-tlbx-android][data-tlbx-prompt-only]
 #bench-start,
 .bench-editor {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
-  padding: 4px 0 10px 22px;
+  padding: 4px 0 10px 5px;
   color: var(--text-secondary);
 }
 
@@ -33149,6 +33252,16 @@ html[data-tlbx-android][data-tlbx-prompt-only]
 
 .bench-delete {
   margin-inline-start: auto;
+}
+
+
+#bench .bench-row > button:not(.bench-text, .bench-fold, .bench-link) {
+  flex: none;
+}
+
+#bench .bench-editor textarea:read-only {
+  cursor: text;
+  color: var(--text-primary);
 }
 
 #bench-start {

@@ -32,6 +32,7 @@ interface Result {
   run: () => void | Promise<void>;
 }
 interface Dependencies {
+  quickNote: () => void;
   createSession: () => Promise<void>;
   selectSession: (id: string) => void;
   renameSession(id: string): Promise<void>;
@@ -304,6 +305,13 @@ export function initShortcuts(deps: Dependencies): void {
       if (id) switchTab(id, 'files');
     },
     hasSession,
+  );
+  cmd(
+    'bench',
+    'Bench: quick note',
+    'Bench: Schnellnotiz',
+    deps.quickNote,
+    () => document.getElementById('btn-bench')?.classList.contains('hidden') === false,
   );
   cmd('sidebar', 'Toggle sidebar', 'Seitenleiste umschalten', deps.toggleSidebar);
   for (const [id, en, de] of [
