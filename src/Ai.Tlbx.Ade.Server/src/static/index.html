@@ -124,9 +124,18 @@
       <aside id="bench" class="hidden" aria-label="Bench">
         <header class="bench-row">
           <strong>Bench</strong>
+          <button id="bench-saved" type="button" aria-live="polite" hidden></button>
+          <button type="button" id="bench-incoming" hidden data-i18n-title="bench.incoming"></button>
+          <button type="button" id="bench-quick" data-i18n-title="bench.quick">+</button>
           <label><input id="bench-done" type="checkbox" /><span data-i18n="chat.toolsDone">Done</span></label>
           <button id="bench-close" data-i18n-title="actionGraphs.close" title="Close">×</button>
         </header>
+        <div id="bench-interrupt" hidden>
+          <div id="bench-jot"></div>
+          <button id="bench-resume" type="button" data-i18n="bench.resume">Continue writing</button>
+        </div>
+        <div id="bench-pins"></div>
+        <button id="bench-draft" type="button" hidden data-i18n="bench.resume">Continue writing</button>
         <div id="bench-error" role="alert"></div>
         <div id="bench-start" hidden>
           <div class="bench-row">

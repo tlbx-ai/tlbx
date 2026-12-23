@@ -398,7 +398,7 @@ async function init(): Promise<void> {
   );
   initSessionInputHistoryMenus();
   initOperatorView({ onSelectSession: selectSession });
-  initBench(selectSession);
+  const quickNote = initBench(selectSession);
   initActionGraphsView({ onSelectSession: selectSession });
   $currentSettings.subscribe((settings) => {
     syncSidebarNavButtons(settings);
@@ -444,6 +444,7 @@ async function init(): Promise<void> {
   setupVisualViewport();
   initTouchController();
   initShortcuts({
+    quickNote,
     createSession,
     selectSession: (sessionId) => {
       selectSession(sessionId, {
