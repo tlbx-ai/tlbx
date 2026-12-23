@@ -621,6 +621,12 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     validation: 'string path, empty allowed',
     applyMode: 'immediate',
   }),
+  controlEntry('enableBench', 'setting-bench', 'checkbox', false, {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'boolean',
+    applyMode: 'immediate',
+  }),
   controlEntry('actionGraphsEnabled', 'setting-action-graphs', 'checkbox', false, {
     editable: true,
     storage: 'settings.json',

@@ -637,6 +637,7 @@ public static partial class SessionApiEndpoints
         }
         app.MapPost("/api/workers/bootstrap", (WorkerBootstrapRequest request, CancellationToken ct) => BootstrapWorker(request, ct));
         ConversationHistoryEndpoints.Map(app, BootstrapWorker);
+        Bench.BenchEndpoints.Map(app, BootstrapWorker);
 
         app.MapGet("/api/providers/antigravity/agents", (string? workingDirectory) =>
         {

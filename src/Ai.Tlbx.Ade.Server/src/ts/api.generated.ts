@@ -5228,6 +5228,7 @@ export interface components {
       showAgentMessageTimestamps: boolean;
       showAgentTechnicalDetails: boolean;
       acpPromptSuggestionsViaAir: boolean;
+      enableBench: boolean;
       /** Format: int32 */
       toolCallOutputLines: number;
       /** Format: int32 */

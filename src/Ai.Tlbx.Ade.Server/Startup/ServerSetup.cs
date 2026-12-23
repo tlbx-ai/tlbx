@@ -207,6 +207,7 @@ public static class ServerSetup
         builder.Services.AddSingleton<HistoryService>();
         builder.Services.AddSingleton<InputHistoryService>();
         builder.Services.AddSingleton<ControlPlaneService>();
+        builder.Services.AddSingleton<Ai.Tlbx.Ade.Server.Services.Bench.BenchStore>();
         builder.Services.AddSingleton<ActionGraphService>();
         builder.Services.AddSingleton<SessionPathAllowlistService>();
         builder.Services.AddSingleton<GitWatcherService>();

@@ -309,7 +309,7 @@ internal static class TlbxMcpStdioCommand
         "sessions_list" or "session_state" or "session_activity" or "sessions_attention" or
         "repos_list" or "background_list" or
         "agent_history" or "agent_session_status" or "agent_sessions_list" or "agent_capabilities" or "agent_usage" or
-        "status_list" or "work_list" or "checkpoints_list" or "control_plane_get" or "control_events" or
+        "bench_read" or "status_list" or "work_list" or "checkpoints_list" or "control_plane_get" or "control_events" or
         "artifacts_list" or "artifact_read" or
         "browser_status" or "browser_url" or "browser_previews" or
         "android_devices" or "android_ui_tree" or "android_logcat" or

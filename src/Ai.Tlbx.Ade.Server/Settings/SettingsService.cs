@@ -573,6 +573,7 @@ public sealed class SettingsService
         current.CodexDefaultAppServerControlModel = old.CodexDefaultAppServerControlModel;
         current.CodexEnvironmentVariables = old.CodexEnvironmentVariables;
         current.AcpPromptSuggestionsViaAir = old.AcpPromptSuggestionsViaAir;
+        current.EnableBench = old.EnableBench;
         current.FontSize = old.FontSize;
         current.FontFamily = old.FontFamily;
         current.CustomGlyphs = old.CustomGlyphs;
