@@ -9,6 +9,7 @@ import {
   RDP_PERF_ENABLE_DESKTOP_COMPOSITION,
   RDP_PERF_ENABLE_FONT_SMOOTHING,
   computeRdpPerformanceFlags,
+  bindRdpSettingsPanel,
   formatRdpSettingsSummary,
   loadRdpSettings,
   normalizeRdpSettings,
@@ -84,6 +85,49 @@ describe('rdpSettings', () => {
     expect(normalizeRdpSettings({ colorDepth: 99, animations: 'yes' })).toEqual(
       DEFAULT_RDP_SETTINGS,
     );
+  });
+
+  it('syncs and persists changes through the Settings panel controls', () => {
+    const listeners = new Map<string, () => void>();
+    const makeControl = (id: string, value = '', checked = false) => ({
+      id,
+      value,
+      checked,
+      dataset: {} as Record<string, string>,
+      addEventListener: (_event: string, cb: () => void) => {
+        listeners.set(id, cb);
+      },
+    });
+    const controls = new Map([
+      ['setting-rdp-color-depth', makeControl('setting-rdp-color-depth', '24')],
+      ['setting-rdp-animations', makeControl('setting-rdp-animations')],
+      ['setting-rdp-wallpaper', makeControl('setting-rdp-wallpaper')],
+      ['setting-rdp-font-smoothing', makeControl('setting-rdp-font-smoothing')],
+      ['setting-rdp-h264', makeControl('setting-rdp-h264')],
+      ['setting-rdp-audio-playback', makeControl('setting-rdp-audio-playback')],
+    ]);
+    vi.stubGlobal('document', {
+      getElementById: (id: string) => controls.get(id) ?? null,
+    });
+
+    bindRdpSettingsPanel();
+    expect(controls.get('setting-rdp-color-depth')?.value).toBe('24');
+    expect(controls.get('setting-rdp-animations')?.checked).toBe(false);
+    expect(controls.get('setting-rdp-audio-playback')?.checked).toBe(true);
+
+    controls.get('setting-rdp-color-depth')!.value = '32';
+    controls.get('setting-rdp-animations')!.checked = true;
+    controls.get('setting-rdp-audio-playback')!.checked = false;
+    listeners.get('setting-rdp-color-depth')?.();
+
+    expect(loadRdpSettings()).toEqual({
+      colorDepth: 32,
+      animations: true,
+      wallpaper: false,
+      fontSmoothing: true,
+      h264: true,
+      audioPlayback: false,
+    });
   });
 });
 

@@ -101,3 +101,55 @@ export function formatRdpSettingsSummary(settings: RdpSessionSettings): string {
   ];
   return parts.join(' · ');
 }
+
+export function bindRdpSettingsPanel(): void {
+  const colorSelect = document.getElementById(
+    'setting-rdp-color-depth',
+  ) as HTMLSelectElement | null;
+  const animations = document.getElementById('setting-rdp-animations') as HTMLInputElement | null;
+  const wallpaper = document.getElementById('setting-rdp-wallpaper') as HTMLInputElement | null;
+  const fontSmoothing = document.getElementById(
+    'setting-rdp-font-smoothing',
+  ) as HTMLInputElement | null;
+  const h264 = document.getElementById('setting-rdp-h264') as HTMLInputElement | null;
+  const audioPlayback = document.getElementById(
+    'setting-rdp-audio-playback',
+  ) as HTMLInputElement | null;
+
+  if (!colorSelect || !animations || !wallpaper || !fontSmoothing || !h264 || !audioPlayback) {
+    return;
+  }
+
+  const syncFromStorage = (): void => {
+    const current = loadRdpSettings();
+    colorSelect.value = String(current.colorDepth);
+    animations.checked = current.animations;
+    wallpaper.checked = current.wallpaper;
+    fontSmoothing.checked = current.fontSmoothing;
+    h264.checked = current.h264;
+    audioPlayback.checked = current.audioPlayback;
+  };
+
+  syncFromStorage();
+
+  if (colorSelect.dataset.rdpBound === '1') return;
+  colorSelect.dataset.rdpBound = '1';
+
+  const persist = (): void => {
+    const parsedDepth = Number(colorSelect.value);
+    const colorDepth: RdpColorDepth =
+      parsedDepth === 16 || parsedDepth === 24 || parsedDepth === 32 ? parsedDepth : 24;
+    saveRdpSettings({
+      colorDepth,
+      animations: animations.checked,
+      wallpaper: wallpaper.checked,
+      fontSmoothing: fontSmoothing.checked,
+      h264: h264.checked,
+      audioPlayback: audioPlayback.checked,
+    });
+  };
+
+  for (const control of [colorSelect, animations, wallpaper, fontSmoothing, h264, audioPlayback]) {
+    control.addEventListener('change', persist);
+  }
+}

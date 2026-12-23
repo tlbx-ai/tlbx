@@ -3388,6 +3388,50 @@
 
                     <p class="setting-hint link-action-status" id="swarm-action-status" hidden></p>
                   </div>
+
+                  <div class="settings-section" id="rdp-settings-section">
+                    <h3>Remote Desktop (RDP)</h3>
+                    <p class="setting-hint">
+                      Saved in this browser. Applies to new and reconnected RDP sessions. Defaults
+                      use bandwidth-saving 24-bit color without animations or wallpaper.
+                    </p>
+                    <div class="setting-row">
+                      <label for="setting-rdp-color-depth">RDP Color Depth</label>
+                      <select id="setting-rdp-color-depth">
+                        <option value="16">16-bit (lowest bandwidth)</option>
+                        <option value="24" selected>24-bit (balanced)</option>
+                        <option value="32">32-bit (full)</option>
+                      </select>
+                    </div>
+                    <div class="setting-row">
+                      <label for="setting-rdp-animations">RDP UI Animations &amp; Window Drag</label>
+                      <input type="checkbox" id="setting-rdp-animations" />
+                    </div>
+                    <div class="setting-row">
+                      <label for="setting-rdp-wallpaper">RDP Desktop Wallpaper</label>
+                      <input type="checkbox" id="setting-rdp-wallpaper" />
+                    </div>
+                    <div class="setting-row">
+                      <label for="setting-rdp-font-smoothing">RDP Font Smoothing (ClearType)</label>
+                      <input type="checkbox" id="setting-rdp-font-smoothing" checked />
+                    </div>
+                    <div class="setting-row">
+                      <label for="setting-rdp-h264">RDP H.264 Video Acceleration</label>
+                      <input type="checkbox" id="setting-rdp-h264" checked />
+                    </div>
+                    <div class="setting-row">
+                      <div>
+                        <label for="setting-rdp-audio-playback"
+                          >RDP Audio Playback (Remote → Browser)</label
+                        >
+                        <p class="setting-hint">
+                          Forward sound from the remote Windows desktop into this browser.
+                          Microphone input is not yet supported by IronRDP web.
+                        </p>
+                      </div>
+                      <input type="checkbox" id="setting-rdp-audio-playback" checked />
+                    </div>
+                  </div>
                 </section>
 
                 <section class="settings-panel hidden" data-panel="advanced">
