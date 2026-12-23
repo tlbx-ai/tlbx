@@ -30,6 +30,7 @@ import { t } from '../i18n';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
 import { beginServerRestartLifecycle } from '../updating';
 import { bindTerminalLinkSecuritySetting } from '../terminal/linkConfirmation';
+import { bindRdpSettingsPanel } from '../sidebar/rdpSettings';
 import { initSessionWorkspace } from './sessionWorkspace';
 import { initConnectSetup } from './connectSetup';
 
@@ -81,6 +82,7 @@ export function openSettings(): void {
   void initSessionWorkspace();
   void initAiProviderSettings();
   bindTerminalLinkSecuritySetting();
+  bindRdpSettingsPanel();
   void fetchSettings();
   fetchSystemStatus();
   fetchCertificateInfo();
