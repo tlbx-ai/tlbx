@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Ai.Tlbx.Ade.Server.Models.Sessions;
 
@@ -152,6 +153,10 @@ internal static partial class AiCliCommandLocator
         {
             AddDirectory(directories, seen, ResolveNpmBin(profileDirectory));
             AddDirectory(directories, seen, Path.Combine(profileDirectory, "bin"));
+            foreach (var dir in GetUnixNodeManagerBinDirectories(profileDirectory))
+            {
+                AddDirectory(directories, seen, dir);
+            }
             return directories;
         }
 
@@ -203,6 +208,76 @@ internal static partial class AiCliCommandLocator
         return Path.IsPathFullyQualified(prefix) && !prefix.Contains(Path.PathSeparator, StringComparison.Ordinal)
             ? Path.Combine(prefix, "bin")
             : null;
+    }
+
+    internal static IReadOnlyList<string> GetUnixNodeManagerBinDirectories(string home)
+    {
+        if (string.IsNullOrWhiteSpace(home)) return [];
+
+        var results = new List<string>();
+        var candidates = new[]
+        {
+            Path.Combine(home, ".volta", "bin"),
+            Path.Combine(home, ".asdf", "shims"),
+            Path.Combine(home, ".local", "share", "mise", "shims"),
+            Path.Combine(home, ".fnm", "current", "bin"),
+            Path.Combine(home, "Library", "Application Support", "fnm", "current", "bin"),
+            Path.Combine(home, ".bun", "bin"),
+        };
+
+        foreach (var candidate in candidates)
+        {
+            if (Directory.Exists(candidate))
+            {
+                results.Add(candidate);
+            }
+        }
+
+        var nvmBin = ResolveLatestNvmNodeBin(home);
+        if (!string.IsNullOrWhiteSpace(nvmBin))
+        {
+            results.Add(nvmBin);
+        }
+
+        return results;
+    }
+
+    internal static string? ResolveLatestNvmNodeBin(string home)
+    {
+        var versionsDir = Path.Combine(home, ".nvm", "versions", "node");
+        try
+        {
+            if (!Directory.Exists(versionsDir)) return null;
+
+            string? bestBin = null;
+            (int Major, int Minor, int Patch) bestVersion = (-1, -1, -1);
+            foreach (var dir in Directory.EnumerateDirectories(versionsDir))
+            {
+                var binDir = Path.Combine(dir, "bin");
+                if (!Directory.Exists(binDir)) continue;
+
+                var name = Path.GetFileName(dir).TrimStart('v', 'V');
+                var parts = name.Split('.', StringSplitOptions.RemoveEmptyEntries);
+                var parsed = parts.Length >= 3 &&
+                             int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var maj) &&
+                             int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var min) &&
+                             int.TryParse(parts[2].Split('-', '+')[0], NumberStyles.None, CultureInfo.InvariantCulture, out var pat)
+                    ? (maj, min, pat)
+                    : (0, 0, 0);
+
+                if (bestBin is null || parsed.CompareTo(bestVersion) > 0)
+                {
+                    bestVersion = parsed;
+                    bestBin = binDir;
+                }
+            }
+
+            return bestBin;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     internal static string[] FindOtherUnixInstallations(string command, string active, string? profile)

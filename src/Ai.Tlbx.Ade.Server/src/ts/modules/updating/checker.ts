@@ -124,11 +124,21 @@ function renderAvailableUpdatePanel(panel: HTMLElement, info: UpdateInfo): void 
   }
   if (btn) {
     btn.disabled = false;
-    btn.textContent = t('sidebar.updateRestart');
+    btn.textContent = info.isDowngrade ? t('sidebar.downgradeRestart') : t('sidebar.updateRestart');
   }
 
   if (currentEl) currentEl.textContent = info.currentVersion;
   if (latestEl) latestEl.textContent = info.latestVersion;
+
+  if (info.isDowngrade) {
+    if (headerEl) headerEl.textContent = t('sidebar.switchToStable');
+    if (noteEl) {
+      noteEl.textContent = t('sidebar.downgradeWarning');
+      noteEl.classList.add('update-note-warning');
+      noteEl.classList.remove('update-note-safe');
+    }
+    return;
+  }
 
   if (info.sessionsPreserved) {
     if (headerEl) headerEl.textContent = t('sidebar.quickUpdate');
@@ -452,7 +462,7 @@ function createGitHubUpdateCard(update: UpdateInfo | null): UpdateCardOptions | 
 
   return {
     type: 'github',
-    title: 'GitHub Release',
+    title: update.isDowngrade ? t('sidebar.switchToStable') : 'GitHub Release',
     version: update.latestVersion,
     sessionsPreserved: update.sessionsPreserved,
     onApply: () => void applyUpdate(),

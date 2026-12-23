@@ -882,25 +882,105 @@ public sealed partial class SystemHealthService : IDisposable
 
     internal sealed record HarnessUpdateSpec(string Executable, string[] Arguments, string DisplayCommand);
 
-    internal static HarnessUpdateSpec? ResolveHarnessUpdateSpec(string profile, string? exePath)
+    internal static HarnessUpdateSpec? ResolveHarnessUpdateSpec(string profile, string? exePath, string? resolvedTargetPath = null)
     {
         var normalized = profile.Trim().ToLowerInvariant();
+        var effectiveTarget = resolvedTargetPath ?? TryResolveFinalTargetPath(exePath);
+        var isNpmInstall = IsNodeModulesPath(effectiveTarget) || IsNodeModulesPath(exePath);
+        var isNpmShim = isNpmInstall || (exePath is not null && (exePath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || exePath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)));
+        var unixNpmPrefix = TryExtractUnixNpmPrefix(effectiveTarget);
+
         return normalized switch
         {
-            AiCliProfileService.CodexProfile => new("npm", ["install", "-g", "@openai/codex@latest"], "npm install -g @openai/codex@latest"),
-            AiCliProfileService.ClaudeProfile => exePath is not null && exePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-                ? new(exePath, ["update"], "claude update")
-                : new("npm", ["install", "-g", "@anthropic-ai/claude-code@latest"], "npm install -g @anthropic-ai/claude-code@latest"),
-            "copilot" => exePath is not null && (exePath.Contains("node_modules", StringComparison.OrdinalIgnoreCase) || exePath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
-                ? new("npm", ["install", "-g", "@github/copilot@latest"], "npm install -g @github/copilot@latest")
+            AiCliProfileService.CodexProfile => !isNpmInstall && IsHomebrewManagedPath(exePath, effectiveTarget)
+                ? new("brew", ["upgrade", "codex"], "brew upgrade codex")
+                : BuildNpmGlobalUpdateSpec("@openai/codex@latest", unixNpmPrefix),
+            AiCliProfileService.ClaudeProfile => isNpmShim
+                ? BuildNpmGlobalUpdateSpec("@anthropic-ai/claude-code@latest", unixNpmPrefix)
+                : !string.IsNullOrWhiteSpace(exePath)
+                    ? new(exePath, ["update"], "claude update")
+                    : BuildNpmGlobalUpdateSpec("@anthropic-ai/claude-code@latest", unixNpmPrefix),
+            "copilot" => isNpmShim
+                ? BuildNpmGlobalUpdateSpec("@github/copilot@latest", unixNpmPrefix)
                 : new(exePath ?? "copilot", ["update"], "copilot update"),
             "antigravity" => new(exePath ?? "agy", ["update"], "agy update"),
             "grok" => new(exePath ?? "grok", ["update"], "grok update"),
             "opencode" => exePath is not null && exePath.Contains("chocolatey", StringComparison.OrdinalIgnoreCase)
                 ? new("choco", ["upgrade", "opencode", "-y"], "choco upgrade opencode -y")
-                : new("npm", ["install", "-g", "opencode-ai@latest"], "npm install -g opencode-ai@latest"),
+                : !isNpmInstall && IsHomebrewManagedPath(exePath, effectiveTarget)
+                    ? new("brew", ["upgrade", "opencode"], "brew upgrade opencode")
+                    : BuildNpmGlobalUpdateSpec("opencode-ai@latest", unixNpmPrefix),
             _ => null
         };
+    }
+
+    private static HarnessUpdateSpec BuildNpmGlobalUpdateSpec(string packageSpec, string? unixPrefix)
+    {
+        if (!string.IsNullOrWhiteSpace(unixPrefix))
+        {
+            return new("npm", ["install", "-g", "--prefix", unixPrefix, packageSpec], $"npm install -g --prefix {unixPrefix} {packageSpec}");
+        }
+
+        return new("npm", ["install", "-g", packageSpec], $"npm install -g {packageSpec}");
+    }
+
+    private static string? TryResolveFinalTargetPath(string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath)) return null;
+        try
+        {
+            if (!File.Exists(exePath)) return null;
+            var target = File.ResolveLinkTarget(exePath, returnFinalTarget: true)?.FullName ?? Path.GetFullPath(exePath);
+            var directory = Path.GetDirectoryName(target);
+            if (directory is not null && Directory.ResolveLinkTarget(directory, returnFinalTarget: true) is { } resolvedDir)
+            {
+                target = Path.Combine(resolvedDir.FullName, Path.GetFileName(target));
+            }
+
+            return target;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsNodeModulesPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var normalized = path.Replace('\\', '/');
+        return normalized.Contains("/node_modules/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsHomebrewManagedPath(string? exePath, string? resolvedTargetPath)
+    {
+        static bool Matches(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            var normalized = value.Replace('\\', '/');
+            return normalized.StartsWith("/opt/homebrew/", StringComparison.OrdinalIgnoreCase)
+                || normalized.StartsWith("/usr/local/Cellar/", StringComparison.OrdinalIgnoreCase)
+                || normalized.StartsWith("/usr/local/Caskroom/", StringComparison.OrdinalIgnoreCase)
+                || normalized.StartsWith("/home/linuxbrew/.linuxbrew/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return Matches(resolvedTargetPath) || Matches(exePath);
+    }
+
+    internal static string? TryExtractUnixNpmPrefix(string? resolvedTargetPath)
+    {
+        if (string.IsNullOrWhiteSpace(resolvedTargetPath)) return null;
+        var normalized = resolvedTargetPath.Replace('\\', '/');
+        if (!normalized.StartsWith("/", StringComparison.Ordinal)) return null;
+
+        const string marker = "/lib/node_modules/";
+        var idx = normalized.IndexOf(marker, StringComparison.Ordinal);
+        if (idx <= 0) return null;
+
+        var prefix = normalized[..idx];
+        // Keep standard system/Homebrew prefixes implicit so npm uses its native prefix cleanly.
+        if (prefix is "/usr" or "/usr/local" or "/opt/homebrew") return null;
+        return prefix;
     }
 
     public async Task<SystemHealthUpdateResponseDto> UpdateHarnessAsync(SystemHealthUpdateRequestDto request, CancellationToken ct)
@@ -938,20 +1018,35 @@ public sealed partial class SystemHealthService : IDisposable
 
         var toolExe = Path.IsPathFullyQualified(updateSpec.Executable)
             ? updateSpec.Executable
-            : AiCliCommandLocator.FindExecutableInPath(updateSpec.Executable, userProfileDir) ?? updateSpec.Executable;
+            : AiCliCommandLocator.FindExecutableInPath(updateSpec.Executable, userProfileDir);
+
+        if (string.IsNullOrWhiteSpace(toolExe))
+        {
+            return new SystemHealthUpdateResponseDto
+            {
+                Success = false,
+                Command = updateSpec.DisplayCommand,
+                BeforeVersion = beforeVersion,
+                ExecutablePath = exePath,
+                Message = $"Updater '{updateSpec.Executable}' not found in PATH or standard tool directories ({updateSpec.DisplayCommand})."
+            };
+        }
 
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(UpdateProcessTimeout);
-            using var handle = StartHarnessProcess(toolExe, updateSpec.Arguments, userProfileDir);
+            using var handle = StartHarnessProcess(toolExe, updateSpec.Arguments, userProfileDir, out var startFailure);
             if (handle is null)
             {
+                var detail = string.IsNullOrWhiteSpace(startFailure) ? "" : $": {startFailure}";
                 return new SystemHealthUpdateResponseDto
                 {
                     Success = false,
                     Command = updateSpec.DisplayCommand,
-                    Message = $"Could not start updater '{updateSpec.DisplayCommand}'."
+                    BeforeVersion = beforeVersion,
+                    ExecutablePath = exePath,
+                    Message = $"Could not start updater '{updateSpec.DisplayCommand}'{detail}"
                 };
             }
 
@@ -1043,6 +1138,10 @@ public sealed partial class SystemHealthService : IDisposable
 
     private TtyHostSpawner.RedirectedProcessHandle? StartHarnessProcess(
         string exePath, string[] arguments, string? userProfileDir)
+        => StartHarnessProcess(exePath, arguments, userProfileDir, out _);
+
+    private TtyHostSpawner.RedirectedProcessHandle? StartHarnessProcess(
+        string exePath, string[] arguments, string? userProfileDir, out string? startFailure)
     {
         var settings = _settingsService.Load();
         var workingDirectory = !string.IsNullOrWhiteSpace(userProfileDir) && Directory.Exists(userProfileDir)
@@ -1060,10 +1159,44 @@ public sealed partial class SystemHealthService : IDisposable
                 exePath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
             }
         }
+        else
+        {
+            paths.AddRange(BuildUnixProcessPathEntries(exePath, userProfileDir));
+        }
 
         return TtyHostSpawner.TryStartRedirectedProcess(
             exePath, arguments, workingDirectory, environment, paths,
-            settings.RunAsUser, settings.RunAsUserSid, out var handle, out _) ? handle : null;
+            settings.RunAsUser, settings.RunAsUserSid, out var handle, out startFailure) ? handle : null;
+    }
+
+    internal static IReadOnlyList<string> BuildUnixProcessPathEntries(string exePath, string? userProfileDir)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<string>();
+
+        static void AddIfPresent(List<string> target, HashSet<string> dedup, string? dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            var trimmed = dir.Trim();
+            if (trimmed.Length > 0 && dedup.Add(trimmed)) target.Add(trimmed);
+        }
+
+        if (Path.IsPathFullyQualified(exePath))
+        {
+            AddIfPresent(result, seen, Path.GetDirectoryName(exePath));
+        }
+
+        foreach (var dir in AiCliCommandLocator.GetUserCommandDirectories(userProfileDir))
+        {
+            AddIfPresent(result, seen, dir);
+        }
+
+        foreach (var dir in AiCliCommandLocator.GetWellKnownUnixCommandDirectories())
+        {
+            AddIfPresent(result, seen, dir);
+        }
+
+        return result;
     }
 
     private async Task<string?> FetchNpmLatestVersionAsync(string packageName, CancellationToken ct)
