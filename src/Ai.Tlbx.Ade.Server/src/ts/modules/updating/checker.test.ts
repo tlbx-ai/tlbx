@@ -143,4 +143,43 @@ describe('full update action', () => {
     });
     expect($updateInfo.get()?.available).toBe(false);
   });
+
+  it('labels dev-to-stable downgrades clearly in the sidebar update panel', () => {
+    const headerEl = { textContent: '' };
+    const currentEl = { textContent: '' };
+    const latestEl = { textContent: '' };
+    const noteEl = { textContent: '', classList: { add: vi.fn(), remove: vi.fn() } };
+    const updateBtn = { disabled: false, textContent: '' };
+    const panel = {
+      classList: { toggle: vi.fn(), add: vi.fn(), remove: vi.fn() },
+      querySelector: (selector: string) => {
+        if (selector === '.update-header') return headerEl;
+        if (selector === '.update-current') return currentEl;
+        if (selector === '.update-latest') return latestEl;
+        if (selector === '.update-note') return noteEl;
+        if (selector === '.update-btn') return updateBtn;
+        return null;
+      },
+    };
+    vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem: vi.fn() });
+    vi.stubGlobal('document', {
+      querySelectorAll: () => [],
+      getElementById: (id: string) => (id === 'update-panel' ? panel : null),
+    });
+
+    handleUpdateInfo({
+      available: true,
+      isDowngrade: true,
+      sessionsPreserved: false,
+      currentVersion: '12.24.15-dev',
+      latestVersion: '12.24.0',
+      type: 'full',
+    } as never);
+
+    expect(headerEl.textContent).toBe('sidebar.switchToStable');
+    expect(updateBtn.textContent).toBe('sidebar.downgradeRestart');
+    expect(noteEl.textContent).toBe('sidebar.downgradeWarning');
+    expect(currentEl.textContent).toBe('12.24.15-dev');
+    expect(latestEl.textContent).toBe('12.24.0');
+  });
 });

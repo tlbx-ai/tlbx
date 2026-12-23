@@ -173,17 +173,51 @@ public sealed class SystemHealthServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("codex", null, "npm install -g @openai/codex@latest")]
-    [InlineData("claude", @"C:\Users\johan\.local\bin\claude.exe", "claude update")]
-    [InlineData("copilot", @"C:\Users\johan\AppData\Local\Microsoft\WinGet\Links\copilot.exe", "copilot update")]
-    [InlineData("antigravity", @"C:\Users\johan\AppData\Local\agy\bin\agy.exe", "agy update")]
-    [InlineData("grok", @"C:\Users\johan\.grok\bin\grok.exe", "grok update")]
-    [InlineData("opencode", @"C:\ProgramData\chocolatey\bin\opencode.exe", "choco upgrade opencode -y")]
-    public void ResolveHarnessUpdateSpecMapsAllSupportedHarnesses(string profile, string? exePath, string expectedDisplay)
+    [InlineData("codex", null, null, "npm install -g @openai/codex@latest")]
+    [InlineData("codex", "/opt/homebrew/bin/codex", "/opt/homebrew/Caskroom/codex/0.179.0/codex", "brew upgrade codex")]
+    [InlineData("codex", "/Users/dev/.local/bin/codex", "/Users/dev/.local/lib/node_modules/@openai/codex/bin/codex.js", "npm install -g --prefix /Users/dev/.local @openai/codex@latest")]
+    [InlineData("claude", @"C:\Users\johan\.local\bin\claude.exe", null, "claude update")]
+    [InlineData("claude", "/Users/dev/.local/bin/claude", "/Users/dev/.local/share/claude/versions/2.1.0", "claude update")]
+    [InlineData("claude", @"C:\Users\johan\AppData\Roaming\npm\claude.cmd", null, "npm install -g @anthropic-ai/claude-code@latest")]
+    [InlineData("claude", "/Users/dev/.local/bin/claude", "/Users/dev/.local/lib/node_modules/@anthropic-ai/claude-code/cli.js", "npm install -g --prefix /Users/dev/.local @anthropic-ai/claude-code@latest")]
+    [InlineData("copilot", @"C:\Users\johan\AppData\Local\Microsoft\WinGet\Links\copilot.exe", null, "copilot update")]
+    [InlineData("antigravity", @"C:\Users\johan\AppData\Local\agy\bin\agy.exe", null, "agy update")]
+    [InlineData("grok", @"C:\Users\johan\.grok\bin\grok.exe", null, "grok update")]
+    [InlineData("opencode", @"C:\ProgramData\chocolatey\bin\opencode.exe", null, "choco upgrade opencode -y")]
+    [InlineData("opencode", "/opt/homebrew/bin/opencode", "/opt/homebrew/Cellar/opencode/1.0.0/bin/opencode", "brew upgrade opencode")]
+    public void ResolveHarnessUpdateSpecMapsAllSupportedHarnesses(string profile, string? exePath, string? resolvedTarget, string expectedDisplay)
     {
-        var spec = SystemHealthService.ResolveHarnessUpdateSpec(profile, exePath);
+        var spec = SystemHealthService.ResolveHarnessUpdateSpec(profile, exePath, resolvedTarget);
         Assert.NotNull(spec);
         Assert.Equal(expectedDisplay, spec!.DisplayCommand);
+    }
+
+    [Fact]
+    public void ResolveLatestNvmNodeBinSelectsHighestSemverInstalledVersion()
+    {
+        var home = Path.Combine(_root, "home");
+        Directory.CreateDirectory(Path.Combine(home, ".nvm", "versions", "node", "v20.19.0", "bin"));
+        Directory.CreateDirectory(Path.Combine(home, ".nvm", "versions", "node", "v26.12.0", "bin"));
+        Directory.CreateDirectory(Path.Combine(home, ".nvm", "versions", "node", "v24.14.0", "bin"));
+        Directory.CreateDirectory(Path.Combine(home, ".volta", "bin"));
+
+        var nvmBin = AiCliCommandLocator.ResolveLatestNvmNodeBin(home);
+        Assert.Equal(Path.Combine(home, ".nvm", "versions", "node", "v26.12.0", "bin"), nvmBin);
+
+        var managerDirs = AiCliCommandLocator.GetUnixNodeManagerBinDirectories(home);
+        Assert.Contains(Path.Combine(home, ".volta", "bin"), managerDirs, StringComparer.Ordinal);
+        Assert.Contains(Path.Combine(home, ".nvm", "versions", "node", "v26.12.0", "bin"), managerDirs, StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public void BuildUnixProcessPathEntriesPrependsExecutableDirectory()
+    {
+        var toolDir = Path.Combine(_root, "custom-node", "bin");
+        var toolExe = Path.Combine(toolDir, "npm");
+        var entries = SystemHealthService.BuildUnixProcessPathEntries(toolExe, _root);
+
+        Assert.NotEmpty(entries);
+        Assert.Equal(toolDir, entries[0]);
     }
 
     [Fact]
