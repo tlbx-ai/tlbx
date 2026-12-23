@@ -30040,6 +30040,7 @@ body:has(
   min-height: 0;
   background: #000;
   color: #eee;
+  outline: none;
 }
 .desktop-host,
 .desktop-host iron-remote-desktop {
@@ -30047,9 +30048,73 @@ body:has(
   width: 100%;
   height: 100%;
   overflow: hidden;
+  outline: none;
+  box-shadow: none;
 }
 .desktop-host iron-remote-desktop {
   display: flex;
+}
+.desktop-stage:focus,
+.desktop-host:focus,
+.desktop-host canvas,
+.desktop-host canvas:focus,
+.desktop-host iron-remote-desktop:focus {
+  outline: none;
+  box-shadow: none;
+}
+.layout-leaf.focused:has(.desktop-stage) {
+  box-shadow: none;
+}
+.desktop-rdp-options {
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: rgb(0 0 0 / 25%);
+  font-size: 12px;
+}
+.desktop-rdp-options > summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  user-select: none;
+}
+.desktop-rdp-options[open] > summary {
+  margin-bottom: 8px;
+  color: var(--text-primary);
+}
+.desktop-rdp-fields {
+  display: grid;
+  gap: 8px;
+}
+.desktop-rdp-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+.desktop-rdp-field select {
+  padding: 4px 8px;
+  color: var(--text-primary);
+  background: #000;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 12px;
+}
+.desktop-rdp-checks {
+  display: grid;
+  gap: 6px;
+}
+.desktop-rdp-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+.desktop-rdp-settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
 }
 .desktop-login,
 .desktop-message {
