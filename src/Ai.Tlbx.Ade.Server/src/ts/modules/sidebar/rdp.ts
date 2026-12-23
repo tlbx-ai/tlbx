@@ -1,9 +1,29 @@
 import '@devolutions/iron-remote-desktop';
 import type { IronError, UserInteraction } from '@devolutions/iron-remote-desktop';
-import { Backend, init, credentialsCallback } from '@devolutions/iron-remote-desktop-rdp';
+import {
+  Backend,
+  audioPlayback,
+  colorDepth,
+  credentialsCallback,
+  gfxH264,
+  init,
+  performanceFlags,
+} from '@devolutions/iron-remote-desktop-rdp';
 import type { DesktopClient } from './desktop';
+import { createRdpAudioPlayer, type RdpAudioPlayer } from './rdpAudio';
+import { computeRdpPerformanceFlags, loadRdpSettings } from './rdpSettings';
 
 let ready: Promise<void> | undefined;
+
+function stripIronDesktopBorder(element: HTMLElement): void {
+  const root = element.shadowRoot;
+  if (!root || root.querySelector('style[data-tlbx-desktop-reset]')) return;
+  const style = document.createElement('style');
+  style.setAttribute('data-tlbx-desktop-reset', '1');
+  style.textContent =
+    '.capturing-inputs, .screen-wrapper, .screen-wrapper:focus, canvas, canvas:focus { outline: none !important; box-shadow: none !important; }';
+  root.append(style);
+}
 
 function clampDesktopSize(host: HTMLElement): { width: number; height: number } {
   const width = Math.max(800, Math.min(Math.round(host.clientWidth) || 1280, 2560)) & ~1;
@@ -55,6 +75,15 @@ export const connect: DesktopClient = async ({ host, url, signal, credentials, c
   ready ??= init('warn');
   await ready;
   signal.throwIfAborted();
+  // Collect credentials and RDP display/audio preferences up front so changes made
+  // in the sign-in dialog apply to this connection and Web Audio unlocks on submit.
+  const initialLogin = await credentials(true);
+  signal.throwIfAborted();
+  const effectiveSettings = loadRdpSettings();
+  let audioPlayer: RdpAudioPlayer | null = null;
+  if (effectiveSettings.audioPlayback) {
+    audioPlayer = createRdpAudioPlayer(host, signal);
+  }
   const element = document.createElement('iron-remote-desktop');
   Object.assign(element, { module: Backend, scale: 'fit', flexcenter: 'true' });
   const api = await new Promise<UserInteraction>((resolve, reject) => {
@@ -68,6 +97,7 @@ export const connect: DesktopClient = async ({ host, url, signal, credentials, c
     element.addEventListener(
       'ready',
       (event) => {
+        stripIronDesktopBorder(element);
         resolve(
           (event as CustomEvent<{ irgUserInteraction: UserInteraction }>).detail.irgUserInteraction,
         );
@@ -75,19 +105,25 @@ export const connect: DesktopClient = async ({ host, url, signal, credentials, c
       { once: true },
     );
     host.append(element);
+    stripIronDesktopBorder(element);
   });
   api.setEnableClipboard(false);
   api.setEnableAutoClipboard(false);
   signal.throwIfAborted();
   const initialSize = clampDesktopSize(host);
-  const builder = api
+  let consumedInitialLogin = false;
+  let builder = api
     .configBuilder()
     .withDestination('127.0.0.1:3389')
     .withProxyAddress(url)
     .withAuthToken('tlbx')
+    .withExtension(colorDepth(effectiveSettings.colorDepth))
+    .withExtension(performanceFlags(computeRdpPerformanceFlags(effectiveSettings)))
+    .withExtension(gfxH264(effectiveSettings.h264))
     .withExtension(
       credentialsCallback(async () => {
-        const login = await credentials(true);
+        const login = consumedInitialLogin ? await credentials(true) : initialLogin;
+        consumedInitialLogin = true;
         signal.throwIfAborted();
         const divider = login.username.indexOf('\\');
         if (divider < 1) return login;
@@ -99,6 +135,15 @@ export const connect: DesktopClient = async ({ host, url, signal, credentials, c
       }),
     )
     .withDesktopSize(new Backend.DesktopSize(initialSize.width, initialSize.height));
+
+  if (audioPlayer) {
+    const player = audioPlayer;
+    builder = builder.withExtension(
+      audioPlayback((message) => {
+        player.handleMessage(message);
+      }),
+    );
+  }
 
   let resizeTimer: number | undefined;
   let lastWidth = initialSize.width;
@@ -128,6 +173,8 @@ export const connect: DesktopClient = async ({ host, url, signal, credentials, c
   const cleanup = (): void => {
     window.clearTimeout(resizeTimer);
     observer?.disconnect();
+    audioPlayer?.dispose();
+    audioPlayer = null;
   };
 
   signal.addEventListener(
@@ -149,12 +196,22 @@ export const connect: DesktopClient = async ({ host, url, signal, credentials, c
     }
     api.setVisibility(true);
     observer?.observe(host);
-    connected({
+    const controls = {
       ctrlAltDel: () => {
         api.ctrlAltDel();
       },
       resize,
-    });
+      ...(audioPlayer
+        ? {
+            isAudioMuted: () => audioPlayer?.isMuted() ?? false,
+            toggleAudioMute: () => {
+              if (!audioPlayer) return;
+              audioPlayer.setMuted(!audioPlayer.isMuted());
+            },
+          }
+        : {}),
+    };
+    connected(controls);
     const termination = await session.run();
     const reason = termination.reason();
     if (reason) {
