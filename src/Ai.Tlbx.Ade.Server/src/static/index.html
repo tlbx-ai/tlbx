@@ -121,6 +121,31 @@
     </div>
 
     <div id="app" class="terminal-page">
+      <aside id="bench" class="hidden" aria-label="Bench">
+        <header class="bench-row">
+          <strong>Bench</strong>
+          <label><input id="bench-done" type="checkbox" /><span data-i18n="chat.toolsDone">Done</span></label>
+          <button id="bench-close" data-i18n-title="actionGraphs.close" title="Close">×</button>
+        </header>
+        <div id="bench-error" role="alert"></div>
+        <div id="bench-start" hidden>
+          <div class="bench-row">
+            <strong></strong>
+            <button type="button" data-i18n-title="actionGraphs.cancel">×</button>
+          </div>
+          <div class="bench-row">
+            <textarea id="bench-instruction" rows="1" data-i18n-placeholder="actionGraphs.actionPrompt"></textarea>
+            <button type="button" id="bench-send" data-i18n-title="settings.hub.createSession">↗</button>
+          </div>
+          <input id="bench-directory" type="text" data-i18n-placeholder="actionGraphs.actionCwd" />
+        </div>
+        <div id="bench-page">
+          <div id="bench-items"></div>
+          <div id="bench-blank"></div>
+        </div>
+        <div id="bench-resize" role="separator" aria-label="Bench" aria-orientation="vertical" tabindex="0"></div>
+      </aside>
+
       <aside class="sidebar" id="sidebar" data-tlbx-region="sidebar">
         <div class="sidebar-resize-grip" id="sidebar-resize-grip"></div>
         <div class="sidebar-header" data-tlbx-region="header">
@@ -276,6 +301,15 @@
               <span data-i18n="sidebar.globalHistory">Resume</span>
             </button>
           </div>
+          <button class="sidebar-nav-btn hidden" id="btn-bench" aria-controls="bench" aria-expanded="false">
+            <span class="icon icon-svg">
+              <svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m3 6 2 2 3-4m-5 9 2 2 3-4m4-5h9m-9 7h9M3 20h18" />
+              </svg>
+            </span>
+            <span>Bench</span>
+          </button>
           <button class="sidebar-nav-btn btn-action-graphs hidden" id="btn-action-graphs">
             <span class="icon icon-svg"
               ><svg
@@ -2832,6 +2866,13 @@
                     <p class="setting-hint" data-i18n="settings.behavior.tmuxHint">
                       Enables AI coding tools to manage panes via tmux commands. Disable if you SSH
                       into remote hosts that run real tmux. Requires restart.
+                    </p>
+                    <div class="setting-row">
+                      <label for="setting-bench">Bench</label>
+                      <input type="checkbox" id="setting-bench" />
+                    </div>
+                    <p class="setting-hint" data-i18n="bench.hint">
+                      Keep tasks and files across sessions. Agents can read and edit Bench via MCP.
                     </p>
                     <div class="setting-row">
                       <label for="setting-action-graphs" data-i18n="settings.behavior.actionGraphs"

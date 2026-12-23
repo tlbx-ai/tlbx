@@ -32940,3 +32940,269 @@ html[data-tlbx-android][data-tlbx-prompt-only]
   font-size: 12px;
   color: var(--text-secondary);
 }
+
+/* Bench follows the text column. Only the active line exposes its tools. */
+#bench:not(.hidden) {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--bench-width, 340px), 60vw);
+  min-width: 240px;
+  flex: none;
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+
+#bench.hidden,
+#bench [hidden],
+#bench .bench-copy:has(textarea) .bench-text {
+  display: none;
+}
+
+#bench-resize {
+  position: absolute;
+  inset: 0 -3px 0 auto;
+  width: 7px;
+  z-index: 10;
+  touch-action: none;
+  cursor: ew-resize;
+}
+
+#bench-resize:is(:hover, :focus-visible, :active) {
+  background: var(--accent-blue);
+}
+
+#bench-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 clamp(14px, 5cqw, 32px);
+}
+
+#bench-blank {
+  flex: 1 0 auto;
+  min-height: 80px;
+}
+
+#bench-blank,
+.bench-line {
+  cursor: text;
+  outline: none;
+}
+
+.bench-line {
+  min-height: 26px;
+  margin-left: 22px;
+}
+
+#bench-items:empty + #bench-blank:not(:has(textarea))::before {
+  content: attr(aria-label);
+  display: block;
+  margin-top: 16px;
+  color: var(--text-muted);
+}
+
+.bench-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 32px;
+}
+
+#bench header {
+  align-items: center;
+  padding: 12px clamp(14px, 5cqw, 32px) 6px;
+}
+
+#bench header strong {
+  font-size: 1.15em;
+}
+
+#bench header label {
+  cursor: pointer;
+  font-size: 0.86em;
+  color: var(--text-muted);
+}
+
+#bench-done {
+  position: absolute;
+  opacity: 0;
+}
+
+#bench-done:is(:checked, :focus-visible) + span {
+  color: var(--accent-blue);
+  text-decoration: underline;
+}
+
+.bench-row strong,
+.bench-copy,
+#bench-instruction {
+  flex: 1;
+  min-width: 0;
+}
+
+.bench-topic {
+  margin-top: 14px;
+  color: var(--text-secondary);
+  font-size: 0.92em;
+}
+
+#bench button {
+  cursor: pointer;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  border: none;
+  padding: 2px;
+}
+
+#bench button:hover,
+#btn-bench[aria-expanded='true'],
+#bench .bench-link,
+#bench a,
+#bench #bench-send {
+  color: var(--accent-blue);
+}
+
+#bench .bench-text {
+  display: block;
+  width: 100%;
+  color: var(--text-primary);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  padding: 5px 0;
+}
+
+#bench article input[type='checkbox'] {
+  appearance: none;
+  border-radius: 50%;
+  border: 1px solid var(--text-muted);
+  width: 13px;
+  height: 13px;
+  flex: none;
+  cursor: pointer;
+  margin: 0 3px 0 0;
+  align-self: flex-start;
+  margin-top: 9px;
+}
+
+#bench article input:is(:checked, :hover) {
+  border-color: var(--accent-blue);
+}
+
+#bench article input:checked {
+  background: var(--accent-blue);
+}
+
+#bench input:checked + .bench-copy button {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+#bench .bench-link {
+  max-width: 22%;
+  font-size: 0.8em;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #bench .bench-row:not(:hover, :focus-within) :is(.bench-run, .bench-details:not(.has-data)),
+  #bench .bench-topic:not(:hover, :focus-within) button {
+    opacity: 0;
+  }
+}
+
+#bench-error,
+#bench .bench-delete:hover {
+  color: var(--accent-red);
+}
+
+#bench-error:not(:empty) {
+  padding: 8px 16px;
+  max-height: 20%;
+  overflow: auto;
+}
+
+#bench-start,
+.bench-editor {
+  display: grid;
+  gap: 4px;
+  padding: 4px 0 10px 22px;
+  color: var(--text-secondary);
+}
+
+.bench-editor .bench-row {
+  flex-wrap: wrap;
+  font-size: 0.85em;
+}
+
+.bench-delete {
+  margin-inline-start: auto;
+}
+
+#bench-start {
+  padding: 12px clamp(14px, 5cqw, 32px);
+  overflow: auto;
+  max-height: 50%;
+}
+
+#bench-start strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.9em;
+}
+
+#bench textarea,
+#bench input[type='text'] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 5px 0;
+  resize: none;
+  field-sizing: content;
+  max-height: 50vh;
+  caret-color: var(--accent-blue);
+}
+
+#bench #bench-directory {
+  font-size: 0.85em;
+  color: var(--text-muted);
+}
+
+#bench #bench-directory:focus,
+#bench textarea:focus {
+  color: var(--text-primary);
+}
+
+@media (max-width: 768px) {
+  #bench:not(.hidden) {
+    position: fixed;
+    inset: 0;
+    z-index: 900;
+    width: 100%;
+    padding: var(--safe-area-inset-top) var(--safe-area-inset-right) var(--safe-area-inset-bottom)
+      var(--safe-area-inset-left);
+    background: var(--bg-settings-opaque, var(--bg-sidebar));
+  }
+
+  #bench-resize {
+    display: none;
+  }
+}

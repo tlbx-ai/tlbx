@@ -23,8 +23,16 @@ using Ai.Tlbx.Ade.Server.Models.ControlPlane;
 using Ai.Tlbx.Ade.Server.Models.Mods;
 using Ai.Tlbx.Ade.Server.Services.Git;
 using Ai.Tlbx.Ade.Server.Services.Security;
+using Ai.Tlbx.Ade.Server.Services.Bench;
 namespace Ai.Tlbx.Ade.Server.Services;
 
+[JsonSerializable(typeof(BenchItem))]
+[JsonSerializable(typeof(List<BenchItem>))]
+[JsonSerializable(typeof(BenchReadRequest))]
+[JsonSerializable(typeof(BenchReadResponse))]
+[JsonSerializable(typeof(BenchWriteRequest))]
+[JsonSerializable(typeof(BenchStartRequest))]
+[JsonSerializable(typeof(BenchStartResponse))]
 // --- Agent control plane ---
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(ControlPlaneWorkItem))]

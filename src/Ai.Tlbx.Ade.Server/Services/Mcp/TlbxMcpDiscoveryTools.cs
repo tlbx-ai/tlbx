@@ -132,7 +132,8 @@ internal sealed class TlbxMcpCatalog
         if (name.StartsWith("android_", StringComparison.Ordinal)) return "android";
         if (name.StartsWith("computer_", StringComparison.Ordinal)) return "computer";
         if (name.StartsWith("mods_", StringComparison.Ordinal)) return "mods";
-        if (name.StartsWith("control_", StringComparison.Ordinal) || name.StartsWith("work_", StringComparison.Ordinal)
+        if (name.StartsWith("bench_", StringComparison.Ordinal)
+            || name.StartsWith("control_", StringComparison.Ordinal) || name.StartsWith("work_", StringComparison.Ordinal)
             || name.StartsWith("status_", StringComparison.Ordinal) || name.StartsWith("checkpoint", StringComparison.Ordinal)
             || name.StartsWith("notification_", StringComparison.Ordinal)) return "control_plane";
         if (name.StartsWith("queue_", StringComparison.Ordinal)) return "queue";

@@ -193,6 +193,7 @@ import {
 } from './modules/appServerControl/contextHandoff';
 import { openProviderResumePicker, type ResumeProvider } from './modules/providerResume';
 import { initOperatorView } from './modules/operator';
+import { initBench } from './modules/bench';
 import { initActionGraphsView } from './modules/actionGraphs';
 import { createMidtermPerfDebugApi } from './modules/perf/midtermPerfDebug';
 import {
@@ -397,6 +398,7 @@ async function init(): Promise<void> {
   );
   initSessionInputHistoryMenus();
   initOperatorView({ onSelectSession: selectSession });
+  initBench(selectSession);
   initActionGraphsView({ onSelectSession: selectSession });
   $currentSettings.subscribe((settings) => {
     syncSidebarNavButtons(settings);

@@ -6982,6 +6982,7 @@
           "showAgentMessageTimestamps",
           "showAgentTechnicalDetails",
           "acpPromptSuggestionsViaAir",
+          "enableBench",
           "toolCallOutputLines",
           "agentImagePreviewWidth",
           "agentChatFontScale",
@@ -7113,6 +7114,9 @@
             "type": "boolean"
           },
           "acpPromptSuggestionsViaAir": {
+            "type": "boolean"
+          },
+          "enableBench": {
             "type": "boolean"
           },
           "toolCallOutputLines": {

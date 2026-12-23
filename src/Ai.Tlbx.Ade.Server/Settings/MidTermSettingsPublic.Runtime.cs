@@ -71,6 +71,7 @@ public sealed partial class MidTermSettingsPublic
             ShowAgentMessageTimestamps = settings.ShowAgentMessageTimestamps,
             ShowAgentTechnicalDetails = settings.ShowAgentTechnicalDetails,
             AcpPromptSuggestionsViaAir = settings.AcpPromptSuggestionsViaAir,
+            EnableBench = settings.EnableBench,
             ToolCallOutputLines = NormalizeToolCallOutputLines(settings.ToolCallOutputLines),
             AgentImagePreviewWidth = Math.Clamp(settings.AgentImagePreviewWidth, 120, 1000),
             AgentChatFontScale = Math.Clamp(settings.AgentChatFontScale, 80, 160),
@@ -177,6 +178,7 @@ public sealed partial class MidTermSettingsPublic
         settings.ShowAgentMessageTimestamps = ShowAgentMessageTimestamps;
         settings.ShowAgentTechnicalDetails = ShowAgentTechnicalDetails;
         settings.AcpPromptSuggestionsViaAir = AcpPromptSuggestionsViaAir;
+        settings.EnableBench = EnableBench;
         settings.ToolCallOutputLines = NormalizeToolCallOutputLines(ToolCallOutputLines);
         settings.AgentImagePreviewWidth = Math.Clamp(AgentImagePreviewWidth, 120, 1000);
         settings.AgentChatFontScale = Math.Clamp(AgentChatFontScale, 80, 160);
