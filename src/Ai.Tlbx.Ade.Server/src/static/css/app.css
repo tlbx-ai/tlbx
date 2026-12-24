@@ -32977,6 +32977,15 @@ html[data-tlbx-android][data-tlbx-prompt-only]
   touch-action: auto;
 }
 
+.android-device-dock.watch-round .android-device-screen {
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--border-color) 75%, white 20%);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--bg-secondary) 85%, white 15%),
+    0 0 0 4px color-mix(in srgb, black 55%, transparent),
+    0 12px 32px color-mix(in srgb, black 55%, transparent);
+}
+
 .android-device-controls-popover {
   position: absolute;
   inset: 100% 0 auto;

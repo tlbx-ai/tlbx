@@ -178,6 +178,7 @@
   "agentView.transportMeta": "tlbx की server-side summary",
   "agentView.unavailableTitle": "Agent view उपलब्ध नहीं है",
   "agentView.unknownTime": "अज्ञात",
+  "androidDevice.ambient": "एम्बिएंट",
   "androidDevice.angle": "कोण",
   "androidDevice.approve": "इस सत्र में नियंत्रण की अनुमति दें",
   "androidDevice.autoRefresh": "स्क्रीन स्वतः रीफ़्रेश करें",
@@ -186,6 +187,7 @@
   "androidDevice.book": "किताब",
   "androidDevice.boot": "सिम्युलेटर शुरू करें",
   "androidDevice.closed": "बंद",
+  "androidDevice.crown": "क्राउन",
   "androidDevice.enableVideo": "USB वीडियो चालू करें",
   "androidDevice.flat": "सपाट",
   "androidDevice.home": "होम",
@@ -209,6 +211,7 @@
   "androidDevice.screenshot": "शॉट",
   "androidDevice.sendTextPlaceholder": "डिवाइस पर टेक्स्ट भेजें…",
   "androidDevice.shutdown": "बंद करें",
+  "androidDevice.sideButton": "साइड",
   "androidDevice.splitHint": "Split View शुरू करने के लिए होम स्क्रीन पर ऐप आइकन दबाकर रखें।",
   "androidDevice.title": "डिवाइस",
   "androidDevice.upright": "सीधा",
@@ -2125,5 +2128,6 @@
       "none": "कोई नहीं",
       "noAuditEvents": "अभी तक कोई ऑडिट घटना दर्ज नहीं हुई है।"
     }
-  }
+  },
+  "androidDevice.wake": "जगाएं"
 }

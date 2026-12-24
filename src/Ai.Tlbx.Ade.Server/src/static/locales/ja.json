@@ -178,6 +178,7 @@
   "agentView.transportMeta": "tlbxによるサーバー側サマリー",
   "agentView.unavailableTitle": "Agentビューを表示できません",
   "agentView.unknownTime": "不明",
+  "androidDevice.ambient": "アンビエント",
   "androidDevice.angle": "角度",
   "androidDevice.approve": "このセッションでの操作を許可",
   "androidDevice.autoRefresh": "画面を自動更新",
@@ -186,6 +187,7 @@
   "androidDevice.book": "ブック",
   "androidDevice.boot": "シミュレータを起動",
   "androidDevice.closed": "閉じる",
+  "androidDevice.crown": "クラウン",
   "androidDevice.enableVideo": "USB 映像を有効にする",
   "androidDevice.flat": "全開",
   "androidDevice.home": "ホーム",
@@ -209,6 +211,7 @@
   "androidDevice.screenshot": "撮影",
   "androidDevice.sendTextPlaceholder": "デバイスへテキスト送信…",
   "androidDevice.shutdown": "電源を切る",
+  "androidDevice.sideButton": "サイド",
   "androidDevice.splitHint": "ホーム画面でアプリのアイコンを長押しすると、Split View を開始できます。",
   "androidDevice.title": "デバイス",
   "androidDevice.upright": "正立",
@@ -2125,5 +2128,6 @@
       "none": "なし",
       "noAuditEvents": "監査イベントはまだ記録されていません。"
     }
-  }
+  },
+  "androidDevice.wake": "起動"
 }

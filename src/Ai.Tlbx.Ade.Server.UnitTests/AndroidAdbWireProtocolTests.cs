@@ -35,7 +35,33 @@ public sealed class AndroidAdbWireProtocolTests
         Assert.Equal("KEYCODE_BACK", AdbWireClient.ResolveKeyEvent("back"));
         Assert.Equal("KEYCODE_HOME", AdbWireClient.ResolveKeyEvent("HOME"));
         Assert.Equal("KEYCODE_APP_SWITCH", AdbWireClient.ResolveKeyEvent("recents"));
+        Assert.Equal("KEYCODE_STEM_PRIMARY", AdbWireClient.ResolveKeyEvent("crown"));
+        Assert.Equal("KEYCODE_STEM_1", AdbWireClient.ResolveKeyEvent("side_button"));
+        Assert.Equal("KEYCODE_WAKEUP", AdbWireClient.ResolveKeyEvent("wake"));
+        Assert.Equal("KEYCODE_SLEEP", AdbWireClient.ResolveKeyEvent("ambient"));
         Assert.Equal("66", AdbWireClient.ResolveKeyEvent("66"));
+    }
+
+    [Fact]
+    public void WearOsHelpers_DetectWatchRoundDisplayAndFormatRotaryScroll()
+    {
+        Assert.True(AdbWireClient.IsWatchCharacteristics("nosdcard,watch\n"));
+        Assert.True(AdbWireClient.IsWatchCharacteristics("watch"));
+        Assert.False(AdbWireClient.IsWatchCharacteristics("nosdcard,default"));
+        Assert.False(AdbWireClient.IsWatchCharacteristics(null));
+
+        Assert.True(AdbWireClient.IsRoundDisplayOutput("sw213dp w213dp h213dp 320dpi smll notlong round watch", 426, 426));
+        Assert.False(AdbWireClient.IsRoundDisplayOutput("sw411dp w411dp h914dp 420dpi nrml long notround", 1080, 2424));
+        Assert.False(AdbWireClient.IsRoundDisplayOutput("sw200dp notround watch", 400, 400));
+        Assert.True(AdbWireClient.IsRoundDisplayOutput("", 426, 426));
+        Assert.False(AdbWireClient.IsRoundDisplayOutput("", 320, 380));
+
+        Assert.Equal("input rotaryencoder scroll --axis SCROLL,-2", AdbWireClient.BuildRotaryScrollCommand(-2));
+        Assert.Equal("input rotaryencoder scroll --axis SCROLL,1.5", AdbWireClient.BuildRotaryScrollCommand(1.5));
+        Assert.Equal("input rotaryencoder scroll --axis SCROLL,50", AdbWireClient.BuildRotaryScrollCommand(999));
+        Assert.Equal("input rotaryencoder scroll --axis SCROLL,-50", AdbWireClient.BuildRotaryScrollCommand(-999));
+        Assert.Throws<ArgumentException>(() => AdbWireClient.BuildRotaryScrollCommand(0));
+        Assert.Throws<ArgumentException>(() => AdbWireClient.BuildRotaryScrollCommand(double.NaN));
     }
 
     [Fact]

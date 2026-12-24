@@ -178,6 +178,7 @@
   "agentView.transportMeta": "Server-side summary from tlbx",
   "agentView.unavailableTitle": "Agent view unavailable",
   "agentView.unknownTime": "Unknown",
+  "androidDevice.ambient": "Ambient",
   "androidDevice.angle": "Hinge",
   "androidDevice.approve": "Allow control for this session",
   "androidDevice.autoRefresh": "Auto-refresh screen",
@@ -186,6 +187,7 @@
   "androidDevice.book": "Book",
   "androidDevice.boot": "Start simulator",
   "androidDevice.closed": "Closed",
+  "androidDevice.crown": "Crown",
   "androidDevice.enableVideo": "Enable USB video",
   "androidDevice.flat": "Flat",
   "androidDevice.home": "Home",
@@ -209,6 +211,7 @@
   "androidDevice.screenshot": "Shot",
   "androidDevice.sendTextPlaceholder": "Type text to device…",
   "androidDevice.shutdown": "Shut down",
+  "androidDevice.sideButton": "Side",
   "androidDevice.splitHint": "To start Split View, press and hold an app icon on the Home Screen.",
   "androidDevice.title": "Device",
   "androidDevice.upright": "Upright",
@@ -2125,5 +2128,6 @@
       "none": "None",
       "noAuditEvents": "No audit events recorded yet."
     }
-  }
+  },
+  "androidDevice.wake": "Wake"
 }

@@ -178,6 +178,7 @@
   "agentView.transportMeta": "tlbx 提供的服务端摘要",
   "agentView.unavailableTitle": "Agent 视图不可用",
   "agentView.unknownTime": "未知",
+  "androidDevice.ambient": "息屏",
   "androidDevice.angle": "折叠角度",
   "androidDevice.approve": "允许在此会话中控制",
   "androidDevice.autoRefresh": "自动刷新屏幕",
@@ -186,6 +187,7 @@
   "androidDevice.book": "书本",
   "androidDevice.boot": "启动模拟器",
   "androidDevice.closed": "合上",
+  "androidDevice.crown": "表冠",
   "androidDevice.enableVideo": "启用 USB 视频",
   "androidDevice.flat": "展开",
   "androidDevice.home": "主页",
@@ -209,6 +211,7 @@
   "androidDevice.screenshot": "截图",
   "androidDevice.sendTextPlaceholder": "输入文本到设备…",
   "androidDevice.shutdown": "关机",
+  "androidDevice.sideButton": "侧键",
   "androidDevice.splitHint": "在主屏幕上长按 App 图标以开启分屏浏览。",
   "androidDevice.title": "设备",
   "androidDevice.upright": "正立",
@@ -2125,5 +2128,6 @@
       "none": "无",
       "noAuditEvents": "尚无审计事件记录。"
     }
-  }
+  },
+  "androidDevice.wake": "唤醒"
 }

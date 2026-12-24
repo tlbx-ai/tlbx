@@ -30,6 +30,44 @@ public sealed partial class AndroidDeviceService
     private readonly SemaphoreSlim _androidPoseGate = new(1, 1);
     private readonly Dictionary<(string Serial, string Name), (string Mode, int Rotation)> _initialRotations = [];
 
+    private async Task DescribeAndroidDeviceAsync(AndroidDeviceInfo device, CancellationToken ct)
+    {
+        if (device.IsEmulator)
+        {
+            await DescribeEmulatorAsync(device, ct).ConfigureAwait(false);
+        }
+
+        if (_formFactors.TryGetValue(device.Serial, out var cached) &&
+            string.Equals(cached.TransportId, device.TransportId, StringComparison.Ordinal))
+        {
+            device.IsWatch = cached.IsWatch;
+            device.IsRound = cached.IsRound;
+            return;
+        }
+
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            var chars = await _adb.ShellAsync(device.Serial, "getprop ro.build.characteristics", timeout.Token).ConfigureAwait(false);
+            var isWatch = AdbWireClient.IsWatchCharacteristics(chars);
+            var isRound = false;
+            if (isWatch)
+            {
+                var displayInfo = await _adb.ShellAsync(device.Serial, "wm size; dumpsys window displays", timeout.Token).ConfigureAwait(false);
+                var (w, h) = AdbWireClient.TryParseWmSize(displayInfo);
+                isRound = AdbWireClient.IsRoundDisplayOutput(displayInfo, w, h);
+            }
+            device.IsWatch = isWatch;
+            device.IsRound = isRound;
+            _formFactors[device.Serial] = (device.TransportId, isWatch, isRound);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is AdbProtocolException or IOException or OperationCanceledException)
+        {
+            // Keep default phone/tablet form factor if the device is busy or booting.
+        }
+    }
+
     private async Task DescribeEmulatorAsync(AndroidDeviceInfo device, CancellationToken ct)
     {
         try
