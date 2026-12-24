@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   revision="1.0"
+                   schemaVersion="1.0"
+                   xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="tlbx" namespace="ai.tlbx.Policies.tlbx" />
+    <using prefix="windows" namespace="Microsoft.Policies.Windows" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <categories>
+    <category name="TlbxRoot" displayName="$(string.TlbxRoot)">
+      <parentCategory ref="windows:WindowsComponents" />
+    </category>
+    <category name="TlbxNetwork" displayName="$(string.TlbxNetwork)">
+      <parentCategory ref="TlbxRoot" />
+    </category>
+    <category name="TlbxRemote" displayName="$(string.TlbxRemote)">
+      <parentCategory ref="TlbxRoot" />
+    </category>
+    <category name="TlbxAiAgents" displayName="$(string.TlbxAiAgents)">
+      <parentCategory ref="TlbxRoot" />
+    </category>
+    <category name="TlbxSecurityAudit" displayName="$(string.TlbxSecurityAudit)">
+      <parentCategory ref="TlbxRoot" />
+    </category>
+  </categories>
+  <policies>
+    <policy name="PolicyJson" class="Machine" displayName="$(string.PolicyJson)" explainText="$(string.PolicyJson_Help)" presentation="$(presentation.PolicyJson)" key="SOFTWARE\Policies\tlbx">
+      <parentCategory ref="TlbxRoot" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <text id="PolicyJsonText" valueName="PolicyJson" required="true" maxLength="65535" />
+      </elements>
+    </policy>
+
+    <policy name="OrganizationName" class="Machine" displayName="$(string.OrganizationName)" explainText="$(string.OrganizationName_Help)" presentation="$(presentation.OrganizationName)" key="SOFTWARE\Policies\tlbx">
+      <parentCategory ref="TlbxRoot" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <text id="OrganizationNameText" valueName="OrganizationName" required="true" maxLength="128" />
+      </elements>
+    </policy>
+
+    <policy name="NetworkEgressMode" class="Machine" displayName="$(string.NetworkEgressMode)" explainText="$(string.NetworkEgressMode_Help)" presentation="$(presentation.NetworkEgressMode)" key="SOFTWARE\Policies\tlbx\Network">
+      <parentCategory ref="TlbxNetwork" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <enum id="EgressModeEnum" valueName="EgressMode" required="true">
+          <item displayName="$(string.EgressUnrestricted)"><value><string>unrestricted</string></value></item>
+          <item displayName="$(string.EgressAllowlist)"><value><string>allowlist</string></value></item>
+          <item displayName="$(string.EgressAirgapped)"><value><string>airgapped</string></value></item>
+        </enum>
+      </elements>
+    </policy>
+
+    <policy name="ForcedBindAddress" class="Machine" displayName="$(string.ForcedBindAddress)" explainText="$(string.ForcedBindAddress_Help)" presentation="$(presentation.ForcedBindAddress)" key="SOFTWARE\Policies\tlbx\Network">
+      <parentCategory ref="TlbxNetwork" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <text id="ForcedBindAddressText" valueName="ForcedBindAddress" required="true" maxLength="64" />
+      </elements>
+    </policy>
+
+    <policy name="AllowFirewallMutation" class="Machine" displayName="$(string.AllowFirewallMutation)" explainText="$(string.AllowFirewallMutation_Help)" key="SOFTWARE\Policies\tlbx\Network" valueName="AllowFirewallMutation">
+      <parentCategory ref="TlbxNetwork" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="LinkEnabled" class="Machine" displayName="$(string.LinkEnabled)" explainText="$(string.LinkEnabled_Help)" key="SOFTWARE\Policies\tlbx\Link" valueName="Enabled">
+      <parentCategory ref="TlbxRemote" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="LinkAllowedServerUrls" class="Machine" displayName="$(string.LinkAllowedServerUrls)" explainText="$(string.LinkAllowedServerUrls_Help)" presentation="$(presentation.LinkAllowedServerUrls)" key="SOFTWARE\Policies\tlbx\Link">
+      <parentCategory ref="TlbxRemote" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <text id="LinkAllowedServerUrlsText" valueName="AllowedServerUrls" required="true" maxLength="2048" />
+      </elements>
+    </policy>
+
+    <policy name="LinkAllowPeerMcpDispatch" class="Machine" displayName="$(string.LinkAllowPeerMcpDispatch)" explainText="$(string.LinkAllowPeerMcpDispatch_Help)" key="SOFTWARE\Policies\tlbx\Link" valueName="AllowPeerMcpDispatch">
+      <parentCategory ref="TlbxRemote" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="DesktopRdpEnabled" class="Machine" displayName="$(string.DesktopRdpEnabled)" explainText="$(string.DesktopRdpEnabled_Help)" key="SOFTWARE\Policies\tlbx\Desktop" valueName="RdpEnabled">
+      <parentCategory ref="TlbxRemote" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="DesktopVncEnabled" class="Machine" displayName="$(string.DesktopVncEnabled)" explainText="$(string.DesktopVncEnabled_Help)" key="SOFTWARE\Policies\tlbx\Desktop" valueName="VncEnabled">
+      <parentCategory ref="TlbxRemote" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="ShareEnabled" class="Machine" displayName="$(string.ShareEnabled)" explainText="$(string.ShareEnabled_Help)" key="SOFTWARE\Policies\tlbx\Share" valueName="Enabled">
+      <parentCategory ref="TlbxRemote" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="AgentsAllowYoloMode" class="Machine" displayName="$(string.AgentsAllowYoloMode)" explainText="$(string.AgentsAllowYoloMode_Help)" key="SOFTWARE\Policies\tlbx\Agents" valueName="AllowYoloMode">
+      <parentCategory ref="TlbxAiAgents" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="ComputerUseEnabled" class="Machine" displayName="$(string.ComputerUseEnabled)" explainText="$(string.ComputerUseEnabled_Help)" key="SOFTWARE\Policies\tlbx\ComputerUse" valueName="Enabled">
+      <parentCategory ref="TlbxAiAgents" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="AiAllowPersonalApiKeys" class="Machine" displayName="$(string.AiAllowPersonalApiKeys)" explainText="$(string.AiAllowPersonalApiKeys_Help)" key="SOFTWARE\Policies\tlbx\Ai" valueName="AllowPersonalApiKeys">
+      <parentCategory ref="TlbxAiAgents" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="VaultEnabled" class="Machine" displayName="$(string.VaultEnabled)" explainText="$(string.VaultEnabled_Help)" key="SOFTWARE\Policies\tlbx\Vault" valueName="Enabled">
+      <parentCategory ref="TlbxSecurityAudit" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="ModsEnabled" class="Machine" displayName="$(string.ModsEnabled)" explainText="$(string.ModsEnabled_Help)" key="SOFTWARE\Policies\tlbx\Mods" valueName="Enabled">
+      <parentCategory ref="TlbxSecurityAudit" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+
+    <policy name="UpdatesMode" class="Machine" displayName="$(string.UpdatesMode)" explainText="$(string.UpdatesMode_Help)" presentation="$(presentation.UpdatesMode)" key="SOFTWARE\Policies\tlbx\Updates">
+      <parentCategory ref="TlbxSecurityAudit" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <enum id="UpdatesModeEnum" valueName="Mode" required="true">
+          <item displayName="$(string.UpdatesOnline)"><value><string>online</string></value></item>
+          <item displayName="$(string.UpdatesMirror)"><value><string>mirror</string></value></item>
+          <item displayName="$(string.UpdatesDisabled)"><value><string>disabled</string></value></item>
+        </enum>
+      </elements>
+    </policy>
+
+    <policy name="AuditEnabled" class="Machine" displayName="$(string.AuditEnabled)" explainText="$(string.AuditEnabled_Help)" key="SOFTWARE\Policies\tlbx\Audit" valueName="Enabled">
+      <parentCategory ref="TlbxSecurityAudit" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+  </policies>
+</policyDefinitions>

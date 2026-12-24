@@ -276,6 +276,8 @@ internal sealed class TlbxMcpDiscoverTool : McpServerTool
 
         var matched = new List<TlbxMcpCatalog.CatalogEntry>();
         var unknownTools = new JsonArray();
+        var policy = services.GetService<Policy.EffectivePolicyService>();
+        bool IsAllowedByPolicy(string toolName) => policy is not { IsCorporateManaged: true } || policy.EvaluateMcpTool(toolName).Allowed;
 
         if (requestedTools is { Count: > 0 })
         {
@@ -283,7 +285,7 @@ internal sealed class TlbxMcpDiscoverTool : McpServerTool
             foreach (var name in requestedTools)
             {
                 if (!seen.Add(name)) continue;
-                if (_catalog.TryGetSubtool(name, out var entry))
+                if (_catalog.TryGetSubtool(name, out var entry) && IsAllowedByPolicy(entry.Name))
                 {
                     if ((domain is null || string.Equals(entry.Domain, domain, StringComparison.Ordinal))
                         && MatchesQuery(entry, query))
@@ -301,6 +303,8 @@ internal sealed class TlbxMcpDiscoverTool : McpServerTool
         {
             foreach (var entry in _catalog.Subtools)
             {
+                if (!IsAllowedByPolicy(entry.Name))
+                    continue;
                 if (domain is not null && !string.Equals(entry.Domain, domain, StringComparison.Ordinal))
                     continue;
                 if (!MatchesQuery(entry, query))
@@ -419,6 +423,17 @@ internal sealed class TlbxMcpCallTool : McpServerTool
         var subtoolName = toolVal.GetString()!.Trim();
         if (string.Equals(subtoolName, ToolName, StringComparison.Ordinal))
             return McpApiResult.Error("TLBX_MCP_INVALID_ARGUMENT", "Recursive tool_call is not allowed.");
+        var policy = services.GetService<Policy.EffectivePolicyService>();
+        if (policy is { IsCorporateManaged: true })
+        {
+            var decision = policy.EvaluateMcpTool(subtoolName);
+            if (!decision.Allowed)
+            {
+                services.GetService<Audit.AuditLogService>()?.Record(
+                    "mcp", "mcp.subtool.deny", "deny", actor: "mcp", policyKey: decision.PolicyKey, target: subtoolName, detail: decision.Reason);
+                return McpApiResult.Error("TLBX_POLICY_DENIED", decision.Reason);
+            }
+        }
         if (!_catalog.TryGetCallable(subtoolName, out var target))
             return McpApiResult.Error("TLBX_MCP_UNKNOWN_TOOL", "Unknown tlbx subtool '" + subtoolName + "'. Call tools_discover to inspect available subtools.");
 

@@ -2100,5 +2100,30 @@
   "onboarding.shortcutCommandPalette": "Palette de commandes et recherche",
   "onboarding.shortcutNewSession": "Nouvelle session terminal ou agent",
   "onboarding.shortcutClosePanels": "Fermer le panneau ou dialogue actif",
-  "onboarding.linkHint": "Besoin d’un accès distant chiffré ? Configurez tlbx Link maintenant ou dans Paramètres → Link."
+  "onboarding.linkHint": "Besoin d’un accès distant chiffré ? Configurez tlbx Link maintenant ou dans Paramètres → Link.",
+  "auth": {
+    "signInWithSso": "Se connecter avec SSO",
+    "signInWithProvider": "Se connecter avec {provider}",
+    "or": "ou"
+  },
+  "settings": {
+    "policy": {
+      "title": "Politique d'organisation",
+      "subtitle": "Cette installation est gérée par une politique d'entreprise imposée par le système. Les paramètres verrouillés ne peuvent pas être modifiés localement.",
+      "organization": "Organisation",
+      "profile": "Profil",
+      "source": "Source de la politique",
+      "egressMode": "Sortie réseau",
+      "auditLog": "Journal d'audit",
+      "disabledCapabilities": "Fonctionnalités désactivées",
+      "viewEffectiveJson": "Afficher la politique effective (JSON)",
+      "recentAuditEvents": "Événements d'audit récents",
+      "managedBy": "Géré par",
+      "sectionDisabled": "Désactivé par la politique de {org}.",
+      "auditEnabled": "Activé (métadonnées uniquement)",
+      "disabled": "Désactivé",
+      "none": "Aucune",
+      "noAuditEvents": "Aucun événement d'audit enregistré pour le moment."
+    }
+  }
 }

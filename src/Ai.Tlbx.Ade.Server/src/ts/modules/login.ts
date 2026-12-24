@@ -49,7 +49,8 @@ export async function initLoginPage(): Promise<void> {
   await initI18n();
   if (viaLink) return;
 
-  if (certInfoDiv) void loadCertificateInfo(certInfoDiv);
+  if (certInfoDiv) void loadCertificateInfo(certInfoDiv, form, errorDiv);
+  showOidcRedirectError(errorDiv);
   const copyButton = document.getElementById('cert-copy-btn');
   copyButton?.addEventListener('click', () => {
     const fingerprint = document.getElementById('cert-fingerprint')?.textContent ?? '';
@@ -129,9 +130,59 @@ function showError(errorDiv: HTMLElement, msg: string): void {
   errorDiv.classList.remove('hidden');
 }
 
-async function loadCertificateInfo(certInfoDiv: HTMLElement): Promise<void> {
+interface OidcLoginConfig {
+  enabled?: boolean;
+  providerName?: string | null;
+  allowLocalPasswordFallback?: boolean;
+}
+
+function showOidcRedirectError(errorDiv: HTMLElement): void {
+  const oidcError = new URLSearchParams(window.location.search).get('oidc_error');
+  if (oidcError) {
+    showError(errorDiv, oidcError);
+  }
+}
+
+function applyOidcLoginConfig(
+  oidc: OidcLoginConfig | null | undefined,
+  form: HTMLFormElement,
+  errorDiv: HTMLElement,
+): void {
+  if (!oidc?.enabled) return;
+
+  const oidcSection = document.getElementById('oidc-login-section');
+  const oidcBtn = document.getElementById('oidc-login-btn');
+  const oidcDivider = document.getElementById('oidc-login-divider');
+  oidcSection?.classList.remove('hidden');
+
+  if (oidcBtn && oidc.providerName) {
+    oidcBtn.textContent = t('auth.signInWithProvider', 'Sign in with {provider}').replace(
+      '{provider}',
+      oidc.providerName,
+    );
+  }
+
+  if (oidc.allowLocalPasswordFallback === false) {
+    form.classList.add('hidden');
+  } else {
+    oidcDivider?.classList.remove('hidden');
+  }
+
+  if (errorDiv.textContent) {
+    errorDiv.classList.remove('hidden');
+  }
+}
+
+async function loadCertificateInfo(
+  certInfoDiv: HTMLElement,
+  form: HTMLFormElement,
+  errorDiv: HTMLElement,
+): Promise<void> {
   try {
     const { data } = await getBootstrapLogin();
+    const oidc = (data as (typeof data & { oidc?: OidcLoginConfig | null }) | undefined)?.oidc;
+    applyOidcLoginConfig(oidc, form, errorDiv);
+
     if (!data?.certificate?.fingerprint) throw new Error('Certificate unavailable');
 
     // Format fingerprint with colons every 2 chars

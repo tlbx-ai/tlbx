@@ -15,6 +15,8 @@
   ·
   <a href="#private-remote-access"><strong>tlbx Link</strong></a>
   ·
+  <a href="#enterprise-and-corporate-guardrails"><strong>Enterprise</strong></a>
+  ·
   <a href="https://tlbx.ai/security"><strong>Security</strong></a>
   ·
   <a href="https://tlbx.ai/features"><strong>All features</strong></a>
@@ -137,6 +139,22 @@ Link v3 is zero-knowledge: all admin, device and pairing keys are forged locally
 4. **Manage access:** View all connected computers and **Trusted Devices & Sessions** (with browser/OS, last seen time, IP and location) and revoke any lost computer, browser or temporary session immediately.
 
 You can also connect directly over a trusted LAN, [Tailscale](https://tailscale.com/), WireGuard, Cloudflare Tunnel or nginx/Caddy with HTTPS and password authentication enabled.
+
+## Enterprise and corporate guardrails
+
+tlbx defaults to single-user (**pedestrian**) mode with zero corporate UI or extra restrictions. Organizations can opt in to **Corporate Mode** at install time or via OS-protected administrator policies:
+
+- **OS-enforced, tamper-resistant policy stores:** Reads exclusively from `HKLM\SOFTWARE\Policies\tlbx` (Windows GPO ADMX/ADML & Intune), `/Library/Managed Preferences/ai.tlbx.ade.plist` (macOS MDM `.mobileconfig`), or root-owned `0644` `/etc/tlbx/policy.json` (Linux). Malformed, tampered, or invalidly signed policies fail closed with exit code `78` (`EX_CONFIG`).
+- **Four-layer enforcement:** Enforced independently at startup/DI (disabled services never open sockets; forced bind address/port), HTTP/WebSocket middleware and `/api/settings` (`403 TLBX_POLICY_DENIED`), MCP tool discovery and invocation (`tools/list`, `tools_discover`, `tools/call`), and read-only locked UI controls.
+- **Granular capability & DLP guardrails:** Air-gap egress mode, Link server URL/scope pinning (block `lnk.tlbx.ai`, pin internal `lnk.corp.internal`, force Peer MCP Dispatch off), kill-switches for RDP, VNC, Share Links, Computer Use, Elevated/Sudo, Vault, UI Mods, Voice and self-updates, loopback-only WebPreview SSRF guard, File DLP (`allowedRoots` + blocked globs like `*.pem`, `*.key`, `.env*`), and blocking unattended `--yolo` agent flags.
+- **Enterprise identity & PKI:** Native AOT OpenID Connect (Authorization Code + PKCE for Entra ID, Okta, Keycloak) with group/email claims, expiring API keys, Windows Certificate Store (`LocalMachine\My`) or PEM file TLS, and optional TLS 1.3 minimum.
+- **GDPR & Betriebsrat-safe structured audit log:** Accountability metadata only (`audit.logTerminalInput = false` by default — terminal keystrokes are never logged), automatic secret redaction, rotating JSONL files, Windows Event Log, stdout JSON, and RFC 5424 Syslog forwarding.
+- **Opt-in corporate install (default OFF):**
+  - Windows MSI: `msiexec /i tlbx-setup-win-x64.msi /qn CORPORATE_MODE=1 POLICY_PROFILE=airgapped ORG_NAME="Acme Corp"`
+  - PowerShell / Shell: `install.ps1 -SystemMode -CorporateMode -CorporateProfile workstation-ai` or `install.sh --system --corporate --corporate-profile airgapped`
+  - Inspect active policy anytime with `tlbx-server --policy-status` or `tlbx-server --policy-dump`.
+
+See the **[Enterprise Administration Guide & CISO Trust Pack](docs/enterprise/README.md)** and ready-to-deploy GPO/MDM/systemd templates and starter profiles in **[`deploy/enterprise/`](deploy/enterprise/)**.
 
 > [!IMPORTANT]
 > Repositories, credentials and processes stay on your host. Coding agents may send prompts and context to their configured model provider according to that provider's terms.

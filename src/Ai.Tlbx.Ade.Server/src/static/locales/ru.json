@@ -2100,5 +2100,30 @@
   "onboarding.shortcutCommandPalette": "Палитра команд и поиск настроек",
   "onboarding.shortcutNewSession": "Новая сессия терминала или агента",
   "onboarding.shortcutClosePanels": "Закрыть активную панель или окно",
-  "onboarding.linkHint": "Нужен зашифрованный удалённый доступ? Настройте tlbx Link сейчас или позже в Настройки → Link."
+  "onboarding.linkHint": "Нужен зашифрованный удалённый доступ? Настройте tlbx Link сейчас или позже в Настройки → Link.",
+  "auth": {
+    "signInWithSso": "Войти через SSO",
+    "signInWithProvider": "Войти через {provider}",
+    "or": "или"
+  },
+  "settings": {
+    "policy": {
+      "title": "Политика организации",
+      "subtitle": "Эта установка управляется корпоративной политикой на уровне ОС. Заблокированные параметры нельзя изменить локально.",
+      "organization": "Организация",
+      "profile": "Профиль",
+      "source": "Источник политики",
+      "egressMode": "Исходящий трафик",
+      "auditLog": "Журнал аудита",
+      "disabledCapabilities": "Отключённые функции",
+      "viewEffectiveJson": "Показать JSON активной политики",
+      "recentAuditEvents": "Недавние события аудита",
+      "managedBy": "Управляется:",
+      "sectionDisabled": "Отключено политикой {org}.",
+      "auditEnabled": "Включено (только метаданные)",
+      "disabled": "Отключено",
+      "none": "Нет",
+      "noAuditEvents": "События аудита ещё не записаны."
+    }
+  }
 }

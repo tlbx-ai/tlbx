@@ -2100,5 +2100,30 @@
   "onboarding.shortcutCommandPalette": "コマンドパレットと設定検索",
   "onboarding.shortcutNewSession": "新しいターミナルまたはエージェントセッション",
   "onboarding.shortcutClosePanels": "アクティブなパネルやダイアログを閉じる",
-  "onboarding.linkHint": "他のデバイスから暗号化リモートアクセスする場合は、今すぐまたは設定 → Link から設定できます。"
+  "onboarding.linkHint": "他のデバイスから暗号化リモートアクセスする場合は、今すぐまたは設定 → Link から設定できます。",
+  "auth": {
+    "signInWithSso": "SSO でサインイン",
+    "signInWithProvider": "{provider} でサインイン",
+    "or": "または"
+  },
+  "settings": {
+    "policy": {
+      "title": "組織ポリシー",
+      "subtitle": "このインストールは OS で強制される企業ポリシーによって管理されています。ロックされた設定はローカルで変更できません。",
+      "organization": "組織",
+      "profile": "プロファイル",
+      "source": "ポリシーソース",
+      "egressMode": "ネットワーク送信",
+      "auditLog": "監査ログ",
+      "disabledCapabilities": "無効化された機能",
+      "viewEffectiveJson": "有効なポリシー JSON を表示",
+      "recentAuditEvents": "最近の監査イベント",
+      "managedBy": "管理元:",
+      "sectionDisabled": "{org} のポリシーにより無効化されています。",
+      "auditEnabled": "有効（メタデータのみ）",
+      "disabled": "無効",
+      "none": "なし",
+      "noAuditEvents": "監査イベントはまだ記録されていません。"
+    }
+  }
 }

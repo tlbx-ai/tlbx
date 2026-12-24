@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
+using Ai.Tlbx.Ade.Server.Services.Policy;
+using Ai.Tlbx.Ade.Server.Services.Audit;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -55,12 +57,27 @@ internal static class TlbxMcpEndpoints
           {
               ct.ThrowIfCancellationRequested();
               var cat = request.Services!.GetRequiredService<TlbxMcpCatalog>();
-              return ValueTask.FromResult(new ListToolsResult { Tools = [.. cat.Tier1Tools] });
+              var policy = request.Services!.GetService<EffectivePolicyService>();
+              var tools = policy is { IsCorporateManaged: true }
+                  ? cat.Tier1Tools.Where(t => policy.EvaluateMcpTool(t.Name).Allowed).ToList()
+                  : [.. cat.Tier1Tools];
+              return ValueTask.FromResult(new ListToolsResult { Tools = tools });
           })
           .WithCallToolHandler(async (request, ct) =>
           {
               var cat = request.Services!.GetRequiredService<TlbxMcpCatalog>();
               var name = request.Params?.Name;
+              var policy = request.Services!.GetService<EffectivePolicyService>();
+              if (policy is { IsCorporateManaged: true } && !string.IsNullOrWhiteSpace(name))
+              {
+                  var decision = policy.EvaluateMcpTool(name);
+                  if (!decision.Allowed)
+                  {
+                      request.Services!.GetService<AuditLogService>()?.Record(
+                          "mcp", "mcp.tool.deny", "deny", actor: "mcp", policyKey: decision.PolicyKey, target: name, detail: decision.Reason);
+                      return McpApiResult.Error("TLBX_POLICY_DENIED", decision.Reason);
+                  }
+              }
               if (string.IsNullOrWhiteSpace(name) || !cat.TryGetCallable(name, out var tool))
               {
                   return McpApiResult.Error("TLBX_MCP_UNKNOWN_TOOL", "Unknown tlbx tool '" + (name ?? "") + "'. Call tools_discover to inspect available subtools.");

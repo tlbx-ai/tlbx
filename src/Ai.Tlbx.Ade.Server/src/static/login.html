@@ -54,6 +54,13 @@
             </div>
         </div>
 
+            <div id="oidc-login-section" class="oidc-login-section hidden">
+                <a id="oidc-login-btn" href="/api/auth/oidc/login" class="login-btn oidc-login-btn" data-i18n="auth.signInWithSso">Sign in with SSO</a>
+                <div id="oidc-login-divider" class="oidc-login-divider hidden">
+                    <span data-i18n="auth.or">or</span>
+                </div>
+            </div>
+
             <form id="login-form" class="login-form" method="post">
                 <input type="text" name="username" autocomplete="username" tabindex="-1" style="position:absolute;left:-9999px;opacity:0" aria-hidden="true" />
                 <div class="form-group">

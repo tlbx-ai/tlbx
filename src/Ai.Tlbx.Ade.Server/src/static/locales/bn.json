@@ -2100,5 +2100,30 @@
   "onboarding.shortcutCommandPalette": "কমান্ড প্যালেট ও সেটিংস অনুসন্ধান",
   "onboarding.shortcutNewSession": "নতুন টার্মিনাল বা এজেন্ট সেশন",
   "onboarding.shortcutClosePanels": "সক্রিয় প্যানেল বা ডায়ালগ বন্ধ করুন",
-  "onboarding.linkHint": "অন্য ডিভাইস থেকে এনক্রিপ্টেড রিমোট অ্যাক্সেস চান? এখনই বা Settings → Link থেকে সেট আপ করুন।"
+  "onboarding.linkHint": "অন্য ডিভাইস থেকে এনক্রিপ্টেড রিমোট অ্যাক্সেস চান? এখনই বা Settings → Link থেকে সেট আপ করুন।",
+  "auth": {
+    "signInWithSso": "SSO দিয়ে সাইন ইন করুন",
+    "signInWithProvider": "{provider} দিয়ে সাইন ইন করুন",
+    "or": "অথবা"
+  },
+  "settings": {
+    "policy": {
+      "title": "প্রতিষ্ঠানের নীতি",
+      "subtitle": "এই ইনস্টলেশনটি OS-প্রয়োগকৃত এন্টারপ্রাইজ নীতি দ্বারা পরিচালিত। লক করা সেটিংস স্থানীয়ভাবে পরিবর্তন করা যাবে না।",
+      "organization": "প্রতিষ্ঠান",
+      "profile": "প্রোফাইল",
+      "source": "নীতির উৎস",
+      "egressMode": "নেটওয়ার্ক ইগ্রেস",
+      "auditLog": "অডিট লগ",
+      "disabledCapabilities": "নিষ্ক্রিয় সুবিধাসমূহ",
+      "viewEffectiveJson": "কার্যকর নীতি JSON দেখুন",
+      "recentAuditEvents": "সাম্প্রতিক অডিট ইভেন্ট",
+      "managedBy": "পরিচালনাকারী:",
+      "sectionDisabled": "{org} নীতি দ্বারা নিষ্ক্রিয়।",
+      "auditEnabled": "সক্রিয় (শুধুমাত্র মেটাডেটা)",
+      "disabled": "নিষ্ক্রিয়",
+      "none": "কোনোটিই নয়",
+      "noAuditEvents": "এখনো কোনো অডিট ইভেন্ট রেকর্ড হয়নি।"
+    }
+  }
 }

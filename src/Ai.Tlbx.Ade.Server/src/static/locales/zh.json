@@ -2100,5 +2100,30 @@
   "onboarding.shortcutCommandPalette": "命令面板与设置搜索",
   "onboarding.shortcutNewSession": "新建终端或代理会话",
   "onboarding.shortcutClosePanels": "关闭当前面板或对话框",
-  "onboarding.linkHint": "需要跨设备加密远程访问？可立即设置或稍后前往 设置 → Link 配置。"
+  "onboarding.linkHint": "需要跨设备加密远程访问？可立即设置或稍后前往 设置 → Link 配置。",
+  "auth": {
+    "signInWithSso": "使用 SSO 登录",
+    "signInWithProvider": "使用 {provider} 登录",
+    "or": "或"
+  },
+  "settings": {
+    "policy": {
+      "title": "组织策略",
+      "subtitle": "此安装由操作系统强制执行的企业策略管理。锁定的设置无法在本地更改。",
+      "organization": "组织",
+      "profile": "配置文件",
+      "source": "策略来源",
+      "egressMode": "网络出站",
+      "auditLog": "审计日志",
+      "disabledCapabilities": "已禁用的功能",
+      "viewEffectiveJson": "查看生效策略 JSON",
+      "recentAuditEvents": "最近审计事件",
+      "managedBy": "管理者：",
+      "sectionDisabled": "已被 {org} 策略禁用。",
+      "auditEnabled": "已启用（仅元数据）",
+      "disabled": "已禁用",
+      "none": "无",
+      "noAuditEvents": "尚无审计事件记录。"
+    }
+  }
 }

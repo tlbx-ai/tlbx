@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "enforced": true,
+  "organizationName": "Corporate IT",
+  "profileName": "agentic-lab",
+  "policyVersion": "1.0.0",
+  "network": {
+    "egressMode": "unrestricted",
+    "forcedBindAddress": "127.0.0.1",
+    "allowFirewallMutation": false
+  },
+  "tls": {
+    "certificateSource": "auto",
+    "allowSelfSignedGeneration": true,
+    "minTlsVersion": "1.2"
+  },
+  "link": {
+    "enabled": false,
+    "allowQrPairing": false,
+    "allowPeerMcpDispatch": false,
+    "allowIncomingTunnels": false,
+    "allowOutgoingTunnels": false
+  },
+  "auth": {
+    "mode": "local",
+    "allowLocalPasswordFallback": true,
+    "allowApiKeys": true,
+    "apiKeyMaxTtlDays": 30,
+    "sessionMaxLifetimeMinutes": 480,
+    "idleTimeoutMinutes": 60
+  },
+  "share": { "enabled": false, "allowInteractive": false },
+  "agents": {
+    "enabled": true,
+    "allowYoloMode": false,
+    "allowAutomationSchedules": true,
+    "allowBench": true,
+    "allowActionGraphs": true
+  },
+  "mcp": {
+    "enabled": true,
+    "allowCrossSessionControl": true,
+    "allowWorkflowScripts": true,
+    "disabledTools": ["computer_use*", "elevated*", "share*"]
+  },
+  "ai": {
+    "voiceEnabled": false,
+    "allowPersonalApiKeys": false,
+    "allowPromptSuggestions": true
+  },
+  "computerUse": { "enabled": false },
+  "elevated": { "enabled": false, "allowStoredSudoPassword": false },
+  "desktop": { "rdpEnabled": false, "vncEnabled": false },
+  "mobileLab": { "enabled": false },
+  "files": {
+    "browserEnabled": true,
+    "allowDownload": true,
+    "allowUpload": true,
+    "blockedPathGlobs": ["*.pem", "*.pfx", "*.p12", "*.key", ".env", ".env.*", "id_rsa*", "id_ed25519*"]
+  },
+  "clipboard": { "allowServerWrite": true },
+  "webPreview": { "enabled": true, "loopbackOnly": true },
+  "vault": { "enabled": false },
+  "mods": { "enabled": true, "allowScriptMods": false, "allowRemoteAssetFetch": false },
+  "updates": {
+    "mode": "disabled",
+    "allowedChannels": ["stable"],
+    "allowHarnessAutoUpdate": false
+  },
+  "audit": {
+    "enabled": true,
+    "logTerminalInput": false,
+    "retentionDays": 90,
+    "windowsEventLog": true,
+    "allowUiAuditViewer": true
+  }
+}

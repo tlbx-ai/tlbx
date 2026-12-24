@@ -24,6 +24,7 @@ using Ai.Tlbx.Ade.Server.Models.Mods;
 using Ai.Tlbx.Ade.Server.Services.Git;
 using Ai.Tlbx.Ade.Server.Services.Security;
 using Ai.Tlbx.Ade.Server.Services.Bench;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 namespace Ai.Tlbx.Ade.Server.Services;
 
 [JsonSerializable(typeof(BenchItem))]
@@ -76,6 +77,9 @@ namespace Ai.Tlbx.Ade.Server.Services;
 // --- Bootstrap & System ---
 [JsonSerializable(typeof(BootstrapResponse))]
 [JsonSerializable(typeof(BootstrapLoginResponse))]
+[JsonSerializable(typeof(OidcLoginStatusDto))]
+[JsonSerializable(typeof(EnterprisePolicyPublic))]
+[JsonSerializable(typeof(PolicyDeniedResponse))]
 [JsonSerializable(typeof(FeatureFlags))]
 [JsonSerializable(typeof(SystemResponse))]
 [JsonSerializable(typeof(SystemHealth))]

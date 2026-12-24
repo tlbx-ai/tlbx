@@ -32,6 +32,7 @@ import { beginServerRestartLifecycle } from '../updating';
 import { bindTerminalLinkSecuritySetting } from '../terminal/linkConfirmation';
 import { bindRdpSettingsPanel } from '../sidebar/rdpSettings';
 import { initSessionWorkspace } from './sessionWorkspace';
+import { applyEnterprisePolicyLocks } from './policyLocks';
 
 const log = createLogger('settings');
 let releaseBackButtonLayer: (() => void) | null = null;
@@ -93,6 +94,7 @@ export function openSettings(): void {
   void fetchFirewallRuleStatus();
   void fetchApiKeys();
   void refreshSudoPasswordSettings();
+  applyEnterprisePolicyLocks();
 }
 
 function bindRunOnboardingButton(): void {

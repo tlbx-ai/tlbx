@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Server.Models.Security;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 using Ai.Tlbx.Ade.Server.Services.Secrets;
 using Ai.Tlbx.Ade.Server.Settings;
 
@@ -17,14 +18,19 @@ public sealed class ApiKeyService
 
     private readonly SettingsService _settingsService;
     private readonly TimeProvider _timeProvider;
+    private readonly EffectivePolicyService _policy;
     private readonly Lock _lock = new();
 
     internal event Action<string>? ApiKeyRevoked;
 
-    public ApiKeyService(SettingsService settingsService, TimeProvider? timeProvider = null)
+    public ApiKeyService(
+        SettingsService settingsService,
+        TimeProvider? timeProvider = null,
+        EffectivePolicyService? policy = null)
     {
         _settingsService = settingsService;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _policy = policy ?? EffectivePolicyService.CreateUnrestricted();
     }
 
     public ApiKeyListResponse ListApiKeys()
@@ -44,6 +50,11 @@ public sealed class ApiKeyService
 
     public CreateApiKeyResponse CreateApiKey(string? name)
     {
+        if (_policy.IsCorporateManaged && !_policy.Policy.Auth.AllowApiKeys)
+        {
+            throw new UnauthorizedAccessException("Creating API keys is disabled by organization policy.");
+        }
+
         lock (_lock)
         {
             var trimmedName = NormalizeName(name);
@@ -103,6 +114,12 @@ public sealed class ApiKeyService
 
     public bool TryValidateApiKey(string? token, out ApiKeyInfoResponse? apiKey)
     {
+        if (_policy.IsCorporateManaged && !_policy.Policy.Auth.AllowApiKeys)
+        {
+            apiKey = null;
+            return false;
+        }
+
         lock (_lock)
         {
             apiKey = null;
@@ -123,6 +140,14 @@ public sealed class ApiKeyService
                 return false;
             }
 
+            var now = _timeProvider.GetUtcNow();
+            if (_policy.IsCorporateManaged &&
+                _policy.Policy.Auth.ApiKeyMaxTtlDays is { } maxTtlDays &&
+                now - record.CreatedAtUtc > TimeSpan.FromDays(maxTtlDays))
+            {
+                return false;
+            }
+
             var expected = Encoding.UTF8.GetBytes(record.SecretHash);
             var actual = Encoding.UTF8.GetBytes(ComputeSecretHash(secret));
             if (!CryptographicOperations.FixedTimeEquals(expected, actual))
@@ -130,7 +155,6 @@ public sealed class ApiKeyService
                 return false;
             }
 
-            var now = _timeProvider.GetUtcNow();
             if (record.LastUsedAtUtc is null || now - record.LastUsedAtUtc.Value >= LastUsedWriteInterval)
             {
                 record.LastUsedAtUtc = now;
