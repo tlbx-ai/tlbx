@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key>
+      <string>ai.tlbx.ade</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadIdentifier</key>
+      <string>ai.tlbx.ade.enterprise.policy</string>
+      <key>PayloadUUID</key>
+      <string>C8F2E4A1-5B90-4D3E-9E12-7A4B9C6D1E2F</string>
+      <key>PayloadDisplayName</key>
+      <string>tlbx Enterprise Policy</string>
+      <key>PayloadDescription</key>
+      <string>OS-enforced enterprise guardrails for tlbx (/Library/Managed Preferences/ai.tlbx.ade.plist).</string>
+      <key>SchemaVersion</key>
+      <integer>1</integer>
+      <key>Enforced</key>
+      <true/>
+      <key>OrganizationName</key>
+      <string>Corporate IT</string>
+      <key>ProfileName</key>
+      <string>workstation-ai</string>
+      <key>PolicyJson</key>
+      <string>{"schemaVersion":1,"enforced":true,"organizationName":"Corporate IT","profileName":"workstation-ai","network":{"egressMode":"allowlist","forcedBindAddress":"127.0.0.1","allowFirewallMutation":false},"link":{"enabled":false,"allowQrPairing":false,"allowPeerMcpDispatch":false,"allowIncomingTunnels":false,"allowOutgoingTunnels":false},"share":{"enabled":false,"allowInteractive":false},"agents":{"enabled":true,"allowYoloMode":false,"allowAutomationSchedules":false},"computerUse":{"enabled":false},"desktop":{"rdpEnabled":false,"vncEnabled":false},"mobileLab":{"enabled":false},"vault":{"enabled":false},"mods":{"enabled":false,"allowScriptMods":false,"allowRemoteAssetFetch":false},"webPreview":{"enabled":true,"loopbackOnly":true},"updates":{"mode":"disabled","allowedChannels":["stable"],"allowHarnessAutoUpdate":false},"audit":{"enabled":true,"logTerminalInput":false}}</string>
+    </dict>
+  </array>
+  <key>PayloadDisplayName</key>
+  <string>tlbx Enterprise Guardrails</string>
+  <key>PayloadIdentifier</key>
+  <string>ai.tlbx.ade.enterprise.profile</string>
+  <key>PayloadOrganization</key>
+  <string>Corporate IT</string>
+  <key>PayloadRemovalDisallowed</key>
+  <true/>
+  <key>PayloadScope</key>
+  <string>System</string>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadUUID</key>
+  <string>9A1B2C3D-4E5F-4A6B-8C7D-1E2F3A4B5C6D</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+</dict>
+</plist>

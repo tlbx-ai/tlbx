@@ -2,6 +2,7 @@ using Ai.Tlbx.Ade.Server.Models.Auth;
 using Ai.Tlbx.Ade.Server.Models.Certificates;
 using Ai.Tlbx.Ade.Server.Models.Sessions;
 using Ai.Tlbx.Ade.Server.Models.Update;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Models.System;
@@ -93,11 +94,27 @@ public sealed class BootstrapResponse
     /// Whether the running binary has a valid code signature (Authenticode on Windows, codesign on macOS)
     /// </summary>
     public bool CodeSigned { get; init; }
+
+    /// <summary>
+    /// Enterprise policy metadata (IsCorporateManaged=false in pedestrian mode)
+    /// </summary>
+    public EnterprisePolicyPublic Policy { get; init; } = new();
+}
+
+/// <summary>
+/// Public OIDC SSO metadata exposed to the login page when enterprise OIDC is enabled.
+/// </summary>
+public sealed class OidcLoginStatusDto
+{
+    public bool Enabled { get; init; }
+    public string? ProviderName { get; init; }
+    public string? OrganizationName { get; init; }
+    public bool AllowLocalPasswordFallback { get; init; } = true;
 }
 
 /// <summary>
 /// Minimal bootstrap data for login page (GET /api/bootstrap/login).
-/// Only includes certificate info needed for TOFU display.
+/// Only includes certificate info needed for TOFU display and optional OIDC SSO metadata.
 /// </summary>
 public sealed class BootstrapLoginResponse
 {
@@ -105,4 +122,9 @@ public sealed class BootstrapLoginResponse
     /// Certificate info for TOFU display
     /// </summary>
     public CertificateInfoResponse? Certificate { get; init; }
+
+    /// <summary>
+    /// Enterprise OIDC SSO configuration for login page (null in pedestrian mode)
+    /// </summary>
+    public OidcLoginStatusDto? Oidc { get; init; }
 }

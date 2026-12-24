@@ -2100,5 +2100,30 @@
   "onboarding.shortcutCommandPalette": "Paleta de comandos y búsqueda de ajustes",
   "onboarding.shortcutNewSession": "Nueva sesión de terminal o agente",
   "onboarding.shortcutClosePanels": "Cerrar panel o diálogo activo",
-  "onboarding.linkHint": "¿Quieres acceso remoto cifrado desde otros dispositivos? Configura tlbx Link ahora o en Ajustes → Link."
+  "onboarding.linkHint": "¿Quieres acceso remoto cifrado desde otros dispositivos? Configura tlbx Link ahora o en Ajustes → Link.",
+  "auth": {
+    "signInWithSso": "Iniciar sesión con SSO",
+    "signInWithProvider": "Iniciar sesión con {provider}",
+    "or": "o"
+  },
+  "settings": {
+    "policy": {
+      "title": "Política de la organización",
+      "subtitle": "Esta instalación está administrada por una política empresarial aplicada por el sistema operativo. Los ajustes bloqueados no se pueden cambiar localmente.",
+      "organization": "Organización",
+      "profile": "Perfil",
+      "source": "Origen de la política",
+      "egressMode": "Salida de red",
+      "auditLog": "Registro de auditoría",
+      "disabledCapabilities": "Funciones deshabilitadas",
+      "viewEffectiveJson": "Ver JSON de política efectiva",
+      "recentAuditEvents": "Eventos recientes de auditoría",
+      "managedBy": "Administrado por",
+      "sectionDisabled": "Deshabilitado por la política de {org}.",
+      "auditEnabled": "Habilitado (solo metadatos)",
+      "disabled": "Deshabilitado",
+      "none": "Ninguna",
+      "noAuditEvents": "Aún no se han registrado eventos de auditoría."
+    }
+  }
 }

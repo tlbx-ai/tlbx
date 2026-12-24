@@ -2100,5 +2100,30 @@
   "onboarding.shortcutCommandPalette": "कमांड पैलेट और सेटिंग्स खोज",
   "onboarding.shortcutNewSession": "नया टर्मिनल या एजेंट सत्र",
   "onboarding.shortcutClosePanels": "सक्रिय पैनल या डायलॉग बंद करें",
-  "onboarding.linkHint": "अन्य डिवाइस से एन्क्रिप्टेड रिमोट एक्सेस चाहिए? अभी या Settings → Link में सेट अप करें।"
+  "onboarding.linkHint": "अन्य डिवाइस से एन्क्रिप्टेड रिमोट एक्सेस चाहिए? अभी या Settings → Link में सेट अप करें।",
+  "auth": {
+    "signInWithSso": "SSO से साइन इन करें",
+    "signInWithProvider": "{provider} से साइन इन करें",
+    "or": "या"
+  },
+  "settings": {
+    "policy": {
+      "title": "संगठन नीति",
+      "subtitle": "यह इंस्टॉलेशन OS-लागू एंटरप्राइज़ नीति द्वारा प्रबंधित है। लॉक की गई सेटिंग्स स्थानीय रूप से नहीं बदली जा सकतीं।",
+      "organization": "संगठन",
+      "profile": "प्रोफ़ाइल",
+      "source": "नीति स्रोत",
+      "egressMode": "नेटवर्क ईग्रेस",
+      "auditLog": "ऑडिट लॉग",
+      "disabledCapabilities": "अक्षम क्षमताएँ",
+      "viewEffectiveJson": "प्रभावी नीति JSON देखें",
+      "recentAuditEvents": "हाल की ऑडिट घटनाएँ",
+      "managedBy": "प्रबंधित:",
+      "sectionDisabled": "{org} नीति द्वारा अक्षम।",
+      "auditEnabled": "सक्षम (केवल मेटाडेटा)",
+      "disabled": "अक्षम",
+      "none": "कोई नहीं",
+      "noAuditEvents": "अभी तक कोई ऑडिट घटना दर्ज नहीं हुई है।"
+    }
+  }
 }

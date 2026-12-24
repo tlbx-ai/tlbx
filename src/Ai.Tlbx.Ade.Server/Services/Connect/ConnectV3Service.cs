@@ -11,6 +11,7 @@ using System.Text.Json.Serialization.Metadata;
 using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Server.Services.Browser;
 using Ai.Tlbx.Ade.Server.Services.Hosting;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.Connect;
@@ -30,6 +31,7 @@ public sealed class ConnectV3Service : BackgroundService
     private readonly ServerBindingInfo _binding;
     private readonly BrowserPreviewOriginService _previewOrigin;
     private readonly BrowserPreviewRegistry _previewRegistry;
+    private readonly EffectivePolicyService _policy;
     private readonly Dictionary<string, ConnectPeerSession> _peerSessions = new(StringComparer.Ordinal);
     private readonly HttpClientHandler _registrationHandler = new() { AllowAutoRedirect = false };
     private readonly HttpClientHandler _loopbackHandler = ConnectTunnel.CreateLoopbackHandler();
@@ -61,16 +63,21 @@ public sealed class ConnectV3Service : BackgroundService
         AuthService auth,
         ServerBindingInfo binding,
         BrowserPreviewOriginService previewOrigin,
-        BrowserPreviewRegistry previewRegistry)
+        BrowserPreviewRegistry previewRegistry,
+        EffectivePolicyService? policy = null)
     {
         _settings = settings;
         _auth = auth;
         _binding = binding;
         _previewOrigin = previewOrigin;
         _previewRegistry = previewRegistry;
+        _policy = policy ?? EffectivePolicyService.CreateUnrestricted();
         _registrationHttp = new HttpClient(_registrationHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(20) };
         _loopbackHttp = new HttpClient(_loopbackHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(60) };
-        LoadStoredConfiguration();
+        if (_policy.IsLinkEffectivelyEnabled)
+        {
+            LoadStoredConfiguration();
+        }
     }
 
     private void LoadStoredConfiguration()
@@ -128,6 +135,10 @@ public sealed class ConnectV3Service : BackgroundService
 
     public bool IsPeerMcpAllowed()
     {
+        if (_policy.IsCorporateManaged && !_policy.Policy.Link.AllowPeerMcpDispatch)
+        {
+            return false;
+        }
         lock (_gate) return string.Equals(_config?.PeerMcpPolicy, "allow_scope", StringComparison.Ordinal);
     }
 
@@ -216,6 +227,9 @@ public sealed class ConnectV3Service : BackgroundService
     public async Task<ConnectV3CreateScopeResponse> CreateScopeAsync(ConnectV3CreateScopeRequest request, CancellationToken ct)
     {
         var origin = ConnectLinkCrypto.Origin(string.IsNullOrWhiteSpace(request.ServerUrl) ? "https://lnk.tlbx.ai" : request.ServerUrl);
+        var urlDecision = _policy.EvaluateLinkServerUrl(origin);
+        if (!urlDecision.Allowed)
+            throw new ConnectActivationException(urlDecision.Reason, StatusCodes.Status403Forbidden);
         var scopeName = string.IsNullOrWhiteSpace(request.ScopeName) ? "Default" : request.ScopeName.Trim();
         var boxName = string.IsNullOrWhiteSpace(request.BoxName) ? Environment.MachineName : request.BoxName.Trim();
         if (scopeName.Length is < 1 or > 64 || scopeName.Any(char.IsControl))
@@ -296,6 +310,12 @@ public sealed class ConnectV3Service : BackgroundService
     {
         var invite = ConnectV3Crypto.ParseInviteToken(inviteToken);
         var origin = ConnectLinkCrypto.Origin(invite.Origin);
+        var urlDecision = _policy.EvaluateLinkServerUrl(origin);
+        if (!urlDecision.Allowed)
+            throw new ConnectActivationException(urlDecision.Reason, StatusCodes.Status403Forbidden);
+        var scopeDecision = _policy.EvaluateLinkScope(invite.ScopeId);
+        if (!scopeDecision.Allowed)
+            throw new ConnectActivationException(scopeDecision.Reason, StatusCodes.Status403Forbidden);
         var scopePub = ConnectLinkCrypto.Decode(invite.ScopePub, 128);
         if (!string.Equals(ConnectV3Crypto.ComputeScopeId(origin, scopePub), invite.ScopeId, StringComparison.Ordinal))
             throw new ConnectActivationException("Invite scopeId does not match scope public key.", StatusCodes.Status400BadRequest);
@@ -378,6 +398,10 @@ public sealed class ConnectV3Service : BackgroundService
 
     public void SetPeerMcpPolicy(string? policy)
     {
+        if (_policy.IsCorporateManaged && !_policy.Policy.Link.AllowPeerMcpDispatch && string.Equals(policy, "allow_scope", StringComparison.Ordinal))
+        {
+            throw new ConnectActivationException("Cross-machine Peer MCP Dispatch is disabled by organization policy.", StatusCodes.Status403Forbidden);
+        }
         var normalized = policy is "allow_scope" ? "allow_scope" : "off";
         lock (_gate)
         {
@@ -507,12 +531,30 @@ public sealed class ConnectV3Service : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!_policy.IsLinkEffectivelyEnabled)
+        {
+            Log.Info(() => "Link v3 background service suppressed by enterprise policy (zero outbound connections).");
+            return;
+        }
+
         while (!stoppingToken.IsCancellationRequested)
         {
             ConnectV3ScopeConfiguration? cfg;
             lock (_gate) cfg = _config;
             if (cfg is null)
             {
+                try { await _changed.WaitAsync(stoppingToken); }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+                continue;
+            }
+
+            if (!_policy.EvaluateLinkServerUrl(cfg.ServerUrl).Allowed || !_policy.EvaluateLinkScope(cfg.ScopeId).Allowed)
+            {
+                lock (_gate)
+                {
+                    _signalingConnected = false;
+                    _lastError = "Enrolled Link server or scope is blocked by organization policy.";
+                }
                 try { await _changed.WaitAsync(stoppingToken); }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
                 continue;

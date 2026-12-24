@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Server.Models.Mods;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.Mods;
@@ -70,15 +71,17 @@ public sealed partial class ModStorageService
     };
 
     private readonly SettingsService _settingsService;
+    private readonly EffectivePolicyService _policy;
     private readonly Lock _gate = new();
     private readonly Dictionary<long, Action<ModRuntimeSnapshot>> _listeners = [];
     private readonly Dictionary<string, ModClientReport> _clientReports = new(StringComparer.Ordinal);
     private long _nextListenerId;
     private ModRegistryState? _cachedRegistry;
 
-    public ModStorageService(SettingsService settingsService)
+    public ModStorageService(SettingsService settingsService, EffectivePolicyService? policy = null)
     {
         _settingsService = settingsService;
+        _policy = policy ?? EffectivePolicyService.CreateUnrestricted();
     }
 
     public string ModsRootDirectory => Path.Combine(_settingsService.SettingsDirectory, "mods");
@@ -933,6 +936,11 @@ public sealed partial class ModStorageService
 
     public string BuildHeadStylesheetTags(HttpRequest request)
     {
+        if (_policy.IsCorporateManaged && !_policy.Policy.Mods.Enabled)
+        {
+            return string.Empty;
+        }
+
         if (IsSafeModeRequest(request))
         {
             return string.Empty;
@@ -1049,20 +1057,38 @@ public sealed partial class ModStorageService
 
     private ModRuntimeSnapshot BuildRuntimeSnapshotLocked(ModRegistryState registry)
     {
+        if (_policy.IsCorporateManaged && !_policy.Policy.Mods.Enabled)
+        {
+            return new ModRuntimeSnapshot
+            {
+                Revision = registry.Revision,
+                AllowScriptMods = false,
+                ActiveMods = []
+            };
+        }
+
         var active = new List<ModRuntimeItem>();
         foreach (var entry in registry.Mods.Values
             .Where(m => m.Enabled)
             .OrderBy(m => m.Order)
             .ThenBy(m => m.Id, StringComparer.Ordinal))
         {
+            if (_policy.IsCorporateManaged &&
+                _policy.Policy.Mods.AllowedModIds.Count > 0 &&
+                !_policy.Policy.Mods.AllowedModIds.Any(id => string.Equals(id, entry.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
             var manifest = TryReadManifestLocked(entry.Id);
             if (manifest is null)
             {
                 continue;
             }
 
+            var effectiveAllowScripts = registry.AllowScriptMods &&
+                (!_policy.IsCorporateManaged || _policy.Policy.Mods.AllowScriptMods);
             var runtimeSlots = new List<ModSlotDefinition>();
-            if (registry.AllowScriptMods && manifest.Slots is { Count: > 0 })
+            if (effectiveAllowScripts && manifest.Slots is { Count: > 0 })
             {
                 var modDir = GetModDirectoryLocked(entry.Id);
                 foreach (var slot in manifest.Slots)
@@ -1101,7 +1127,7 @@ public sealed partial class ModStorageService
                 Order = entry.Order,
                 Capabilities = manifest.Capabilities ?? [],
                 Styles = manifest.Styles ?? [],
-                Scripts = registry.AllowScriptMods ? (manifest.Scripts ?? []) : [],
+                Scripts = effectiveAllowScripts ? (manifest.Scripts ?? []) : [],
                 Slots = runtimeSlots,
                 TerminalTheme = manifest.TerminalTheme,
                 Settings = BuildEffectiveSettings(manifest, entry.Settings),
@@ -1112,7 +1138,7 @@ public sealed partial class ModStorageService
         return new ModRuntimeSnapshot
         {
             Revision = registry.Revision,
-            AllowScriptMods = registry.AllowScriptMods,
+            AllowScriptMods = registry.AllowScriptMods && (!_policy.IsCorporateManaged || _policy.Policy.Mods.AllowScriptMods),
             ActiveMods = active
         };
     }

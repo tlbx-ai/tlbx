@@ -19,7 +19,8 @@ public static class FileEndpoints
         SettingsService settingsService,
         GitWatcherService gitWatcher)
     {
-        var fileService = new FileService(sessionManager, allowlistService, gitWatcher);
+        var policyService = app.Services.GetService<Services.Policy.EffectivePolicyService>();
+        var fileService = new FileService(sessionManager, allowlistService, gitWatcher, policyService);
         var documents = new FileDocumentService();
         var uploadSessions = new FileUploadSessionStore();
         FileOperationEndpoints.Map(app, fileService, settingsService);

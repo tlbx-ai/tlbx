@@ -9,6 +9,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Ai.Tlbx.Ade.Server.Models.WebPreview;
 using Ai.Tlbx.Ade.Server.Services;
+using Ai.Tlbx.Ade.Server.Services.Policy;
+using Ai.Tlbx.Ade.Server.Services.Audit;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -2219,6 +2221,21 @@ public sealed partial class WebPreviewProxyMiddleware
                 return;
             }
 
+            if (!targetUri.IsFile)
+            {
+                var policySvc = context.RequestServices.GetService<EffectivePolicyService>();
+                if (policySvc is { IsCorporateManaged: true })
+                {
+                    var decision = policySvc.EvaluateWebPreviewTarget(targetUri);
+                    if (!decision.Allowed)
+                    {
+                        context.RequestServices.GetService<AuditLogService>()?.RecordPolicyDenied(context, decision);
+                        await PolicyEnforcementMiddleware.WriteDeniedResponseAsync(context, policySvc, decision);
+                        return;
+                    }
+                }
+            }
+
             if (context.WebSockets.IsWebSocketRequest)
             {
                 if (targetUri.IsFile)
@@ -2947,6 +2964,18 @@ public sealed partial class WebPreviewProxyMiddleware
             context.Response.ContentType = "text/plain";
             await context.Response.WriteAsync("Missing or invalid 'u' parameter.", context.RequestAborted);
             return;
+        }
+
+        var extPolicy = context.RequestServices.GetService<EffectivePolicyService>();
+        if (extPolicy is { IsCorporateManaged: true })
+        {
+            var extDecision = extPolicy.EvaluateWebPreviewTarget(extUri);
+            if (!extDecision.Allowed)
+            {
+                context.RequestServices.GetService<AuditLogService>()?.RecordPolicyDenied(context, extDecision);
+                await PolicyEnforcementMiddleware.WriteDeniedResponseAsync(context, extPolicy, extDecision);
+                return;
+            }
         }
 
         if (extUri.Scheme is not ("http" or "https"))
@@ -3831,6 +3860,18 @@ public sealed partial class WebPreviewProxyMiddleware
             context.Response.ContentType = "text/plain";
             await context.Response.WriteAsync("Missing or invalid 'u' parameter.", context.RequestAborted);
             return;
+        }
+
+        var extPolicy = context.RequestServices.GetService<EffectivePolicyService>();
+        if (extPolicy is { IsCorporateManaged: true })
+        {
+            var extDecision = extPolicy.EvaluateWebPreviewTarget(extUri);
+            if (!extDecision.Allowed)
+            {
+                context.RequestServices.GetService<AuditLogService>()?.RecordPolicyDenied(context, extDecision);
+                await PolicyEnforcementMiddleware.WriteDeniedResponseAsync(context, extPolicy, extDecision);
+                return;
+            }
         }
 
         if (extUri.Scheme is not ("ws" or "wss" or "http" or "https"))

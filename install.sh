@@ -13,6 +13,12 @@ scope=
 browser=yes
 uninstall=no
 password_stdin=no
+corporate=no
+corporate_profile=workstation-ai
+org_name=
+link_server_url=
+oidc_issuer_url=
+oidc_client_id=
 work=
 log=
 tty_state=
@@ -296,7 +302,13 @@ main() {
             --no-browser) browser=no ;;
             --password-stdin) password_stdin=yes ;;
             --uninstall) uninstall=yes ;;
-            *) fail 'Unknown option. Use --dev, --port N, --user, --system, --no-browser, --password-stdin or --uninstall.' ;;
+            --corporate) corporate=yes ;;
+            --corporate-profile) [ "$#" -gt 1 ] || fail '--corporate-profile requires a profile name.'; shift; corporate_profile=$1 ;;
+            --org) [ "$#" -gt 1 ] || fail '--org requires an organization name.'; shift; org_name=$1 ;;
+            --link-server) [ "$#" -gt 1 ] || fail '--link-server requires a URL.'; shift; link_server_url=$1 ;;
+            --oidc-issuer) [ "$#" -gt 1 ] || fail '--oidc-issuer requires a URL.'; shift; oidc_issuer_url=$1 ;;
+            --oidc-client-id) [ "$#" -gt 1 ] || fail '--oidc-client-id requires a client ID.'; shift; oidc_client_id=$1 ;;
+            *) fail 'Unknown option. Use --dev, --port N, --user, --system, --no-browser, --password-stdin, --corporate, --corporate-profile, --org, --link-server, --oidc-issuer, --oidc-client-id or --uninstall.' ;;
         esac
         shift
     done
@@ -322,6 +334,9 @@ main() {
         root="$HOME/.local/share/tlbx"
         if [ "$os" = Darwin ]; then root="$HOME/Library/Application Support/tlbx"; fi
         mode=--user-mode
+    fi
+    if [ "$corporate" = yes ] && [ "$scope" != system ]; then
+        fail '--corporate requires --system (root) to write root-owned /etc/tlbx/policy.json.'
     fi
     if [ "$uninstall" = yes ]; then
         if [ "$uid" = 0 ] && [ "$scope" = user ]; then fail 'Run user uninstall as the installing user.'; fi
@@ -398,6 +413,15 @@ EOF
     run 30 "$payload/tlbx-server" --version || fail 'Check OS version, glibc, CPU architecture, noexec and quarantine.'
     configure_login
     if [ "$scope" = system ]; then umask 022; fi
+    if [ "$corporate" = yes ]; then
+        say "Applying OS-enforced Corporate Mode policy profile '$corporate_profile'..."
+        set -- "$payload/tlbx-server" --write-corporate-policy "$corporate_profile"
+        if [ -n "$org_name" ]; then set -- "$@" --org "$org_name"; fi
+        if [ -n "$link_server_url" ]; then set -- "$@" --link-server "$link_server_url"; fi
+        if [ -n "$oidc_issuer_url" ]; then set -- "$@" --oidc-issuer "$oidc_issuer_url"; fi
+        if [ -n "$oidc_client_id" ]; then set -- "$@" --oidc-client-id "$oidc_client_id"; fi
+        run 30 "$@" || fail "Failed to write corporate policy for profile '$corporate_profile'."
+    fi
     step 6 "Installing tlbx $version on port $port"
     run 300 "$payload/tlbx" setup --from-dir "$payload" --version "$version" --port "$port" "--$scope" --no-browser ||
         fail "Check $settings/setup.log, port $port, service manager, disk and permissions."

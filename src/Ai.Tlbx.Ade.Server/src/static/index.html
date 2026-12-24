@@ -3300,6 +3300,46 @@
                       HTTPS port.
                     </p>
                   </div>
+
+                  <div class="settings-section hidden" id="settings-enterprise-policy-section">
+                    <h3 data-i18n="settings.policy.title">Organization Policy</h3>
+                    <p class="setting-hint" data-i18n="settings.policy.subtitle">
+                      This installation is managed by an OS-enforced enterprise policy. Locked settings
+                      cannot be changed locally.
+                    </p>
+                    <div class="setting-row">
+                      <label data-i18n="settings.policy.organization">Organization</label>
+                      <span id="policy-org-name">-</span>
+                    </div>
+                    <div class="setting-row">
+                      <label data-i18n="settings.policy.profile">Profile</label>
+                      <code class="path-value" id="policy-profile-name">-</code>
+                    </div>
+                    <div class="setting-row">
+                      <label data-i18n="settings.policy.source">Policy Source</label>
+                      <code class="path-value" id="policy-source">-</code>
+                    </div>
+                    <div class="setting-row">
+                      <label data-i18n="settings.policy.egressMode">Network Egress</label>
+                      <code class="path-value" id="policy-egress-mode">-</code>
+                    </div>
+                    <div class="setting-row">
+                      <label data-i18n="settings.policy.auditLog">Audit Log</label>
+                      <span id="policy-audit-status">-</span>
+                    </div>
+                    <div class="setting-row">
+                      <label data-i18n="settings.policy.disabledCapabilities">Disabled Capabilities</label>
+                      <span id="policy-disabled-list">-</span>
+                    </div>
+                    <details class="policy-raw-details">
+                      <summary data-i18n="settings.policy.viewEffectiveJson">View effective policy JSON</summary>
+                      <pre class="policy-raw-json" id="policy-raw-json">Loading...</pre>
+                    </details>
+                    <details class="policy-raw-details hidden" id="policy-audit-viewer">
+                      <summary data-i18n="settings.policy.recentAuditEvents">Recent Audit Events</summary>
+                      <div class="policy-audit-list" id="policy-audit-events"></div>
+                    </details>
+                  </div>
                 </section>
 
                 <section class="settings-panel hidden" data-panel="link" id="swarm-diagnostics-section">

@@ -22,6 +22,8 @@ using Ai.Tlbx.Ade.Server.Services.Hosting;
 using Ai.Tlbx.Ade.Server.Services.Share;
 using Ai.Tlbx.Ade.Server.Services.Security;
 using Ai.Tlbx.Ade.Server.Services.Power;
+using Ai.Tlbx.Ade.Server.Services.Policy;
+using Ai.Tlbx.Ade.Server.Services.Audit;
 using Microsoft.AspNetCore.ResponseCompression;
 
 namespace Ai.Tlbx.Ade.Server.Startup;
@@ -31,11 +33,24 @@ public static class ServerSetup
     public static X509Certificate2? LoadedCertificate { get; private set; }
     public static bool IsFallbackCertificate { get; private set; }
 
-    public static WebApplicationBuilder CreateBuilder(string[] args, Action<string, bool>? writeEventLog = null)
+    public static WebApplicationBuilder CreateBuilder(
+        string[] args,
+        Action<string, bool>? writeEventLog = null,
+        EffectivePolicyService? policyService = null)
     {
         writeEventLog?.Invoke("CreateBuilder: Starting", false);
 
+        policyService ??= new EffectivePolicyService(EnterprisePolicyLoader.LoadFromOs());
+
         var runtimeOptions = ArgumentParser.ParseOptions(args);
+        if (policyService.IsCorporateManaged)
+        {
+            var enforcedBind = !string.IsNullOrWhiteSpace(policyService.Policy.Network.ForcedBindAddress)
+                ? policyService.Policy.Network.ForcedBindAddress.Trim()
+                : runtimeOptions.BindAddress;
+            var enforcedPort = policyService.Policy.Network.ForcedPort ?? runtimeOptions.Port;
+            runtimeOptions = runtimeOptions with { BindAddress = enforcedBind, Port = enforcedPort };
+        }
         runtimeOptions.ApplyProcessEnvironment();
 
         var builder = WebApplication.CreateSlimBuilder(args);
@@ -62,9 +77,16 @@ public static class ServerSetup
 
             writeEventLog?.Invoke("ConfigureKestrel: Loading certificate", false);
 
-            var cert = CertificateSetup.LoadOrGenerateCertificate(settings, settingsService, writeEventLog);
+            var cert = CertificateSetup.LoadOrGenerateCertificate(settings, settingsService, writeEventLog, policyService);
             if (cert is null)
             {
+                if (policyService.IsCorporateManaged && !policyService.Policy.Tls.AllowSelfSignedGeneration)
+                {
+                    var tlsErr = $"FATAL: TLS certificate load failed and tls.allowSelfSignedGeneration is false by organization policy. {CertificateSetup.LastCertificateError}";
+                    writeEventLog?.Invoke(tlsErr, true);
+                    throw new InvalidOperationException(tlsErr);
+                }
+
                 writeEventLog?.Invoke("ConfigureKestrel: Certificate load failed, using fallback", true);
                 Console.ForegroundColor = ConsoleColor.Yellow;
                 Console.WriteLine("Warning: Using emergency fallback certificate.");
@@ -83,8 +105,11 @@ public static class ServerSetup
             {
                 httpsOptions.ServerCertificate = cert;
 
-                httpsOptions.SslProtocols = System.Security.Authentication.SslProtocols.Tls12
-                                            | System.Security.Authentication.SslProtocols.Tls13;
+                var requireTls13 = policyService.IsCorporateManaged &&
+                    string.Equals(policyService.Policy.Tls.MinTlsVersion, "1.3", StringComparison.Ordinal);
+                httpsOptions.SslProtocols = requireTls13
+                    ? System.Security.Authentication.SslProtocols.Tls13
+                    : System.Security.Authentication.SslProtocols.Tls12 | System.Security.Authentication.SslProtocols.Tls13;
 
                 if (!OperatingSystem.IsWindows())
                 {
@@ -114,8 +139,12 @@ public static class ServerSetup
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default);
+            options.SerializerOptions.TypeInfoResolverChain.Insert(1, EnterprisePolicyJsonContext.Default);
+            options.SerializerOptions.TypeInfoResolverChain.Insert(2, AuditJsonContext.Default);
         });
 
+        builder.Services.AddSingleton(policyService);
+        builder.Services.AddSingleton<AuditLogService>();
         builder.Services.AddSingleton(settingsService);
         builder.Services.AddSingleton(_ => new Services.Secrets.SecretVault(
             settingsService.SettingsDirectory, settingsService.SecretStorage));
@@ -139,7 +168,11 @@ public static class ServerSetup
         builder.Services.AddSingleton<TempCleanupService>();
         builder.Services.AddSingleton<CertificateInfoService>();
         builder.Services.AddSingleton<SecurityStatusService>();
-        builder.Services.AddSingleton<ApiKeyService>();
+        builder.Services.AddSingleton<OidcAuthService>();
+        builder.Services.AddSingleton(sp => new ApiKeyService(
+            sp.GetRequiredService<SettingsService>(),
+            timeProvider: null,
+            policy: sp.GetRequiredService<EffectivePolicyService>()));
         builder.Services.AddSingleton<IPowerShellCommandRunner, WindowsPowerShellCommandRunner>();
         builder.Services.AddSingleton(sp => new WindowsFirewallService(
             sp.GetRequiredService<ServerBindingInfo>(),
@@ -555,7 +588,10 @@ public static class ServerSetup
             shareGrantService,
             previewRegistry);
 
-        // Web preview reverse proxy — after auth, before security headers (short-circuits for /webpreview/*)
+        // Layer-2 Enterprise Policy enforcement (zero overhead in pedestrian mode)
+        app.UseMiddleware<PolicyEnforcementMiddleware>();
+
+        // Web preview reverse proxy — after auth and policy checks, before security headers (short-circuits for /webpreview/*)
         app.UseMiddleware<WebPreviewProxyMiddleware>();
 
         // Security headers middleware
@@ -572,9 +608,12 @@ public static class ServerSetup
                     out var normalizedDevAssetOrigin)
                     ? normalizedDevAssetOrigin
                     : null;
+            var policySvc = app.Services.GetService<EffectivePolicyService>();
+            var allowCloudConnectSrc = policySvc is null || (!policySvc.IsAirGapped && policySvc.IsUpdatesEffectivelyEnabled);
             headers.ContentSecurityPolicy = BuildContentSecurityPolicy(
                 previewOriginService.GetOrigin(context.Request),
-                devAssetOrigin);
+                devAssetOrigin,
+                allowCloudConnectSrc);
 
             await next();
         });
@@ -582,7 +621,10 @@ public static class ServerSetup
         ConfigureStaticFiles(app);
     }
 
-    internal static string BuildContentSecurityPolicy(string? previewOrigin = null, string? devAssetOrigin = null)
+    internal static string BuildContentSecurityPolicy(
+        string? previewOrigin = null,
+        string? devAssetOrigin = null,
+        bool allowCloudConnectSrc = true)
     {
         var frameSources = new List<string> { "'self'", "blob:", "data:" };
         if (!string.IsNullOrWhiteSpace(previewOrigin))
@@ -591,13 +633,14 @@ public static class ServerSetup
         }
 
         var devAssetSource = string.IsNullOrWhiteSpace(devAssetOrigin) ? string.Empty : " " + devAssetOrigin;
+        var cloudConnectSrc = allowCloudConnectSrc ? " https://builds.tlbx.ai https://midterm.tlbx.ai" : string.Empty;
         return "default-src 'self'; " +
                $"script-src 'self' 'wasm-unsafe-eval'{devAssetSource}; " +
                "worker-src 'self' blob:; " +
                $"style-src 'self' 'unsafe-inline'{devAssetSource}; " +
                "img-src 'self' data: blob:; " +
                $"font-src 'self' data:{devAssetSource}; " +
-               "connect-src 'self' ws: wss: https://builds.tlbx.ai https://midterm.tlbx.ai; " +
+               $"connect-src 'self' ws: wss:{cloudConnectSrc}; " +
                $"frame-src {string.Join(' ', frameSources)}; " +
                "frame-ancestors 'self'";
     }

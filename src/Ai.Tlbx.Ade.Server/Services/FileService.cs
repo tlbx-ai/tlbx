@@ -1,6 +1,7 @@
 using Ai.Tlbx.Ade.Server.Models.Files;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Ai.Tlbx.Ade.Server.Services.Git;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 using Microsoft.AspNetCore.StaticFiles;
 
 namespace Ai.Tlbx.Ade.Server.Services;
@@ -27,12 +28,18 @@ public sealed class FileService
     private readonly TtyHostSessionManager _sessionManager;
     private readonly SessionPathAllowlistService _allowlistService;
     private readonly GitWatcherService _gitWatcher;
+    private readonly EffectivePolicyService _policy;
 
-    public FileService(TtyHostSessionManager sessionManager, SessionPathAllowlistService allowlistService, GitWatcherService gitWatcher)
+    public FileService(
+        TtyHostSessionManager sessionManager,
+        SessionPathAllowlistService allowlistService,
+        GitWatcherService gitWatcher,
+        EffectivePolicyService? policy = null)
     {
         _sessionManager = sessionManager;
         _allowlistService = allowlistService;
         _gitWatcher = gitWatcher;
+        _policy = policy ?? EffectivePolicyService.CreateUnrestricted();
     }
 
     public void RegisterPaths(string sessionId, IEnumerable<string> paths)
@@ -88,7 +95,8 @@ public sealed class FileService
         if (string.IsNullOrWhiteSpace(path)) return false;
         var normalized = NormalizeRequestedPath(path);
         if (HasParentSegment(normalized)) return false;
-        return Path.IsPathRooted(normalized);
+        if (!Path.IsPathRooted(normalized)) return false;
+        return _policy.EvaluateFilePath(normalized, FileAccessOperation.Read).Allowed;
     }
 
     public FileNavigationRoot[] GetNavigationRoots(string sessionId, string? workingDirectory, bool includeDetectedRoots = true)

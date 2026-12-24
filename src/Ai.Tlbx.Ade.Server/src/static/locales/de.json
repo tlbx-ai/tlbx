@@ -2100,5 +2100,30 @@
   "onboarding.shortcutCommandPalette": "Befehlspalette & Einstellungssuche",
   "onboarding.shortcutNewSession": "Neue Terminal- oder Agent-Session",
   "onboarding.shortcutClosePanels": "Aktives Panel oder Dialog schließen",
-  "onboarding.linkHint": "Verschlüsselter Fernzugriff von anderen Geräten? Richte tlbx Link jetzt oder später unter Einstellungen → Link & Remote ein."
+  "onboarding.linkHint": "Verschlüsselter Fernzugriff von anderen Geräten? Richte tlbx Link jetzt oder später unter Einstellungen → Link & Remote ein.",
+  "auth": {
+    "signInWithSso": "Mit SSO anmelden",
+    "signInWithProvider": "Mit {provider} anmelden",
+    "or": "oder"
+  },
+  "settings": {
+    "policy": {
+      "title": "Organisationsrichtlinie",
+      "subtitle": "Diese Installation wird über eine vom Betriebssystem erzwungene Unternehmensrichtlinie verwaltet. Gesperrte Einstellungen können lokal nicht geändert werden.",
+      "organization": "Organisation",
+      "profile": "Profil",
+      "source": "Richtlinienquelle",
+      "egressMode": "Netzwerk-Egress",
+      "auditLog": "Audit-Protokoll",
+      "disabledCapabilities": "Deaktivierte Funktionen",
+      "viewEffectiveJson": "Effektive Richtlinie (JSON) anzeigen",
+      "recentAuditEvents": "Letzte Audit-Ereignisse",
+      "managedBy": "Verwaltet von",
+      "sectionDisabled": "Durch Richtlinie von {org} deaktiviert.",
+      "auditEnabled": "Aktiviert (nur Metadaten)",
+      "disabled": "Deaktiviert",
+      "none": "Keine",
+      "noAuditEvents": "Noch keine Audit-Ereignisse protokolliert."
+    }
+  }
 }

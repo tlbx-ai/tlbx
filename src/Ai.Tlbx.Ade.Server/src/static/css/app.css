@@ -34278,3 +34278,110 @@ html[data-tlbx-android][data-tlbx-prompt-only]
     display: none;
   }
 }
+
+/* Enterprise Policy (only rendered when corporate OS policy is active) */
+.policy-locked-row {
+  opacity: 0.72;
+}
+
+.policy-lock-note {
+  font-size: var(--fs-xs, 11px);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.policy-panel-notice {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm, 12px);
+}
+
+.policy-raw-details {
+  margin-top: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  background: var(--bg-primary);
+}
+
+.policy-raw-details summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm, 12px);
+}
+
+.policy-raw-json {
+  margin: 8px 0 0;
+  max-height: 260px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.policy-audit-list {
+  margin-top: 8px;
+  max-height: 240px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.policy-audit-row {
+  display: grid;
+  grid-template-columns: 130px 140px 56px 1fr;
+  gap: 8px;
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  color: var(--text-secondary);
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.policy-audit-ts {
+  color: var(--text-muted);
+}
+
+.policy-audit-outcome[data-outcome='deny'] {
+  color: var(--accent-orange);
+}
+
+.policy-audit-target {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oidc-login-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.oidc-login-btn {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+}
+
+.oidc-login-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: var(--fs-xs, 12px);
+}
+
+.oidc-login-divider::before,
+.oidc-login-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}

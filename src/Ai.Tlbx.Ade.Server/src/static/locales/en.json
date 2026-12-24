@@ -2100,5 +2100,30 @@
   "onboarding.shortcutCommandPalette": "Command palette & settings search",
   "onboarding.shortcutNewSession": "New terminal or agent session",
   "onboarding.shortcutClosePanels": "Close active panel or dialog",
-  "onboarding.linkHint": "Want encrypted remote access from other devices? Set up tlbx Link now or anytime under Settings → Link & Remote."
+  "onboarding.linkHint": "Want encrypted remote access from other devices? Set up tlbx Link now or anytime under Settings → Link & Remote.",
+  "auth": {
+    "signInWithSso": "Sign in with SSO",
+    "signInWithProvider": "Sign in with {provider}",
+    "or": "or"
+  },
+  "settings": {
+    "policy": {
+      "title": "Organization Policy",
+      "subtitle": "This installation is managed by an OS-enforced enterprise policy. Locked settings cannot be changed locally.",
+      "organization": "Organization",
+      "profile": "Profile",
+      "source": "Policy Source",
+      "egressMode": "Network Egress",
+      "auditLog": "Audit Log",
+      "disabledCapabilities": "Disabled Capabilities",
+      "viewEffectiveJson": "View effective policy JSON",
+      "recentAuditEvents": "Recent Audit Events",
+      "managedBy": "Managed by",
+      "sectionDisabled": "Disabled by {org} policy.",
+      "auditEnabled": "Enabled (metadata only)",
+      "disabled": "Disabled",
+      "none": "None",
+      "noAuditEvents": "No audit events recorded yet."
+    }
+  }
 }
