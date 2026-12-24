@@ -5,13 +5,11 @@ import { CellSelection, tableEditing, TableMap, isInTable } from 'prosemirror-ta
 import { draftFromRichDocument, getRichComposerDocument, parsePersistedRichDocument, isSafeComposerLink, richComposerSchema, richDocumentFromClipboardSlice, richDocumentToParts, richNode } from './richComposerDocument';
 import { cloneSmartInputComposerDraft, pruneSmartInputComposerReferences } from './smartInputComposerDraft';
 import { loadSmartInputCurrentDraft, persistSmartInputCurrentDraft } from './smartInputDraftStore';
-import { moveRichTableCell, pasteRichSlice, replaceBookmarkedRichAttachment, replaceRichAttachment, richComposerOwnsShortcut, restoreRichComposerSelection, richComposerTrailingParagraph } from './richComposerTransactions';
+import { moveRichTableCell, pasteRichSlice, appendRichAttachment, richComposerOwnsShortcut, restoreRichComposerSelection, richComposerTrailingParagraph } from './richComposerTransactions';
 import { Slice, Fragment } from 'prosemirror-model';
 import { submitAppServerControlComposerDraft } from './appServerControlAttachmentSubmission';
 import { RichComposer } from './richComposer';
 import type { AppServerControlTurnRequest } from '../../api/types';
-import { openImageAnnotation } from './imageAnnotation';
-vi.mock('./imageAnnotation', () => ({ openImageAnnotation: vi.fn() }));
 import { orderedRichAttachments, prepareSmartInputOutboundPrompt } from './smartInputOutboundReferences';
 import type { AppServerControlComposerDraftAttachment } from './appServerControlAttachments';
 
@@ -115,41 +113,41 @@ describe('rich composer document contracts', () => {
     let finish!: (edited: AppServerControlComposerDraftAttachment) => void;
     const stageFile = vi.fn(() => new Promise<AppServerControlComposerDraftAttachment>((resolve) => { finish = resolve; }));
     const composer = Object.create(RichComposer.prototype) as RichComposer;
+    const controller = new AbortController();
     Object.assign(composer, { editors, sessionId: 'source', view: null, bookmarks: new Set(),
-      lifetimes: new Map([['source', new AbortController()]]), callbacks: {
+      lifetimes: new Map([['source', controller]]), callbacks: {
         attachments: () => [original], stageFile, changed: vi.fn(),
         pending: (_session: string, action: () => Promise<void>) => action(),
       } });
     const internal = composer as unknown as {
       sessionId: string;
-      annotate(position: number, id: string): void;
       applySessionTransaction(session: string, tr: import('prosemirror-state').Transaction): void;
     };
-    internal.annotate(1, 'original');
-    const options = vi.mocked(openImageAnnotation).mock.calls.at(-1)![0];
-    return { composer, internal, editors, options, finish: () => finish(attachment('edited', '/edited.png')), stageFile, original };
+    const append = () => composer.appendImage('source', new File(['png'], 'edited.png'), original.uploadedPath!);
+    return { internal, editors, append, controller, finish: () => finish(attachment('edited', '/edited.png')), stageFile, original };
   }
 
-  it('commits a delayed annotation to the mapped original session after switching away', async () => {
+  it('appends a delayed edit to the source draft after switching away, retaining its original', async () => {
     const f = annotationHarness();
-    const save = f.options.save(new File(['png'], 'edited.png'), new AbortController().signal);
+    const save = f.append();
     f.internal.sessionId = 'other';
     f.internal.applySessionTransaction('source', f.editors.get('source')!.state.tr.insertText('prefix ', 1));
     f.finish(); await save;
-    expect(f.editors.get('source')!.state.doc.nodeAt(8)?.attrs.referenceId).toBe('edited');
+    const doc = f.editors.get('source')!.state.doc;
+    expect(doc.nodeAt(8)?.attrs.referenceId).toBe('original');
+    expect(doc.lastChild?.lastChild?.attrs.referenceId).toBe('edited');
+    expect(doc.textContent).toBe('prefix  after');
     expect(f.editors.has('other')).toBe(false);
     expect(f.original.uploadedPath).toBe('/original.png');
     expect(f.stageFile).toHaveBeenCalledTimes(1);
-    f.options.closed?.();
   });
 
-  it.each(['cancel', 'replace', 'close'])('rejects late annotation save after %s without changing the replacement draft', async (kind) => {
+  it.each(['cancel', 'replace', 'close'])('rejects a late image attachment after %s without changing the replacement draft', async (kind) => {
     const f = annotationHarness();
-    const controller = new AbortController();
-    const save = f.options.save(new File(['png'], 'edited.png'), controller.signal);
+    const save = f.append();
     const rejected = expect(save).rejects.toThrow();
     const original = f.editors.get('source')!;
-    if (kind === 'cancel') { controller.abort(); f.options.closed?.(); }
+    if (kind === 'cancel') f.controller.abort();
     if (kind === 'replace') f.editors.set('source', { ...original, generation: {} });
     if (kind === 'close') f.editors.delete('source');
     f.finish(); await rejected;
@@ -174,23 +172,13 @@ describe('rich composer document contracts', () => {
     editors.set('original', { generation: {} });
     expect(next()).toBe(false);
   });
-  it('replaces the mapped original annotation atom after intervening edits, never an adjacent equal ID', () => {
-    let state = EditorState.create({ doc: richNode('doc').create(null,
-      richNode('paragraph').create(null, [atom('same'), richComposerSchema.text(' gap '), atom('same')])), plugins: [history()] });
-    let bookmark = NodeSelection.create(state.doc, 1).getBookmark();
-    const prefix = state.tr.insertText('prefix ', 1);
-    bookmark = bookmark.map(prefix.mapping);
-    state = state.applyTransaction(prefix).state;
-    const original = state.doc;
-    state = state.applyTransaction(replaceBookmarkedRichAttachment(state, bookmark, 'same', 'edited')!).state;
-    expect(richDocumentToParts(state.doc).filter((part) => part.kind === 'reference').map((part) => part.referenceId))
-      .toEqual(['edited', 'same']);
-    undo(state, (tr) => { state = state.applyTransaction(tr).state; });
-    expect(state.doc.eq(original)).toBe(true);
-    const deletion = state.tr.delete(8, 9);
-    bookmark = bookmark.map(deletion.mapping);
-    state = state.applyTransaction(deletion).state;
-    expect(replaceBookmarkedRichAttachment(state, bookmark, 'same', 'wrong')).toBeNull();
+  it('appends viewer exports after a selected table without replacing cells', () => {
+    const doc = richNode('doc').create(null, table());
+    const state = EditorState.create({ doc, selection: NodeSelection.create(doc, 0) });
+    const next = state.applyTransaction(appendRichAttachment(state, 'edited')).state;
+    next.doc.check();
+    expect(next.doc.firstChild?.eq(state.doc.firstChild!)).toBe(true);
+    expect(next.doc.lastChild?.lastChild?.attrs.referenceId).toBe('edited');
   });
 
   it('pastes through a mapped saved table selection without any mounted/visible editor', () => {
@@ -233,7 +221,7 @@ describe('rich composer document contracts', () => {
     const doc = document();
     const tablePosition = doc.child(0).nodeSize;
     const selection = CellSelection.create(doc, tablePosition + 2);
-    const current = draftFromRichDocument(draft(), doc, selection.toJSON());
+    const current = draftFromRichDocument(draft(), doc, { ...selection.toJSON() });
     persistSmartInputCurrentDraft('s', current);
     const restored = loadSmartInputCurrentDraft('s')!;
     expect(getRichComposerDocument(restored).eq(doc)).toBe(true);
@@ -288,15 +276,12 @@ describe('rich composer document contracts', () => {
       .filter((part) => part.kind === 'reference').map((part) => part.referenceId)).toEqual(['image-B']);
   });
 
-  it('replaces exactly one selected atom, preserves the original document and supports native undo/redo', () => {
+  it('appends after duplicate refs without overwriting a selected atom and supports undo/redo', () => {
     const original = richNode('doc').create(null, richNode('paragraph').create(null, [atom('same-ref'), richComposerSchema.text(' / '), atom('same-ref')]));
-    let state = EditorState.create({ doc: original, plugins: [history()] });
-    const tr = replaceRichAttachment(state, 1, 'same-ref', 'edited-ref')!;
-    state = state.applyTransaction(tr).state;
-    expect(state.selection).toBeInstanceOf(NodeSelection);
-    expect(richDocumentToParts(state.doc).filter((part) => part.kind === 'reference').map((part) => part.referenceId)).toEqual(['edited-ref', 'same-ref']);
+    let state = EditorState.create({ doc: original, selection: NodeSelection.create(original, 1), plugins: [history()] });
+    state = state.applyTransaction(appendRichAttachment(state, 'edited-ref')).state;
+    expect(richDocumentToParts(state.doc).filter((part) => part.kind === 'reference').map((part) => part.referenceId)).toEqual(['same-ref', 'same-ref', 'edited-ref']);
     expect(original.child(0).child(0).attrs.referenceId).toBe('same-ref');
-    expect(replaceRichAttachment(state, 1, 'same-ref', 'wrong')).toBeNull();
     expect(undo(state, (undoTr) => { state = state.applyTransaction(undoTr).state; })).toBe(true);
     expect(state.doc.eq(original)).toBe(true);
     expect(redo(state, (redoTr) => { state = state.applyTransaction(redoTr).state; })).toBe(true);

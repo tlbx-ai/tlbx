@@ -3,7 +3,7 @@ import type { DirectoryEntry } from '../../types';
 import { reconcileKeyedChildren } from '../../utils/domReconcile';
 import { FileSelectionSurface } from './selectionSurface';
 import { createSelectionToolbar } from './selectionToolbar';
-import { getFileIconName, formatSize, joinPath } from './rendering';
+import { getFileIconName, formatSize, joinPath, isImageFile } from './rendering';
 import { t } from '../i18n';
 import { FileActions } from './fileActions';
 import type { OperationResult } from './operationsApi';
@@ -11,6 +11,7 @@ import {
   createListingControls,
   createListingHeader,
   fileType,
+  listingImages,
   matchesListing,
   modifiedLabel,
   sortListing,
@@ -125,6 +126,19 @@ export class DirectoryListing {
     this.entries = new Map(entries.map((entry) => [joinPath(this.path, entry.name), entry]));
     this.retainedSelection = this.retainedSelection.filter((path) => this.entries.has(path));
     this.renderView();
+  }
+
+  public imagesFor(path: string): string[] | undefined {
+    const selected = this.entries.get(path);
+    if (
+      !selected ||
+      selected.isDirectory ||
+      !isImageFile(selected.name, selected.mimeType ?? undefined)
+    )
+      return undefined;
+    return listingImages(this.allEntries, this.view).map((entry) =>
+      joinPath(this.path, entry.name),
+    );
   }
 
   private renderView(): void {
