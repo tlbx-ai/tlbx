@@ -178,6 +178,7 @@
   "agentView.transportMeta": "Résumé côté serveur fourni par tlbx",
   "agentView.unavailableTitle": "Vue agent indisponible",
   "agentView.unknownTime": "Inconnu",
+  "androidDevice.ambient": "Veille",
   "androidDevice.angle": "Angle",
   "androidDevice.approve": "Autoriser le contrôle pour cette session",
   "androidDevice.autoRefresh": "Actualisation auto de l'écran",
@@ -186,6 +187,7 @@
   "androidDevice.book": "Livre",
   "androidDevice.boot": "Démarrer le simulateur",
   "androidDevice.closed": "Fermé",
+  "androidDevice.crown": "Couronne",
   "androidDevice.enableVideo": "Activer la vidéo USB",
   "androidDevice.flat": "À plat",
   "androidDevice.home": "Accueil",
@@ -209,6 +211,7 @@
   "androidDevice.screenshot": "Capture",
   "androidDevice.sendTextPlaceholder": "Envoyer du texte à l'appareil…",
   "androidDevice.shutdown": "Éteindre",
+  "androidDevice.sideButton": "Latéral",
   "androidDevice.splitHint": "Pour ouvrir Split View, appuyez longuement sur une icône d’app sur l’écran d’accueil.",
   "androidDevice.title": "Appareil",
   "androidDevice.upright": "Droit",
@@ -2125,5 +2128,6 @@
       "none": "Aucune",
       "noAuditEvents": "Aucun événement d'audit enregistré pour le moment."
     }
-  }
+  },
+  "androidDevice.wake": "Réveiller"
 }

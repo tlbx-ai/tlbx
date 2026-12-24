@@ -35,6 +35,7 @@ public sealed partial class AndroidDeviceService : IDisposable
     private readonly Lock _approvalFileLock = new();
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _approvals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string? Session, string Serial), CachedScreenshot> _latestScreenshots = new();
+    private readonly ConcurrentDictionary<string, (string? TransportId, bool IsWatch, bool IsRound)> _formFactors = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ArtifactEntry> _artifacts = new(StringComparer.Ordinal);
     private long _revisionCounter;
     internal event Action<string, SimulatorPose>? SimulatorPoseChanged;
@@ -214,8 +215,8 @@ public sealed partial class AndroidDeviceService : IDisposable
         {
             var devices = await _adb.ListDevicesAsync(ct).ConfigureAwait(false);
             adbAvailable = true;
-            await Task.WhenAll(devices.Where(d => d.IsEmulator && d.State == "device")
-                .Select(d => DescribeEmulatorAsync(d, ct))).ConfigureAwait(false);
+            await Task.WhenAll(devices.Where(d => d.State == "device")
+                .Select(d => DescribeAndroidDeviceAsync(d, ct))).ConfigureAwait(false);
             foreach (var d in devices)
             {
                 d.ApprovedForSession = IsApprovedForSession(sessionId, d.Serial);
@@ -619,7 +620,9 @@ public sealed partial class AndroidDeviceService : IDisposable
             case "tap":
             {
                 if (step.X is null || step.Y is null) throw new ArgumentException("tap requires x and y.");
-                var cmd = string.Create(CultureInfo.InvariantCulture, $"input tap {step.X.Value} {step.Y.Value}");
+                var cmd = step.DurationMs is >= 250
+                    ? string.Create(CultureInfo.InvariantCulture, $"input swipe {step.X.Value} {step.Y.Value} {step.X.Value} {step.Y.Value} {Math.Clamp(step.DurationMs.Value, 250, 5000)}")
+                    : string.Create(CultureInfo.InvariantCulture, $"input tap {step.X.Value} {step.Y.Value}");
                 await _adb.ShellAsync(serial, cmd, ct).ConfigureAwait(false);
                 break;
             }
@@ -629,6 +632,14 @@ public sealed partial class AndroidDeviceService : IDisposable
                     throw new ArgumentException("swipe requires x1, y1, x2, and y2.");
                 var duration = Math.Clamp(step.DurationMs ?? 300, 50, 5000);
                 var cmd = string.Create(CultureInfo.InvariantCulture, $"input swipe {step.X1.Value} {step.Y1.Value} {step.X2.Value} {step.Y2.Value} {duration}");
+                await _adb.ShellAsync(serial, cmd, ct).ConfigureAwait(false);
+                break;
+            }
+            case "rotary":
+            {
+                if (step.Delta is null || !double.IsFinite(step.Delta.Value) || step.Delta.Value == 0)
+                    throw new ArgumentException("rotary requires a non-zero finite delta.");
+                var cmd = AdbWireClient.BuildRotaryScrollCommand(step.Delta.Value);
                 await _adb.ShellAsync(serial, cmd, ct).ConfigureAwait(false);
                 break;
             }
@@ -643,7 +654,12 @@ public sealed partial class AndroidDeviceService : IDisposable
             {
                 if (string.IsNullOrWhiteSpace(step.Key)) throw new ArgumentException("key requires a key name or keycode.");
                 var resolved = AdbWireClient.ResolveKeyEvent(step.Key);
-                await _adb.ShellAsync(serial, "input keyevent " + resolved, ct).ConfigureAwait(false);
+                var cmd = step.LongPress == true
+                    ? "input keyevent --longpress " + resolved
+                    : step.DurationMs is >= 250
+                        ? string.Create(CultureInfo.InvariantCulture, $"input keyevent --duration {Math.Clamp(step.DurationMs.Value, 250, 5000)} {resolved}")
+                        : "input keyevent " + resolved;
+                await _adb.ShellAsync(serial, cmd, ct).ConfigureAwait(false);
                 break;
             }
             case "wait":
@@ -686,7 +702,7 @@ public sealed partial class AndroidDeviceService : IDisposable
                 break;
             }
             default:
-                throw new ArgumentException($"Unsupported android_batch action '{step.Action}'. Supported: tap, swipe, text, key, wait, launch, force_stop, open_url.");
+                throw new ArgumentException($"Unsupported android_batch action '{step.Action}'. Supported: tap, swipe, rotary, text, key, wait, launch, force_stop, open_url.");
         }
         return null;
     }

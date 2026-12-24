@@ -17,6 +17,10 @@ public sealed class AndroidDeviceInfo
     public bool SupportsHinge { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? HasCoverDisplay { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsWatch { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsRound { get; set; }
     public bool ApprovedForSession { get; set; }
 
     internal AndroidDeviceInfo CopyForSession() => (AndroidDeviceInfo)MemberwiseClone();
@@ -57,6 +61,8 @@ public sealed class AndroidBatchStep
     public int? X2 { get; set; }
     public int? Y2 { get; set; }
     public int? DurationMs { get; set; }
+    public double? Delta { get; set; }
+    public bool? LongPress { get; set; }
     public string? Text { get; set; }
     public string? Key { get; set; }
     public string? Package { get; set; }

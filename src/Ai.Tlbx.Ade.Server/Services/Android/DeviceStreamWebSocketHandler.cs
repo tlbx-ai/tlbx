@@ -456,6 +456,8 @@ public sealed partial class DeviceStreamWebSocketHandler(AndroidDeviceService de
             if (root.TryGetProperty("x2", out var x2) && x2.TryGetInt32(out var x2v)) step.X2 = x2v;
             if (root.TryGetProperty("y2", out var y2) && y2.TryGetInt32(out var y2v)) step.Y2 = y2v;
             if (root.TryGetProperty("durationMs", out var dur) && dur.TryGetInt32(out var durv)) step.DurationMs = durv;
+            if (root.TryGetProperty("delta", out var delta) && delta.TryGetDouble(out var deltav)) step.Delta = deltav;
+            if (root.TryGetProperty("longPress", out var lp) && lp.ValueKind == JsonValueKind.True) step.LongPress = true;
             if (root.TryGetProperty("key", out var key)) step.Key = key.GetString();
             if (root.TryGetProperty("text", out var text)) step.Text = text.GetString();
 

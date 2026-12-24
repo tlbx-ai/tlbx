@@ -178,6 +178,7 @@
   "agentView.transportMeta": "Сводка на стороне сервера от tlbx",
   "agentView.unavailableTitle": "Представление агента недоступно",
   "agentView.unknownTime": "Неизвестно",
+  "androidDevice.ambient": "Сон",
   "androidDevice.angle": "Угол",
   "androidDevice.approve": "Разрешить управление в этом сеансе",
   "androidDevice.autoRefresh": "Автообновление экрана",
@@ -186,6 +187,7 @@
   "androidDevice.book": "Книга",
   "androidDevice.boot": "Запустить симулятор",
   "androidDevice.closed": "Закрыт",
+  "androidDevice.crown": "Коронка",
   "androidDevice.enableVideo": "Включить видео по USB",
   "androidDevice.flat": "Развёрнут",
   "androidDevice.home": "Домой",
@@ -209,6 +211,7 @@
   "androidDevice.screenshot": "Снимок",
   "androidDevice.sendTextPlaceholder": "Отправить текст на устройство…",
   "androidDevice.shutdown": "Выключить",
+  "androidDevice.sideButton": "Боковая",
   "androidDevice.splitHint": "Чтобы включить Split View, нажмите и удерживайте значок приложения на экране «Домой».",
   "androidDevice.title": "Устройство",
   "androidDevice.upright": "Вертикально",
@@ -2125,5 +2128,6 @@
       "none": "Нет",
       "noAuditEvents": "События аудита ещё не записаны."
     }
-  }
+  },
+  "androidDevice.wake": "Разбудить"
 }
