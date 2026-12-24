@@ -1260,14 +1260,8 @@
                   <h2 data-i18n="settings.aiVoice">AI &amp; Voice</h2>
                   <div class="settings-section">
                     <h3 data-i18n="settings.aiVoice.providersModels">Providers &amp; Models</h3>
-                    <p class="setting-hint" data-i18n="settings.aiVoice.intro">
-                      Talk to GPT-Live 1 to inspect and steer your terminal and Agent Controller
-                      sessions. The orchestration worker uses the model selected below.
-                    </p>
                     <p class="setting-hint" data-i18n="settings.aiVoice.keysHint">
-                      Keys are saved in this tlbx installation's protected secret storage. Only masked
-                      previews are returned to the browser. OpenAI is required for voice; the worker
-                      needs its provider's key.
+                      Stored locally in protected secret storage. OpenAI is required for voice.
                     </p>
                     <div class="setting-row ai-provider-row">
                       <div class="setting-label">
@@ -2604,7 +2598,6 @@
                         </button>
                       </div>
                     </div>
-                    <img id="background-image-preview" class="hidden" alt="" />
 
                     <div class="settings-grid-2">
                       <div class="setting-row">
@@ -2906,11 +2899,7 @@
                       </select>
                     </div>
                     <p class="setting-hint" data-i18n="settings.behavior.runtimePriorityHint">
-                      Windows: applies immediately to tlbx and its hosted processes, including all
-                      child processes. New processes inherit the selected priority. Child processes
-                      include compilers launched in terminals. High requires a Windows service or
-                      elevated privileges. Realtime requires elevated privileges and can make
-                      Windows unresponsive under load.
+                      Sets process priority for tlbx and child processes (High/Realtime require elevation).
                     </p>
                     <div class="setting-row">
                       <label for="setting-resume-mode" data-i18n="settings.behavior.resumeMode"
@@ -2933,9 +2922,7 @@
                       </select>
                     </div>
                     <p class="setting-hint" data-i18n="settings.behavior.resumeModeHint">
-                      Quick Resume keeps hidden sessions lighter by catching them up with a smaller
-                      replay burst when you revisit them. Visible sessions remain live, and the heat
-                      indicator still reflects real terminal activity.
+                      Quick Resume replays a smaller catch-up burst when revisiting hidden sessions.
                     </p>
                     <div class="setting-row">
                       <label
@@ -3104,7 +3091,7 @@
                       <input type="checkbox" id="setting-computer-use-enabled" />
                     </div>
                     <p class="setting-hint">
-                      Disabled by default. Allows MCP agents to inspect windows, capture screen sections, run Tesseract OCR, and send mouse/keyboard input after explicit per-session approval (with a live Kill Switch above the prompt box).
+                      Allows MCP agents to inspect windows, OCR, and send input after per-session approval (with live Kill Switch).
                     </p>
                   </div>
 
@@ -3115,7 +3102,7 @@
                       <input type="checkbox" id="setting-allow-elevated-execution" />
                     </div>
                     <p class="setting-hint">
-                      Disabled by default. Allows MCP agents (locally or from linked peers) to request elevated execution via <code>elevated_run</code>. Every single command or snapshotted script requires individual human confirmation in the tlbx UI and cannot be skipped or auto-approved.
+                      Allows MCP agents to request <code>elevated_run</code>; every command still requires individual human confirmation.
                     </p>
                     <div id="elevated-sudo-settings" hidden>
                       <div class="setting-row">

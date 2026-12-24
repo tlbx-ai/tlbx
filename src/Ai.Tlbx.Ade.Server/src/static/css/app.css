@@ -195,7 +195,7 @@
 .link-status-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
@@ -205,9 +205,11 @@
 }
 
 .link-status-badge[data-state='online'] {
+  padding: 0;
+  border: none;
+  background: transparent;
   color: var(--accent-green);
-  border-color: color-mix(in srgb, var(--accent-green) 35%, transparent);
-  background: var(--accent-green-15);
+  font-weight: 500;
 }
 
 .link-status-badge[data-state='offline'] {
@@ -6140,8 +6142,8 @@ body::before {
 
 .settings-tab.active {
   background: var(--bg-active-opaque, var(--bg-active));
-  color: var(--accent-gold);
-  box-shadow: inset 2px 0 0 var(--accent-gold);
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 .settings-tab .icon {
@@ -6172,15 +6174,20 @@ body::before {
 
 .ai-provider-controls {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
+  flex: 0 1 360px;
+  justify-content: flex-end;
 }
 
 .ai-provider-controls input {
   flex: 1 1 180px;
   min-width: 0;
-  padding: 8px 10px;
+  height: 28px;
+  padding: 3px 8px;
+  font-size: 12.5px;
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
   background: var(--bg-input);
@@ -6189,22 +6196,43 @@ body::before {
 
 .ai-provider-row .setting-description {
   display: block;
-  margin-top: 4px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+#ai-settings-status {
+  min-height: 18px;
+  margin: 4px 0 0;
   font-size: 12px;
   color: var(--text-secondary);
 }
 
 .setting-scope-badge {
-  display: inline-block;
+  display: inline;
   margin-left: 6px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-tertiary);
   color: var(--text-muted);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  vertical-align: middle;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.settings-panel .btn-primary,
+.settings-panel .btn-secondary,
+.settings-panel .btn-danger,
+.settings-panel .settings-action-btn {
+  padding: 4px 10px;
+  min-height: 28px;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+#system-status-content {
+  min-height: 64px;
+}
+
+#settings-api-key-list {
+  min-height: 32px;
 }
 
 .settings-panel.hidden {
@@ -6244,6 +6272,20 @@ body::before {
 .settings-grid-2 > .setting-row {
   margin: 0 -6px;
   padding: 5px 6px;
+  min-width: 0;
+}
+
+.settings-grid-2 .setting-row label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-grid-2 .setting-row select {
+  width: 148px;
+  flex-shrink: 0;
 }
 
 .settings-transparency-slot {
@@ -6256,11 +6298,18 @@ body::before {
 
 .settings-transparency-grid .transparency-slider-row {
   min-width: 0;
-  gap: 8px;
+  flex-shrink: 0;
+  gap: 6px;
 }
 
 .settings-transparency-grid .transparency-slider-row input[type='range'] {
-  width: 112px;
+  width: 96px;
+}
+
+.settings-transparency-grid .slider-value {
+  min-width: 34px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .theme-card-grid {
@@ -6545,6 +6594,14 @@ body::before {
   transition: background-color 0.12s;
 }
 
+.setting-row:has(> input[type='checkbox']) {
+  cursor: pointer;
+}
+
+.setting-row:has(> input[type='checkbox']) label {
+  cursor: pointer;
+}
+
 .setting-row-align-start {
   align-items: flex-start;
 }
@@ -6673,12 +6730,13 @@ body::before {
 }
 
 .setting-row select {
-  padding: 4px 8px;
+  padding: 3px 8px;
   background-color: var(--bg-input);
   color: var(--text-primary);
   border: 1px solid var(--btn-secondary);
   border-radius: var(--radius-md);
   font-size: 12.5px;
+  height: 28px;
   min-height: 28px;
   width: 176px;
   cursor: pointer;
@@ -6827,16 +6885,16 @@ body::before {
 }
 
 .terminal-color-scheme-editor-status {
-  padding: 10px 12px 10px 14px;
-  border-radius: var(--radius-lg);
-  border-left: 3px solid color-mix(in srgb, var(--accent-blue) 60%, transparent);
-  background: color-mix(in srgb, var(--accent-blue) 8%, transparent);
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--accent-blue) 28%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-blue) 7%, transparent);
   color: var(--text-secondary);
-  font-size: var(--fs-md);
+  font-size: 12px;
 }
 
 .terminal-color-scheme-editor-status.is-error {
-  border-left-color: color-mix(in srgb, var(--accent-red) 68%, transparent);
+  border-color: color-mix(in srgb, var(--accent-red) 40%, var(--border-subtle));
   background: color-mix(in srgb, var(--accent-red) 10%, transparent);
   color: var(--accent-red);
 }
@@ -6994,35 +7052,45 @@ body::before {
 /* Inline text input with save button */
 .text-input-wrapper {
   position: relative;
-  width: 200px;
+  width: 240px;
+  flex-shrink: 0;
+}
+
+.text-input-wrapper[data-type='number'] {
+  width: 96px;
 }
 
 .text-input-wrapper input[type='text'],
 .text-input-wrapper input[type='number'] {
   width: 100%;
+  height: 28px;
+  padding: 3px 8px;
+  font-size: 12.5px;
 }
 
 .text-input-wrapper.unsaved input {
   border-color: var(--accent-orange);
+  padding-right: 28px;
 }
 
 .inline-save-btn {
   position: absolute;
-  right: -36px;
+  right: 3px;
   top: 50%;
   transform: translateY(-50%);
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
   border: none;
   background-color: transparent;
   color: var(--text-secondary);
   border-radius: 4px;
   cursor: pointer;
-  font-size: var(--fs-xl);
+  font-size: 13px;
   display: flex;
   align-items: center;
   justify-content: center;
   opacity: 0;
+  pointer-events: none;
   transition:
     opacity 0.15s,
     background-color 0.15s;
@@ -7030,6 +7098,7 @@ body::before {
 
 .text-input-wrapper.unsaved .inline-save-btn {
   opacity: 1;
+  pointer-events: auto;
   color: var(--accent-green);
 }
 
@@ -7193,7 +7262,8 @@ body::before {
 .setting-row input[type='password'],
 .setting-row input[type='url'],
 .setting-row input[type='search'] {
-  padding: 4px 8px;
+  height: 28px;
+  padding: 3px 8px;
   background-color: var(--text-input-background, var(--bg-input));
   color: var(--text-primary);
   border: 1px solid var(--btn-secondary);
@@ -7895,19 +7965,19 @@ body::before {
 }
 
 .signed-badge {
-  color: var(--text-on-accent);
-  background: var(--accent-green);
-  padding: 2px 10px;
-  border-radius: 4px;
-  font-weight: 600;
-  font-size: var(--fs-base);
-  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-size: 12px;
 }
 
 .unsigned-badge {
-  color: var(--text-secondary);
-  padding: 2px 10px;
-  font-size: var(--fs-base);
+  color: var(--accent-orange);
+  background: var(--accent-orange-15);
+  border: 1px solid color-mix(in srgb, var(--accent-orange) 35%, transparent);
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 11px;
 }
 
 .update-actions-inline {
