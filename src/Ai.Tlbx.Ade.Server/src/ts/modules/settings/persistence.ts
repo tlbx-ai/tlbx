@@ -859,6 +859,26 @@ export function bindSettingsAutoSave(): void {
   settingsView.addEventListener('pointerdown', armSettingsSave, { capture: true, signal });
   settingsView.addEventListener('keydown', armSettingsSave, { capture: true, signal });
 
+  // Full-row click target for toggle rows (unslop #8)
+  settingsView.addEventListener(
+    'click',
+    (event) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        !target ||
+        target.closest('input, select, textarea, button, a, label, summary') !== null
+      ) {
+        return;
+      }
+      const row = target.closest('.setting-row');
+      if (!row) return;
+      const checkbox = row.querySelector<HTMLInputElement>(':scope > input[type="checkbox"]');
+      if (!checkbox || checkbox.disabled) return;
+      checkbox.click();
+    },
+    { signal },
+  );
+
   settingsView
     .querySelectorAll(
       'select[id^="setting-"]:not([data-local-setting="true"]), input[type="checkbox"][id^="setting-"]:not([data-local-setting="true"])',
@@ -1484,7 +1504,6 @@ function syncCustomBackgroundThumbnail(hasCustomImage: boolean, revision: number
 }
 
 function updateBackgroundImageUi(settings: MidTermSettingsPublic): void {
-  const preview = document.getElementById('background-image-preview') as HTMLImageElement | null;
   const empty = document.getElementById('background-image-empty');
   const name = document.getElementById('background-image-name');
   const removeBtn = document.getElementById('btn-background-remove') as HTMLButtonElement | null;
@@ -1503,18 +1522,6 @@ function updateBackgroundImageUi(settings: MidTermSettingsPublic): void {
     : hasCustomImage
       ? (settings.backgroundImageFileName ?? '')
       : '';
-
-  if (preview) {
-    if (activeUrl) {
-      preview.src = activeUrl;
-      preview.alt = activeLabel || 'Background image';
-      preview.classList.remove('hidden');
-    } else {
-      preview.removeAttribute('src');
-      preview.alt = '';
-      preview.classList.add('hidden');
-    }
-  }
 
   syncCustomBackgroundThumbnail(hasCustomImage, settings.backgroundImageRevision);
 
