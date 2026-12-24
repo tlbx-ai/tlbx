@@ -421,7 +421,16 @@ public static class FileEndpoints
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(64 * 1024 * 1024))
             .Produces<FileSaveResponse>().Produces<FileDocumentErrorResponse>(409);
 
-        readers.MapGet("/thumbnail", async (HttpContext context, string path, string? sessionId) =>
+        readers.MapGet("/gallery", async (HttpContext context, string path, string? sessionId,
+            bool showHidden = false, bool showIgnored = true, bool recursive = true) =>
+        {
+            var (resolved, error) = await ResolveFileAccessAsync(path, sessionId, fileService);
+            if (error is not null) { await error.ExecuteAsync(context); return; }
+            if (!Directory.Exists(resolved)) { context.Response.StatusCode = 404; return; }
+            await FileGallery.StreamAsync(context, resolved!, showHidden, showIgnored, recursive);
+        });
+
+        readers.MapGet("/thumbnail", async (HttpContext context, string path, string? sessionId, bool tile = false) =>
         {
             var (resolved, error) = await ResolveFileAccessAsync(path, sessionId, fileService);
             if (error is not null) return error;
@@ -438,11 +447,14 @@ public static class FileEndpoints
                     context.Response.Headers.XContentTypeOptions = "nosniff";
                     return Results.File(info.FullName, "image/svg+xml", lastModified: info.LastWriteTimeUtc);
                 }
-                var preview = await FileImagePreview.GetAsync(info, context.RequestAborted);
+                var width = tile ? FileImagePreview.TileSize : FileImagePreview.MaxWidth;
+                var height = tile ? FileImagePreview.TileSize : FileImagePreview.MaxHeight;
+                var preview = await FileImagePreview.GetAsync(info, context.RequestAborted, tile);
                 if (preview is null) return Results.StatusCode(415);
                 context.Response.Headers.CacheControl = "private, no-cache";
                 return Results.File(preview.Value.Bytes, preview.Value.ContentType, lastModified: info.LastWriteTimeUtc,
-                    entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue($"\"{info.Length:x}-{info.LastWriteTimeUtc.Ticks:x}-{FileImagePreview.MaxWidth}x{FileImagePreview.MaxHeight}\""));
+                    entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue(
+                        FormattableString.Invariant($"\"{info.Length:x}-{info.LastWriteTimeUtc.Ticks:x}-{width}x{height}\"")));
             }
             catch (UnauthorizedAccessException) { return Results.StatusCode(403); }
             catch (IOException) { return Results.NotFound(); }

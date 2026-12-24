@@ -1,3 +1,4 @@
+import { isImageFile } from './rendering';
 import { getCurrentLocale, t } from '../i18n';
 import { fileBrowserIcon, type FileBrowserIconName } from '../fileBrowser/icons';
 
@@ -270,6 +271,18 @@ export function matchesListing(entry: ListingEntry, query: string): boolean {
   return (
     !normalized ||
     (entry.name + ' ' + fileType(entry)).toLocaleLowerCase(getCurrentLocale()).includes(normalized)
+  );
+}
+
+export function listingImages<T extends ListingEntry>(entries: T[], view: FileViewOptions): T[] {
+  return sortListing(
+    entries.filter(
+      (entry) =>
+        !entry.isDirectory &&
+        isImageFile(entry.name, entry.mimeType ?? undefined) &&
+        matchesListing(entry, view.query),
+    ),
+    view,
   );
 }
 

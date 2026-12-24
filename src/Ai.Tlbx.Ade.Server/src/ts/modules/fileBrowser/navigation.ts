@@ -1,3 +1,4 @@
+import { galleryButton } from '../fileViewer/imageGallery';
 import { pickerHtml, pickerPart } from '../filePicker';
 import { BrowserPlaces } from './places';
 import { bindAddressBar, sessionHereButton } from '../fileAddress';
@@ -46,6 +47,11 @@ export class BrowserNavigation {
   private readonly navigation = document.createElement('nav');
   private readonly address: ReturnType<typeof bindAddressBar>;
   private readonly places: BrowserPlaces;
+  private readonly gallery = galleryButton(() => {
+    const path = this.actions.previewDirectory?.() ?? this.currentPath;
+    if (path)
+      void import('../fileViewer').then((viewer) => viewer.openGallery(path, this.sessionId));
+  });
   private readonly sessionHere = sessionHereButton(
     () => this.actions.previewDirectory?.() ?? this.currentPath,
   );
@@ -171,6 +177,7 @@ export class BrowserNavigation {
     });
     this.error.append(this.errorText, dismissError);
     actionsRow.prepend(this.locationsMenu);
+    actionsRow.insertBefore(this.gallery, this.buttons.get('refresh') ?? null);
     actionsRow.insertBefore(this.sessionHere, this.buttons.get('refresh') ?? null);
     actionsRow.insertBefore(this.uploadButton, this.buttons.get('refresh') ?? null);
     const visibilityMenu = document.createElement('details');
@@ -558,6 +565,7 @@ export class BrowserNavigation {
     };
     for (const [action, button] of this.buttons)
       button.disabled = !enabled[action as keyof typeof enabled];
+    this.gallery.disabled = !this.metadata;
     this.sessionHere.disabled = !this.metadata;
     this.uploadButton.disabled = !this.metadata || this.uploading;
     this.uploadButton.classList.toggle('is-uploading', this.uploading);

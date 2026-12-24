@@ -121,7 +121,6 @@ function ensureTiledComposerHooks(): void {
       const box = tileBoxes.get(sessionId);
       if (!box || box.hidden) return false;
 
-      const next = [...(tileAttachments.get(sessionId) ?? [])];
       let errorMessage: string | null = null;
       const results = await Promise.all(
         files.map(async (file) => ({
@@ -129,6 +128,7 @@ function ensureTiledComposerHooks(): void {
           uploadedPath: await uploadFile(sessionId, file),
         })),
       );
+      const next = [...(tileAttachments.get(sessionId) ?? [])];
       for (const { file, uploadedPath } of results) {
         if (!uploadedPath) {
           errorMessage ??= `${t('smartInput.attachmentUploadFailed')}: ${file.name}`;
@@ -149,6 +149,7 @@ function ensureTiledComposerHooks(): void {
       renderTileAttachments(sessionId);
       if (errorMessage) {
         showDropToast(errorMessage);
+        return 'failed';
       }
       return true;
     },

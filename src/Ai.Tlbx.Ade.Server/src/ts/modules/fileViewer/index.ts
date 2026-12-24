@@ -3,6 +3,8 @@ import { createViewerAddress } from './viewerAddress';
 import { sessionHereButton } from '../fileAddress';
 import {
   checkFilePath,
+  listDirectory,
+  siblingImages,
   readFileNavigation,
   navigationInfo,
   type FileNavigation,
@@ -33,15 +35,21 @@ import { handleDockLayoutChange } from '../terminal/scaling';
 import { closeCommandsDock } from '../commands/dock';
 import { closeGitDock } from '../git/gitDock';
 import { adjustInnerDockPositions, updateAllDockMargins } from '../web';
-import { getFileName, formatSize, formatBinaryDump, createLineNumberedViewer } from './rendering';
+import {
+  getFileName,
+  buildViewUrl,
+  formatSize,
+  formatBinaryDump,
+  createLineNumberedViewer,
+} from './rendering';
 import {
   copyFileToClipboard,
   downloadFile as triggerFileDownload,
   loadBinaryPreviewPage,
   resolveFilePreviewKind,
 } from './shared';
-import { createImageView, type ImageAnnotationOptions } from './imageView';
-import type { ImageAnnotationLifecycle } from './imageAnnotationLayer';
+import { galleryButton, ImageGallery, setGalleryMode } from './imageGallery';
+import { createImageView } from './imageView';
 import {
   FileEditState,
   confirmFileNavigation,
@@ -92,8 +100,8 @@ let releaseDockBackButtonLayer: (() => void) | null = null;
 let currentEdit: FileEditState | null = null;
 let currentEditOwner: HTMLElement | null = null;
 let viewerLoad: FileViewLoad | null = null;
-let activeImageAnnotation: ImageAnnotationLifecycle | null = null;
-let pendingImageAnnotation: { path: string; options: ImageAnnotationOptions } | null = null;
+let gallery: ImageGallery | null = null;
+let galleryLaunch: HTMLButtonElement | null = null;
 
 function beginViewerLoad(path: string, container: HTMLElement): FileViewLoad {
   viewerLoad?.abort();
@@ -261,8 +269,14 @@ function initViewerNavigation(viewer: HTMLElement): void {
     () => currentSessionId,
     (next, request) => openFile(next.path, null, request, 'push', undefined, next),
   );
+  galleryLaunch = galleryButton(() => {
+    if (!viewerDirectory) return;
+    if (gallery) void openFile(viewerDirectory, null, beginFileOpen(currentSessionId));
+    else void openGallery(viewerDirectory, currentSessionId);
+  });
   navigationBar.append(
     viewerAddress.root,
+    galleryLaunch,
     sessionHereButton(() => viewerDirectory),
   );
   viewer.querySelector('.modal-header')?.after(navigationBar);
@@ -278,29 +292,9 @@ function bindModalFileActions(viewer: HTMLElement): void {
   });
 }
 
-function disposeActiveImageAnnotation(): void {
-  const active = activeImageAnnotation;
-  activeImageAnnotation = null;
-  active?.dispose();
-  if (pendingImageAnnotation) {
-    const pending = pendingImageAnnotation;
-    pendingImageAnnotation = null;
-    pending.options.closed?.();
-  }
-}
-
-async function commitActiveImageAnnotation(): Promise<void> {
-  const active = activeImageAnnotation;
-  if (!active) return;
-  try {
-    await active.commitIfEdited();
-  } catch (error) {
-    log.warn(() => `Failed to save annotated image: ${String(error)}`);
-  }
-}
-
 function resetEditState(): void {
-  disposeActiveImageAnnotation();
+  gallery = null;
+  if (galleryLaunch) setGalleryMode(galleryLaunch, false);
   directoryListing?.dispose();
   directoryListing = null;
   releaseDirectoryVisibility?.();
@@ -322,12 +316,10 @@ function confirmCurrentFileNavigation(): Promise<boolean> {
 }
 
 async function requestCloseViewer(): Promise<void> {
-  await commitActiveImageAnnotation();
   if (await confirmCurrentFileNavigation()) closeViewer();
 }
 
 export async function requestCloseFileViewerDock(): Promise<boolean> {
-  await commitActiveImageAnnotation();
   if (!(await confirmCurrentFileNavigation())) return false;
   closeFileViewerDock();
   return true;
@@ -336,7 +328,7 @@ export async function requestCloseFileViewerDock(): Promise<boolean> {
 function registerDockBackLayer(): void {
   releaseDockBackButtonLayer?.();
   releaseDockBackButtonLayer = registerBackButtonLayer(() => {
-    if (navigationHistory.canBack) void navigateHistory('back');
+    if (gallery || navigationHistory.canBack) void navigateHistory('back');
     else void requestCloseFileViewerDock();
   });
 }
@@ -366,6 +358,7 @@ function setViewerMaximized(maximized: boolean): void {
 }
 
 function escapeViewer(): void {
+  if (gallery?.back()) return;
   if (isViewerMaximized()) setViewerMaximized(false);
   else void requestCloseViewer();
 }
@@ -389,7 +382,7 @@ function dockViewer(): void {
   dockPanel.classList.remove('hidden');
   terminalPage?.classList.add('file-viewer-docked');
 
-  updateDockHeader(currentPath);
+  updateViewerHeaders(currentPath);
   if (navigationBar) dockPanel.querySelector('.file-viewer-dock-header')?.after(navigationBar);
   transferViewerBody(source, target);
   hideModal(false);
@@ -484,7 +477,7 @@ function undockViewer(): void {
   const target = modal.querySelector<HTMLElement>('.file-viewer-body');
   if (!source || !target) return;
   showModal();
-  updateModalHeader(currentPath);
+  updateViewerHeaders(currentPath);
   transferViewerBody(source, target);
   hideFileDock();
   updateSaveButtonVisibility(currentEdit?.dirty ?? false);
@@ -500,7 +493,11 @@ function transferViewerBody(source: HTMLElement, target: HTMLElement): void {
   const start = editor?.selectionStart ?? 0;
   const end = editor?.selectionEnd ?? 0;
   target.replaceChildren(...source.childNodes);
-  if (viewerLoad?.container === source) viewerLoad.container = target;
+  if (viewerLoad?.container === source) {
+    viewerLoad.container = target;
+    // Moving the viewport between hosts resets its scrollTop, including when offscreen.
+    gallery?.reflow();
+  }
   if (currentEdit && currentEditOwner === source) {
     releaseFileEdits(source);
     currentEditOwner = target;
@@ -527,7 +524,8 @@ async function refreshDock(): Promise<void> {
     path === $dockedFilePath.get() &&
     sessionId === currentSessionId
   ) {
-    await renderInDock(path);
+    if (gallery) await openGallery(path, sessionId);
+    else await renderInDock(path);
   }
 }
 
@@ -541,7 +539,7 @@ async function renderInDock(path: string): Promise<void> {
   if (!bodyEl) return;
 
   if (titleEl || pathEl) {
-    updateDockHeader(path);
+    updateViewerHeaders(path);
   }
   captureCurrentVisit();
   bodyEl.innerHTML = `<div class="file-viewer-loading">${t('fileViewer.loading')}</div>`;
@@ -566,7 +564,7 @@ async function renderInDock(path: string): Promise<void> {
   if (info.isDirectory) {
     await renderDirectory(load);
   } else {
-    await renderFile(load, info);
+    await renderFile(load, info, navigationHistory.current?.images);
   }
 }
 
@@ -587,8 +585,9 @@ function showModal(): void {
   if (navigationBar) modal?.querySelector('.modal-header')?.after(navigationBar);
   if (!releaseBackButtonLayer) {
     releaseBackButtonLayer = registerBackButtonLayer(() => {
+      if (gallery?.back()) return;
       if (isViewerMaximized()) setViewerMaximized(false);
-      else if (navigationHistory.canBack) void navigateHistory('back');
+      else if (gallery || navigationHistory.canBack) void navigateHistory('back');
       else void requestCloseViewer();
     });
   }
@@ -617,7 +616,6 @@ async function prepareOpenFileTarget(
     return null;
   }
   if (!isFileOpenCurrent(request)) return null;
-  await commitActiveImageAnnotation();
   if (!(await confirmCurrentFileNavigation()) || !isFileOpenCurrent(request)) return null;
   commitNavigation(path, request.sessionId, historyAction);
   currentPath = path;
@@ -630,24 +628,21 @@ export async function openFile(
   info?: FilePathInfo | null,
   request = beginFileOpen(),
   historyAction: 'push' | 'back' | 'forward' = 'push',
-  imageAnnotation?: ImageAnnotationOptions,
+  sourceImages?: readonly string[],
   navigation?: FileNavigation,
 ): Promise<void> {
   const bodyEl = await prepareOpenFileTarget(path, request, historyAction);
-  if (!bodyEl) {
-    imageAnnotation?.closed?.();
-    return;
-  }
+  if (!bodyEl) return;
 
   updateViewerHeaders(path);
   bodyEl.innerHTML = `<div class="file-viewer-loading">${t('fileViewer.loading')}</div>`;
 
   resetEditState();
-  if (imageAnnotation) {
-    pendingImageAnnotation = { path, options: imageAnnotation };
-  }
   const load = beginViewerLoad(path, bodyEl);
+  const images = navigationHistory.imagesForVisit(historyAction === 'push', sourceImages);
   const pending = updateNavigation(load, navigation);
+  // Start loading a known sibling immediately, while its breadcrumbs resolve.
+  if (images?.length) showImage(load, images);
   info ??= await pending;
   if (!load.isActive()) return;
 
@@ -662,8 +657,8 @@ export async function openFile(
 
   if (info.isDirectory) {
     await renderDirectory(load);
-  } else {
-    await renderFile(load, info);
+  } else if (!images?.length) {
+    await renderFile(load, info, images);
   }
 }
 
@@ -699,7 +694,6 @@ export async function openCommitDiff(
 ): Promise<void> {
   if (!modal) return;
   const request = beginFileOpen(sessionId);
-  await commitActiveImageAnnotation();
   if (!(await confirmCurrentFileNavigation()) || !isFileOpenCurrent(request)) return;
 
   currentPath = null;
@@ -783,7 +777,7 @@ function updateNavigationButtons(): void {
     const action = button.dataset.fileNavigation;
     button.disabled =
       action === 'back'
-        ? !navigationHistory.canBack
+        ? !gallery && !navigationHistory.canBack
         : action === 'forward'
           ? !navigationHistory.canForward
           : !parentPath;
@@ -798,6 +792,7 @@ async function updateNavigation(
   if (navigationBar) navigationBar.hidden = false;
   const launch = navigationBar?.querySelector<HTMLButtonElement>('.file-session-here');
   if (launch) launch.disabled = true;
+  if (galleryLaunch) galleryLaunch.disabled = true;
   viewerAddress?.show(load.path);
   try {
     const result =
@@ -806,6 +801,7 @@ async function updateNavigation(
     parentPath = result.parentPath;
     viewerDirectory = result.exists ? (result.isDirectory ? result.path : parentPath) : null;
     if (launch) launch.disabled = !viewerDirectory;
+    if (galleryLaunch) galleryLaunch.disabled = !viewerDirectory;
     updateNavigationButtons();
     return navigationInfo(result);
   } catch {
@@ -813,7 +809,24 @@ async function updateNavigation(
   }
 }
 
+export async function openGallery(path: string, sessionId: string | null): Promise<void> {
+  const body = await prepareOpenFileTarget(path, beginFileOpen(sessionId), 'push');
+  if (!body) return;
+  resetEditState();
+  updateViewerHeaders(path);
+  const load = beginViewerLoad(path, body);
+  void updateNavigation(load);
+  gallery = new ImageGallery(load);
+  body.replaceChildren(gallery.root);
+  if (galleryLaunch) setGalleryMode(galleryLaunch, true);
+  updateNavigationButtons();
+}
+
 async function navigateHistory(action: 'back' | 'forward' | 'up'): Promise<void> {
+  if (action === 'back' && gallery && currentPath) {
+    if (!gallery.back()) await openFile(currentPath, null, beginFileOpen(currentSessionId));
+    return;
+  }
   const path =
     action === 'back'
       ? navigationHistory.backPath
@@ -828,14 +841,8 @@ async function renderDirectory(load: FileViewLoad): Promise<void> {
   const generation = ++directoryVisibilityGeneration;
   const path = load.path;
   try {
-    const sessionId = load.sessionId;
-    let url = `/api/files/list?path=${encodeURIComponent(path)}`;
-    if (sessionId) {
-      url += `&sessionId=${encodeURIComponent(sessionId)}`;
-    }
     const preferences = getFileVisibility();
-    url += `&showHidden=${String(preferences.showHidden)}&showIgnored=${String(preferences.showIgnored)}`;
-    const resp = await fetch(url, { signal: load.signal });
+    const resp = await listDirectory(path, load);
     if (!load.isActive() || generation !== directoryVisibilityGeneration) return;
     if (!resp.ok) {
       const body = await resp.text().catch(() => '');
@@ -897,7 +904,13 @@ function renderDirectoryListing(
       basePath,
       sessionId,
       (path) => {
-        void openFile(path, null, beginFileOpen(sessionId));
+        void openFile(
+          path,
+          null,
+          beginFileOpen(sessionId),
+          'push',
+          directoryListing?.imagesFor(path),
+        );
       },
       async () => {
         const load = viewerLoad;
@@ -917,61 +930,39 @@ function renderDirectoryListing(
   directoryListing?.render(entries, filtered);
 }
 
-function buildViewUrl(
-  path: string,
-  sessionId = currentSessionId ?? $activeSessionId.get(),
-): string {
-  let url = `/api/files/view?path=${encodeURIComponent(path)}`;
-  if (sessionId) {
-    url += `&sessionId=${encodeURIComponent(sessionId)}`;
-  }
-  return url;
-}
-
 function createCodeStack(): HTMLDivElement {
   const stack = document.createElement('div');
   stack.className = 'file-viewer-code-stack';
   return stack;
 }
 
-function updateModalHeader(path: string, metadata?: string | null): void {
-  if (!modal) {
-    return;
-  }
-
-  const titleEl = modal.querySelector('.file-viewer-title');
-  const pathEl = modal.querySelector('.file-viewer-path');
-  if (titleEl) {
-    titleEl.textContent = getFileName(path);
-    titleEl.setAttribute('title', path);
-  }
-  if (pathEl) {
-    pathEl.textContent = metadata ?? '';
-    pathEl.setAttribute('title', path);
-  }
-}
-
-function updateDockHeader(path: string, metadata?: string | null): void {
-  const dockPanel = document.getElementById('file-viewer-dock');
-  if (!dockPanel) {
-    return;
-  }
-
-  const titleEl = dockPanel.querySelector('.file-viewer-dock-title');
-  const pathEl = dockPanel.querySelector('.file-viewer-dock-path');
-  if (titleEl) {
-    titleEl.textContent = getFileName(path);
-    titleEl.setAttribute('title', path);
-  }
-  if (pathEl) {
-    pathEl.textContent = metadata ?? '';
-    pathEl.setAttribute('title', path);
-  }
-}
-
 function updateViewerHeaders(path: string, metadata?: string | null): void {
-  updateModalHeader(path, metadata);
-  updateDockHeader(path, metadata);
+  for (const prefix of ['.file-viewer', '.file-viewer-dock']) {
+    const title = document.querySelector<HTMLElement>(prefix + '-title');
+    const subtitle = document.querySelector<HTMLElement>(prefix + '-path');
+    if (title) {
+      title.textContent = getFileName(path);
+      title.title = path;
+    }
+    if (subtitle) {
+      subtitle.textContent = metadata ?? '';
+      subtitle.title = path;
+    }
+  }
+}
+
+function showImage(load: FileViewLoad, images?: readonly string[]): void {
+  const stage = createImageView(
+    buildViewUrl(load.path, load.sessionId ?? ''),
+    getFileName(load.path),
+    load,
+    images ?? siblingImages(load, parentPath),
+    (next, paths) => {
+      void openFile(next, null, beginFileOpen(load.sessionId), 'push', paths);
+    },
+  );
+  load.container.replaceChildren(stage);
+  if ($fileViewerDocked.get()) stage.focus({ preventScroll: true });
 }
 
 function formatBinaryHeaderMetadata(info: FilePathInfo): string {
@@ -982,34 +973,19 @@ function formatBinaryHeaderMetadata(info: FilePathInfo): string {
   return parts.join(' | ');
 }
 
-async function renderFile(load: FileViewLoad, info: FilePathInfo): Promise<void> {
+async function renderFile(
+  load: FileViewLoad,
+  info: FilePathInfo,
+  images?: readonly string[],
+): Promise<void> {
   const path = load.path;
   const container = load.container;
   const mime = info.mimeType || 'application/octet-stream';
-  const viewUrl = buildViewUrl(path, load.sessionId);
+  const viewUrl = buildViewUrl(path, load.sessionId ?? '');
   const previewKind = resolveFilePreviewKind(path, mime, info.isText);
 
   if (previewKind === 'image') {
-    updateSaveButtonVisibility(false);
-    stopMediaInElement(container);
-    container.innerHTML = '';
-    const annotation =
-      pendingImageAnnotation?.path === path ? pendingImageAnnotation.options : undefined;
-    pendingImageAnnotation = null;
-    container.appendChild(
-      createImageView(
-        viewUrl,
-        getFileName(path),
-        annotation
-          ? {
-              ...annotation,
-              registerLifecycle: (lifecycle) => {
-                activeImageAnnotation = lifecycle;
-              },
-            }
-          : undefined,
-      ),
-    );
+    showImage(load, images);
   } else if (previewKind === 'video') {
     updateSaveButtonVisibility(false);
     const video = document.createElement('video');
@@ -1166,7 +1142,7 @@ function renderTextDocument(
 async function renderBinaryContent(load: FileViewLoad, info: FilePathInfo): Promise<void> {
   const path = load.path;
   try {
-    const viewUrl = buildViewUrl(path, load.sessionId);
+    const viewUrl = buildViewUrl(path, load.sessionId ?? '');
     const fileSize = info.size ?? null;
     const initialPage = await loadBinaryPreviewPage({ viewUrl, fileSize, signal: load.signal });
     if (!load.isActive()) return;
@@ -1294,6 +1270,12 @@ async function copyCurrentFileToClipboard(path?: string | null): Promise<void> {
     return;
   }
 
+  const imageCopy =
+    viewerLoad?.container.querySelector<HTMLButtonElement>('.file-viewer-image-copy');
+  if (imageCopy) {
+    imageCopy.click();
+    return;
+  }
   await copyFileToClipboard({
     path: targetPath,
     sessionId: currentSessionId ?? $activeSessionId.get(),

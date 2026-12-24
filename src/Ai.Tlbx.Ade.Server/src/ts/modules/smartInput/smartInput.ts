@@ -288,7 +288,7 @@ let tiledToolsHost: HTMLElement | null = null;
 let tiledToolsTriggerBtn: HTMLButtonElement | null = null;
 let tiledComposerHooks: {
   insertText: (sessionId: string, text: string) => boolean;
-  onFilesSelected: (sessionId: string, files: readonly File[]) => Promise<boolean>;
+  onFilesSelected: (sessionId: string, files: readonly File[]) => Promise<boolean | 'failed'>;
 } | null = null;
 
 const AUTO_SEND_LONG_PRESS_MS = 520;
@@ -806,14 +806,14 @@ function stageOptimisticRichComposerFile(
 async function stageRichComposerFile(
   sessionId: string,
   file: File,
-  original?: AppServerControlComposerDraftAttachment,
+  originalPath?: string,
   signal?: AbortSignal,
 ): Promise<AppServerControlComposerDraftAttachment> {
   const path = await uploadRichComposerFile({
     sessionId,
     file,
     uploadFile,
-    ...(original ? { originalPath: original.uploadedPath } : {}),
+    ...(originalPath ? { originalPath } : {}),
     ...(signal ? { signal } : {}),
     tooLarge: t('smartInput.imageTooLarge'),
     failed: t('smartInput.attachmentUploadFailed'),
@@ -1118,8 +1118,15 @@ function initializeRichComposer(textarea: HTMLTextAreaElement): void {
     stageFileOptimistic: stageOptimisticRichComposerFile,
     stageText: stageRichComposerText,
     attachments: getAppServerControlDraftAttachments,
-    open: (sessionId, attachment, imageAnnotation) => {
-      void openAppServerControlDraftAttachment(sessionId, attachment, imageAnnotation);
+    open: (sessionId, attachment) => {
+      void openAppServerControlDraftAttachment(
+        sessionId,
+        attachment,
+        orderedRichAttachments(
+          getSessionDraft(sessionId),
+          getAppServerControlDraftAttachments(sessionId),
+        ),
+      );
     },
     pending: enqueueComposerPendingOperation,
   });
@@ -1888,7 +1895,7 @@ export function closeTiledPopovers(): void {
 
 export function registerTiledComposerHooks(hooks: {
   insertText: (sessionId: string, text: string) => boolean;
-  onFilesSelected: (sessionId: string, files: readonly File[]) => Promise<boolean>;
+  onFilesSelected: (sessionId: string, files: readonly File[]) => Promise<boolean | 'failed'>;
 }): void {
   tiledComposerHooks = hooks;
 }
@@ -3225,7 +3232,11 @@ function renderAppServerControlAttachmentDrafts(sessionId: string | null): void 
         : [],
     host: appServerControlAttachmentHost,
     onOpenAttachment: (currentSessionId, attachment) => {
-      void openAppServerControlDraftAttachment(currentSessionId, attachment);
+      void openAppServerControlDraftAttachment(
+        currentSessionId,
+        attachment,
+        getAppServerControlDraftAttachments(currentSessionId),
+      );
     },
     onFocusTextarea: () => {
       focusSmartInput();
@@ -3612,6 +3623,30 @@ function handleSmartInputCut(event: ClipboardEvent, textarea: HTMLTextAreaElemen
   );
   updateSessionDraftAndTextarea(sessionId, deleteResult.draft, textarea, deleteResult.selection);
   removeAttachmentsByIds(sessionId, deleteResult.removedReferenceIds);
+}
+
+// Viewer exports always append. A selection left in the editor may include the source image.
+export async function attachViewerImage(
+  sessionId: string,
+  file: File,
+  originalPath: string,
+): Promise<void> {
+  if ($activeSessionId.get() !== sessionId) throw new Error(t('smartInput.richTargetChanged'));
+  if ($layout.get().root && !isMobileViewport() && tiledComposerHooks) {
+    const result = await tiledComposerHooks.onFilesSelected(sessionId, [file]);
+    if (result === 'failed') throw new Error(t('smartInput.attachmentUploadFailed'));
+    if (result) return;
+  }
+  if (richComposer?.isActive(sessionId))
+    return richComposer.appendImage(sessionId, file, originalPath);
+  const mode = $currentSettings.get()?.inputMode;
+  if (mode !== 'smartinput' && mode !== 'both') throw new Error(t('fileViewer.noChat'));
+  await enqueueComposerPendingOperation(sessionId, async () => {
+    const attachment = await stageRichComposerFile(sessionId, file, originalPath);
+    const end = getSessionDraftText(sessionId).length;
+    finalizeInsertedComposerReferences(sessionId, { start: end, end }, [attachment.id]);
+    renderAppServerControlAttachmentDrafts($activeSessionId.get());
+  });
 }
 
 async function handleDroppedSessionFiles(

@@ -9,11 +9,12 @@ import {
 
 const INLINE_IMAGE_REF_RE = /\[Image\s+(\d+)\]/gi;
 
-export function createAttachmentControl(
+function createAttachmentControl(
   sessionId: string,
   attachment: AppServerControlAttachmentReference,
   previewUrl: string,
   accessReady: Promise<unknown>,
+  images: readonly string[],
 ): HTMLAnchorElement | HTMLButtonElement {
   if (!isImageAttachment(attachment)) {
     const link = document.createElement('a');
@@ -30,10 +31,44 @@ export function createAttachmentControl(
     const request = beginFileOpen(sessionId);
     void accessReady.then(async () => {
       const viewer = await import('../fileViewer');
-      await viewer.openFile(attachment.path, null, request);
+      await viewer.openFile(attachment.path, null, request, 'push', images);
     });
   });
   return button;
+}
+
+export function createHistoryAttachmentControl(
+  sessionId: string,
+  attachment: AppServerControlAttachmentReference,
+  previewUrl: string,
+  accessReady: Promise<unknown>,
+  images: readonly string[],
+): HTMLAnchorElement | HTMLButtonElement {
+  const link = createAttachmentControl(sessionId, attachment, previewUrl, accessReady, images);
+  if (isImageAttachment(attachment)) {
+    link.className = 'agent-history-attachment agent-history-attachment-image';
+    const frame = document.createElement('span');
+    frame.className = 'agent-history-attachment-image-frame';
+    const image = document.createElement('img');
+    image.className = 'agent-history-attachment-image-el';
+    void accessReady.then(() => {
+      image.src = previewUrl.replace('/api/files/view?', '/api/files/thumbnail?');
+    });
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    image.alt = resolveAttachmentLabel(attachment);
+    frame.appendChild(image);
+    link.appendChild(frame);
+    const caption = document.createElement('span');
+    caption.className = 'agent-history-attachment-caption';
+    caption.textContent = resolveAttachmentLabel(attachment);
+    link.appendChild(caption);
+  } else {
+    link.className = 'agent-history-attachment agent-history-attachment-file';
+    link.textContent = resolveAttachmentLabel(attachment);
+  }
+
+  return link;
 }
 
 function collectEligibleTextNodes(root: HTMLElement): Text[] {
@@ -115,7 +150,7 @@ export function hydrateInlineUserImages(
   const byOrdinal = mapImageOrdinals(textNodes, imageAttachments);
   if (byOrdinal.size === 0) return inlined;
 
-  const referencedPaths = Array.from(new Set(Array.from(byOrdinal.values()).map((a) => a.path)));
+  const referencedPaths = [...new Set(imageAttachments.map((item) => item.path))];
   const accessReady = registerFilePaths(sessionId, referencedPaths).catch(() => undefined);
 
   for (const node of textNodes) {
@@ -133,7 +168,13 @@ export function hydrateInlineUserImages(
           fragment.appendChild(document.createTextNode(value.slice(lastIndex, match.index)));
         }
         const previewUrl = buildAppServerControlAttachmentUrl(sessionId, attachment);
-        const button = createAttachmentControl(sessionId, attachment, previewUrl, accessReady);
+        const button = createAttachmentControl(
+          sessionId,
+          attachment,
+          previewUrl,
+          accessReady,
+          referencedPaths,
+        );
         button.className = 'agent-history-inline-image';
         button.title = resolveAttachmentLabel(attachment);
 
