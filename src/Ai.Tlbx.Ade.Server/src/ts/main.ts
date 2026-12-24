@@ -80,6 +80,7 @@ import { bindVoiceEvents, initVoiceControls } from './modules/voice';
 import { initChatPanel } from './modules/chat';
 import { toggleSettings } from './modules/settings';
 import { bindAuthEvents } from './modules/auth';
+import { initOnboarding } from './modules/onboarding';
 import { fetchBootstrap, getBootstrapData } from './modules/bootstrap';
 import {
   checkForUpdates,
@@ -485,6 +486,7 @@ async function init(): Promise<void> {
 
   // Single bootstrap call replaces: fetchVersion, fetchNetworks, fetchSettings,
   // checkAuthStatus, checkUpdateResult, and checkSystemHealth
+  initOnboarding();
   void fetchBootstrap();
   bindNotificationPermissionRequest();
   initDiagnosticsPanel();

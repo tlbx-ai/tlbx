@@ -36,7 +36,7 @@ public sealed class MidTermSettings
     public int ToolCallOutputLines { get; set; } = 5;
     public int AgentImagePreviewWidth { get; set; } = 520;
     public int AgentChatFontScale { get; set; } = 100;
-    public int? AgentChatPanelTransparency { get; set; }
+    public int? AgentChatPanelTransparency { get; set; } = 30;
     public int AgentChatColumnWidth { get; set; } = 54;
     public int AgentPromptBoxWidth { get; set; } = 54;
 
@@ -70,16 +70,18 @@ public sealed class MidTermSettings
     public ThemeSetting Theme { get; set; } = ThemeSetting.Dark;
     public string TerminalColorScheme { get; set; } = "auto";
     public List<TerminalColorSchemeDefinition> TerminalColorSchemes { get; set; } = [];
-    public bool BackgroundImageEnabled { get; set; } = false;
-    public bool HideBackgroundImageOnMobile { get; set; } = true;
+    public bool BackgroundImageEnabled { get; set; } = true;
+    public string BackgroundImagePreset { get; set; } = "alpine-dusk";
+    public bool HideBackgroundImageOnMobile { get; set; } = false;
     public string? BackgroundImageFileName { get; set; }
     public long BackgroundImageRevision { get; set; } = 0;
     public bool BackgroundKenBurnsEnabled { get; set; } = false;
     public int BackgroundKenBurnsZoomPercent { get; set; } = DefaultBackgroundKenBurnsZoomPercent;
     public int BackgroundKenBurnsSpeedPxPerSecond { get; set; } = DefaultBackgroundKenBurnsSpeedPxPerSecond;
-    public int UiTransparency { get; set; } = 0;
-    public int TerminalTransparency { get; set; } = 0;
-    public int TerminalCellBackgroundTransparency { get; set; } = 0;
+    public int UiTransparency { get; set; } = 65;
+    public int TerminalTransparency { get; set; } = 55;
+    public int TerminalCellBackgroundTransparency { get; set; } = 25;
+    public bool OnboardingCompleted { get; set; } = false;
     public TabTitleModeSetting TabTitleMode { get; set; } = TabTitleModeSetting.Hostname;
     public double MinimumContrastRatio { get; set; } = 1;
     public bool SmoothScrolling { get; set; } = false;

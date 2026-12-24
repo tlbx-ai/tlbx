@@ -1,5 +1,6 @@
 import type { MidTermSettingsPublic } from '../../types';
 import { MOBILE_BREAKPOINT } from '../../constants';
+import { getBuiltInBackgroundPreset } from './backgroundPresets';
 
 export function isMobileBackgroundSuppressed(
   settings: Pick<MidTermSettingsPublic, 'hideBackgroundImageOnMobile'> | null | undefined,
@@ -7,11 +8,32 @@ export function isMobileBackgroundSuppressed(
   return isMobilePresentationContext() && settings?.hideBackgroundImageOnMobile === true;
 }
 
+export function hasConfiguredBackgroundImageSource(
+  settings:
+    | Pick<
+        MidTermSettingsPublic,
+        'backgroundImagePreset' | 'backgroundImageFileName' | 'backgroundImageRevision'
+      >
+    | null
+    | undefined,
+): boolean {
+  if (!settings) {
+    return false;
+  }
+
+  if (getBuiltInBackgroundPreset(settings.backgroundImagePreset) !== null) {
+    return true;
+  }
+
+  return Boolean(settings.backgroundImageFileName && settings.backgroundImageRevision > 0);
+}
+
 export function shouldRenderBackgroundImage(
   settings:
     | Pick<
         MidTermSettingsPublic,
         | 'backgroundImageEnabled'
+        | 'backgroundImagePreset'
         | 'backgroundImageFileName'
         | 'backgroundImageRevision'
         | 'hideBackgroundImageOnMobile'
@@ -21,8 +43,7 @@ export function shouldRenderBackgroundImage(
 ): boolean {
   return Boolean(
     settings?.backgroundImageEnabled &&
-    settings.backgroundImageFileName &&
-    settings.backgroundImageRevision > 0 &&
+    hasConfiguredBackgroundImageSource(settings) &&
     !isMobileBackgroundSuppressed(settings),
   );
 }

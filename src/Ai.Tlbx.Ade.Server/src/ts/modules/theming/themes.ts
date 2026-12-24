@@ -40,7 +40,13 @@ const DOM_ANSI_OVERRIDE_STYLE_ID = 'midterm-xterm-ansi-overrides';
 const LIGHT_TERMINAL_MINIMUM_CONTRAST_RATIO = 4.5;
 const LIGHT_TERMINAL_BACKGROUND_LUMINANCE = 0.55;
 const THEME_STORAGE_KEY = 'mm-theme';
-const UI_THEME_NAMES = new Set<ThemeName>(['dark', 'light', 'solarizedDark', 'solarizedLight']);
+const UI_THEME_NAMES = new Set<ThemeName>([
+  'dark',
+  'dim',
+  'light',
+  'solarizedDark',
+  'solarizedLight',
+]);
 let modTerminalThemeOverrides: Partial<TerminalTheme> | null = null;
 
 function applyModTerminalThemeOverrides(baseTheme: TerminalTheme): TerminalTheme {

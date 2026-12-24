@@ -5262,6 +5262,7 @@ export interface components {
       terminalColorScheme: string;
       terminalColorSchemes: components['schemas']['TerminalColorSchemeDefinition'][];
       backgroundImageEnabled: boolean;
+      backgroundImagePreset: string;
       hideBackgroundImageOnMobile: boolean;
       backgroundImageFileName: null | string;
       /** Format: int64 */
@@ -5277,6 +5278,7 @@ export interface components {
       terminalTransparency: null | number;
       /** Format: int32 */
       terminalCellBackgroundTransparency: null | number;
+      onboardingCompleted: boolean;
       tabTitleMode: components['schemas']['TabTitleModeSetting'];
       /** Format: double */
       minimumContrastRatio: number;
@@ -5766,7 +5768,7 @@ export interface components {
       recoveryFailed: number;
     };
     /** @enum {unknown} */
-    ThemeSetting: 'dark' | 'light' | 'solarizedDark' | 'solarizedLight';
+    ThemeSetting: 'dark' | 'dim' | 'light' | 'solarizedDark' | 'solarizedLight';
     TtyHostInfo: {
       version: null | string;
       expected: null | string;

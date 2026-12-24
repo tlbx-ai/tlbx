@@ -35,6 +35,7 @@ import { escapeHtml } from '../../utils';
 import { t } from '../i18n';
 import { applyCssTheme } from '../theming/cssThemes';
 import { cacheTheme } from '../theming/themes';
+import { maybeAutoOpenOnboarding } from '../onboarding';
 
 const log = createLogger('bootstrap');
 
@@ -138,6 +139,7 @@ export async function fetchBootstrap(): Promise<BootstrapResponse | null> {
 
     // Apply settings to any terminals that were created before settings loaded
     applySettingsToTerminals();
+    maybeAutoOpenOnboarding(data.settings);
 
     log.info(() => 'Bootstrap complete');
     return data;

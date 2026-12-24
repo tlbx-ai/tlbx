@@ -21,6 +21,7 @@ public enum CursorInactiveStyleSetting
 public enum ThemeSetting
 {
     [JsonStringEnumMemberName("dark")] Dark,
+    [JsonStringEnumMemberName("dim")] Dim,
     [JsonStringEnumMemberName("light")] Light,
     [JsonStringEnumMemberName("solarizedDark")] SolarizedDark,
     [JsonStringEnumMemberName("solarizedLight")] SolarizedLight

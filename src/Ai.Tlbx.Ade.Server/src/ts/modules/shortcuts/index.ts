@@ -809,18 +809,6 @@ function extraSettingResults(): Result[] {
       keywords: 'hotkeys shortcuts keybindings tastenkuerzel',
     },
     {
-      id: 'setting:hub',
-      tab: 'security',
-      targetId: 'hub-machine-list',
-      focusId: 'btn-hub-open-machine-modal',
-      label: words('Connected Hosts (tlbx Hub)', 'Verbundene Hosts (tlbx Hub)'),
-      detail: words(
-        'Security & Remote · Add or manage remote tlbx hosts',
-        'Sicherheit & Remote · Remote-tlbx-Hosts verwalten',
-      ),
-      keywords: 'hub connected hosts remote machines',
-    },
-    {
       id: 'setting:workspace-save',
       tab: 'sessions',
       targetId: 'btn-save-workspace',

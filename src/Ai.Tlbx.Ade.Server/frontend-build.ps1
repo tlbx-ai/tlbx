@@ -371,6 +371,7 @@ $compressibleBinaries = @(
 $nonCompressibleBinaries = @(
     @{ Pattern = "fonts/*.woff2"; Dst = "fonts"; Exclude = @("Terminus.woff2") },
     @{ Pattern = "img/*.png"; Dst = "img" },
+    @{ Pattern = "img/backgrounds/*.webp"; Dst = "img/backgrounds" },
     @{ Pattern = "favicon/*.png"; Dst = "" }
 )
 
@@ -392,6 +393,7 @@ foreach ($spec in $nonCompressibleBinaries) {
 
     Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $exclude } | ForEach-Object {
         $dstDir = if ($spec['Dst']) { Join-Path $WwwRoot $spec['Dst'] } else { $WwwRoot }
+        if (-not (Test-Path $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
         Copy-Item $_.FullName -Destination $dstDir -Force
         $relPath = if ($spec['Dst']) { "$($spec['Dst'])/$($_.Name)" } else { $_.Name }
         Write-Host "  $relPath" -ForegroundColor DarkGray

@@ -446,6 +446,33 @@ public sealed class SettingsService
             settings.TerminalEnterMode = TerminalEnterModeSetting.ShiftEnterLineFeed;
         }
 
+        if (!json.Contains("\"onboardingCompleted\"", StringComparison.OrdinalIgnoreCase))
+        {
+            // Existing settings files predate the first-run onboarding wizard;
+            // keep existing installations undisturbed instead of popping onboarding up.
+            settings.OnboardingCompleted = true;
+        }
+
+        if (!json.Contains("\"backgroundImagePreset\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.BackgroundImagePreset = string.Empty;
+        }
+
+        if (!json.Contains("\"backgroundImageEnabled\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.BackgroundImageEnabled = false;
+        }
+
+        if (!json.Contains("\"uiTransparency\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.UiTransparency = 0;
+        }
+
+        if (!json.Contains("\"agentChatPanelTransparency\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.AgentChatPanelTransparency = null;
+        }
+
         if (!json.Contains("\"terminalTransparency\"", StringComparison.OrdinalIgnoreCase))
         {
             settings.TerminalTransparency = settings.UiTransparency;
@@ -586,8 +613,10 @@ public sealed class SettingsService
         current.TerminalColorScheme = old.TerminalColorScheme;
         current.TerminalColorSchemes = old.TerminalColorSchemes;
         current.BackgroundImageEnabled = old.BackgroundImageEnabled;
+        current.BackgroundImagePreset = old.BackgroundImagePreset;
         current.BackgroundImageFileName = old.BackgroundImageFileName;
         current.BackgroundImageRevision = old.BackgroundImageRevision;
+        current.OnboardingCompleted = old.OnboardingCompleted;
         current.BackgroundKenBurnsEnabled = old.BackgroundKenBurnsEnabled;
         current.BackgroundKenBurnsZoomPercent = old.BackgroundKenBurnsZoomPercent;
         current.BackgroundKenBurnsSpeedPxPerSecond = old.BackgroundKenBurnsSpeedPxPerSecond;
