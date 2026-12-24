@@ -196,6 +196,7 @@ public sealed partial class ModStorageService
                     "--bg-terminal", "--terminal-bg", "--bg-primary", "--bg-elevated", "--bg-sidebar",
                     "--bg-surface", "--bg-input", "--bg-dropdown", "--bg-hover", "--bg-active",
                     "--bg-session-hover", "--bg-session-active", "--bg-settings", "--bg-tertiary",
+                    "--bg-dialog", "--bg-dialog-muted", "--bg-dialog-chrome",
                     "--border-color", "--border-default", "--border-subtle", "--border-emphasis",
                     "--text-primary", "--text-terminal", "--text-secondary", "--text-muted",
                     "--accent-blue", "--accent-blue-hover", "--accent-cyan", "--accent-green",

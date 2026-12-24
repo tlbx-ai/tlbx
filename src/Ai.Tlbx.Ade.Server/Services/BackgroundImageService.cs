@@ -160,6 +160,7 @@ public sealed class BackgroundImageService
         var (encoded, ext) = BackgroundImageEncoder.Encode(input.ToArray());
         var settings = _settingsService.Load();
         settings.BackgroundImageEnabled = true;
+        settings.BackgroundImagePreset = string.Empty;
         EnsureMinimumBackgroundImageTransparency(settings);
         await StoreNormalizedAsync(encoded, ext, settings);
         _failedMigrationPath = null;
@@ -240,7 +241,10 @@ public sealed class BackgroundImageService
         }
 
         settings.BackgroundImageFileName = null;
-        settings.BackgroundImageEnabled = false;
+        if (string.IsNullOrEmpty(settings.BackgroundImagePreset))
+        {
+            settings.BackgroundImageEnabled = false;
+        }
         settings.BackgroundImageRevision = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         _settingsService.Save(settings);
 

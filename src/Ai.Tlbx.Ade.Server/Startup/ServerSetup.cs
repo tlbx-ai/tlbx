@@ -465,6 +465,7 @@ public static class ServerSetup
 
         var contentTypeProvider = new FileExtensionContentTypeProvider();
         contentTypeProvider.Mappings[".ico"] = "image/x-icon";
+        contentTypeProvider.Mappings[".webp"] = "image/webp";
         contentTypeProvider.Mappings[".webmanifest"] = "application/manifest+json";
         contentTypeProvider.Mappings[".br"] = "application/octet-stream";
         contentTypeProvider.Mappings[".woff"] = "font/woff";

@@ -101,14 +101,18 @@ function saveAppearance(key: AppearanceKey, value: number): void {
   });
 }
 
-export function mountAgentChatAppearance(container: HTMLElement): void {
+function ensureAppearanceListeners(): void {
   if (!listening) {
     listening = true;
     $currentSettings.subscribe(renderAppearance);
     document.addEventListener('tlbx-locale-changed', renderAppearance);
   }
+}
 
-  for (const key of Object.keys(sliders) as AppearanceKey[]) {
+function mountSliderKeys(container: HTMLElement, keys: readonly AppearanceKey[]): void {
+  ensureAppearanceListeners();
+
+  for (const key of keys) {
     const slider = sliders[key];
     const row = document.createElement('div');
     row.className = 'setting-row';
@@ -150,4 +154,12 @@ export function mountAgentChatAppearance(container: HTMLElement): void {
     });
     renderSlider(input, key);
   }
+}
+
+export function mountAgentChatAppearance(container: HTMLElement): void {
+  mountSliderKeys(container, ['agentChatFontScale', 'agentChatColumnWidth', 'agentPromptBoxWidth']);
+}
+
+export function mountAgentChatTransparencySlider(container: HTMLElement): void {
+  mountSliderKeys(container, ['agentChatPanelTransparency']);
 }

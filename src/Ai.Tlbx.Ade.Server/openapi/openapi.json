@@ -7006,6 +7006,7 @@
           "terminalColorScheme",
           "terminalColorSchemes",
           "backgroundImageEnabled",
+          "backgroundImagePreset",
           "hideBackgroundImageOnMobile",
           "backgroundImageFileName",
           "backgroundImageRevision",
@@ -7015,6 +7016,7 @@
           "uiTransparency",
           "terminalTransparency",
           "terminalCellBackgroundTransparency",
+          "onboardingCompleted",
           "tabTitleMode",
           "minimumContrastRatio",
           "smoothScrolling",
@@ -7204,6 +7206,9 @@
           "backgroundImageEnabled": {
             "type": "boolean"
           },
+          "backgroundImagePreset": {
+            "type": "string"
+          },
           "hideBackgroundImageOnMobile": {
             "type": "boolean"
           },
@@ -7245,6 +7250,9 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "onboardingCompleted": {
+            "type": "boolean"
           },
           "tabTitleMode": {
             "$ref": "#/components/schemas/TabTitleModeSetting"
@@ -9185,6 +9193,7 @@
       "ThemeSetting": {
         "enum": [
           "dark",
+          "dim",
           "light",
           "solarizedDark",
           "solarizedLight"

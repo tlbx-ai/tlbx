@@ -205,6 +205,7 @@
   <ItemGroup Condition="'$(IsPublishing)' == 'true'">
     <EmbeddedResource Include="wwwroot\**\*.br" />
     <EmbeddedResource Include="wwwroot\**\*.png" />
+    <EmbeddedResource Include="wwwroot\**\*.webp" />
     <EmbeddedResource Include="wwwroot\**\*.zip" />
     <EmbeddedResource Include="wwwroot\pdf\**\*.wasm;wwwroot\pdf\**\*.bcmap;wwwroot\pdf\**\*.pfb;wwwroot\pdf\**\*.ttf;wwwroot\pdf\**\*.icc;wwwroot\pdf\**\*.gif" />
     <EmbeddedResource Include="wwwroot\fonts\CascadiaCode-Regular.woff2" />

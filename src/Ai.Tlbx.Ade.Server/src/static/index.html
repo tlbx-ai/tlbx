@@ -1094,63 +1094,21 @@
             <div class="settings-layout">
               <!-- Left: Vertical Tab Bar -->
               <nav class="settings-tabs" role="tablist">
+                <div class="settings-tab-group-label" data-i18n="settings.groups.workspace">
+                  Workspace
+                </div>
                 <button
                   class="settings-tab active"
                   data-tab="appearance"
                   role="tab"
                   aria-selected="true"
                   data-i18n-title="settings.generalAppearance.tooltip"
-                  title="Theme, language, wallpaper, navigation, and keyboard shortcuts."
+                  title="Theme, language, wallpaper, transparency, navigation, and shortcuts."
                 >
                   <span class="icon">&#xe90d;</span>
                   <span class="tab-label" data-i18n="settings.generalAppearance">
-                    General &amp; Appearance
+                    Appearance
                   </span>
-                </button>
-                <button
-                  class="settings-tab"
-                  data-tab="mods"
-                  role="tab"
-                  aria-selected="false"
-                  title="Custom styles, JS effects, HTML widgets, and mod packs."
-                >
-                  <span class="icon">&#xe995;</span>
-                  <span class="tab-label">UI Mods</span>
-                </button>
-                <button
-                  class="settings-tab"
-                  data-tab="ai-voice"
-                  role="tab"
-                  aria-selected="false"
-                  data-i18n-title="settings.aiVoice.tooltip"
-                  title="AI provider keys, voice orchestration, agent chat appearance, and Codex defaults."
-                >
-                  <span class="icon">&#xea15;</span>
-                  <span class="tab-label" data-i18n="settings.aiVoice">AI &amp; Voice</span>
-                </button>
-                <button
-                  class="settings-tab"
-                  data-tab="link"
-                  role="tab"
-                  aria-selected="false"
-                  title="tlbx Link scopes, connected machines, and remote access."
-                >
-                  <span class="icon icon-svg" aria-hidden="true">
-                    <svg
-                      viewBox="0 0 24 24"
-                      width="1em"
-                      height="1em"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-                      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-                    </svg>
-                  </span>
-                  <span class="tab-label">Link</span>
                 </button>
                 <button
                   class="settings-tab"
@@ -1193,15 +1151,63 @@
                 </button>
                 <button
                   class="settings-tab"
+                  data-tab="ai-voice"
+                  role="tab"
+                  aria-selected="false"
+                  data-i18n-title="settings.aiVoice.tooltip"
+                  title="AI provider keys, voice orchestration, agent chat appearance, and Codex defaults."
+                >
+                  <span class="icon">&#xea15;</span>
+                  <span class="tab-label" data-i18n="settings.aiVoice">AI &amp; Voice</span>
+                </button>
+                <button
+                  class="settings-tab"
+                  data-tab="link"
+                  role="tab"
+                  aria-selected="false"
+                  title="tlbx Link scopes, connected machines, and remote desktop settings."
+                >
+                  <span class="icon icon-svg" aria-hidden="true">
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="1em"
+                      height="1em"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                    </svg>
+                  </span>
+                  <span class="tab-label">Link &amp; Remote</span>
+                </button>
+                <button
+                  class="settings-tab"
+                  data-tab="mods"
+                  role="tab"
+                  aria-selected="false"
+                  title="Custom styles, JS effects, HTML widgets, and mod packs."
+                >
+                  <span class="icon">&#xe995;</span>
+                  <span class="tab-label">UI Mods</span>
+                </button>
+                <div class="settings-tab-group-label" data-i18n="settings.groups.system">
+                  System
+                </div>
+                <button
+                  class="settings-tab"
                   data-tab="security"
                   role="tab"
                   aria-selected="false"
                   data-i18n-title="settings.securityRemote.tooltip"
-                  title="tlbx Link, passwords, API keys, connected hosts, certificates, and firewall."
+                  title="Passwords, API keys, MCP permissions, HTTPS certificates, and firewall."
                 >
                   <span class="icon">&#xe908;</span>
                   <span class="tab-label" data-i18n="settings.securityRemote">
-                    Security &amp; Remote
+                    Security
                   </span>
                 </button>
                 <button
@@ -1226,7 +1232,7 @@
                   role="tab"
                   aria-selected="false"
                   data-i18n-title="settings.updatesAbout.tooltip"
-                  title="Versions, updates, trust status, install details, and open-source notices."
+                  title="Versions, updates, welcome setup, trust status, and open-source notices."
                 >
                   <span class="icon">&#xea0c;</span>
                   <span class="tab-label" data-i18n="settings.updatesAbout">
@@ -1243,7 +1249,7 @@
                 >
                   <span class="icon">&#xe9ce;</span>
                   <span class="tab-label" data-i18n="settings.advancedDiagnostics">
-                    Advanced &amp; Diagnostics
+                    Advanced
                   </span>
                 </button>
               </nav>
@@ -1479,15 +1485,7 @@
                   </div>
 
                   <div class="settings-section">
-                    <h3 data-i18n="settings.aiAgents.codexDefaults">Codex Defaults</h3>
-                    <div class="setting-row">
-                      <label
-                        for="setting-codex-yolo-default"
-                        data-i18n="settings.agentUi.codexYoloDefault"
-                        >Enable Codex --yolo by default</label
-                      >
-                      <input type="checkbox" id="setting-codex-yolo-default" />
-                    </div>
+                    <h3 data-i18n="settings.aiVoice.voiceAndAgents">Voice &amp; Agents</h3>
                     <div class="setting-row">
                       <div class="setting-label">
                         <label for="setting-voice-autosend" data-i18n="settings.aiVoice.voiceAutoSend"
@@ -1497,11 +1495,50 @@
                           >This browser</span
                         >
                       </div>
-                      <input type="checkbox" id="setting-voice-autosend" />
+                      <input type="checkbox" id="setting-voice-autosend" data-local-setting="true" />
                     </div>
                     <p class="setting-hint" data-i18n="settings.aiVoice.voiceAutoSendHint">
                       Automatically sends transcribed voice input in the composer. Can also be toggled by long-pressing the Send button.
                     </p>
+                    <div class="setting-row">
+                      <label
+                        for="setting-acp-prompt-suggestions-via-air"
+                        data-i18n="settings.behavior.acpPromptSuggestionsViaAir"
+                        >Tab prompt suggestions for ACP</label
+                      >
+                      <input
+                        type="checkbox"
+                        id="setting-acp-prompt-suggestions-via-air"
+                        aria-describedby="setting-acp-prompt-suggestions-via-air-hint"
+                      />
+                    </div>
+                    <p class="setting-hint">
+                      <span
+                        id="setting-acp-prompt-suggestions-via-air-hint"
+                        data-i18n="settings.behavior.acpPromptSuggestionsViaAirHint"
+                        >For new “Codex via ACP” sessions and compatible ACP profiles. JetBrains AIR
+                        may make one extra model request per reply.</span
+                      >
+                      <a
+                        href="https://github.com/agentclientprotocol/codex-acp#installation"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-i18n="settings.behavior.acpPromptSuggestionsViaAirSetup"
+                        >Set up codex-acp</a
+                      >
+                    </p>
+                  </div>
+
+                  <div class="settings-section">
+                    <h3 data-i18n="settings.aiAgents.codexDefaults">Codex Defaults</h3>
+                    <div class="setting-row">
+                      <label
+                        for="setting-codex-yolo-default"
+                        data-i18n="settings.agentUi.codexYoloDefault"
+                        >Enable Codex --yolo by default</label
+                      >
+                      <input type="checkbox" id="setting-codex-yolo-default" />
+                    </div>
                     <div class="setting-row setting-row-stack">
                       <label for="setting-codex-env" data-i18n="settings.agentUi.codexEnv"
                         >Codex Environment Variables</label
@@ -1509,7 +1546,7 @@
                       <textarea
                         id="setting-codex-env"
                         class="settings-textarea"
-                        rows="5"
+                        rows="4"
                         spellcheck="false"
                         data-i18n-placeholder="settings.agentUi.agentEnvHint"
                         placeholder="KEY=value"
@@ -1550,6 +1587,17 @@
                         >Show changelog after update</label
                       >
                       <input type="checkbox" id="setting-changelog-after-update" checked />
+                    </div>
+                    <div class="setting-row">
+                      <label data-i18n="settings.updatesAbout.welcomeSetup">Welcome Setup</label>
+                      <button
+                        type="button"
+                        id="btn-run-onboarding"
+                        class="btn-secondary"
+                        data-i18n="settings.updatesAbout.runWelcomeSetup"
+                      >
+                        Run Welcome Setup
+                      </button>
                     </div>
                   </div>
 
@@ -1754,29 +1802,101 @@
                   <h2 data-i18n="settings.terminal.title">Terminal</h2>
 
                   <div class="settings-section">
-                    <h3 data-i18n="settings.terminal.typographyTheme">Typography &amp; Theme</h3>
-                    <div class="setting-row">
-                      <label for="setting-font-size" data-i18n="settings.appearance.fontSize"
-                        >Font Size</label
-                      >
-                      <div class="text-input-wrapper" data-setting="fontSize" data-type="number">
-                        <input type="number" id="setting-font-size" min="8" max="24" value="14" />
-                        <button type="button" class="inline-save-btn" title="Save">
-                          <span class="icon">&#xe90f;</span>
-                        </button>
+                    <h3 data-i18n="settings.terminal.typographyTheme">Typography &amp; Colors</h3>
+                    <div class="settings-grid-2">
+                      <div class="setting-row">
+                        <label for="setting-font-family" data-i18n="settings.appearance.font"
+                          >Font</label
+                        >
+                        <select id="setting-font-family">
+                          <option value="Cascadia Code">Cascadia Code</option>
+                          <option value="Cascadia Code SemiBold">Cascadia Code SemiBold</option>
+                          <option value="JetBrains Mono">JetBrains Mono</option>
+                          <option value="OpenMono">OpenMono</option>
+                          <option value="Terminus">Terminus</option>
+                        </select>
                       </div>
-                    </div>
-                    <div class="setting-row">
-                      <label for="setting-font-family" data-i18n="settings.appearance.font"
-                        >Font</label
-                      >
-                      <select id="setting-font-family">
-                        <option value="Cascadia Code">Cascadia Code</option>
-                        <option value="Cascadia Code SemiBold">Cascadia Code SemiBold</option>
-                        <option value="JetBrains Mono">JetBrains Mono</option>
-                        <option value="OpenMono">OpenMono</option>
-                        <option value="Terminus">Terminus</option>
-                      </select>
+                      <div class="setting-row">
+                        <label for="setting-font-size" data-i18n="settings.appearance.fontSize"
+                          >Font Size</label
+                        >
+                        <div class="text-input-wrapper" data-setting="fontSize" data-type="number">
+                          <input type="number" id="setting-font-size" min="8" max="24" value="14" />
+                          <button type="button" class="inline-save-btn" title="Save">
+                            <span class="icon">&#xe90f;</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <label for="setting-line-height" data-i18n="settings.appearance.lineHeight"
+                          >Line Height</label
+                        >
+                        <div class="text-input-wrapper" data-setting="lineHeight" data-type="number">
+                          <input
+                            type="number"
+                            id="setting-line-height"
+                            min="0.8"
+                            max="3"
+                            step="0.05"
+                            value="1"
+                          />
+                          <button type="button" class="inline-save-btn" title="Save">
+                            <span class="icon">&#xe90f;</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-letter-spacing"
+                          data-i18n="settings.appearance.letterSpacing"
+                          >Letter Spacing</label
+                        >
+                        <div
+                          class="text-input-wrapper"
+                          data-setting="letterSpacing"
+                          data-type="number"
+                        >
+                          <input
+                            type="number"
+                            id="setting-letter-spacing"
+                            min="-2"
+                            max="10"
+                            step="0.05"
+                            value="0"
+                          />
+                          <button type="button" class="inline-save-btn" title="Save">
+                            <span class="icon">&#xe90f;</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <label for="setting-font-weight" data-i18n="settings.appearance.fontWeight"
+                          >Font Weight</label
+                        >
+                        <select id="setting-font-weight">
+                          <option value="normal" data-i18n="settings.options.fontWeightNormal">
+                            Normal
+                          </option>
+                          <option value="bold" data-i18n="settings.options.fontWeightBold">
+                            Bold
+                          </option>
+                        </select>
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-font-weight-bold"
+                          data-i18n="settings.appearance.fontWeightBold"
+                          >Bold Font Weight</label
+                        >
+                        <select id="setting-font-weight-bold">
+                          <option value="normal" data-i18n="settings.options.fontWeightNormal">
+                            Normal
+                          </option>
+                          <option value="bold" data-i18n="settings.options.fontWeightBold">
+                            Bold
+                          </option>
+                        </select>
+                      </div>
                     </div>
                     <div class="setting-row">
                       <label
@@ -1789,6 +1909,7 @@
                           Auto (follows theme)
                         </option>
                         <option value="dark" data-i18n="settings.options.themeDark">Dark</option>
+                        <option value="dim" data-i18n="settings.options.themeDim">Dim</option>
                         <option value="light" data-i18n="settings.options.themeLight">Light</option>
                         <option value="campbell" data-i18n="settings.options.colorSchemeCampbell">
                           Campbell
@@ -1841,6 +1962,14 @@
                           >0</span
                         >
                       </div>
+                    </div>
+                    <div class="setting-row">
+                      <label
+                        for="setting-terminal-ligatures-enabled"
+                        data-i18n="settings.appearance.enableLigatures"
+                        >Enable Ligatures</label
+                      >
+                      <input type="checkbox" id="setting-terminal-ligatures-enabled" />
                     </div>
                     <details id="terminal-color-scheme-editor" class="terminal-color-scheme-editor">
                       <summary class="terminal-color-scheme-editor-summary">
@@ -1923,469 +2052,314 @@
                         </div>
                       </div>
                     </details>
-                    <div class="setting-row">
-                      <label
-                        for="setting-terminal-ligatures-enabled"
-                        data-i18n="settings.appearance.enableLigatures"
-                        >Enable Ligatures</label
-                      >
-                      <input type="checkbox" id="setting-terminal-ligatures-enabled" />
-                    </div>
                   </div>
 
                   <div class="settings-section">
-                    <h3 data-i18n="settings.terminal.layoutCursor">Layout &amp; Cursor</h3>
-                    <div class="setting-row">
-                      <label for="setting-line-height" data-i18n="settings.appearance.lineHeight"
-                        >Line Height</label
-                      >
-                      <div class="text-input-wrapper" data-setting="lineHeight" data-type="number">
-                        <input
-                          type="number"
-                          id="setting-line-height"
-                          min="0.8"
-                          max="3"
-                          step="0.05"
-                          value="1"
-                        />
-                        <button type="button" class="inline-save-btn" title="Save">
-                          <span class="icon">&#xe90f;</span>
-                        </button>
-                      </div>
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-letter-spacing"
-                        data-i18n="settings.appearance.letterSpacing"
-                        >Letter Spacing</label
-                      >
-                      <div
-                        class="text-input-wrapper"
-                        data-setting="letterSpacing"
-                        data-type="number"
-                      >
-                        <input
-                          type="number"
-                          id="setting-letter-spacing"
-                          min="-2"
-                          max="10"
-                          step="0.05"
-                          value="0"
-                        />
-                        <button type="button" class="inline-save-btn" title="Save">
-                          <span class="icon">&#xe90f;</span>
-                        </button>
-                      </div>
-                    </div>
-                    <div class="setting-row">
-                      <label for="setting-font-weight" data-i18n="settings.appearance.fontWeight"
-                        >Font Weight</label
-                      >
-                      <select id="setting-font-weight">
-                        <option value="normal" data-i18n="settings.options.fontWeightNormal">
-                          Normal
-                        </option>
-                        <option value="bold" data-i18n="settings.options.fontWeightBold">
-                          Bold
-                        </option>
-                      </select>
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-font-weight-bold"
-                        data-i18n="settings.appearance.fontWeightBold"
-                        >Bold Font Weight</label
-                      >
-                      <select id="setting-font-weight-bold">
-                        <option value="normal" data-i18n="settings.options.fontWeightNormal">
-                          Normal
-                        </option>
-                        <option value="bold" data-i18n="settings.options.fontWeightBold">
-                          Bold
-                        </option>
-                      </select>
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-scrollbar-style"
-                        data-i18n="settings.appearance.terminalScrollbar"
-                        >Terminal Scrollbar</label
-                      >
-                      <select id="setting-scrollbar-style">
-                        <option value="off" data-i18n="settings.options.scrollbarOff">Off</option>
-                        <option value="hover" data-i18n="settings.options.scrollbarHover">
-                          Hover
-                        </option>
-                        <option value="always" data-i18n="settings.options.scrollbarAlways">
-                          Always
-                        </option>
-                      </select>
-                    </div>
-                    <div class="setting-row">
-                      <label for="setting-cursor-style" data-i18n="settings.appearance.cursorStyle"
-                        >Cursor Style</label
-                      >
-                      <select id="setting-cursor-style">
-                        <option value="bar" data-i18n="settings.options.cursorBar">Bar</option>
-                        <option value="block" data-i18n="settings.options.cursorBlock">
-                          Block
-                        </option>
-                        <option value="underline" data-i18n="settings.options.cursorUnderline">
-                          Underline
-                        </option>
-                      </select>
-                    </div>
-                    <div class="setting-row">
-                      <label for="setting-cursor-blink" data-i18n="settings.appearance.cursorBlink"
-                        >Cursor Blink</label
-                      >
-                      <input type="checkbox" id="setting-cursor-blink" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-cursor-inactive"
-                        data-i18n="settings.appearance.cursorUnfocused"
-                        >Cursor (Unfocused)</label
-                      >
-                      <select id="setting-cursor-inactive">
-                        <option value="outline" data-i18n="settings.options.cursorOutline">
-                          Outline
-                        </option>
-                        <option value="block" data-i18n="settings.options.cursorBlock">
-                          Block
-                        </option>
-                        <option value="bar" data-i18n="settings.options.cursorBar">Bar</option>
-                        <option value="underline" data-i18n="settings.options.cursorUnderline">
-                          Underline
-                        </option>
-                        <option value="none" data-i18n="settings.options.cursorHidden">
-                          Hidden
-                        </option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div class="settings-section">
-                    <h3 data-i18n="settings.terminal.drawingTransparency">
-                      Drawing &amp; Transparency
-                    </h3>
-                    <div class="setting-row">
-                      <label
-                        for="setting-custom-glyphs"
-                        data-i18n="settings.appearance.boxDrawingMode"
-                        >Box Drawing</label
-                      >
-                      <select id="setting-custom-glyphs">
-                        <option value="custom" data-i18n="settings.options.boxDrawingCustom">
-                          Custom Glyphs
-                        </option>
-                        <option value="font" data-i18n="settings.options.boxDrawingFont">
-                          Use Font
-                        </option>
-                      </select>
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-box-drawing-style"
-                        data-i18n="settings.appearance.boxDrawingStyle"
-                        >Box Drawing Style</label
-                      >
-                      <select id="setting-box-drawing-style">
-                        <option value="classic" data-i18n="settings.options.boxDrawingStyleClassic">
-                          Classic
-                        </option>
-                        <option value="rounded" data-i18n="settings.options.boxDrawingStyleRounded">
-                          Rounded
-                        </option>
-                      </select>
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-box-drawing-scale"
-                        data-i18n="settings.appearance.boxDrawingScale"
-                        >Box Stroke Scale</label
-                      >
-                      <div
-                        class="text-input-wrapper"
-                        data-setting="boxDrawingScale"
-                        data-type="number"
-                      >
-                        <input
-                          type="number"
-                          id="setting-box-drawing-scale"
-                          min="0.5"
-                          max="2"
-                          step="0.05"
-                          value="1"
-                        />
-                        <button type="button" class="inline-save-btn" title="Save">
-                          <span class="icon">&#xe90f;</span>
-                        </button>
-                      </div>
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-terminal-transparency"
-                        data-i18n="settings.appearance.terminalTransparency"
-                        >Terminal Transparency</label
-                      >
-                      <div class="transparency-slider-row">
-                        <input
-                          type="range"
-                          id="setting-terminal-transparency"
-                          min="0"
-                          max="100"
-                          step="5"
-                          value="0"
-                        />
-                        <span id="setting-terminal-transparency-value" class="slider-value"
-                          >0%</span
+                    <h3 data-i18n="settings.terminal.cursorRendering">Cursor &amp; Rendering</h3>
+                    <div class="settings-grid-2">
+                      <div class="setting-row">
+                        <label for="setting-cursor-style" data-i18n="settings.appearance.cursorStyle"
+                          >Cursor Style</label
                         >
+                        <select id="setting-cursor-style">
+                          <option value="bar" data-i18n="settings.options.cursorBar">Bar</option>
+                          <option value="block" data-i18n="settings.options.cursorBlock">
+                            Block
+                          </option>
+                          <option value="underline" data-i18n="settings.options.cursorUnderline">
+                            Underline
+                          </option>
+                        </select>
                       </div>
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-terminal-cell-background-transparency"
-                        data-i18n="settings.appearance.terminalCellBackgroundTransparency"
-                        >Terminal Cell Background Transparency</label
-                      >
-                      <div class="transparency-slider-row">
-                        <input
-                          type="range"
-                          id="setting-terminal-cell-background-transparency"
-                          min="0"
-                          max="100"
-                          step="5"
-                          value="0"
-                        />
-                        <span
-                          id="setting-terminal-cell-background-transparency-value"
-                          class="slider-value"
-                          >0%</span
+                      <div class="setting-row">
+                        <label
+                          for="setting-cursor-inactive"
+                          data-i18n="settings.appearance.cursorUnfocused"
+                          >Cursor (Unfocused)</label
                         >
+                        <select id="setting-cursor-inactive">
+                          <option value="outline" data-i18n="settings.options.cursorOutline">
+                            Outline
+                          </option>
+                          <option value="block" data-i18n="settings.options.cursorBlock">
+                            Block
+                          </option>
+                          <option value="bar" data-i18n="settings.options.cursorBar">Bar</option>
+                          <option value="underline" data-i18n="settings.options.cursorUnderline">
+                            Underline
+                          </option>
+                          <option value="none" data-i18n="settings.options.cursorHidden">
+                            Hidden
+                          </option>
+                        </select>
+                      </div>
+                      <div class="setting-row">
+                        <label for="setting-cursor-blink" data-i18n="settings.appearance.cursorBlink"
+                          >Cursor Blink</label
+                        >
+                        <input type="checkbox" id="setting-cursor-blink" />
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-scrollbar-style"
+                          data-i18n="settings.appearance.terminalScrollbar"
+                          >Terminal Scrollbar</label
+                        >
+                        <select id="setting-scrollbar-style">
+                          <option value="off" data-i18n="settings.options.scrollbarOff">Off</option>
+                          <option value="hover" data-i18n="settings.options.scrollbarHover">
+                            Hover
+                          </option>
+                          <option value="always" data-i18n="settings.options.scrollbarAlways">
+                            Always
+                          </option>
+                        </select>
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-custom-glyphs"
+                          data-i18n="settings.appearance.boxDrawingMode"
+                          >Box Drawing</label
+                        >
+                        <select id="setting-custom-glyphs">
+                          <option value="custom" data-i18n="settings.options.boxDrawingCustom">
+                            Custom Glyphs
+                          </option>
+                          <option value="font" data-i18n="settings.options.boxDrawingFont">
+                            Use Font
+                          </option>
+                        </select>
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-box-drawing-style"
+                          data-i18n="settings.appearance.boxDrawingStyle"
+                          >Box Drawing Style</label
+                        >
+                        <select id="setting-box-drawing-style">
+                          <option value="classic" data-i18n="settings.options.boxDrawingStyleClassic">
+                            Classic
+                          </option>
+                          <option value="rounded" data-i18n="settings.options.boxDrawingStyleRounded">
+                            Rounded
+                          </option>
+                        </select>
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-box-drawing-scale"
+                          data-i18n="settings.appearance.boxDrawingScale"
+                          >Box Stroke Scale</label
+                        >
+                        <div
+                          class="text-input-wrapper"
+                          data-setting="boxDrawingScale"
+                          data-type="number"
+                        >
+                          <input
+                            type="number"
+                            id="setting-box-drawing-scale"
+                            min="0.5"
+                            max="2"
+                            step="0.05"
+                            value="1"
+                          />
+                          <button type="button" class="inline-save-btn" title="Save">
+                            <span class="icon">&#xe90f;</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <label for="setting-webgl" data-i18n="settings.behavior.gpuRendering"
+                          >GPU Rendering (WebGL)</label
+                        >
+                        <input type="checkbox" id="setting-webgl" />
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-smooth-scrolling"
+                          data-i18n="settings.behavior.smoothScrolling"
+                          >Smooth Scrolling</label
+                        >
+                        <input type="checkbox" id="setting-smooth-scrolling" />
                       </div>
                     </div>
                   </div>
 
                   <div class="settings-section">
-                    <h3 data-i18n="settings.behavior.terminalBehavior">Terminal Behavior</h3>
-                    <div class="setting-row">
-                      <label for="setting-scrollback" data-i18n="settings.behavior.scrollbackLines"
-                        >Scrollback Lines</label
-                      >
-                      <div
-                        class="text-input-wrapper"
-                        data-setting="scrollbackLines"
-                        data-type="number"
-                      >
-                        <input
-                          type="number"
-                          id="setting-scrollback"
-                          min="500"
-                          max="10000"
-                          step="500"
-                          value="10000"
-                        />
-                        <button type="button" class="inline-save-btn" title="Save">
-                          <span class="icon">&#xe90f;</span>
-                        </button>
+                    <h3 data-i18n="settings.behavior.terminalBehavior">Behavior &amp; Input</h3>
+                    <div class="settings-grid-2">
+                      <div class="setting-row">
+                        <label for="setting-scrollback" data-i18n="settings.behavior.scrollbackLines"
+                          >Scrollback Lines</label
+                        >
+                        <div
+                          class="text-input-wrapper"
+                          data-setting="scrollbackLines"
+                          data-type="number"
+                        >
+                          <input
+                            type="number"
+                            id="setting-scrollback"
+                            min="500"
+                            max="10000"
+                            step="500"
+                            value="10000"
+                          />
+                          <button type="button" class="inline-save-btn" title="Save">
+                            <span class="icon">&#xe90f;</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-scrollback-bytes"
+                          data-i18n="settings.behavior.scrollbackBytes"
+                          >Scrollback Bytes</label
+                        >
+                        <div
+                          class="text-input-wrapper"
+                          data-setting="scrollbackBytes"
+                          data-type="number"
+                        >
+                          <input
+                            type="number"
+                            id="setting-scrollback-bytes"
+                            min="65536"
+                            max="10485760"
+                            step="262144"
+                            value="8388608"
+                          />
+                          <button type="button" class="inline-save-btn" title="Save">
+                            <span class="icon">&#xe90f;</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <label for="setting-bell-style" data-i18n="settings.behavior.bellStyle"
+                          >Bell Style</label
+                        >
+                        <select id="setting-bell-style">
+                          <option value="notification" data-i18n="settings.options.bellNotification">
+                            Desktop Notification
+                          </option>
+                          <option value="visual" data-i18n="settings.options.bellVisual">
+                            Visual Flash
+                          </option>
+                          <option value="both" data-i18n="settings.options.bellBoth">
+                            Notification + Visual Flash
+                          </option>
+                          <option value="off" data-i18n="settings.options.bellOff">Off</option>
+                        </select>
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-notification-priority"
+                          data-i18n="settings.behavior.notificationPriority"
+                          >Notification Priority</label
+                        >
+                        <select id="setting-notification-priority">
+                          <option
+                            value="normal"
+                            data-i18n="settings.options.notificationPriorityNormal"
+                          >
+                            Normal
+                          </option>
+                          <option
+                            value="important"
+                            data-i18n="settings.options.notificationPriorityImportant"
+                          >
+                            Important
+                          </option>
+                        </select>
+                      </div>
+                      <div class="setting-row">
+                        <label for="setting-copy-on-select" data-i18n="settings.behavior.copyOnSelect"
+                          >Copy on Select</label
+                        >
+                        <input type="checkbox" id="setting-copy-on-select" />
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-right-click-paste"
+                          data-i18n="settings.behavior.rightClickPaste"
+                          >Right-Click Paste</label
+                        >
+                        <input type="checkbox" id="setting-right-click-paste" checked />
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-clipboard-shortcuts"
+                          data-i18n="settings.behavior.clipboardShortcuts"
+                          >Copy/Paste Shortcuts</label
+                        >
+                        <select id="setting-clipboard-shortcuts">
+                          <option value="auto" data-i18n="settings.options.clipboardAuto">
+                            Auto (detect platform)
+                          </option>
+                          <option value="windows" data-i18n="settings.options.clipboardWindows">
+                            Windows (Ctrl+C/V)
+                          </option>
+                          <option value="unix" data-i18n="settings.options.clipboardUnix">
+                            Unix (Ctrl+Shift+C/V)
+                          </option>
+                        </select>
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-terminal-enter-mode"
+                          data-i18n="settings.behavior.terminalEnterMode"
+                          >Modified Enter = newline</label
+                        >
+                        <select id="setting-terminal-enter-mode">
+                          <option
+                            value="shiftEnterLineFeed"
+                            data-i18n="settings.options.terminalEnterShiftLineFeed"
+                          >
+                            On
+                          </option>
+                          <option value="default" data-i18n="settings.options.terminalEnterDefault">
+                            Off
+                          </option>
+                        </select>
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-file-radar"
+                          title="Detects file paths in terminal output and makes them clickable. Click to view files remotely."
+                          data-i18n="settings.behavior.fileRadar"
+                          >File Radar</label
+                        >
+                        <input type="checkbox" id="setting-file-radar" />
+                      </div>
+                      <div class="setting-row">
+                        <div class="setting-label">
+                          <label for="terminal-link-confirmation" data-i18n="terminalLinks.settingLabel"
+                            >Confirm terminal links</label
+                          >
+                          <span class="setting-scope-badge" data-i18n="settings.scopeBrowser"
+                            >This browser</span
+                          >
+                        </div>
+                        <input id="terminal-link-confirmation" type="checkbox" data-local-setting="true" />
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-mobile-kinetic-terminal-scroll"
+                          data-i18n="settings.behavior.mobileKineticTerminalScroll"
+                          >Mobile kinetic scroll</label
+                        >
+                        <input type="checkbox" id="setting-mobile-kinetic-terminal-scroll" />
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-mobile-picture-in-picture"
+                          data-i18n="settings.behavior.mobilePictureInPicture"
+                          >Mobile Picture-in-Picture</label
+                        >
+                        <input type="checkbox" id="setting-mobile-picture-in-picture" />
                       </div>
                     </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-scrollback-bytes"
-                        data-i18n="settings.behavior.scrollbackBytes"
-                        >Scrollback Bytes</label
-                      >
-                      <div
-                        class="text-input-wrapper"
-                        data-setting="scrollbackBytes"
-                        data-type="number"
-                      >
-                        <input
-                          type="number"
-                          id="setting-scrollback-bytes"
-                          min="65536"
-                          max="10485760"
-                          step="262144"
-                          value="8388608"
-                        />
-                        <button type="button" class="inline-save-btn" title="Save">
-                          <span class="icon">&#xe90f;</span>
-                        </button>
-                      </div>
-                    </div>
-                    <div class="setting-row">
-                      <label for="setting-webgl" data-i18n="settings.behavior.gpuRendering"
-                        >GPU Rendering (WebGL)</label
-                      >
-                      <input type="checkbox" id="setting-webgl" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-smooth-scrolling"
-                        data-i18n="settings.behavior.smoothScrolling"
-                        >Smooth Scrolling</label
-                      >
-                      <input type="checkbox" id="setting-smooth-scrolling" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-mobile-kinetic-terminal-scroll"
-                        data-i18n="settings.behavior.mobileKineticTerminalScroll"
-                        >Mobile kinetic scroll</label
-                      >
-                      <input type="checkbox" id="setting-mobile-kinetic-terminal-scroll" />
-                    </div>
-                    <p
-                      class="setting-hint"
-                      data-i18n="settings.behavior.mobileKineticTerminalScrollHint"
-                    >
-                      Lets quick finger flings continue through terminal history on touch devices.
-                      Disable if touch scrolling feels too aggressive.
-                    </p>
-                    <div class="setting-row">
-                      <label
-                        for="setting-mobile-picture-in-picture"
-                        data-i18n="settings.behavior.mobilePictureInPicture"
-                        >Picture-in-picture on mobile</label
-                      >
-                      <input type="checkbox" id="setting-mobile-picture-in-picture" />
-                    </div>
-                    <p
-                      class="setting-hint"
-                      data-i18n="settings.behavior.mobilePictureInPictureHint"
-                    >
-                      Shows the active terminal in a small floating window when you leave tlbx on a
-                      touch device. Requires browser support.
-                    </p>
-                    <div class="setting-row">
-                      <label for="setting-bell-style" data-i18n="settings.behavior.bellStyle"
-                        >Bell Style</label
-                      >
-                      <select id="setting-bell-style">
-                        <option value="notification" data-i18n="settings.options.bellNotification">
-                          Desktop Notification
-                        </option>
-                        <option value="sound" data-i18n="settings.options.bellSound">Sound</option>
-                        <option value="visual" data-i18n="settings.options.bellVisual">
-                          Visual Flash
-                        </option>
-                        <option value="off" data-i18n="settings.options.bellOff">Off</option>
-                      </select>
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-notification-priority"
-                        data-i18n="settings.behavior.notificationPriority"
-                        >Notification Priority</label
-                      >
-                      <select id="setting-notification-priority">
-                        <option
-                          value="normal"
-                          data-i18n="settings.options.notificationPriorityNormal"
-                        >
-                          Normal
-                        </option>
-                        <option
-                          value="important"
-                          data-i18n="settings.options.notificationPriorityImportant"
-                        >
-                          Important
-                        </option>
-                      </select>
-                    </div>
-                    <p class="setting-hint" data-i18n="settings.behavior.notificationPriorityHint">
-                      Important uses native Windows urgent notifications to request delivery through
-                      Do Not Disturb. Windows remains in control and asks for permission.
-                    </p>
-                    <div class="setting-row">
-                      <label for="setting-copy-on-select" data-i18n="settings.behavior.copyOnSelect"
-                        >Copy on Select</label
-                      >
-                      <input type="checkbox" id="setting-copy-on-select" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-right-click-paste"
-                        data-i18n="settings.behavior.rightClickPaste"
-                        >Right-Click Paste</label
-                      >
-                      <input type="checkbox" id="setting-right-click-paste" checked />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-clipboard-shortcuts"
-                        data-i18n="settings.behavior.clipboardShortcuts"
-                        >Copy/Paste Shortcuts</label
-                      >
-                      <select id="setting-clipboard-shortcuts">
-                        <option value="auto" data-i18n="settings.options.clipboardAuto">
-                          Auto (detect platform)
-                        </option>
-                        <option value="windows" data-i18n="settings.options.clipboardWindows">
-                          Windows (Ctrl+C/V)
-                        </option>
-                        <option value="unix" data-i18n="settings.options.clipboardUnix">
-                          Unix (Ctrl+Shift+C/V)
-                        </option>
-                      </select>
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-terminal-enter-mode"
-                        data-i18n="settings.behavior.terminalEnterMode"
-                        >Modified Enter = newline in Terminal</label
-                      >
-                      <select id="setting-terminal-enter-mode">
-                        <option
-                          value="shiftEnterLineFeed"
-                          data-i18n="settings.options.terminalEnterShiftLineFeed"
-                        >
-                          On
-                        </option>
-                        <option value="default" data-i18n="settings.options.terminalEnterDefault">
-                          Off
-                        </option>
-                      </select>
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-scrollback-protection"
-                        data-i18n="settings.behavior.scrollbackProtection"
-                        >Claude Code scrollback glitch protection</label
-                      >
-                      <input type="checkbox" id="setting-scrollback-protection" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-preserve-terminal-cursor-control"
-                        data-i18n="settings.behavior.preserveTerminalCursorControl"
-                        >Preserve app cursor control</label
-                      >
-                      <input type="checkbox" id="setting-preserve-terminal-cursor-control" />
-                    </div>
-                    <p
-                      class="setting-hint"
-                      data-i18n="settings.behavior.preserveTerminalCursorControlHint"
-                    >
-                      Keeps fullscreen terminal apps in charge of cursor show/hide sequences.
-                      Disable only if simple shells visibly flicker during heavy output.
-                    </p>
-                    <div class="setting-row">
-                      <div class="setting-label">
-                        <label for="terminal-link-confirmation" data-i18n="terminalLinks.settingLabel"
-                          >Confirm before opening terminal links</label
-                        >
-                        <span class="setting-scope-badge" data-i18n="settings.scopeBrowser"
-                          >This browser</span
-                        >
-                      </div>
-                      <input id="terminal-link-confirmation" type="checkbox" />
-                    </div>
-                    <p class="setting-description" data-i18n="terminalLinks.settingHint">
-                      Applies to this browser. Links always open in a new tab.
-                    </p>
                   </div>
                 </section>
 
@@ -2395,205 +2369,394 @@
                 </section>
 
                 <section class="settings-panel" data-panel="appearance">
-                  <h2 data-i18n="settings.generalAppearance">General &amp; Appearance</h2>
+                  <h2 data-i18n="settings.generalAppearance">Appearance</h2>
 
                   <div class="settings-section">
                     <h3 data-i18n="settings.appearance.themeLanguage">Theme &amp; Language</h3>
-                    <div class="setting-row">
-                      <label for="setting-theme" data-i18n="settings.appearance.theme">Theme</label>
-                      <select id="setting-theme">
-                        <option value="dark" data-i18n="settings.options.themeDark">Dark</option>
-                        <option value="light" data-i18n="settings.options.themeLight">Light</option>
-                        <option
-                          value="solarizedDark"
-                          data-i18n="settings.options.themeSolarizedDark"
-                        >
-                          Solarized Dark
-                        </option>
-                        <option
-                          value="solarizedLight"
-                          data-i18n="settings.options.themeSolarizedLight"
-                        >
-                          Solarized Light
-                        </option>
-                      </select>
-                    </div>
-                    <div class="setting-row">
-                      <label for="setting-language" data-i18n="settings.appearance.language"
-                        >Language</label
+                    <div class="theme-card-grid" role="group" aria-label="Theme">
+                      <button
+                        type="button"
+                        class="theme-card"
+                        data-theme-card="dark"
+                        aria-pressed="false"
                       >
-                      <select id="setting-language">
-                        <option value="auto" data-i18n="settings.appearance.languageAuto">
-                          Auto (browser default)
-                        </option>
-                        <option value="en">English</option>
-                        <option value="zh">中文</option>
-                        <option value="es">Español</option>
-                        <option value="hi">हिन्दी</option>
-                        <option value="fr">Français</option>
-                        <option value="bn">বাংলা</option>
-                        <option value="pt">Português</option>
-                        <option value="ru">Русский</option>
-                        <option value="ja">日本語</option>
-                        <option value="de">Deutsch</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div class="settings-section">
-                    <h3 data-i18n="settings.appearance.backgroundImage">Background Image</h3>
-                    <div class="setting-row setting-row-align-start">
-                      <label
-                        for="setting-background-upload"
-                        data-i18n="settings.appearance.backgroundImage"
-                        >Background Image</label
+                        <span class="theme-card-preview theme-card-preview-dark" aria-hidden="true">
+                          <span class="theme-card-sidebar"></span>
+                          <span class="theme-card-main">
+                            <span class="theme-card-bar"></span>
+                            <span class="theme-card-line"></span>
+                            <span class="theme-card-line short"></span>
+                          </span>
+                        </span>
+                        <span class="theme-card-label" data-i18n="settings.options.themeDark"
+                          >Dark</span
+                        >
+                      </button>
+                      <button
+                        type="button"
+                        class="theme-card"
+                        data-theme-card="dim"
+                        aria-pressed="false"
                       >
-                      <div class="background-image-controls">
-                        <div class="background-image-actions">
-                          <label
-                            class="settings-action-btn settings-file-upload-btn"
-                            id="btn-background-upload"
+                        <span class="theme-card-preview theme-card-preview-dim" aria-hidden="true">
+                          <span class="theme-card-sidebar"></span>
+                          <span class="theme-card-main">
+                            <span class="theme-card-bar"></span>
+                            <span class="theme-card-line"></span>
+                            <span class="theme-card-line short"></span>
+                          </span>
+                        </span>
+                        <span class="theme-card-label" data-i18n="settings.options.themeDim"
+                          >Dim</span
+                        >
+                      </button>
+                      <button
+                        type="button"
+                        class="theme-card"
+                        data-theme-card="light"
+                        aria-pressed="false"
+                      >
+                        <span class="theme-card-preview theme-card-preview-light" aria-hidden="true">
+                          <span class="theme-card-sidebar"></span>
+                          <span class="theme-card-main">
+                            <span class="theme-card-bar"></span>
+                            <span class="theme-card-line"></span>
+                            <span class="theme-card-line short"></span>
+                          </span>
+                        </span>
+                        <span class="theme-card-label" data-i18n="settings.options.themeLight"
+                          >Light</span
+                        >
+                      </button>
+                    </div>
+                    <p class="setting-hint" data-i18n="settings.appearance.themeRecessiveHint">
+                      Base theme sits underneath your wallpaper translucency and active UI Mods.
+                    </p>
+                    <div class="settings-grid-2">
+                      <div class="setting-row">
+                        <label for="setting-theme" data-i18n="settings.appearance.theme"
+                          >Theme Preset</label
+                        >
+                        <select id="setting-theme">
+                          <option value="dark" data-i18n="settings.options.themeDark">Dark</option>
+                          <option value="dim" data-i18n="settings.options.themeDim">Dim</option>
+                          <option value="light" data-i18n="settings.options.themeLight">Light</option>
+                          <option
+                            value="solarizedDark"
+                            data-i18n="settings.options.themeSolarizedDark"
                           >
-                            <span data-i18n="settings.appearance.backgroundUpload">
-                              Upload Image
-                            </span>
-                            <input
-                              type="file"
-                              id="setting-background-upload"
-                              class="settings-file-upload-input"
-                              accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
-                              aria-label="Upload background image"
-                            />
-                          </label>
-                          <button
-                            type="button"
-                            class="settings-action-btn"
-                            id="btn-background-remove"
-                            data-i18n="settings.appearance.backgroundRemove"
+                            Solarized Dark
+                          </option>
+                          <option
+                            value="solarizedLight"
+                            data-i18n="settings.options.themeSolarizedLight"
                           >
-                            Remove
-                          </button>
-                        </div>
-                        <div class="background-image-preview-frame">
-                          <img
-                            id="background-image-preview"
-                            class="background-image-preview hidden"
-                            alt=""
-                          />
-                          <div
-                            id="background-image-empty"
-                            class="background-image-empty"
-                            data-i18n="settings.appearance.backgroundNone"
-                          >
-                            No image uploaded
-                          </div>
-                        </div>
-                        <div id="background-image-name" class="background-image-name"></div>
-                        <div class="setting-hint" data-i18n="settings.appearance.backgroundHint">
-                          PNG, JPG or WebP, up to 10 MB / 64 megapixels. Saved as WebP at 85%
-                          quality, up to 2048 pixels on the longest side.
-                        </div>
+                            Solarized Light
+                          </option>
+                        </select>
+                      </div>
+                      <div class="setting-row">
+                        <label for="setting-language" data-i18n="settings.appearance.language"
+                          >Language</label
+                        >
+                        <select id="setting-language">
+                          <option value="auto" data-i18n="settings.appearance.languageAuto">
+                            Auto (browser default)
+                          </option>
+                          <option value="en">English</option>
+                          <option value="zh">中文</option>
+                          <option value="es">Español</option>
+                          <option value="hi">हिन्दी</option>
+                          <option value="fr">Français</option>
+                          <option value="bn">বাংলা</option>
+                          <option value="pt">Português</option>
+                          <option value="ru">Русский</option>
+                          <option value="ja">日本語</option>
+                          <option value="de">Deutsch</option>
+                        </select>
                       </div>
                     </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-background-image-enabled"
-                        data-i18n="settings.appearance.backgroundEnabled"
-                        >Show Background Image</label
-                      >
-                      <input type="checkbox" id="setting-background-image-enabled" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-hide-background-image-on-mobile"
-                        data-i18n="settings.appearance.backgroundHideOnMobile"
-                        >Hide Background On Mobile</label
-                      >
-                      <input type="checkbox" id="setting-hide-background-image-on-mobile" />
-                    </div>
                   </div>
 
                   <div class="settings-section">
-                    <h3 data-i18n="settings.appearance.motionTransparency">
-                      Motion &amp; Transparency
+                    <h3 data-i18n="settings.appearance.backgroundAndTransparency">
+                      Background &amp; Transparency
                     </h3>
-                    <div class="setting-row">
-                      <label
-                        for="setting-background-ken-burns-enabled"
-                        data-i18n="settings.appearance.backgroundKenBurns"
-                        >Animated Ken Burns</label
+                    <div class="wallpaper-preset-grid" role="group" aria-label="Background wallpaper">
+                      <button
+                        type="button"
+                        class="wallpaper-preset-card"
+                        data-bg-preset-card="none"
+                        aria-pressed="false"
                       >
-                      <input type="checkbox" id="setting-background-ken-burns-enabled" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-background-ken-burns-zoom-percent"
-                        data-i18n="settings.appearance.backgroundKenBurnsZoom"
-                        >Ken Burns Zoom</label
-                      >
-                      <div class="transparency-slider-row">
-                        <input
-                          type="range"
-                          id="setting-background-ken-burns-zoom-percent"
-                          min="150"
-                          max="300"
-                          step="5"
-                          value="150"
-                        />
-                        <span
-                          id="setting-background-ken-burns-zoom-percent-value"
-                          class="slider-value"
+                        <span class="wallpaper-preset-thumb wallpaper-preset-thumb-none" aria-hidden="true">
+                          <span class="wallpaper-preset-none-mark"></span>
+                        </span>
+                        <span class="wallpaper-preset-label" data-i18n="settings.appearance.presetNone"
+                          >None</span
                         >
-                          150%
+                      </button>
+                      <button
+                        type="button"
+                        class="wallpaper-preset-card"
+                        data-bg-preset-card="alpine-dusk"
+                        aria-pressed="false"
+                      >
+                        <span class="wallpaper-preset-thumb">
+                          <img
+                            src="/img/backgrounds/alpine-dusk.webp?v=__MIDTERM_ASSET_VERSION__"
+                            alt=""
+                            loading="lazy"
+                          />
+                        </span>
+                        <span class="wallpaper-preset-label" data-i18n="settings.appearance.presetAlpineDusk"
+                          >Alpine Dusk</span
+                        >
+                      </button>
+                      <button
+                        type="button"
+                        class="wallpaper-preset-card"
+                        data-bg-preset-card="studio-slate"
+                        aria-pressed="false"
+                      >
+                        <span class="wallpaper-preset-thumb">
+                          <img
+                            src="/img/backgrounds/studio-slate.webp?v=__MIDTERM_ASSET_VERSION__"
+                            alt=""
+                            loading="lazy"
+                          />
+                        </span>
+                        <span class="wallpaper-preset-label" data-i18n="settings.appearance.presetStudioSlate"
+                          >Studio Slate</span
+                        >
+                      </button>
+                      <button
+                        type="button"
+                        class="wallpaper-preset-card"
+                        data-bg-preset-card="morning-mist"
+                        aria-pressed="false"
+                      >
+                        <span class="wallpaper-preset-thumb">
+                          <img
+                            src="/img/backgrounds/morning-mist.webp?v=__MIDTERM_ASSET_VERSION__"
+                            alt=""
+                            loading="lazy"
+                          />
+                        </span>
+                        <span class="wallpaper-preset-label" data-i18n="settings.appearance.presetMorningMist"
+                          >Morning Mist</span
+                        >
+                      </button>
+                      <button
+                        type="button"
+                        class="wallpaper-preset-card"
+                        data-bg-preset-card="custom"
+                        aria-pressed="false"
+                      >
+                        <span class="wallpaper-preset-thumb wallpaper-preset-thumb-custom">
+                          <img id="bg-preset-custom-thumb" class="hidden" alt="" />
+                          <span
+                            id="bg-preset-custom-placeholder"
+                            class="wallpaper-preset-custom-placeholder"
+                            >+</span
+                          >
+                        </span>
+                        <span class="wallpaper-preset-label" data-i18n="settings.appearance.presetCustom"
+                          >Custom</span
+                        >
+                      </button>
+                    </div>
+
+                    <div class="background-toolbar-row">
+                      <div class="background-toolbar-meta">
+                        <span id="background-image-name" class="background-image-name"></span>
+                        <span
+                          id="background-image-empty"
+                          class="background-image-empty hidden"
+                          data-i18n="settings.appearance.backgroundNone"
+                        >
+                          No image selected
                         </span>
                       </div>
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-background-ken-burns-speed"
-                        data-i18n="settings.appearance.backgroundKenBurnsSpeed"
-                        >Ken Burns Speed</label
-                      >
-                      <div class="transparency-slider-row">
-                        <input
-                          type="range"
-                          id="setting-background-ken-burns-speed"
-                          min="0"
-                          max="120"
-                          step="1"
-                          value="12"
-                        />
-                        <span id="setting-background-ken-burns-speed-value" class="slider-value">
-                          12 px/s
-                        </span>
+                      <div class="background-image-actions">
+                        <label
+                          class="settings-action-btn settings-file-upload-btn"
+                          id="btn-background-upload"
+                        >
+                          <span data-i18n="settings.appearance.backgroundUpload">
+                            Upload Image
+                          </span>
+                          <input
+                            type="file"
+                            id="setting-background-upload"
+                            class="settings-file-upload-input"
+                            accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                            aria-label="Upload background image"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          class="settings-action-btn"
+                          id="btn-background-remove"
+                          data-i18n="settings.appearance.backgroundRemove"
+                        >
+                          Remove Custom
+                        </button>
                       </div>
                     </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-ui-transparency"
-                        data-i18n="settings.appearance.uiTransparency"
-                        >UI Transparency</label
-                      >
-                      <div class="transparency-slider-row">
-                        <input
-                          type="range"
-                          id="setting-ui-transparency"
-                          min="0"
-                          max="100"
-                          step="5"
-                          value="0"
-                        />
-                        <span id="setting-ui-transparency-value" class="slider-value">0%</span>
+                    <img id="background-image-preview" class="hidden" alt="" />
+
+                    <div class="settings-grid-2">
+                      <div class="setting-row">
+                        <label
+                          for="setting-background-image-enabled"
+                          data-i18n="settings.appearance.backgroundEnabled"
+                          >Show Background Image</label
+                        >
+                        <input type="checkbox" id="setting-background-image-enabled" />
                       </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-hide-background-image-on-mobile"
+                          data-i18n="settings.appearance.backgroundHideOnMobile"
+                          >Hide on Mobile</label
+                        >
+                        <input type="checkbox" id="setting-hide-background-image-on-mobile" />
+                      </div>
+                    </div>
+
+                    <div class="settings-grid-2 settings-transparency-grid">
+                      <div class="setting-row">
+                        <label
+                          for="setting-ui-transparency"
+                          data-i18n="settings.appearance.uiTransparency"
+                          >UI Transparency</label
+                        >
+                        <div class="transparency-slider-row">
+                          <input
+                            type="range"
+                            id="setting-ui-transparency"
+                            min="0"
+                            max="100"
+                            step="5"
+                            value="65"
+                          />
+                          <span id="setting-ui-transparency-value" class="slider-value">65%</span>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-terminal-transparency"
+                          data-i18n="settings.appearance.terminalTransparency"
+                          >Terminal Transparency</label
+                        >
+                        <div class="transparency-slider-row">
+                          <input
+                            type="range"
+                            id="setting-terminal-transparency"
+                            min="0"
+                            max="100"
+                            step="5"
+                            value="55"
+                          />
+                          <span id="setting-terminal-transparency-value" class="slider-value"
+                            >55%</span
+                          >
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-terminal-cell-background-transparency"
+                          data-i18n="settings.appearance.terminalCellBackgroundTransparency"
+                          >Terminal Cell Background</label
+                        >
+                        <div class="transparency-slider-row">
+                          <input
+                            type="range"
+                            id="setting-terminal-cell-background-transparency"
+                            min="0"
+                            max="100"
+                            step="5"
+                            value="25"
+                          />
+                          <span
+                            id="setting-terminal-cell-background-transparency-value"
+                            class="slider-value"
+                            >25%</span
+                          >
+                        </div>
+                      </div>
+                      <div id="settings-agent-chat-transparency-slot" class="settings-transparency-slot"></div>
                     </div>
                     <p class="setting-hint" data-i18n="settings.appearance.readingContrast">
                       File and Git reading panes limit transparency to keep text readable.
                     </p>
+
+                    <details class="settings-disclosure">
+                      <summary data-i18n="settings.appearance.backgroundKenBurns">
+                        Animated Ken Burns Motion
+                      </summary>
+                      <div class="settings-disclosure-body">
+                        <div class="setting-row">
+                          <label
+                            for="setting-background-ken-burns-enabled"
+                            data-i18n="settings.appearance.backgroundKenBurns"
+                            >Enable Ken Burns</label
+                          >
+                          <input type="checkbox" id="setting-background-ken-burns-enabled" />
+                        </div>
+                        <div class="settings-grid-2">
+                          <div class="setting-row">
+                            <label
+                              for="setting-background-ken-burns-zoom-percent"
+                              data-i18n="settings.appearance.backgroundKenBurnsZoom"
+                              >Zoom</label
+                            >
+                            <div class="transparency-slider-row">
+                              <input
+                                type="range"
+                                id="setting-background-ken-burns-zoom-percent"
+                                min="150"
+                                max="300"
+                                step="5"
+                                value="150"
+                              />
+                              <span
+                                id="setting-background-ken-burns-zoom-percent-value"
+                                class="slider-value"
+                              >
+                                150%
+                              </span>
+                            </div>
+                          </div>
+                          <div class="setting-row">
+                            <label
+                              for="setting-background-ken-burns-speed"
+                              data-i18n="settings.appearance.backgroundKenBurnsSpeed"
+                              >Speed</label
+                            >
+                            <div class="transparency-slider-row">
+                              <input
+                                type="range"
+                                id="setting-background-ken-burns-speed"
+                                min="0"
+                                max="120"
+                                step="1"
+                                value="12"
+                              />
+                              <span id="setting-background-ken-burns-speed-value" class="slider-value">
+                                12 px/s
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </details>
                   </div>
 
                   <div class="settings-section">
                     <h3 data-i18n="settings.workflowGit.navigationDiscovery">
-                      Navigation &amp; Discovery
+                      Interface &amp; Navigation
                     </h3>
                     <div class="setting-row">
                       <label for="setting-tab-title" data-i18n="settings.appearance.browserTabTitle"
@@ -2620,38 +2783,23 @@
                         </option>
                       </select>
                     </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-show-bookmarks"
-                        data-i18n="settings.behavior.showBookmarks"
-                        >Show Bookmarks</label
-                      >
-                      <input type="checkbox" id="setting-show-bookmarks" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-allow-adhoc-session-bookmarks"
-                        data-i18n="settings.behavior.adHocSessionBookmarks"
-                        >Ad-hoc Session Bookmarks</label
-                      >
-                      <input type="checkbox" id="setting-allow-adhoc-session-bookmarks" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-show-sidebar-session-filter"
-                        data-i18n="settings.behavior.sidebarTerminalFilter"
-                        >Sidebar Terminal Filter</label
-                      >
-                      <input type="checkbox" id="setting-show-sidebar-session-filter" />
-                    </div>
-                    <div class="setting-row">
-                      <label
-                        for="setting-file-radar"
-                        title="Detects file paths in terminal output and makes them clickable. Click to view files remotely."
-                        data-i18n="settings.behavior.fileRadar"
-                        >File Radar</label
-                      >
-                      <input type="checkbox" id="setting-file-radar" />
+                    <div class="settings-grid-2">
+                      <div class="setting-row">
+                        <label
+                          for="setting-show-bookmarks"
+                          data-i18n="settings.behavior.showBookmarks"
+                          >Session Bookmarks</label
+                        >
+                        <input type="checkbox" id="setting-show-bookmarks" />
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-show-sidebar-session-filter"
+                          data-i18n="settings.behavior.sidebarTerminalFilter"
+                          >Sidebar Terminal Filter</label
+                        >
+                        <input type="checkbox" id="setting-show-sidebar-session-filter" />
+                      </div>
                     </div>
                   </div>
 
@@ -2837,33 +2985,6 @@
                     <h3 data-i18n="settings.behavior.integrations">Integrations</h3>
                     <div class="setting-row">
                       <label
-                        for="setting-acp-prompt-suggestions-via-air"
-                        data-i18n="settings.behavior.acpPromptSuggestionsViaAir"
-                        >Tab prompt suggestions for ACP</label
-                      >
-                      <input
-                        type="checkbox"
-                        id="setting-acp-prompt-suggestions-via-air"
-                        aria-describedby="setting-acp-prompt-suggestions-via-air-hint"
-                      />
-                    </div>
-                    <p class="setting-hint">
-                      <span
-                        id="setting-acp-prompt-suggestions-via-air-hint"
-                        data-i18n="settings.behavior.acpPromptSuggestionsViaAirHint"
-                        >For new “Codex via ACP” sessions and compatible ACP profiles. JetBrains AIR
-                        may make one extra model request per reply.</span
-                      >
-                      <a
-                        href="https://github.com/agentclientprotocol/codex-acp#installation"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        data-i18n="settings.behavior.acpPromptSuggestionsViaAirSetup"
-                        >Set up codex-acp</a
-                      >
-                    </p>
-                    <div class="setting-row">
-                      <label
                         for="setting-tmux-compatibility"
                         title="Injects a tmux shim into spawned terminals so AI coding assistants (Claude Code, Cursor, etc.) can use split-window, send-keys, and other tmux commands. Disable if you use real tmux inside tlbx terminals (e.g. via SSH)."
                         data-i18n="settings.behavior.tmuxCompatibility"
@@ -2974,9 +3095,7 @@
                 </section>
 
                 <section class="settings-panel hidden" data-panel="security" id="security-section">
-                  <h2 data-i18n="settings.securityRemote">Security &amp; Remote</h2>
-
-                  <div id="connect-settings" hidden></div>
+                  <h2 data-i18n="settings.securityRemote">Security</h2>
 
                   <div class="settings-section">
                     <h3>Computer Use (MCP)</h3>
@@ -3397,27 +3516,29 @@
                     </p>
                     <div class="setting-row">
                       <label for="setting-rdp-color-depth">RDP Color Depth</label>
-                      <select id="setting-rdp-color-depth">
+                      <select id="setting-rdp-color-depth" data-local-setting="true">
                         <option value="16">16-bit (lowest bandwidth)</option>
                         <option value="24" selected>24-bit (balanced)</option>
                         <option value="32">32-bit (full)</option>
                       </select>
                     </div>
-                    <div class="setting-row">
-                      <label for="setting-rdp-animations">RDP UI Animations &amp; Window Drag</label>
-                      <input type="checkbox" id="setting-rdp-animations" />
-                    </div>
-                    <div class="setting-row">
-                      <label for="setting-rdp-wallpaper">RDP Desktop Wallpaper</label>
-                      <input type="checkbox" id="setting-rdp-wallpaper" />
-                    </div>
-                    <div class="setting-row">
-                      <label for="setting-rdp-font-smoothing">RDP Font Smoothing (ClearType)</label>
-                      <input type="checkbox" id="setting-rdp-font-smoothing" checked />
-                    </div>
-                    <div class="setting-row">
-                      <label for="setting-rdp-h264">RDP H.264 Video Acceleration</label>
-                      <input type="checkbox" id="setting-rdp-h264" checked />
+                    <div class="settings-grid-2">
+                      <div class="setting-row">
+                        <label for="setting-rdp-animations">RDP UI Animations &amp; Window Drag</label>
+                        <input type="checkbox" id="setting-rdp-animations" data-local-setting="true" />
+                      </div>
+                      <div class="setting-row">
+                        <label for="setting-rdp-wallpaper">RDP Desktop Wallpaper</label>
+                        <input type="checkbox" id="setting-rdp-wallpaper" data-local-setting="true" />
+                      </div>
+                      <div class="setting-row">
+                        <label for="setting-rdp-font-smoothing">RDP Font Smoothing (ClearType)</label>
+                        <input type="checkbox" id="setting-rdp-font-smoothing" data-local-setting="true" checked />
+                      </div>
+                      <div class="setting-row">
+                        <label for="setting-rdp-h264">RDP H.264 Video Acceleration</label>
+                        <input type="checkbox" id="setting-rdp-h264" data-local-setting="true" checked />
+                      </div>
                     </div>
                     <div class="setting-row">
                       <div>
@@ -3429,7 +3550,7 @@
                           Microphone input is not yet supported by IronRDP web.
                         </p>
                       </div>
-                      <input type="checkbox" id="setting-rdp-audio-playback" checked />
+                      <input type="checkbox" id="setting-rdp-audio-playback" data-local-setting="true" checked />
                     </div>
                   </div>
                 </section>

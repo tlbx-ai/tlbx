@@ -6,6 +6,7 @@
 
 import type { MidTermSettingsPublic } from '../../types';
 import { getCssThemePalette } from './cssThemes';
+import { getBuiltInBackgroundPreset, getBuiltInBackgroundUrl } from './backgroundPresets';
 import {
   isMobileBackgroundSuppressed,
   isMobilePresentationContext,
@@ -13,6 +14,8 @@ import {
 } from './backgroundVisibility';
 import { getTerminalThemeByName } from './terminalColorSchemes';
 import { createReadingPalette, READING_COLOR_KEYS } from './readingPalette';
+
+const BACKGROUND_VARS_STYLE_ID = 'tlbx-background-vars';
 
 const UI_BACKGROUND_VARIABLES: Array<{ name: string; boost?: number }> = [
   { name: '--bg-primary', boost: 0.16 },
@@ -39,6 +42,9 @@ const OPAQUE_SURFACE_VARIABLES: Array<{ name: string; source: string }> = [
   { name: '--bg-session-active-opaque', source: '--bg-session-active' },
   { name: '--bg-hover-opaque', source: '--bg-hover' },
   { name: '--bg-active-opaque', source: '--bg-active' },
+  { name: '--bg-dialog', source: '--bg-dialog' },
+  { name: '--bg-dialog-muted', source: '--bg-dialog-muted' },
+  { name: '--bg-dialog-chrome', source: '--bg-dialog-chrome' },
 ];
 
 const DERIVED_BACKGROUND_VARIABLES: Array<{
@@ -107,6 +113,43 @@ export function getBackgroundImageUrl(revision: number): string {
   return `/api/settings/background-image?v=${encodeURIComponent(`${revision}`)}&encoding=2`;
 }
 
+export function resolveActiveBackgroundImageUrl(
+  settings: Pick<
+    MidTermSettingsPublic,
+    'backgroundImagePreset' | 'backgroundImageFileName' | 'backgroundImageRevision'
+  >,
+): string | null {
+  const preset = getBuiltInBackgroundPreset(settings.backgroundImagePreset);
+  if (preset) {
+    return getBuiltInBackgroundUrl(preset.id);
+  }
+
+  if (settings.backgroundImageFileName && settings.backgroundImageRevision > 0) {
+    return getBackgroundImageUrl(settings.backgroundImageRevision);
+  }
+
+  return null;
+}
+
+function getOrCreateBackgroundStyleElement(): HTMLStyleElement {
+  let styleEl = document.getElementById(BACKGROUND_VARS_STYLE_ID) as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = BACKGROUND_VARS_STYLE_ID;
+    // Insert strictly before any mod stylesheets so unlayered UI Mods always win
+    // over both @layer tlbx-theme and @layer tlbx-background without needing !important.
+    const firstModEl =
+      document.head.querySelector('link[data-tlbx-mod-style]') ??
+      document.getElementById('tlbx-mod-setting-vars');
+    if (firstModEl) {
+      document.head.insertBefore(styleEl, firstModEl);
+    } else {
+      document.head.appendChild(styleEl);
+    }
+  }
+  return styleEl;
+}
+
 function resolveEffectiveTransparency(
   rawValue: number,
   mobilePresentation: boolean,
@@ -118,11 +161,52 @@ function resolveEffectiveTransparency(
   return clamp(rawValue, 0, 100);
 }
 
+function appendTranslucentSurfaceDeclarations(
+  pushVar: (name: string, value: string) => void,
+  palette: Record<string, string>,
+  terminalBackgroundColor: string,
+  uiTransparency: number,
+  terminalTransparency: number,
+): void {
+  const uiBaseAlpha = Math.max(0, 1 - uiTransparency / 100);
+  applyWorkspaceReading(pushVar, palette, uiBaseAlpha);
+
+  for (const variable of OPAQUE_SURFACE_VARIABLES) {
+    const value = palette[variable.source];
+    if (value) {
+      pushVar(variable.name, value);
+    }
+  }
+
+  for (const variable of UI_BACKGROUND_VARIABLES) {
+    const rgb = parseColor(palette[variable.name]);
+    if (!rgb) {
+      continue;
+    }
+
+    const alpha = clamp(uiBaseAlpha * (1 + (variable.boost ?? 0)), 0, 1);
+    pushVar(variable.name, toRgba(rgb, alpha));
+  }
+
+  for (const variable of DERIVED_BACKGROUND_VARIABLES) {
+    const value = TERMINAL_SCHEME_BACKGROUND_VARIABLES.has(variable.name)
+      ? terminalBackgroundColor
+      : palette[variable.source];
+    const rgb = parseColor(value);
+    if (!rgb) {
+      continue;
+    }
+
+    const transparency = variable.mode === 'terminal' ? terminalTransparency : uiTransparency;
+    pushVar(variable.name, toRgba(rgb, transparencyToAlpha(transparency, variable.response ?? 1)));
+  }
+}
+
 export function applyBackgroundAppearance(settings: MidTermSettingsPublic): void {
-  const root = document.documentElement;
   const palette = getCssThemePalette(settings.theme);
   const terminalBackgroundColor = getTerminalBackgroundColor(settings, palette);
   const hasImage = shouldRenderBackgroundImage(settings);
+  const activeImageUrl = hasImage ? resolveActiveBackgroundImageUrl(settings) : null;
   const mobileSuppressed = isMobileBackgroundSuppressed(settings);
   const mobilePresentation = isMobilePresentationContext();
   const uiTransparency = resolveEffectiveTransparency(
@@ -137,52 +221,30 @@ export function applyBackgroundAppearance(settings: MidTermSettingsPublic): void
     mobileSuppressed,
     hasImage,
   );
-  const uiBaseAlpha = Math.max(0, 1 - uiTransparency / 100);
-  applyWorkspaceReading(root, palette, uiBaseAlpha);
-  for (const variable of OPAQUE_SURFACE_VARIABLES) {
-    const value = palette[variable.source];
-    if (!value) {
-      continue;
-    }
+  const declarations: string[] = [];
+  const pushVar = (name: string, value: string): void => {
+    declarations.push(`  ${name}: ${value};`);
+  };
 
-    root.style.setProperty(variable.name, value);
-  }
-
-  for (const variable of UI_BACKGROUND_VARIABLES) {
-    const value = palette[variable.name];
-    const rgb = parseColor(value);
-    if (!rgb) {
-      continue;
-    }
-
-    const alpha = clamp(uiBaseAlpha * (1 + (variable.boost ?? 0)), 0, 1);
-    root.style.setProperty(variable.name, toRgba(rgb, alpha));
-  }
-
-  for (const variable of DERIVED_BACKGROUND_VARIABLES) {
-    const value = TERMINAL_SCHEME_BACKGROUND_VARIABLES.has(variable.name)
-      ? terminalBackgroundColor
-      : palette[variable.source];
-    const rgb = parseColor(value);
-    if (!rgb) {
-      continue;
-    }
-
-    const transparency = variable.mode === 'terminal' ? terminalTransparency : uiTransparency;
-    root.style.setProperty(
-      variable.name,
-      toRgba(rgb, transparencyToAlpha(transparency, variable.response ?? 1)),
+  if (hasImage || uiTransparency > 0 || terminalTransparency > 0) {
+    appendTranslucentSurfaceDeclarations(
+      pushVar,
+      palette,
+      terminalBackgroundColor,
+      uiTransparency,
+      terminalTransparency,
     );
   }
 
-  root.style.setProperty(
-    '--app-background-image',
-    hasImage ? `url("${getBackgroundImageUrl(settings.backgroundImageRevision)}")` : 'none',
-  );
-  root.style.setProperty('--app-background-size', 'cover');
-  root.style.setProperty('--app-background-repeat', 'no-repeat');
-  root.style.setProperty('--app-background-position', 'center center');
-  syncBackgroundKenBurnsEffect(root, settings, hasImage);
+  pushVar('--app-background-image', activeImageUrl ? `url("${activeImageUrl}")` : 'none');
+  pushVar('--app-background-size', 'cover');
+  pushVar('--app-background-repeat', 'no-repeat');
+  pushVar('--app-background-position', 'center center');
+  syncBackgroundKenBurnsEffect(pushVar, settings, hasImage);
+
+  const styleEl = getOrCreateBackgroundStyleElement();
+  styleEl.textContent = `@layer tlbx-background {\n:root {\n${declarations.join('\n')}\n}\n}`;
+
   document.body.classList.toggle('has-app-background', hasImage);
   document.body.classList.toggle(
     'hide-app-background-on-mobile',
@@ -192,7 +254,7 @@ export function applyBackgroundAppearance(settings: MidTermSettingsPublic): void
 }
 
 function applyWorkspaceReading(
-  root: HTMLElement,
+  pushVar: (name: string, value: string) => void,
   palette: Record<string, string>,
   uiBaseAlpha: number,
 ): void {
@@ -211,15 +273,14 @@ function applyWorkspaceReading(
   const reading = createReadingPalette(readingColors, uiBaseAlpha);
   const readingBase = readingColors['--bg-primary'];
   const readingChrome = readingColors['--bg-elevated'];
-  if (readingBase)
-    root.style.setProperty('--workspace-reading-background', toRgba(readingBase, reading.alpha));
+  if (readingBase) pushVar('--workspace-reading-background', toRgba(readingBase, reading.alpha));
   if (readingChrome)
-    root.style.setProperty(
+    pushVar(
       '--workspace-reading-chrome-background',
       toRgba(readingChrome, Math.max(reading.alpha, Math.min(1, uiBaseAlpha * 1.22))),
     );
   for (const [key, color] of Object.entries(reading.colors))
-    root.style.setProperty('--workspace-reading' + key.slice(1), toRgba(color, 1));
+    pushVar('--workspace-reading' + key.slice(1), toRgba(color, 1));
 }
 
 function getTerminalBackgroundColor(
@@ -306,7 +367,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 function syncBackgroundKenBurnsEffect(
-  root: HTMLElement,
+  pushVar: (name: string, value: string) => void,
   settings: MidTermSettingsPublic,
   hasImage: boolean,
 ): void {
@@ -327,20 +388,17 @@ function syncBackgroundKenBurnsEffect(
   const panXPercent = overflow * BACKGROUND_KEN_BURNS_PAN_X_FACTOR * 100;
   const panYPercent = overflow * BACKGROUND_KEN_BURNS_PAN_Y_FACTOR * 100;
 
-  root.style.setProperty(
-    '--app-background-transform',
-    `translate3d(0px, 0px, 0) scale(${scale.toFixed(3)})`,
-  );
-  root.style.setProperty('--app-background-ken-burns-scale', scale.toFixed(3));
-  root.style.setProperty('--app-background-ken-burns-pan-x', `${panXPercent.toFixed(3)}%`);
-  root.style.setProperty('--app-background-ken-burns-pan-y', `${panYPercent.toFixed(3)}%`);
+  pushVar('--app-background-transform', `translate3d(0px, 0px, 0) scale(${scale.toFixed(3)})`);
+  pushVar('--app-background-ken-burns-scale', scale.toFixed(3));
+  pushVar('--app-background-ken-burns-pan-x', `${panXPercent.toFixed(3)}%`);
+  pushVar('--app-background-ken-burns-pan-y', `${panYPercent.toFixed(3)}%`);
 
   if (!enabled || speedPxPerSecond <= 0) {
-    root.style.setProperty('--app-background-animation', 'none');
+    pushVar('--app-background-animation', 'none');
     return;
   }
 
-  root.style.setProperty(
+  pushVar(
     '--app-background-animation',
     `tlbx-app-background-ken-burns ${computeBackgroundKenBurnsDurationSeconds(scale, speedPxPerSecond).toFixed(3)}s linear infinite`,
   );
