@@ -1,0 +1,52 @@
+name: Bug report
+description: Report a reproducible bug in tlbx, the installer, MCP, or tlbx Link.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the bug concisely.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal sequence to reproduce the problem.
+      placeholder: |
+        1. Install/start tlbx ...
+        2. Open ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include host OS/architecture, tlbx version, browser/client, and coding-agent CLI version if relevant.
+      placeholder: |
+        - tlbx version:
+        - Host OS & arch:
+        - Browser / client:
+        - Agent CLI / version (if relevant):
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, error output, or screenshots
+      description: Redact passwords, tokens, and private keys before posting.
+    validations:
+      required: false
