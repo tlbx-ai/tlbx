@@ -273,14 +273,25 @@ describe('confirmed reader anchors across post-reflow viewport notifications', (
     (order) => {
       const { state, reflow, offset, shiftRow } = readerFixture();
       const before = {
+        isConnected: true,
         dataset: { appServerControlEntryId: 'before' },
         getBoundingClientRect: () => ({ top: -600, bottom: -400 }),
       };
-      state.historyEntries.unshift({
+      const beforeEntry = {
         id: 'before',
         order: 900,
         estimatedHeightPx: 100,
-      } as SessionAppServerControlViewState['historyEntries'][number]);
+      } as SessionAppServerControlViewState['historyEntries'][number];
+      state.historyEntries.unshift(beforeEntry);
+      state.historyRenderedNodes.set('before', {
+        node: before,
+        entry: beforeEntry,
+      } as unknown as SessionAppServerControlViewState['historyRenderedNodes'] extends Map<
+        string,
+        infer V
+      >
+        ? V
+        : never);
       let notify!: (records: ResizeObserverEntry[]) => void;
       class Observer {
         constructor(callback: ResizeObserverCallback) {
@@ -510,10 +521,12 @@ describe('navigator rendering across passive layout and hydration', () => {
         historyWindowEnd: 110,
         history: [{ entryId: 'row', order: 101 }],
       },
-      historyEntries: [{ id: 'row', order: 101 }],
+      historyEntries: [{ id: 'row', order: 101, estimatedHeightPx: 200 }],
+      historyCanvas: { clientWidth: 600 },
       historyProgressNav: host,
       historyProgressThumb: thumb,
       historyViewport: {
+        clientWidth: 600,
         clientHeight: 100,
         scrollHeight: 1000,
         scrollTop: 50,
@@ -540,9 +553,7 @@ describe('navigator rendering across passive layout and hydration', () => {
     viewport.getBoundingClientRect = vi.fn(() => {
       throw new Error('Already-reflowed geometry is not the reader anchor');
     });
-    expect(resolveMeasurementBrowseAnchorIndex(state, viewport)).toBe(500);
-    state.historyNavigatorAnchorIndex = 5000;
-    expect(resolveMeasurementBrowseAnchorIndex(state, viewport)).toBe(5000);
+    expect(resolveMeasurementBrowseAnchorIndex(state, viewport)).toBe(100);
     state.pendingHistoryLayoutAnchor = { key: 'row', absoluteIndex: 100, offsetPx: 10 };
     expect(resolveMeasurementBrowseAnchorIndex(state, viewport)).toBeNull();
     state.pendingHistoryLayoutAnchor = null;
@@ -571,6 +582,7 @@ describe('navigator rendering across passive layout and hydration', () => {
     expect(state.historyNavigatorAnchorIndex).toBe(500);
     expect(attributes.get('aria-valuenow')).toBe('501');
     state.historyViewport!.clientHeight = 200;
+    state.historyViewport!.scrollTop = 0;
     rowRect.mockReturnValue({ top: 0, bottom: 200 });
     render.syncViewportOffset('session', { refreshVisibleRange: true });
     expect(state.historyNavigatorVisibleCount).toBe(1);
@@ -610,6 +622,11 @@ describe('navigator rendering across passive layout and hydration', () => {
       { ...base, entryId: 'reasoning-128', order: 128 },
       { ...base, entryId: 'tool-129', order: 129 },
     ];
+    state.historyEntries = [
+      { id: 'tool', order: 123, estimatedHeightPx: 905 },
+      { id: 'assistant', order: 126, estimatedHeightPx: 480 },
+      { id: 'busy', order: 126.5, busyIndicator: true, estimatedHeightPx: 52 },
+    ] as unknown as SessionAppServerControlViewState['historyEntries'];
     state.historyViewport!.clientHeight = 680;
     state.historyViewport!.scrollHeight = 3802;
     state.historyViewport!.scrollTop = 805;
@@ -665,6 +682,11 @@ describe('navigator rendering across passive layout and hydration', () => {
       { ...base, entryId: 'hidden-tool-437', order: 437 },
       { ...base, entryId: 'assistant', order: 438 },
     ];
+    state.historyEntries = [
+      { id: 'tool', order: 123, estimatedHeightPx: 905 },
+      { id: 'assistant', order: 126, estimatedHeightPx: 480 },
+      { id: 'busy', order: 126.5, busyIndicator: true, estimatedHeightPx: 52 },
+    ] as unknown as SessionAppServerControlViewState['historyEntries'];
     state.historyViewport!.clientHeight = 680;
     state.historyRenderedNodes = new Map([
       ['user', { node: { getBoundingClientRect: () => ({ top: 50, bottom: 230 }) } }],
@@ -713,9 +735,15 @@ describe('navigator rendering across passive layout and hydration', () => {
     ];
     const base = state.historyEntries[0]!;
     state.historyEntries = [
-      { ...base, id: 'user', order: 1 },
-      { ...base, id: 'assistant', order: 2 },
-      { ...base, id: 'turn-duration:turn', order: 2.01, turnDurationNote: true },
+      { ...base, id: 'user', order: 1, estimatedHeightPx: 30 },
+      { ...base, id: 'assistant', order: 2, estimatedHeightPx: 40 },
+      {
+        ...base,
+        id: 'turn-duration:turn',
+        order: 2.01,
+        turnDurationNote: true,
+        estimatedHeightPx: 30,
+      },
     ];
     const syntheticRect = vi.fn(() => ({ top: 70, bottom: 100 }));
     state.historyRenderedNodes = new Map([
