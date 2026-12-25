@@ -216,6 +216,84 @@ public sealed class AndroidAdbWireProtocolTests
         var flushed = parser.Flush();
         Assert.Single(flushed);
         Assert.True(flushed[0].IsKeyFrame);
+        Assert.False(parser.NeedsKeyframeResync);
+    }
+
+    [Fact]
+    public void AnnexBNalParser_DetectsMidNalFlushTruncationAndResyncsOnNextKeyframe()
+    {
+        var parser = new AnnexBNalParser();
+        byte[] idrBurst =
+        [
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xC0, 0x28, 0x99,
+            0x00, 0x00, 0x00, 0x01, 0x68, 0xCE, 0x38, 0x80,
+            0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21
+        ];
+        Assert.Empty(parser.Push(idrBurst));
+        Assert.Single(parser.Flush());
+
+        // First half of a P-frame arrives and gets flushed early during an idle gap
+        byte[] deltaFirstHalf = [0x00, 0x00, 0x00, 0x01, 0x41, 0x9A, 0x11, 0x22];
+        Assert.Empty(parser.Push(deltaFirstHalf));
+        var flushedDelta = parser.Flush();
+        Assert.Single(flushedDelta);
+        Assert.False(parser.NeedsKeyframeResync);
+
+        // Second half arrives without a start code, followed by another P-frame:
+        // parser must flag NeedsKeyframeResync and suppress dependent deltas.
+        byte[] continuationAndNextDelta =
+        [
+            0x33, 0x44, 0x55,
+            0x00, 0x00, 0x00, 0x01, 0x41, 0x9B, 0x66, 0x77,
+            0x00, 0x00, 0x00, 0x01, 0x41, 0x9C, 0x88, 0x99
+        ];
+        Assert.Empty(parser.Push(continuationAndNextDelta));
+        Assert.True(parser.NeedsKeyframeResync);
+        Assert.Empty(parser.Flush());
+
+        // A fresh IDR restores clean streaming and clears NeedsKeyframeResync.
+        byte[] freshIdrAndDelta =
+        [
+            0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0xAA, 0xBB,
+            0x00, 0x00, 0x00, 0x01, 0x41, 0x9A, 0xCC, 0xDD
+        ];
+        var recovered = parser.Push(freshIdrAndDelta);
+        Assert.False(parser.NeedsKeyframeResync);
+        Assert.Single(recovered);
+        Assert.True(recovered[0].IsKeyFrame);
+
+        var trailingDelta = parser.Flush();
+        Assert.Single(trailingDelta);
+        Assert.False(trailingDelta[0].IsKeyFrame);
+    }
+
+    [Fact]
+    public void AnnexBNalParser_AssemblesMultiSlicePictureIntoSingleAccessUnit()
+    {
+        var parser = new AnnexBNalParser();
+        // Multi-slice IDR (0x88 has first_mb_in_slice=0, 0x21 has first_mb_in_slice>0)
+        // followed by multi-slice P-frame (0x9A first_mb=0, 0x22 continuation) and next picture header
+        byte[] multiSliceStream =
+        [
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x28, 0x99,
+            0x00, 0x00, 0x00, 0x01, 0x68, 0xCE, 0x38, 0x80,
+            0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x01, 0x02,
+            0x00, 0x00, 0x00, 0x01, 0x65, 0x21, 0x03, 0x04,
+            0x00, 0x00, 0x00, 0x01, 0x41, 0x9A, 0x05, 0x06,
+            0x00, 0x00, 0x00, 0x01, 0x41, 0x22, 0x07, 0x08,
+            0x00, 0x00, 0x00, 0x01, 0x41, 0x9B
+        ];
+
+        var packets = parser.Push(multiSliceStream);
+
+        Assert.Equal("avc1.640028", parser.CodecString);
+        Assert.Equal(2, packets.Count);
+        Assert.True(packets[0].IsKeyFrame);
+        Assert.False(packets[1].IsKeyFrame);
+        // Keyframe contains SPS(9) + PPS(8) + IDR slice1(8) + IDR slice2(8) = 33 bytes
+        Assert.Equal(33, packets[0].Payload.Length);
+        // Delta contains slice1(8) + slice2(8) = 16 bytes
+        Assert.Equal(16, packets[1].Payload.Length);
     }
 
     [Fact]
@@ -224,6 +302,14 @@ public sealed class AndroidAdbWireProtocolTests
         Assert.Equal(string.Empty, AndroidDeviceService.BuildScaledScreenrecordSizeArg(540, 1200));
         Assert.Equal("--size 528x1200 ", AndroidDeviceService.BuildScaledScreenrecordSizeArg(1080, 2424));
         Assert.Equal("--size 528x1200 ", AndroidDeviceService.BuildScaledScreenrecordSizeArg(1080, 2400));
+
+        Assert.Equal(
+            "screenrecord --output-format=h264 --bit-rate 4000000 --time-limit 60 -",
+            AndroidDeviceService.BuildScreenrecordH264Command(426, 426));
+        Assert.Equal(
+            "screenrecord --output-format=h264 --size 528x1200 --bit-rate 4000000 --time-limit 60 -",
+            AndroidDeviceService.BuildScreenrecordH264Command(1080, 2424));
+        Assert.True(AdbWireClient.DefaultIdleFlushDelayMs >= 50);
     }
 
     [Fact]
