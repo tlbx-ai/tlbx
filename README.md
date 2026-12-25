@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://tlbx.ai"><strong>Website</strong></a>
   ·
-  <a href="#install"><strong>Install</strong></a>
+  <a href="#quick-start"><strong>Quick start</strong></a>
   ·
   <a href="#working-with-agents"><strong>Working with agents</strong></a>
   ·
@@ -15,28 +15,49 @@
   ·
   <a href="#private-remote-access"><strong>tlbx Link</strong></a>
   ·
-  <a href="#enterprise-and-corporate-guardrails"><strong>Enterprise</strong></a>
+  <a href="https://github.com/tlbx-ai/tlbx/discussions"><strong>Discussions</strong></a>
+  ·
+  <a href="https://tlbx.ai/enterprise"><strong>Enterprise</strong></a>
   ·
   <a href="https://tlbx.ai/security"><strong>Security</strong></a>
-  ·
-  <a href="https://tlbx.ai/features"><strong>All features</strong></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/tlbx-ai/tlbx/releases/latest"><img src="https://img.shields.io/github/v/release/tlbx-ai/tlbx?style=flat-square&color=80b6f2" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-80b6f2?style=flat-square" alt="AGPL-3.0 license"></a>
   <img src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-ready-80b6f2?style=flat-square" alt="Windows, macOS and Linux">
+  <a href="https://github.com/tlbx-ai/tlbx/discussions"><img src="https://img.shields.io/badge/GitHub-Discussions-80b6f2?style=flat-square" alt="GitHub Discussions"></a>
 </p>
 
 # tlbx — Agentic Development Environment
 
-tlbx is a free, open-source, self-hosted **[Agentic Development Environment (ADE)](https://tlbx.ai/agentic-development-environment)** and **[web terminal](https://tlbx.ai/self-hosted-web-terminal)** for Windows, macOS and Linux. Run structured coding agents, native terminals, desktop viewers and local app previews on your own machines, and return to the same living workspace from any browser.
+tlbx is a free, open-source, self-hosted **[Agentic Development Environment (ADE)](https://tlbx.ai/agentic-development-environment)** and **[web terminal](https://tlbx.ai/self-hosted-web-terminal)** for Windows, macOS and Linux. Run Claude Code, Codex, OpenCode, Antigravity and ordinary shells on your own machines—and steer sessions, inspect Git diffs, view desktops and preview running apps from any browser, including your phone.
 
-Instead of splitting agent chats, terminal CLIs, Git diffs, desktop screens and app previews across separate tools, tlbx combines them in one browser workspace: steer structured agents, switch models or harnesses mid-thread, resume conversations across harnesses, inspect diffs and documents, approve elevated commands or secret prompts, and verify the running app in the docked Dev Browser.
+Sessions keep running on the host when the browser disconnects. Connect over LAN, VPN (e.g. Tailscale) or end-to-end encrypted **[tlbx Link](https://lnk.tlbx.ai)** with zero inbound port forwarding. Your agent provider's usual charges still apply.
 
-Open the workspace from desktop, tablet or phone over a trusted LAN, private VPN or **[tlbx Link](https://lnk.tlbx.ai)** (post-quantum hardened, end-to-end encrypted WebRTC with zero inbound port forwarding). Sessions keep running on the host when the browser disconnects, while the host stays awake and online. Your agent provider's usual charges still apply.
+**[Install guide](https://tlbx.ai/install)** · **[Agent Controller & ACP](https://tlbx.ai/agent-controller)** · **[tlbx vs. T3 Code](https://tlbx.ai/t3code-alternative)** · **[ADE guide](https://tlbx.ai/agentic-development-environment)** · **[Engineering blog](https://tlbx.ai/blog)**
 
-**[Install tlbx](https://tlbx.ai/install)** · **[Agent Controller & ACP](https://tlbx.ai/agent-controller)** · **[ADE guide](https://tlbx.ai/agentic-development-environment)** · **[Explore the features](https://tlbx.ai/features)** · **[How it works](https://tlbx.ai/architecture)**
+## Quick start
+
+1. **Install on your machine** (native binary with password-protected HTTPS and signed updates; user mode requires no admin rights):
+
+   **macOS / Linux**
+   ```bash
+   curl -fsSL https://get.tlbx.ai/install.sh | bash
+   ```
+
+   **Windows PowerShell**
+   ```powershell
+   irm https://get.tlbx.ai/install.ps1 | iex
+   ```
+
+   *(Stable channel by default. Add `--dev` on macOS/Linux or `-Dev` on Windows for continuous prereleases.)*
+
+2. **Open the workspace:** Open the HTTPS URL printed by the installer and sign in with the password you set. Because tlbx generates a private self-signed certificate locally on your host rather than routing traffic through a cloud server, your browser will show a one-time certificate prompt—verify the printed fingerprint and proceed.
+
+3. **Continue from another device (optional):** Open **Settings → Link** to pair your machine with [lnk.tlbx.ai](https://lnk.tlbx.ai) (or a self-hosted [tlbx-link](https://github.com/tlbx-ai/tlbx-link) instance) via QR / 8-character code, or open the host directly over your LAN or Tailscale VPN.
+
+> **Why tlbx vs. T3 Code?** Both bring coding agents, ACP and terminals into one workspace. tlbx focuses on a browser-first, self-hosted host workspace that combines structured Agent Controller sessions (Global Resume across harnesses, mid-thread harness handoff) side by side with full native PTYs, a docked Dev Browser preview, live VNC/RDP tabs and zero-knowledge WebRTC access (`AGPL-3.0`). See the full factual comparison: **[tlbx vs. T3 Code](https://tlbx.ai/t3code-alternative)**.
 
 ## Product screenshots
 
@@ -104,57 +125,26 @@ Built-in Agent Controller launchers include **Codex**, **Claude Code**, **OpenCo
 - **Computer Use (with explicit approval):** Agents can request in-memory desktop observation (`computer_see` with OCR anchors and `computer_watch`), verified UI actions (`computer_do`) and visible desktop terminal commands (`computer_run`) across Windows, macOS and Linux. Every request shows its purpose in the sidebar with a live action counter and Stop button.
 - **Android & developer iPhone control:** Inspect and interact with connected Android devices and developer iPhones directly from the Device tab.
 
-## Install
-
-Run one command on each workstation or server you want to use (see the [full install guide](https://tlbx.ai/install)). The installer sets up tlbx with password-protected HTTPS and signed updates.
-
-**macOS / Linux**
-
-```bash
-curl -fsSL https://get.tlbx.ai/install.sh | bash
-```
-
-**Windows PowerShell**
-
-```powershell
-irm https://get.tlbx.ai/install.ps1 | iex
-```
-
-Open the address printed by the installer. Choose service mode to start tlbx automatically after login or reboot; user mode requires no administrator privileges.
-
-These commands install the current stable release. Add `--dev` on macOS/Linux or `-Dev` on Windows only when you explicitly want the prerelease channel.
-
 ## Private remote access
 
-**[tlbx Link (`lnk.tlbx.ai`)](https://lnk.tlbx.ai)** opens your tlbx workspace through an end-to-end encrypted, post-quantum hardened WebRTC tunnel (`P-256 ECDH ‖ 256-bit PQ-PSK → HKDF-SHA-256 → AES-256-GCM` with dual `ECDSA + HMAC-SHA-256` proofs). Direct peer-to-peer connections are preferred; authenticated TURN relay carries encrypted ciphertext when networks prevent a direct path. No inbound port forwarding is required.
+**[tlbx Link (`lnk.tlbx.ai`)](https://lnk.tlbx.ai)** connects your browser or mobile app to your host through an end-to-end encrypted, post-quantum hardened WebRTC tunnel (direct P2P preferred, encrypted TURN relay fallback, zero inbound port forwarding). Keys are generated locally (`non-extractable` WebCrypto); the signaling server sees only public keys and ciphertext. Use hosted `https://lnk.tlbx.ai` or self-host **[tlbx-ai/tlbx-link](https://github.com/tlbx-ai/tlbx-link)** (AGPL-3.0).
 
-Link v3 is zero-knowledge: all admin, device and pairing keys are forged locally in your browser or host (`non-extractable` WebCrypto). The signaling server observes only public keys, signed revocation epochs and opaque ciphertext. You can use hosted `https://lnk.tlbx.ai` or self-host your own Link server from **[tlbx-ai/tlbx-link](https://github.com/tlbx-ai/tlbx-link)** (AGPL-3.0) and configure its URL directly in **Settings → Link**.
+1. **Create a Scope** on [lnk.tlbx.ai](https://lnk.tlbx.ai) (or your self-hosted Link server) and save your **Recovery Kit**.
+2. **Pair a host:** Open **Settings → Link** on `localhost` / LAN, unlock with your local password, and scan the **Connect QR** (or enter its 8-character code) under **+ Add Computer**.
+3. **Add devices or sign in on the go:** Pair phones, tablets or browsers via QR/code (including RAM-only temporary Incognito sessions and optional WebAuthn Passkey Vault), or use the native iOS/iPadOS ([guide](docs/IOS_SUPPORT.md)) and Android apps.
+4. **Revoke anytime:** Manage connected computers and trusted devices directly inside your Scope.
 
-1. **Create a Scope:** Open [lnk.tlbx.ai](https://lnk.tlbx.ai) (or your self-hosted Link URL) and create a Scope. Save your **Recovery Kit** (password manager recommended) so you can restore Admin access on any browser.
-2. **Connect a computer:** On the host, open **Settings → Link** (from `localhost` or the same LAN segment), unlock with your local tlbx password, and click **Show Connect QR** — scan it with your phone or enter its 8-character code under **+ Add Computer** on `lnk.tlbx.ai` (or use the **Key Courier QR** for phone handoff without an Admin key on the phone).
-3. **Add devices or sign in on the go:**
-   - **New phone / tablet / browser:** Click **+ Add Device** inside your Scope and scan the QR code, or open [lnk.tlbx.ai](https://lnk.tlbx.ai) on the new browser (including **Incognito**) and approve its 8-character code / QR as a **Temporary session (RAM-only, auto-evicts on close)** or a permanent device.
-   - **Passkey Vault (optional):** Bind a WebAuthn PRF Passkey for 1-tap zero-knowledge sign-in on Incognito tabs and step-up protection.
-   - **Mobile apps:** Native iOS/iPadOS ([guide](docs/IOS_SUPPORT.md)) and Android apps with biometric unlock grace period.
-4. **Manage access:** View all connected computers and **Trusted Devices & Sessions** (with browser/OS, last seen time, IP and location) and revoke any lost computer, browser or temporary session immediately.
-
-You can also connect directly over a trusted LAN, [Tailscale](https://tailscale.com/), WireGuard, Cloudflare Tunnel or nginx/Caddy with HTTPS and password authentication enabled.
+Direct access over a trusted LAN, [Tailscale](https://tailscale.com/), WireGuard, Cloudflare Tunnel or nginx/Caddy with HTTPS and password authentication is also supported.
 
 ## Enterprise and corporate guardrails
 
-tlbx defaults to single-user (**pedestrian**) mode with zero corporate UI or extra restrictions. Organizations can opt in to **Corporate Mode** at install time or via OS-protected administrator policies:
+tlbx defaults to single-user mode with zero corporate UI or restrictions. Organizations can opt in to **Corporate Mode** via OS-enforced policy stores (Windows GPO/Intune `HKLM\SOFTWARE\Policies\tlbx`, macOS MDM plist, or root-owned `/etc/tlbx/policy.json`, fail-closed):
 
-- **OS-enforced, tamper-resistant policy stores:** Reads exclusively from `HKLM\SOFTWARE\Policies\tlbx` (Windows GPO ADMX/ADML & Intune), `/Library/Managed Preferences/ai.tlbx.ade.plist` (macOS MDM `.mobileconfig`), or root-owned `0644` `/etc/tlbx/policy.json` (Linux). Malformed, tampered, or invalidly signed policies fail closed with exit code `78` (`EX_CONFIG`).
-- **Four-layer enforcement:** Enforced independently at startup/DI (disabled services never open sockets; forced bind address/port), HTTP/WebSocket middleware and `/api/settings` (`403 TLBX_POLICY_DENIED`), MCP tool discovery and invocation (`tools/list`, `tools_discover`, `tools/call`), and read-only locked UI controls.
-- **Granular capability & DLP guardrails:** Air-gap egress mode, Link server URL/scope pinning (block `lnk.tlbx.ai`, pin internal `lnk.corp.internal`, force Peer MCP Dispatch off), kill-switches for RDP, VNC, Share Links, Computer Use, Elevated/Sudo, Vault, UI Mods, Voice and self-updates, loopback-only WebPreview SSRF guard, File DLP (`allowedRoots` + blocked globs like `*.pem`, `*.key`, `.env*`), and blocking unattended `--yolo` agent flags.
-- **Enterprise identity & PKI:** Native AOT OpenID Connect (Authorization Code + PKCE for Entra ID, Okta, Keycloak) with group/email claims, expiring API keys, Windows Certificate Store (`LocalMachine\My`) or PEM file TLS, and optional TLS 1.3 minimum.
-- **GDPR & Betriebsrat-safe structured audit log:** Accountability metadata only (`audit.logTerminalInput = false` by default — terminal keystrokes are never logged), automatic secret redaction, rotating JSONL files, Windows Event Log, stdout JSON, and RFC 5424 Syslog forwarding.
-- **Opt-in corporate install (default OFF):**
-  - Windows MSI: `msiexec /i tlbx-setup-win-x64.msi /qn CORPORATE_MODE=1 POLICY_PROFILE=airgapped ORG_NAME="Acme Corp"`
-  - PowerShell / Shell: `install.ps1 -SystemMode -CorporateMode -CorporateProfile workstation-ai` or `install.sh --system --corporate --corporate-profile airgapped`
-  - Inspect active policy anytime with `tlbx-server --policy-status` or `tlbx-server --policy-dump`.
+- **Four-layer enforcement** across startup/DI, HTTP/WebSocket middleware, MCP tool discovery/invocation, and locked read-only settings.
+- **Capability & DLP guardrails:** air-gap egress mode, internal Link server pinning, feature kill-switches (RDP, VNC, Computer Use, Elevated/Sudo, Voice, self-updates), loopback-only WebPreview guard, and file DLP rules.
+- **Enterprise identity, PKI & audit:** Native AOT OIDC SSO (PKCE for Entra ID, Okta, Keycloak), Windows Cert Store / PEM TLS 1.3, and GDPR-/Betriebsrat-safe structured audit logs (terminal keystrokes excluded by default).
 
-See the **[Enterprise Administration Guide & CISO Trust Pack](docs/enterprise/README.md)** and ready-to-deploy GPO/MDM/systemd templates and starter profiles in **[`deploy/enterprise/`](deploy/enterprise/)**.
+See **[tlbx.ai/enterprise](https://tlbx.ai/enterprise)**, the **[Enterprise Administration Guide & CISO Trust Pack](docs/enterprise/README.md)**, and ready-to-deploy templates/profiles in **[`deploy/enterprise/`](deploy/enterprise/)**.
 
 > [!IMPORTANT]
 > Repositories, credentials and processes stay on your host. Coding agents may send prompts and context to their configured model provider according to that provider's terms.
@@ -171,13 +161,13 @@ See the **[Enterprise Administration Guide & CISO Trust Pack](docs/enterprise/RE
 
 ## Quick local trial
 
-For a temporary local session:
+For a temporary local session without installing a persistent service:
 
 ```bash
 npx @tlbx-ai/midterm
 ```
 
-The launcher downloads the stable native binary and opens a browser. Use the native installer above for a persistent service. The npm launcher is published separately and may lag behind native releases.
+The launcher downloads the stable native binary and opens a browser. It is published separately and may lag behind native releases; use the native installer in [Quick start](#quick-start) for daily use.
 
 ## Architecture and source
 
@@ -200,6 +190,13 @@ Previously named **MidTerm**. Existing installations update in place; executable
 Report vulnerabilities through [GitHub private vulnerability reporting](https://github.com/tlbx-ai/tlbx/security/advisories/new), not a public issue. The [security policy](SECURITY.md) describes disclosure handling and the [support policy](SUPPORT.md) identifies the supported release lines.
 
 Every native release archive has a matching platform-specific SPDX SBOM plus GitHub build-provenance and SBOM attestations. Windows binaries and `.msi` installers are Authenticode-signed; macOS binaries, `.dmg` and `.pkg` installers are Developer ID-signed and notarized. Installers and the built-in updater verify a signed manifest and every packaged-file hash. See [Release integrity](docs/RELEASE-INTEGRITY.md) for verification commands and trust boundaries.
+
+## Community & feedback
+
+- **[GitHub Discussions](https://github.com/tlbx-ai/tlbx/discussions)** — questions, workflows, and feedback
+- **[Issues](https://github.com/tlbx-ai/tlbx/issues)** — bug reports and feature requests
+- **[@spaceMonster on X](https://x.com/spaceMonster)** — development updates
+- **[Contributing guide](docs/CONTRIBUTING.md)** — build setup, code style, and PR checklist
 
 ### Community client
 
