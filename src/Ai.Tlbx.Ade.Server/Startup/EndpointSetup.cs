@@ -240,6 +240,7 @@ Start-Service -Name $serviceName -ErrorAction Stop
         string version)
     {
         var shellRegistry = app.Services.GetRequiredService<ShellRegistry>();
+        SystemUserProvider.WarmUp();
 
         app.MapGet("/api/bootstrap", () =>
         {
@@ -771,7 +772,7 @@ Start-Service -Name $serviceName -ErrorAction Stop
             return Results.Json(publicSettings, AppJsonContext.Default.MidTermSettingsPublic);
         });
 
-        app.MapGet("/api/settings/background-image", async (BackgroundImageService backgroundImageService) =>
+        app.MapGet("/api/settings/background-image", async (HttpContext http, BackgroundImageService backgroundImageService) =>
         {
             var imagePath = await backgroundImageService.GetNormalizedImagePathAsync();
             if (imagePath is null)
@@ -782,6 +783,21 @@ Start-Service -Name $serviceName -ErrorAction Stop
             var contentType = string.Equals(Path.GetExtension(imagePath), ".webp", StringComparison.OrdinalIgnoreCase)
                 ? "image/webp"
                 : "image/jpeg";
+            var fileInfo = new FileInfo(imagePath);
+            var etag = string.Create(CultureInfo.InvariantCulture, $"\"{fileInfo.LastWriteTimeUtc.Ticks:x}-{fileInfo.Length:x}\"");
+            if (http.Request.Query.ContainsKey("v"))
+            {
+                http.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+            }
+            else
+            {
+                http.Response.Headers.CacheControl = "no-cache";
+            }
+            http.Response.Headers.ETag = etag;
+            if (string.Equals(http.Request.Headers.IfNoneMatch.ToString().Trim(), etag, StringComparison.Ordinal))
+            {
+                return Results.StatusCode(StatusCodes.Status304NotModified);
+            }
             return Results.File(imagePath, contentType, enableRangeProcessing: false);
         });
 

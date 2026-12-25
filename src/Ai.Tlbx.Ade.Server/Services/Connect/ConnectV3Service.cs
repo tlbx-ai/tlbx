@@ -631,6 +631,7 @@ public sealed class ConnectV3Service : BackgroundService
         }
 
         await using var standby = new ConnectResponderStandby(_settings.SettingsDirectory, ct);
+        standby.Prepare();
         var buffer = new byte[64 * 1024];
         try
         {
@@ -981,6 +982,7 @@ public sealed class ConnectV3Service : BackgroundService
 
         ConnectWebRtcTransport? transport = null;
         ConnectTunnel? tunnel = null;
+        var excludedHostIps = NetworkInterfaceFilter.GetExcludedVirtualAddresses();
         try
         {
             transport = await ConnectWebRtcTransport.CreateAsync(
@@ -988,6 +990,10 @@ public sealed class ConnectV3Service : BackgroundService
                 signalCfg,
                 onSignal: async sig =>
                 {
+                    if (sig.Type == "candidate" && NetworkInterfaceFilter.ShouldFilterLocalIceCandidate(sig.Candidate, excludedHostIps))
+                    {
+                        return;
+                    }
                     if (sig.Type == "answer" && !string.IsNullOrEmpty(sig.Sdp)) auth.SetAnswer(sig.Sdp);
                     await SendSocketJsonAsync(ws, new ConnectV3WsSignalMessage(
                         sig.Type,
