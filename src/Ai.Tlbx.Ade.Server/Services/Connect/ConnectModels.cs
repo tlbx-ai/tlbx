@@ -59,6 +59,10 @@ internal sealed class ConnectEnvelope
     public string? Nonce { get; set; }
     public int? Code { get; set; }
     public string? Reason { get; set; }
+    public string? Resume { get; set; }
+    public bool? Resumed { get; set; }
+    public long? Seq { get; set; }
+    public long? Ack { get; set; }
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

@@ -48,7 +48,6 @@ public sealed class SystemHealthRepairResponseDto
     public bool Success { get; set; }
     public string Message { get; set; } = string.Empty;
     public string? ConfigPath { get; set; }
-    public string? BackupPath { get; set; }
     public SystemHealthReportDto? Report { get; set; }
 }
 

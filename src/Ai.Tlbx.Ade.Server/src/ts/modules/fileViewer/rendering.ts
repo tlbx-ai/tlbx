@@ -122,7 +122,20 @@ export const TEXT_EXTENSIONS = new Set([
   '.svelte',
 ]);
 
-export const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp']);
+export const IMAGE_EXTENSIONS = new Set([
+  '.png',
+  '.apng',
+  '.jpg',
+  '.jpeg',
+  '.jpe',
+  '.jfif',
+  '.gif',
+  '.webp',
+  '.svg',
+  '.bmp',
+  '.avif',
+  '.ico',
+]);
 
 export const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.avi']);
 

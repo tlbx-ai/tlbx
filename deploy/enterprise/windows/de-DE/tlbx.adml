@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.0"
+                           schemaVersion="1.0"
+                           xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>tlbx Unternehmensrichtlinien</displayName>
+  <description>Betriebssystem-erzwungene Enterprise-Guardrails für tlbx-Installationen.</description>
+  <resources>
+    <stringTable>
+      <string id="TlbxRoot">tlbx</string>
+      <string id="TlbxNetwork">Netzwerk &amp; Egress</string>
+      <string id="TlbxRemote">Fernzugriff &amp; Link</string>
+      <string id="TlbxAiAgents">KI &amp; Agenten</string>
+      <string id="TlbxSecurityAudit">Sicherheit, Updates &amp; Audit</string>
+
+      <string id="PolicyJson">Vollständiges Enterprise-Policy-JSON</string>
+      <string id="PolicyJson_Help">Optionales JSON-Richtliniendokument unter HKLM\SOFTWARE\Policies\tlbx\PolicyJson. Einzelne GPO-Werte überschreiben Felder im JSON.</string>
+      <string id="OrganizationName">Organisationsname</string>
+      <string id="OrganizationName_Help">Anzeigename für gesperrte Einstellungen und die Richtlinienansicht.</string>
+      <string id="NetworkEgressMode">Netzwerk-Egress-Modus</string>
+      <string id="NetworkEgressMode_Help">Steuert ausgehende Verbindungen (unrestricted, allowlist oder airgapped).</string>
+      <string id="EgressUnrestricted">Uneingeschränkt</string>
+      <string id="EgressAllowlist">Nur Allowlist</string>
+      <string id="EgressAirgapped">Air-Gapped (kein Cloud-Egress)</string>
+      <string id="ForcedBindAddress">Erzwungene Bind-Adresse</string>
+      <string id="ForcedBindAddress_Help">Überschreibt --bind (z. B. 127.0.0.1 für reinen Loopback-Betrieb).</string>
+      <string id="AllowFirewallMutation">Windows-Firewall-Änderungen erlauben</string>
+      <string id="AllowFirewallMutation_Help">Bei Deaktivierung darf tlbx keine Firewall-Regeln anlegen oder entfernen.</string>
+      <string id="LinkEnabled">tlbx Link Fernzugriff erlauben</string>
+      <string id="LinkEnabled_Help">Bei Deaktivierung startet ConnectV3Service nicht und alle /api/connect/*-Routen werden gesperrt.</string>
+      <string id="LinkAllowedServerUrls">Erlaubte tlbx-Link-Server-URLs</string>
+      <string id="LinkAllowedServerUrls_Help">Semikolon-getrennte Liste erlaubter Link-Server (z. B. https://lnk.corp.internal).</string>
+      <string id="LinkAllowPeerMcpDispatch">Maschinenübergreifendes Peer MCP Dispatch erlauben</string>
+      <string id="LinkAllowPeerMcpDispatch_Help">Bei Deaktivierung wird Peer MCP Dispatch verbindlich auf Aus gesetzt.</string>
+      <string id="DesktopRdpEnabled">RDP-Sitzungen erlauben</string>
+      <string id="DesktopRdpEnabled_Help">Bei Deaktivierung werden alle /ws/desktop/rdp-Verbindungen blockiert.</string>
+      <string id="DesktopVncEnabled">VNC-Sitzungen erlauben</string>
+      <string id="DesktopVncEnabled_Help">Bei Deaktivierung werden alle /ws/desktop/vnc-Verbindungen blockiert.</string>
+      <string id="ShareEnabled">Sitzungs-Freigabelinks erlauben</string>
+      <string id="ShareEnabled_Help">Bei Deaktivierung sind Freigabelinks vollständig gesperrt.</string>
+      <string id="AgentsAllowYoloMode">Unbeaufsichtigten YOLO-Modus für Agenten erlauben</string>
+      <string id="AgentsAllowYoloMode_Help">Blockiert --yolo / --dangerously-skip-permissions für KI-Agenten.</string>
+      <string id="ComputerUseEnabled">Computer Use (Bildschirm + OS-Eingaben) erlauben</string>
+      <string id="ComputerUseEnabled_Help">Blockiert Computer-Use-Endpunkte und entfernt computer_use*-MCP-Tools.</string>
+      <string id="AiAllowPersonalApiKeys">Private KI-API-Schlüssel erlauben</string>
+      <string id="AiAllowPersonalApiKeys_Help">Verhindert das Speichern privater OpenAI/Anthropic/Google/xAI-Schlüssel.</string>
+      <string id="VaultEnabled">Secret Vault erlauben</string>
+      <string id="VaultEnabled_Help">Sperrt /api/vault/* sowie vault_*-MCP-Tools.</string>
+      <string id="ModsEnabled">UI-Mods erlauben</string>
+      <string id="ModsEnabled_Help">Sperrt /api/mods/* und verhindert CSS/JS-Mod-Injektion.</string>
+      <string id="UpdatesMode">Update-Modus</string>
+      <string id="UpdatesMode_Help">Online-Updates, interner Firmen-Mirror oder deaktiviert (SCCM/Intune).</string>
+      <string id="UpdatesOnline">Online (builds.tlbx.ai)</string>
+      <string id="UpdatesMirror">Interner Mirror</string>
+      <string id="UpdatesDisabled">Deaktiviert (nur IT-Softwareverteilung)</string>
+      <string id="AuditEnabled">Strukturiertes Audit-Logging aktivieren</string>
+      <string id="AuditEnabled_Help">Aktiviert DSGVO-/Betriebsrats-konformes Metadaten-Audit-Logging (ohne Tastatureingaben).</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="PolicyJson">
+        <textBox refId="PolicyJsonText"><label>Policy-JSON:</label></textBox>
+      </presentation>
+      <presentation id="OrganizationName">
+        <textBox refId="OrganizationNameText"><label>Organisationsname:</label></textBox>
+      </presentation>
+      <presentation id="NetworkEgressMode">
+        <dropdownList refId="EgressModeEnum" defaultItem="2">Egress-Modus:</dropdownList>
+      </presentation>
+      <presentation id="ForcedBindAddress">
+        <textBox refId="ForcedBindAddressText"><label>Bind-Adresse (z. B. 127.0.0.1):</label></textBox>
+      </presentation>
+      <presentation id="LinkAllowedServerUrls">
+        <textBox refId="LinkAllowedServerUrlsText"><label>Erlaubte URLs (Semikolon-getrennt):</label></textBox>
+      </presentation>
+      <presentation id="UpdatesMode">
+        <dropdownList refId="UpdatesModeEnum" defaultItem="2">Update-Modus:</dropdownList>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

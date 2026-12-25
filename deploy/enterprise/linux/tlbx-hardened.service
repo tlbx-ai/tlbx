@@ -1,0 +1,32 @@
+[Unit]
+Description=tlbx Enterprise Control Station (Hardened)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/tlbx/tlbx-server --service-mode
+Restart=on-failure
+RestartSec=3
+
+# Policy integrity: /etc/tlbx/policy.json must be root-owned and read-only (0644)
+ReadOnlyPaths=/etc/tlbx
+ProtectSystem=strict
+ReadWritePaths=/usr/local/etc/tlbx /var/log/tlbx
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+UMask=0027
+
+# Fail-closed exit code 78 (EX_CONFIG) must NOT loop-restart on corrupt policy
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=multi-user.target

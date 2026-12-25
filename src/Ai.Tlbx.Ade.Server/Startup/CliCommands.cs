@@ -10,6 +10,8 @@ using Ai.Tlbx.Ade.Server.Settings;
 
 using Ai.Tlbx.Ade.Server.Services.Updates;
 using Ai.Tlbx.Ade.Server.Services.Secrets;
+using Ai.Tlbx.Ade.Server.Services.Policy;
+using System.Text.Json;
 namespace Ai.Tlbx.Ade.Server.Startup;
 
 public static class CliCommands
@@ -49,6 +51,25 @@ public static class CliCommands
         if (clipboardWriteImageIdx >= 0)
         {
             HandleClipboardWriteImage(args, clipboardWriteImageIdx);
+            return true;
+        }
+
+        if (args.Contains("--policy-status", StringComparer.Ordinal))
+        {
+            HandlePolicyStatus(args.Contains("--json", StringComparer.Ordinal));
+            return true;
+        }
+
+        if (args.Contains("--policy-dump", StringComparer.Ordinal))
+        {
+            HandlePolicyDump();
+            return true;
+        }
+
+        var writePolicyIdx = Array.IndexOf(args, "--write-corporate-policy");
+        if (writePolicyIdx >= 0)
+        {
+            HandleWriteCorporatePolicy(args, writePolicyIdx);
             return true;
         }
 
@@ -534,6 +555,10 @@ public static class CliCommands
         Console.WriteLine("                      Keys: password_hash, session_secret, certificate_password");
         Console.WriteLine("  --generate-cert     Generate HTTPS certificate (add --service-mode for service install)");
         Console.WriteLine("  --apply-update      Download and apply latest update");
+        Console.WriteLine("  --policy-status     Inspect active OS enterprise policy (add --json for machine output)");
+        Console.WriteLine("  --policy-dump       Dump effective enterprise policy JSON");
+        Console.WriteLine("  --write-corporate-policy <profile>  Install an OS-protected corporate policy (admin/root)");
+        Console.WriteLine("                      Profiles: airgapped, workstation-ai, selfhosted-link, agentic-lab, break-glass");
         Console.WriteLine();
         Console.WriteLine("Password Recovery:");
         Console.WriteLine("  If you forget your password:");
@@ -545,6 +570,98 @@ public static class CliCommands
         Console.WriteLine("  Service: %ProgramData%\\tlbx\\settings.json (Windows)");
         Console.WriteLine("           /usr/local/etc/tlbx/settings.json (Unix)");
         Console.WriteLine("  User:    ~/.tlbx/settings.json");
+    }
+
+    private static void HandlePolicyStatus(bool asJson)
+    {
+        try
+        {
+            var result = EnterprisePolicyLoader.LoadFromOs();
+            var service = new EffectivePolicyService(result);
+            var status = service.ToCliStatusOutput();
+            if (asJson)
+            {
+                Console.WriteLine(JsonSerializer.Serialize(status, EnterprisePolicyJsonContext.Default.PolicyStatusCliOutput));
+                return;
+            }
+
+            Console.WriteLine($"Corporate Managed: {(status.IsCorporateManaged ? "Yes" : "No (Pedestrian Mode)")}");
+            Console.WriteLine($"Policy Source:     {status.Source}{(string.IsNullOrWhiteSpace(status.SourceDetail) ? "" : $" ({status.SourceDetail})")}");
+            if (!status.IsCorporateManaged)
+            {
+                return;
+            }
+
+            Console.WriteLine($"Organization:      {status.OrganizationName ?? "Organization"}");
+            if (!string.IsNullOrWhiteSpace(status.ProfileName))
+            {
+                Console.WriteLine($"Profile:           {status.ProfileName}");
+            }
+            Console.WriteLine($"Egress Mode:       {status.EgressMode}");
+            Console.WriteLine($"Signature Verified:{(status.SignatureVerified ? " Yes" : " No")}");
+            Console.WriteLine($"Audit Logging:     {(status.AuditEnabled ? "Enabled" : "Disabled")}");
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Locked Settings:   {status.LockedSettingCount}"));
+            if (status.DisabledCapabilities.Count > 0)
+            {
+                Console.WriteLine($"Disabled:          {string.Join(", ", status.DisabledCapabilities)}");
+            }
+        }
+        catch (EnterprisePolicyLoadException ex)
+        {
+            Console.Error.WriteLine($"POLICY_LOAD_ERROR ({ex.PolicySource}): {ex.Message}");
+            Environment.ExitCode = EnterprisePolicy.FailClosedExitCode;
+        }
+    }
+
+    private static void HandlePolicyDump()
+    {
+        try
+        {
+            var result = EnterprisePolicyLoader.LoadFromOs();
+            Console.WriteLine(JsonSerializer.Serialize(result.Policy, EnterprisePolicyJsonContext.Default.EnterprisePolicy));
+        }
+        catch (EnterprisePolicyLoadException ex)
+        {
+            Console.Error.WriteLine($"POLICY_LOAD_ERROR ({ex.PolicySource}): {ex.Message}");
+            Environment.ExitCode = EnterprisePolicy.FailClosedExitCode;
+        }
+    }
+
+    private static void HandleWriteCorporatePolicy(string[] args, int idx)
+    {
+        var profile = idx + 1 < args.Length ? args[idx + 1] : null;
+        if (string.IsNullOrWhiteSpace(profile) || profile.StartsWith("--", StringComparison.Ordinal))
+        {
+            Console.Error.WriteLine("Error: --write-corporate-policy requires a profile name.");
+            Console.Error.WriteLine($"Valid profiles: {string.Join(", ", EnterprisePolicyProfiles.ValidProfileNames)}");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        var org = TryGetFlagValue(args, "--org");
+        var linkServer = TryGetFlagValue(args, "--link-server");
+        var oidcIssuer = TryGetFlagValue(args, "--oidc-issuer");
+        var oidcClientId = TryGetFlagValue(args, "--oidc-client-id");
+        var outputPath = TryGetFlagValue(args, "--output");
+
+        if (!EnterprisePolicyProfiles.TryCreate(profile, out var policy, org, linkServer, oidcIssuer, oidcClientId))
+        {
+            Console.Error.WriteLine($"Error: Unknown corporate policy profile '{profile}'.");
+            Console.Error.WriteLine($"Valid profiles: {string.Join(", ", EnterprisePolicyProfiles.ValidProfileNames)}");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        try
+        {
+            var destination = EnterprisePolicyLoader.WriteCorporatePolicyToOs(policy, outputPath);
+            Console.WriteLine($"Corporate policy profile '{profile}' written to {destination}");
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Error writing corporate policy: {ex.Message}");
+            Environment.ExitCode = 1;
+        }
     }
 
     private static string ReadRedirectedSecret()

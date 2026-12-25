@@ -90,6 +90,7 @@
        conditions RID-less, so putting these in a RID-conditional group has no effect. -->
   <ItemGroup>
     <PackageReference Include="Acornima" Version="1.8.0" />
+    <PackageReference Include="Cronos" Version="0.13.0" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.3.0" />
     <PackageReference Include="Ai.Tlbx.VoiceAssistant.Provider.OpenAi" Version="11.16.0" />
     <PackageReference Include="Ai.Tlbx.Inference" Version="2.11.0" />
@@ -204,6 +205,7 @@
   <ItemGroup Condition="'$(IsPublishing)' == 'true'">
     <EmbeddedResource Include="wwwroot\**\*.br" />
     <EmbeddedResource Include="wwwroot\**\*.png" />
+    <EmbeddedResource Include="wwwroot\**\*.webp" />
     <EmbeddedResource Include="wwwroot\**\*.zip" />
     <EmbeddedResource Include="wwwroot\pdf\**\*.wasm;wwwroot\pdf\**\*.bcmap;wwwroot\pdf\**\*.pfb;wwwroot\pdf\**\*.ttf;wwwroot\pdf\**\*.icc;wwwroot\pdf\**\*.gif" />
     <EmbeddedResource Include="wwwroot\fonts\CascadiaCode-Regular.woff2" />

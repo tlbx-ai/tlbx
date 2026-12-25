@@ -19,6 +19,8 @@ using Ai.Tlbx.Ade.Server.Services.Share;
 using Ai.Tlbx.Ade.Server.Services.Security;
 using Ai.Tlbx.Ade.Server.Services.Power;
 using Ai.Tlbx.Ade.Server.Services.Hosting;
+using Ai.Tlbx.Ade.Server.Services.Policy;
+using Ai.Tlbx.Ade.Server.Services.Audit;
 namespace Ai.Tlbx.Ade.Server;
 
 public class Program
@@ -133,6 +135,33 @@ public class Program
             return;
         }
 
+        EffectivePolicyService policyService;
+        try
+        {
+            policyService = new EffectivePolicyService(EnterprisePolicyLoader.LoadFromOs());
+        }
+        catch (EnterprisePolicyLoadException ex)
+        {
+            var errMsg = $"FATAL: Enterprise policy failed validation ({ex.PolicySource}): {ex.Message}. Refusing to start (fail-closed).";
+            Console.Error.WriteLine(errMsg);
+            if (!skipEventLog)
+            {
+                WriteEventLog(errMsg, DiagLogLevel.Error);
+            }
+            Environment.Exit(EnterprisePolicy.FailClosedExitCode);
+            return;
+        }
+
+        if (policyService.IsCorporateManaged)
+        {
+            var enforcedBind = !string.IsNullOrWhiteSpace(policyService.Policy.Network.ForcedBindAddress)
+                ? policyService.Policy.Network.ForcedBindAddress.Trim()
+                : runtimeOptions.BindAddress;
+            var enforcedPort = policyService.Policy.Network.ForcedPort ?? runtimeOptions.Port;
+            runtimeOptions = runtimeOptions with { BindAddress = enforcedBind, Port = enforcedPort };
+            runtimeOptions.ApplyProcessEnvironment();
+        }
+
         if (!isPreflightStartup)
         {
             WriteEventLog("MainCore: Acquiring instance guard");
@@ -176,7 +205,7 @@ public class Program
             WriteEventLog("MainCore: Parsing args and creating builder");
         }
         Action<string, bool> startupLogger = isPreflightStartup ? static (_, _) => { } : WriteEventLogWrapper;
-        var builder = ServerSetup.CreateBuilder(args, startupLogger);
+        var builder = ServerSetup.CreateBuilder(args, startupLogger, policyService);
 
         if (!isPreflightStartup)
         {
@@ -199,6 +228,16 @@ public class Program
         var tempCleanupService = app.Services.GetRequiredService<TempCleanupService>();
         var certInfoService = app.Services.GetRequiredService<CertificateInfoService>();
         var apiKeyService = app.Services.GetRequiredService<ApiKeyService>();
+        var auditLogService = app.Services.GetRequiredService<AuditLogService>();
+
+        auditLogService.Record(
+            category: "system",
+            action: "server.startup",
+            outcome: "allow",
+            actor: "system",
+            detail: string.Create(
+                CultureInfo.InvariantCulture,
+                $"version={version} bind={bindAddress}:{port} profile={policyService.Policy.ProfileName ?? "custom"} source={policyService.LoadResult.Source}"));
 
         if (!isPreflightStartup)
         {
@@ -444,6 +483,7 @@ public class Program
 #pragma warning disable IDISP013 // Update capture intentionally runs during the app lifetime before restart.
         var sessionGitMetadata = app.Services.GetRequiredService<SessionGitMetadataService>();
         var updateAgentHosts = app.Services.GetRequiredService<SessionAppServerControlHostRuntimeService>();
+        updateService.AfterFailedUpdateAsync = sessionUpdateStateService.CancelAutomationUpdateAsync;
         updateService.BeforeApplyUpdateAsync = async (updateType, ct) =>
         {
             await sessionGitMetadata.ReconcileAllAsync(requireHosts: true, ct);
@@ -470,6 +510,7 @@ public class Program
         Services.Connect.ConnectEndpoints.MapConnectEndpoints(app);
         Services.Voice.VoiceEndpoints.MapVoiceEndpoints(app, settingsService);
         SecurityEndpoints.MapSecurityEndpoints(app, securityStatusService, apiKeyService);
+        PolicyEndpoints.MapPolicyEndpoints(app);
         EndpointSetup.MapBootstrapEndpoints(app, sessionManager, updateService, settingsService, version);
         EndpointSetup.MapSystemEndpoints(app, sessionManager, updateService, settingsService, version);
         AgentControllerInstallationEndpoints.MapAgentControllerInstallationEndpoints(app, agentControllerInstallations);
@@ -592,7 +633,15 @@ Ai.Tlbx.Ade.Server.Services.Elevated.ElevatedExecutionEndpoints.Map(app);
             {
                 // MCP binding validation calls this server's HTTP endpoint. Do
                 // not wait for it before Kestrel has begun accepting requests.
-                await appServerControlRuntime.DiscoverExistingSessionsAsync(sessionManager, shutdownService.Token);
+                try
+                {
+                    await appServerControlRuntime.DiscoverExistingSessionsAsync(
+                        sessionManager, managerBarQueueService.IsRestoringAutomation, shutdownService.Token);
+                }
+                finally
+                {
+                    managerBarQueueService.CompleteControllerRecovery();
+                }
                 controlPlaneService.ReleaseMissingSessions(sessionId => sessionManager.GetSession(sessionId) is not null);
                 await sessionGitMetadata.ReconcileAllAsync(ct: shutdownService.Token);
             }
@@ -696,6 +745,8 @@ Ai.Tlbx.Ade.Server.Services.Elevated.ElevatedExecutionEndpoints.Map(app);
                 BrowserLog.Shutdown();
                 BrowserScriptWriter.Cleanup();
                 tempCleanupService.CleanupAllMidTermFiles();
+                auditLogService.Record("system", "server.shutdown", "allow", "system");
+                await auditLogService.DisposeAsync().ConfigureAwait(false);
                 Log.Shutdown();
                 shutdownService.Dispose();
             }

@@ -1,3 +1,7 @@
+import { getListingView, sortListing, type ListingEntry } from './listingView';
+import { parsePathBreadcrumbs } from '../filePaths';
+import { getFileVisibility } from './visibility';
+import { joinPath } from './rendering';
 import type { FilePathInfo } from '../../types';
 import type { FileViewLoad } from './loadState';
 import type { Schemas } from '../../api/types';
@@ -68,4 +72,78 @@ export function navigationInfo(result: FileNavigation): FilePathInfo {
     mimeType: result.file?.mimeType ?? null,
     modified: result.file?.modified ?? null,
   };
+}
+
+export function listDirectory(path: string, load: FileViewLoad): Promise<Response> {
+  const preferences = getFileVisibility();
+  const sessionId = load.sessionId;
+  let url = `/api/files/list?path=${encodeURIComponent(path)}`;
+  if (sessionId) {
+    url += `&sessionId=${encodeURIComponent(sessionId)}`;
+  }
+  url += `&showHidden=${String(preferences.showHidden)}&showIgnored=${String(preferences.showIgnored)}`;
+  return fetch(url, { signal: load.signal });
+}
+
+type ImageMetadata = [name: string, modified: number, size?: number];
+type ScanStatus = { skipped: number; complete: boolean };
+
+export async function scanImages(
+  load: FileViewLoad,
+  path: string,
+  recursive: boolean,
+  receive: (items: ImageMetadata[], status: ScanStatus) => void,
+): Promise<void> {
+  const { showHidden, showIgnored } = getFileVisibility();
+  const params = new URLSearchParams({
+    path,
+    recursive: String(recursive),
+    showHidden: String(showHidden),
+    showIgnored: String(showIgnored),
+    ...(load.sessionId ? { sessionId: load.sessionId } : {}),
+  });
+  const response = await fetch(`/api/files/gallery?${params}`, { signal: load.signal });
+  if (!response.ok || !response.body) throw new Error(t('fileViewer.failedToList'));
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let remainder = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error(t('fileViewer.failedToList'));
+    const lines = (remainder + value).split('\n');
+    remainder = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line) continue;
+      const batch = JSON.parse(line) as [...ImageMetadata[], ScanStatus];
+      const status = batch.pop() as ScanStatus;
+      receive(batch as ImageMetadata[], status);
+      if (status.complete) return;
+    }
+  }
+}
+
+export async function siblingImages(
+  load: FileViewLoad,
+  parentPath: string | null,
+): Promise<string[]> {
+  const parts = parsePathBreadcrumbs(load.path);
+  const parent = parentPath ?? parts[parts.length - 2]?.fullPath;
+  if (!parent) return [];
+  try {
+    const view = getListingView(`directory:${load.sessionId ?? 'shared'}`, false);
+    const entries: ListingEntry[] = [];
+    await scanImages(load, parent, false, (items) => {
+      for (const [name, time, size] of items) {
+        entries.push({
+          name,
+          isDirectory: false,
+          size: size ?? null,
+          modified: view.sort === 'modified' ? new Date(time).toISOString() : null,
+        });
+      }
+    });
+    return sortListing(entries, view).map((entry) => joinPath(parent, entry.name));
+  } catch {
+    // Direct file access may be granted even when listing its parent is unavailable.
+    return [];
+  }
 }

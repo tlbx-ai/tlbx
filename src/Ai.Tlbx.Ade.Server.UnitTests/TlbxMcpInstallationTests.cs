@@ -186,6 +186,25 @@ public sealed class TlbxMcpInstallationTests : IDisposable
         Directory.Delete(Path.GetDirectoryName(credentialsPath)!);
     }
 
+    [Fact]
+    public void SetupReplacesMissingCredentialsNextToAnAdapterStartupError()
+    {
+        Directory.CreateDirectory(_root);
+        var storage = Path.Combine(_root, "private");
+        var credentials = TlbxMcpInstallation.GetCredentialsPath(_root, storage, Options);
+        var directory = Path.GetDirectoryName(credentials)!;
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, TlbxMcpStdioCommand.StartupErrorFileName), "failed start");
+
+        TlbxMcpInstallation.Install("claude", _root, storage, Options, "adapter", []);
+        Assert.True(File.Exists(credentials));
+
+        File.Delete(credentials);
+        File.WriteAllText(Path.Combine(directory, "foreign.txt"), "unknown");
+        Assert.ThrowsAny<Exception>(() => TlbxMcpInstallation.Install("claude", _root, storage, Options, "adapter", []));
+        Assert.False(File.Exists(credentials));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, true);

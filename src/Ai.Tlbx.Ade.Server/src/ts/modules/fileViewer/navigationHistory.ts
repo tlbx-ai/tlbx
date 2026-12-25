@@ -5,6 +5,8 @@ export interface FileVisit {
   scrollTop: number;
   selectedPaths: string[];
   selectionAnchor: string | null;
+  // Keep the original filtered list or chat message when revisiting an image.
+  images?: readonly string[];
 }
 
 export interface FileNavigationSnapshot {
@@ -43,6 +45,15 @@ export class FileNavigationHistory {
     this.visits.splice(this.index + 1);
     this.visits.push({ path, scrollTop: 0, selectedPaths: [], selectionAnchor: null });
     this.index = this.visits.length - 1;
+  }
+  public imagesForVisit(push: boolean, paths?: readonly string[]): readonly string[] | undefined {
+    const visit = this.current;
+    if (!push) return visit?.images;
+    if (visit) {
+      if (paths) visit.images = paths;
+      else delete visit.images;
+    }
+    return paths;
   }
   public back(): void {
     if (this.canBack) this.index--;

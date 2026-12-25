@@ -1,5 +1,6 @@
 using Ai.Tlbx.Ade.Server.Services;
 using Ai.Tlbx.Ade.Server.Services.Browser;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 using Ai.Tlbx.Ade.Server.Services.Share;
 using Ai.Tlbx.Ade.Server.Services.WebPreview;
 using Ai.Tlbx.Ade.Server.Settings;
@@ -68,7 +69,10 @@ public static class AuthMiddleware
                 return;
             }
 
-            if (string.IsNullOrEmpty(authSettings.PasswordHash))
+            var policyService = app.Services.GetService<EffectivePolicyService>();
+            var allowOidcWithoutLocalPassword = policyService is { IsOidcEnabled: true };
+
+            if (string.IsNullOrEmpty(authSettings.PasswordHash) && !allowOidcWithoutLocalPassword)
             {
                 AuthService.MarkAuthenticationRequired(context.Response);
                 context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -109,7 +113,7 @@ public static class AuthMiddleware
                     context.Response.Cookies.Append(
                         AuthService.SessionCookieName,
                         freshToken,
-                        GetSessionCookieOptions());
+                        GetSessionCookieOptions(policyService));
                 }
                 await next();
                 return;
@@ -144,15 +148,30 @@ public static class AuthMiddleware
             out _);
     }
 
-    private static CookieOptions GetSessionCookieOptions() => new()
+    private static CookieOptions GetSessionCookieOptions(EffectivePolicyService? policyService = null)
     {
-        HttpOnly = true,
-        // Preview access uses a separate route-scoped credential.
-        SameSite = SameSiteMode.Lax,
-        Secure = true,
-        Path = "/",
-        MaxAge = AuthService.SessionTokenValidity
-    };
+        var maxAge = AuthService.SessionTokenValidity;
+        if (policyService is { IsCorporateManaged: true } &&
+            policyService.Policy.Auth.SessionMaxLifetimeMinutes is { } maxMinutes &&
+            maxMinutes > 0)
+        {
+            var policyCap = TimeSpan.FromMinutes(maxMinutes);
+            if (policyCap < maxAge)
+            {
+                maxAge = policyCap;
+            }
+        }
+
+        return new CookieOptions
+        {
+            HttpOnly = true,
+            // Preview access uses a separate route-scoped credential.
+            SameSite = SameSiteMode.Lax,
+            Secure = true,
+            Path = "/",
+            MaxAge = maxAge
+        };
+    }
 
     internal static bool IsPublicRequest(HttpRequest request)
     {
@@ -172,6 +191,9 @@ public static class AuthMiddleware
                path == "/trust" ||
                path == "/trust.html" ||
                path == "/api/bootstrap/login" ||
+               path == "/api/auth/oidc/config" ||
+               path == "/api/auth/oidc/login" ||
+               path == "/api/auth/oidc/callback" ||
                path == "/api/certificate/info" ||
                path == "/api/certificate/download/pem" ||
                path == "/api/certificate/download/crt" ||

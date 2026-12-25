@@ -212,6 +212,23 @@ describe('browser transport lifecycle protocol', () => {
       { forceReconnect: true },
     );
   });
+  it('keeps resumed Link sockets after a freeze and checks them instead', async () => {
+    Object.assign(viewport, { __tlbxConnectPreview: {} });
+    dispose = start();
+    page.visibilityState = 'hidden';
+    page.dispatchEvent(new Event('freeze'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    page.visibilityState = 'visible';
+    page.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connectStateWebSocket).not.toHaveBeenCalled();
+    expect(probeStateWebSocket).toHaveBeenCalledOnce();
+    expect(recoverVisibleTerminalsAfterBrowserResume).toHaveBeenCalledExactlyOnceWith(
+      'sess1234',
+      ['sess1234'],
+      { forceReconnect: false },
+    );
+  });
   it('recovers ACP when stay-active hydrates true after a cold hidden start', () => {
     page.visibilityState = 'hidden';
     let stayActive: boolean | undefined;

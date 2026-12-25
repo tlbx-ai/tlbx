@@ -16,6 +16,12 @@
     <Property Id="ARPURLINFOABOUT" Value="https://tlbx.ai" />
     <Property Id="ARPHELPLINK" Value="https://github.com/tlbx-ai/tlbx" />
     <Property Id="MSIUSEREALADMINDETECTION" Value="1" />
+    <!-- Opt-in Corporate Mode (default 0 = standard pedestrian tlbx).
+         Enterprise GPO/Intune example:
+         msiexec /i tlbx-setup-win-x64.msi /qn CORPORATE_MODE=1 POLICY_PROFILE=airgapped ORG_NAME="Acme Corp" -->
+    <Property Id="CORPORATE_MODE" Value="0" />
+    <Property Id="POLICY_PROFILE" Value="workstation-ai" />
+    <Property Id="ORG_NAME" Value="Corporate IT" />
 
     <StandardDirectory Id="ProgramFiles6432Folder">
       <Directory Id="INSTALLFOLDER" Name="tlbx">
@@ -30,6 +36,14 @@
     <Feature Id="Main" Title="tlbx" Level="1">
       <ComponentGroupRef Id="TlbxPayload" />
     </Feature>
+
+    <!-- Optional Corporate Mode: write OS-enforced HKLM\SOFTWARE\Policies\tlbx before setup when CORPORATE_MODE=1 -->
+    <CustomAction Id="ApplyCorporatePolicy"
+                  Directory="STAGINGFOLDER"
+                  ExeCommand="&quot;[STAGINGFOLDER]tlbx-server.exe&quot; --write-corporate-policy &quot;[POLICY_PROFILE]&quot; --org &quot;[ORG_NAME]&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
 
     <!-- Run compiled `tlbx.exe setup` elevated during install/upgrade.
          Append '.' to [STAGINGFOLDER] because MSI directory properties always end with '\',
@@ -58,6 +72,7 @@
                   Return="ignore" />
 
     <InstallExecuteSequence>
+      <Custom Action="ApplyCorporatePolicy" Before="RunTlbxSetup" Condition="NOT REMOVE AND CORPORATE_MODE=&quot;1&quot;" />
       <Custom Action="RunTlbxSetup" After="InstallFiles" Condition="NOT REMOVE" />
       <Custom Action="OpenTlbxAfterInstall" After="InstallFinalize" Condition="NOT REMOVE AND UILevel &gt; 2" />
       <Custom Action="RunTlbxUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />

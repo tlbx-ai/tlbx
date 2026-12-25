@@ -37,6 +37,8 @@ interface AndroidDeviceInfo {
   supportsTouchControl?: boolean;
   supportsHinge?: boolean;
   hasCoverDisplay?: boolean;
+  isWatch?: boolean;
+  isRound?: boolean;
   isEmulator: boolean;
   approvedForSession: boolean;
 }
@@ -110,7 +112,8 @@ const surface = new DeviceSurface(
       phone,
       dimensions: videoStream?.getTouchDimensions(),
       liveTouch: phone && iphoneControl?.liveTouch === true,
-      longPress: phone || !!dev?.supportsHinge,
+      longPress: true,
+      rotary: !!dev?.isWatch,
     };
   },
   sendControlOrBatch,
@@ -284,6 +287,9 @@ function formatDeviceLabel(device: AndroidDeviceInfo, allDevices: AndroidDeviceI
     if (device.state !== 'device') parts.push(`· ${device.state}`);
     else if (device.serial === selectedSerial ? !canControl(device) : !device.supportsTouchControl)
       parts.push(`· ${t('androidDevice.viewOnly')}`);
+  } else if (device.isWatch) {
+    parts.push(device.isEmulator ? '· Watch Emulator' : '· Watch');
+    if (device.state !== 'device') parts.push(`· ${device.state}`);
   } else if (device.isEmulator) {
     parts.push('· Emulator');
   } else if (device.state !== 'device') {
@@ -515,6 +521,19 @@ function updateRotationControls(dev: AndroidDeviceInfo | null): void {
   showDeviceControl('landscape', ios && simulator && !foldable);
 }
 
+function updateWatchControls(dev: AndroidDeviceInfo | null, ios: boolean, input: boolean): void {
+  const watch = !!dev?.isWatch;
+  const watchInput = watch && input;
+  showDeviceControl('recents-btn', !ios && !watch && input);
+  showDeviceControl('crown-btn', watchInput);
+  showDeviceControl('side-btn', watchInput);
+  showDeviceControl('wake-btn', watchInput);
+  showDeviceControl('ambient-btn', watchInput);
+  const dock = getEl('android-device-dock');
+  dock?.classList.toggle('watch-device', watch);
+  dock?.classList.toggle('watch-round', watch && !!dev.isRound);
+}
+
 function updateControls(dev: AndroidDeviceInfo | null): void {
   const ios = dev?.platform === 'ios';
   const online = dev?.state === 'device';
@@ -527,7 +546,6 @@ function updateControls(dev: AndroidDeviceInfo | null): void {
   updateIphonePanel(dev);
   const simulator = ios && dev.isEmulator;
   showDeviceControl('back-btn', !ios && input);
-  showDeviceControl('recents-btn', !ios && input);
   showDeviceControl('home-btn', input);
   showDeviceControl('text-row', input);
   showDeviceControl('shot-btn', online);
@@ -535,6 +553,7 @@ function updateControls(dev: AndroidDeviceInfo | null): void {
   showDeviceControl('shutdown-btn', online && simulator);
   showDeviceControl('boot-btn', !!dev && isShutdownIosSimulator(dev));
   updateRotationControls(dev);
+  updateWatchControls(dev, ios, input);
   getEl('android-device-dock')?.classList.toggle('view-only', !input);
 }
 
@@ -939,7 +958,7 @@ async function recordClip(): Promise<void> {
 }
 
 function sendControlOrBatch(
-  action: 'tap' | 'swipe' | 'text' | 'key',
+  action: 'tap' | 'swipe' | 'rotary' | 'text' | 'key',
   payload: Record<string, unknown>,
 ): void {
   const dev = getSelectedDevice();
@@ -1109,6 +1128,18 @@ function bindNavigationControls(): void {
   });
   getButtonEl('android-device-recents-btn')?.addEventListener('click', () => {
     sendControlOrBatch('key', { key: 'RECENTS' });
+  });
+  getButtonEl('android-device-crown-btn')?.addEventListener('click', () => {
+    sendControlOrBatch('key', { key: 'CROWN' });
+  });
+  getButtonEl('android-device-side-btn')?.addEventListener('click', () => {
+    sendControlOrBatch('key', { key: 'SIDE_BUTTON' });
+  });
+  getButtonEl('android-device-wake-btn')?.addEventListener('click', () => {
+    sendControlOrBatch('key', { key: 'WAKEUP' });
+  });
+  getButtonEl('android-device-ambient-btn')?.addEventListener('click', () => {
+    sendControlOrBatch('key', { key: 'SLEEP' });
   });
   getButtonEl('android-device-shot-btn')?.addEventListener('click', () => {
     void captureFreshScreenshot();

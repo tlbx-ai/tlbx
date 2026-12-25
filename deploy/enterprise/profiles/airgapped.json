@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "enforced": true,
+  "organizationName": "Corporate IT",
+  "profileName": "airgapped",
+  "policyVersion": "1.0.0",
+  "network": {
+    "egressMode": "airgapped",
+    "forcedBindAddress": "127.0.0.1",
+    "allowFirewallMutation": false,
+    "allowedEgressHosts": []
+  },
+  "tls": {
+    "certificateSource": "auto",
+    "allowSelfSignedGeneration": true,
+    "minTlsVersion": "1.2"
+  },
+  "link": {
+    "enabled": false,
+    "allowQrPairing": false,
+    "allowPeerMcpDispatch": false,
+    "allowIncomingTunnels": false,
+    "allowOutgoingTunnels": false
+  },
+  "auth": {
+    "mode": "local",
+    "allowLocalPasswordFallback": true,
+    "allowApiKeys": false,
+    "sessionMaxLifetimeMinutes": 480,
+    "idleTimeoutMinutes": 60
+  },
+  "share": { "enabled": false, "allowInteractive": false },
+  "agents": {
+    "enabled": true,
+    "allowYoloMode": false,
+    "allowAutomationSchedules": false,
+    "allowBench": true,
+    "allowActionGraphs": false
+  },
+  "mcp": {
+    "enabled": true,
+    "allowCrossSessionControl": false,
+    "allowWorkflowScripts": false,
+    "disabledTools": ["computer_use*", "elevated*", "connect*", "peer*", "share*", "mobile*", "android*", "vault*"]
+  },
+  "ai": {
+    "voiceEnabled": false,
+    "allowPersonalApiKeys": false,
+    "allowPromptSuggestions": false,
+    "allowedProviders": []
+  },
+  "computerUse": { "enabled": false },
+  "elevated": { "enabled": false, "allowStoredSudoPassword": false },
+  "desktop": { "rdpEnabled": false, "vncEnabled": false },
+  "mobileLab": { "enabled": false },
+  "files": {
+    "browserEnabled": true,
+    "allowDownload": false,
+    "allowUpload": false,
+    "blockedPathGlobs": ["*.pem", "*.pfx", "*.p12", "*.key", "*.kdbx", ".env", ".env.*", "id_rsa*", "id_ed25519*"]
+  },
+  "clipboard": { "allowServerWrite": false },
+  "webPreview": { "enabled": true, "loopbackOnly": true },
+  "vault": { "enabled": false },
+  "mods": { "enabled": false, "allowScriptMods": false, "allowRemoteAssetFetch": false },
+  "updates": {
+    "mode": "disabled",
+    "allowedChannels": ["stable"],
+    "allowHarnessAutoUpdate": false
+  },
+  "audit": {
+    "enabled": true,
+    "logTerminalInput": false,
+    "retentionDays": 90,
+    "windowsEventLog": true,
+    "allowUiAuditViewer": true
+  }
+}

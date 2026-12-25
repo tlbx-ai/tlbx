@@ -221,7 +221,8 @@ export function setupBrowserLifecycleRecovery(
     lastForegroundHeartbeatAtMs = now;
     // Being hidden alone says nothing about connection health. A real freeze
     // invalidates transports; ordinary tab switches keep healthy sockets alive.
-    forceTransportReconnect ||= pageFrozen;
+    // Link resumes sockets after a freeze and reports the ones it could not keep.
+    forceTransportReconnect ||= pageFrozen && !window.__tlbxConnectPreview;
     pageFrozen = false;
 
     if (
@@ -451,7 +452,8 @@ export function setupBrowserLifecycleRecovery(
       return;
     }
 
-    forceTransportReconnect = true;
+    if (window.__tlbxConnectPreview) resumeFromBackgroundPending = true;
+    else forceTransportReconnect = true;
     scheduleForegroundRecovery();
   }, FOREGROUND_HEARTBEAT_INTERVAL_MS);
 

@@ -171,12 +171,6 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
       applyMode: 'immediate',
     },
   ),
-  controlEntry('agentWarmPoolEnabled', 'setting-agent-warm-pool-enabled', 'checkbox', true, {
-    editable: true,
-    storage: 'settings.json',
-    validation: 'boolean',
-    applyMode: 'immediate',
-  }),
   controlEntry(
     'acpPromptSuggestionsViaAir',
     'setting-acp-prompt-suggestions-via-air',
@@ -198,7 +192,7 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
   ...(
     [
       ['agentChatFontScale', 100, 'integer, 80-160%'],
-      ['agentChatPanelTransparency', null, 'nullable integer, 0-100%'],
+      ['agentChatPanelTransparency', 30, 'nullable integer, 0-100%'],
       ['agentChatColumnWidth', 54, 'integer, 24-100 rem'],
       ['agentPromptBoxWidth', 54, 'integer, 24-100 rem'],
     ] as const
@@ -315,17 +309,24 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     applyMode: 'immediate',
     specialWriter: 'terminal color scheme editor',
   }),
-  controlEntry('backgroundImageEnabled', 'setting-background-image-enabled', 'checkbox', false, {
+  controlEntry('backgroundImageEnabled', 'setting-background-image-enabled', 'checkbox', true, {
     editable: true,
     storage: 'settings.json',
     validation: 'boolean',
     applyMode: 'immediate',
   }),
+  preserveEntry('backgroundImagePreset', 'alpine-dusk', {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'built-in preset id or empty string',
+    applyMode: 'immediate',
+    specialWriter: 'wallpaper preset gallery',
+  }),
   controlEntry(
     'hideBackgroundImageOnMobile',
     'setting-hide-background-image-on-mobile',
     'checkbox',
-    true,
+    false,
     {
       editable: true,
       storage: 'settings.json',
@@ -381,13 +382,13 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
       applyMode: 'immediate',
     },
   ),
-  controlEntry('uiTransparency', 'setting-ui-transparency', 'int', 0, {
+  controlEntry('uiTransparency', 'setting-ui-transparency', 'int', 65, {
     editable: true,
     storage: 'settings.json',
     validation: 'integer, clamped to 0-100',
     applyMode: 'immediate',
   }),
-  controlEntry('terminalTransparency', 'setting-terminal-transparency', 'int', 0, {
+  controlEntry('terminalTransparency', 'setting-terminal-transparency', 'int', 55, {
     editable: true,
     storage: 'settings.json',
     validation: 'integer, clamped to 0-100',
@@ -397,7 +398,7 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     'terminalCellBackgroundTransparency',
     'setting-terminal-cell-background-transparency',
     'int',
-    0,
+    25,
     {
       editable: true,
       storage: 'settings.json',
@@ -405,6 +406,13 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
       applyMode: 'immediate',
     },
   ),
+  preserveEntry('onboardingCompleted', false, {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'boolean',
+    applyMode: 'server-only',
+    specialWriter: 'modules/onboarding/index.ts',
+  }),
   controlEntry('terminalThemeLightnessBoost', 'setting-terminal-theme-lightness-boost', 'int', 0, {
     editable: true,
     storage: 'settings.json',
@@ -495,7 +503,7 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     validation: 'off, or remap modified Enter to newline-compatible bytes in terminal sessions',
     applyMode: 'immediate',
   }),
-  controlEntry('scrollbackProtection', 'setting-scrollback-protection', 'checkbox', false, {
+  preserveEntry('scrollbackProtection', false, {
     editable: true,
     storage: 'settings.json',
     validation: 'boolean',
@@ -513,24 +521,24 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
       applyMode: 'immediate',
     },
   ),
+  controlEntry('mobilePictureInPicture', 'setting-mobile-picture-in-picture', 'checkbox', false, {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'boolean',
+    applyMode: 'immediate',
+  }),
   preserveEntry('mobileDenseTerminalMode', false, {
     editable: true,
     storage: 'settings.json',
     validation: 'boolean',
     applyMode: 'immediate',
   }),
-  controlEntry(
-    'preserveTerminalCursorControl',
-    'setting-preserve-terminal-cursor-control',
-    'checkbox',
-    true,
-    {
-      editable: true,
-      storage: 'settings.json',
-      validation: 'boolean',
-      applyMode: 'immediate',
-    },
-  ),
+  preserveEntry('preserveTerminalCursorControl', true, {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'boolean',
+    applyMode: 'immediate',
+  }),
   controlEntry(
     'keepSystemAwakeWithActiveSessions',
     'setting-keep-system-awake',
@@ -585,18 +593,13 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     validation: 'boolean',
     applyMode: 'immediate',
   }),
-  controlEntry(
-    'allowAdHocSessionBookmarks',
-    'setting-allow-adhoc-session-bookmarks',
-    'checkbox',
-    true,
-    {
-      editable: true,
-      storage: 'settings.json',
-      validation: 'boolean',
-      applyMode: 'immediate',
-    },
-  ),
+  preserveEntry('allowAdHocSessionBookmarks', true, {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'boolean',
+    applyMode: 'immediate',
+    specialWriter: 'synced with showBookmarks',
+  }),
   controlEntry(
     'showSidebarSessionFilter',
     'setting-show-sidebar-session-filter',
@@ -619,6 +622,12 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     editable: true,
     storage: 'settings.json',
     validation: 'string path, empty allowed',
+    applyMode: 'immediate',
+  }),
+  controlEntry('enableBench', 'setting-bench', 'checkbox', false, {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'boolean',
     applyMode: 'immediate',
   }),
   controlEntry('actionGraphsEnabled', 'setting-action-graphs', 'checkbox', false, {

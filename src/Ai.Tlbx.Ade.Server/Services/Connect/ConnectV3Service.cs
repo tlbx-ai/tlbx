@@ -11,6 +11,7 @@ using System.Text.Json.Serialization.Metadata;
 using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Server.Services.Browser;
 using Ai.Tlbx.Ade.Server.Services.Hosting;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.Connect;
@@ -30,6 +31,7 @@ public sealed class ConnectV3Service : BackgroundService
     private readonly ServerBindingInfo _binding;
     private readonly BrowserPreviewOriginService _previewOrigin;
     private readonly BrowserPreviewRegistry _previewRegistry;
+    private readonly EffectivePolicyService _policy;
     private readonly Dictionary<string, ConnectPeerSession> _peerSessions = new(StringComparer.Ordinal);
     private readonly HttpClientHandler _registrationHandler = new() { AllowAutoRedirect = false };
     private readonly HttpClientHandler _loopbackHandler = ConnectTunnel.CreateLoopbackHandler();
@@ -40,6 +42,7 @@ public sealed class ConnectV3Service : BackgroundService
     private readonly SemaphoreSlim _signalWriter = new(1, 1);
     private volatile ConcurrentDictionary<string, PeerState> _peers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IncomingTunnelOwner> _incoming = new(StringComparer.Ordinal);
+    private readonly ConnectResumeRegistry _resumable = new();
     private readonly ConcurrentDictionary<string, OutgoingTunnelOwner> _outgoingByConnId = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, OutgoingTunnelOwner> _outgoingByPeer = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<OutgoingTunnelOwner>> _pendingOutgoing = new(StringComparer.Ordinal);
@@ -60,16 +63,21 @@ public sealed class ConnectV3Service : BackgroundService
         AuthService auth,
         ServerBindingInfo binding,
         BrowserPreviewOriginService previewOrigin,
-        BrowserPreviewRegistry previewRegistry)
+        BrowserPreviewRegistry previewRegistry,
+        EffectivePolicyService? policy = null)
     {
         _settings = settings;
         _auth = auth;
         _binding = binding;
         _previewOrigin = previewOrigin;
         _previewRegistry = previewRegistry;
+        _policy = policy ?? EffectivePolicyService.CreateUnrestricted();
         _registrationHttp = new HttpClient(_registrationHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(20) };
         _loopbackHttp = new HttpClient(_loopbackHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(60) };
-        LoadStoredConfiguration();
+        if (_policy.IsLinkEffectivelyEnabled)
+        {
+            LoadStoredConfiguration();
+        }
     }
 
     private void LoadStoredConfiguration()
@@ -127,6 +135,10 @@ public sealed class ConnectV3Service : BackgroundService
 
     public bool IsPeerMcpAllowed()
     {
+        if (_policy.IsCorporateManaged && !_policy.Policy.Link.AllowPeerMcpDispatch)
+        {
+            return false;
+        }
         lock (_gate) return string.Equals(_config?.PeerMcpPolicy, "allow_scope", StringComparison.Ordinal);
     }
 
@@ -215,6 +227,9 @@ public sealed class ConnectV3Service : BackgroundService
     public async Task<ConnectV3CreateScopeResponse> CreateScopeAsync(ConnectV3CreateScopeRequest request, CancellationToken ct)
     {
         var origin = ConnectLinkCrypto.Origin(string.IsNullOrWhiteSpace(request.ServerUrl) ? "https://lnk.tlbx.ai" : request.ServerUrl);
+        var urlDecision = _policy.EvaluateLinkServerUrl(origin);
+        if (!urlDecision.Allowed)
+            throw new ConnectActivationException(urlDecision.Reason, StatusCodes.Status403Forbidden);
         var scopeName = string.IsNullOrWhiteSpace(request.ScopeName) ? "Default" : request.ScopeName.Trim();
         var boxName = string.IsNullOrWhiteSpace(request.BoxName) ? Environment.MachineName : request.BoxName.Trim();
         if (scopeName.Length is < 1 or > 64 || scopeName.Any(char.IsControl))
@@ -295,6 +310,12 @@ public sealed class ConnectV3Service : BackgroundService
     {
         var invite = ConnectV3Crypto.ParseInviteToken(inviteToken);
         var origin = ConnectLinkCrypto.Origin(invite.Origin);
+        var urlDecision = _policy.EvaluateLinkServerUrl(origin);
+        if (!urlDecision.Allowed)
+            throw new ConnectActivationException(urlDecision.Reason, StatusCodes.Status403Forbidden);
+        var scopeDecision = _policy.EvaluateLinkScope(invite.ScopeId);
+        if (!scopeDecision.Allowed)
+            throw new ConnectActivationException(scopeDecision.Reason, StatusCodes.Status403Forbidden);
         var scopePub = ConnectLinkCrypto.Decode(invite.ScopePub, 128);
         if (!string.Equals(ConnectV3Crypto.ComputeScopeId(origin, scopePub), invite.ScopeId, StringComparison.Ordinal))
             throw new ConnectActivationException("Invite scopeId does not match scope public key.", StatusCodes.Status400BadRequest);
@@ -377,6 +398,10 @@ public sealed class ConnectV3Service : BackgroundService
 
     public void SetPeerMcpPolicy(string? policy)
     {
+        if (_policy.IsCorporateManaged && !_policy.Policy.Link.AllowPeerMcpDispatch && string.Equals(policy, "allow_scope", StringComparison.Ordinal))
+        {
+            throw new ConnectActivationException("Cross-machine Peer MCP Dispatch is disabled by organization policy.", StatusCodes.Status403Forbidden);
+        }
         var normalized = policy is "allow_scope" ? "allow_scope" : "off";
         lock (_gate)
         {
@@ -506,12 +531,30 @@ public sealed class ConnectV3Service : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!_policy.IsLinkEffectivelyEnabled)
+        {
+            Log.Info(() => "Link v3 background service suppressed by enterprise policy (zero outbound connections).");
+            return;
+        }
+
         while (!stoppingToken.IsCancellationRequested)
         {
             ConnectV3ScopeConfiguration? cfg;
             lock (_gate) cfg = _config;
             if (cfg is null)
             {
+                try { await _changed.WaitAsync(stoppingToken); }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+                continue;
+            }
+
+            if (!_policy.EvaluateLinkServerUrl(cfg.ServerUrl).Allowed || !_policy.EvaluateLinkScope(cfg.ScopeId).Allowed)
+            {
+                lock (_gate)
+                {
+                    _signalingConnected = false;
+                    _lastError = "Enrolled Link server or scope is blocked by organization policy.";
+                }
                 try { await _changed.WaitAsync(stoppingToken); }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
                 continue;
@@ -588,6 +631,7 @@ public sealed class ConnectV3Service : BackgroundService
         }
 
         await using var standby = new ConnectResponderStandby(_settings.SettingsDirectory, ct);
+        standby.Prepare();
         var buffer = new byte[64 * 1024];
         try
         {
@@ -889,6 +933,7 @@ public sealed class ConnectV3Service : BackgroundService
             if (revokedSet.Contains(kv.Value.PeerNodeId) && _incoming.TryRemove(kv.Key, out var owner))
                 await owner.DisposeAsync();
         }
+        await _resumable.EndPeersAsync(revokedSet.Contains);
     }
 
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Ownership transfers to IncomingTunnelOwner or is disposed in catch.")]
@@ -937,6 +982,7 @@ public sealed class ConnectV3Service : BackgroundService
 
         ConnectWebRtcTransport? transport = null;
         ConnectTunnel? tunnel = null;
+        var excludedHostIps = NetworkInterfaceFilter.GetExcludedVirtualAddresses();
         try
         {
             transport = await ConnectWebRtcTransport.CreateAsync(
@@ -944,6 +990,10 @@ public sealed class ConnectV3Service : BackgroundService
                 signalCfg,
                 onSignal: async sig =>
                 {
+                    if (sig.Type == "candidate" && NetworkInterfaceFilter.ShouldFilterLocalIceCandidate(sig.Candidate, excludedHostIps))
+                    {
+                        return;
+                    }
                     if (sig.Type == "answer" && !string.IsNullOrEmpty(sig.Sdp)) auth.SetAnswer(sig.Sdp);
                     await SendSocketJsonAsync(ws, new ConnectV3WsSignalMessage(
                         sig.Type,
@@ -970,7 +1020,11 @@ public sealed class ConnectV3Service : BackgroundService
                 ct: ct,
                 sendBulk: (frame, token) => transport.SendBulkAsync(auth.SealBulk(frame), token),
                 bulkOpen: () => transport.BulkOpen,
-                onSignedIn: peer.Kind == "browser" ? standby.Prepare : null);
+                onSignedIn: peer.Kind == "browser" ? standby.Prepare : null,
+                claimResumable: token => _resumable.Claim(peerNodeId, token),
+                registerResumable: created => _resumable.Register(peerNodeId, created),
+                onDetached: _resumable.Detached,
+                onEnded: token => _ = _resumable.EndAsync(token));
 
             var owner = new IncomingTunnelOwner(peerNodeId, transport, tunnel, auth, identity);
             if (!_incoming.TryAdd(connId, owner))
@@ -1477,6 +1531,7 @@ public sealed class ConnectV3Service : BackgroundService
     {
         foreach (var key in _incoming.Keys.ToArray())
             await RemoveIncomingAsync(key);
+        await _resumable.EndPeersAsync(static _ => true);
     }
 
     private bool IsNodeRevoked(string nodeId)
@@ -1758,7 +1813,7 @@ public sealed class ConnectV3Service : BackgroundService
         [SuppressMessage("IDisposableAnalyzers.Correctness", "IDISP007:Don't dispose injected", Justification = "IncomingTunnelOwner explicitly takes ownership of per-connection resources.")]
         public async ValueTask DisposeAsync()
         {
-            await tunnel.DisposeAsync();
+            await tunnel.CloseLinkAsync();
             await Transport.DisposeAsync();
             Auth.Dispose();
             identity.Dispose();

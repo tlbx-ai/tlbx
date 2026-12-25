@@ -799,7 +799,12 @@ function createHarnessActions(device: FleetDeviceHealth, harness: HarnessHealth)
     );
   }
 
-  if (harness.installed && harness.updateCommand) {
+  // Without a known latest version the harness's own updater has to decide.
+  if (
+    harness.installed &&
+    harness.updateCommand &&
+    (harness.updateAvailable || !harness.latestVersion)
+  ) {
     const isUpdating = isActionRunning(device.deviceId, harness.profile, 'update');
     const label = isUpdating ? 'Updating…' : 'Update';
     const cls = harness.updateAvailable

@@ -81,6 +81,11 @@
     <string name="connection_data">连接数据</string>
     <string name="connection_data_body">你选择的 Link 运营方会处理网络地址和连接元数据。数据保留期限按其政策执行。如需删除数据，请联系运营方。</string>
     <string name="lock_detail">使用生物识别或设备锁屏凭据解锁 tlbx。</string>
+    <string name="lock_grace">锁定宽限时间</string>
+    <string name="grace_immediate">立即</string>
+    <string name="grace_1m">1 分钟</string>
+    <string name="grace_5m">5 分钟</string>
+    <string name="grace_15m">15 分钟</string>
     <string name="lock_required">请先在 Android 设置中设置屏幕锁。</string>
     <string name="download_started">下载已开始</string>
     <string name="no_app_for_link">没有可打开此链接的应用。</string>

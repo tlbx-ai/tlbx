@@ -6,7 +6,10 @@ import {
   formatPercent,
   resolveTurnModelDisplayLabel,
 } from './runtimeStatsFormatting';
-import { createAttachmentControl, inlineUserImagesAndFilterAttachments } from './attachmentView';
+import {
+  createHistoryAttachmentControl,
+  inlineUserImagesAndFilterAttachments,
+} from './attachmentView';
 import {
   createToolActivityDisclosure,
   localizeToolPresentationLabel,
@@ -545,6 +548,7 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
     const attachmentBlock = createHistoryAttachmentBlock(
       sessionId,
       inlineUserImagesAndFilterAttachments(article, sessionId, entry, showAgentTechnicalDetails()),
+      entry.attachments,
     );
     if (attachmentBlock) article.appendChild(attachmentBlock);
     if (entry.actions?.length) {
@@ -1224,6 +1228,7 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
   function createHistoryAttachmentBlock(
     sessionId: string,
     attachments: readonly AppServerControlAttachmentReference[] | undefined,
+    all: readonly AppServerControlAttachmentReference[] | undefined,
   ): HTMLElement | null {
     if (!attachments?.length) return null;
     const container = document.createElement('div');
@@ -1233,36 +1238,22 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
       attachments.map((attachment) => attachment.path),
     ).catch(() => undefined);
 
+    const images = [
+      ...new Set((all ?? attachments).filter(isImageAttachment).map((item) => item.path)),
+    ];
     for (const attachment of attachments) {
       const imageAttachment = isImageAttachment(attachment);
       const previewUrl = buildAppServerControlAttachmentUrl(sessionId, attachment);
-      const link = createAttachmentControl(sessionId, attachment, previewUrl, accessReady);
-
-      if (imageAttachment) {
-        link.className = 'agent-history-attachment agent-history-attachment-image';
-        const frame = document.createElement('span');
-        frame.className = 'agent-history-attachment-image-frame';
-        const image = document.createElement('img');
-        image.className = 'agent-history-attachment-image-el';
-        void accessReady.then(() => {
-          image.src = previewUrl.replace('/api/files/view?', '/api/files/thumbnail?');
-        });
-        image.loading = 'lazy';
-        image.decoding = 'async';
-        image.alt = resolveAttachmentLabel(attachment);
-        frame.appendChild(image);
-        link.appendChild(frame);
-        const caption = document.createElement('span');
-        caption.className = 'agent-history-attachment-caption';
-        caption.textContent = resolveAttachmentLabel(attachment);
-        link.appendChild(caption);
-      } else {
-        link.className = 'agent-history-attachment agent-history-attachment-file';
-        link.textContent = resolveAttachmentLabel(attachment);
-      }
+      const link = createHistoryAttachmentControl(
+        sessionId,
+        attachment,
+        previewUrl,
+        accessReady,
+        images,
+      );
 
       const isPdf =
-        !isImageAttachment(attachment) &&
+        !imageAttachment &&
         (attachment.mimeType?.toLowerCase() === 'application/pdf' ||
           /\.pdf$/i.test(attachment.path));
       container.appendChild(

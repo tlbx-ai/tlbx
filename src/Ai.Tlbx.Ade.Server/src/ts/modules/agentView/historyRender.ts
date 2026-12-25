@@ -1452,7 +1452,11 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       renderPlan.visibleEntries.some((visibleEntry) => {
         const rendered = state.historyRenderedNodes.get(visibleEntry.key);
         if (!rendered?.node.isConnected) return false;
-        if (!state.historyObservedNodes?.has(rendered.node)) return false;
+        // During scroll (viewportOnly), let ResizeObserver measure newly scrolled-in
+        // rows asynchronously. On content updates (new messages / tool calls), measure
+        // newly mounted unmeasured rows synchronously before paint so the canvas does
+        // not paint an estimated-height frame and jump 1-2 frames later.
+        if (viewportOnly && !state.historyObservedNodes?.has(rendered.node)) return false;
         return (
           !state.historyMeasuredHeights.has(visibleEntry.key) ||
           rendered.lastMeasuredWidthBucket !== activeWidthBucket
@@ -1589,6 +1593,14 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     );
     const contentHeightPx =
       layout?.totalSize ?? sumHistoryEntryHeights(entries, 0, entries.length, resolveEntryHeight);
+    if (
+      !viewportOnly &&
+      state?.historyAutoScrollPinned &&
+      state.historyPendingJumpTargetIndex === null
+    )
+      // A fetched window can be shorter or taller than the one on screen. Rows picked at the old
+      // position would leave one empty frame before the viewport follows to the new end.
+      renderScrollTop = Math.max(0, contentHeightPx + paddingTop - metrics.clientHeight);
     let wheelAnchor: HistoryRenderPlan['wheelAnchor'];
     if (
       state?.historyViewportCommitPending &&

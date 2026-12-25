@@ -115,14 +115,6 @@ function measureTerminalGapContentSize(
   };
 }
 
-export function clearTerminalGapFillers(container: HTMLElement): void {
-  gapFillerState.delete(container);
-  setTerminalGapVariable(container, '--terminal-gap-content-width', '0px');
-  setTerminalGapVariable(container, '--terminal-gap-content-height', '0px');
-  setTerminalGapVariable(container, '--terminal-gap-right-width', '0px');
-  setTerminalGapVariable(container, '--terminal-gap-bottom-height', '0px');
-}
-
 function resolveTerminalGapBackground(container: HTMLElement, xterm: HTMLElement): string | null {
   if (typeof getComputedStyle !== 'function') {
     return null;

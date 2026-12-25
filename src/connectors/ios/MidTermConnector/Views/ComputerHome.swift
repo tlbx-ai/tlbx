@@ -155,7 +155,7 @@ struct ComputerHome: View {
             )
             .frame(maxWidth: .infinity)
         } else {
-            Text("Computers").font(.largeTitle.bold())
+            Text("tlbx Hosts").font(.largeTitle.bold())
             ForEach(model.connections) { group in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -171,7 +171,7 @@ struct ComputerHome: View {
                         }.accessibilityLabel("Manage connections")
                     }
                     if group.computers.isEmpty {
-                        Text("No computers yet").foregroundStyle(.secondary)
+                        Text("No tlbx hosts yet").foregroundStyle(.secondary)
                     }
                     ForEach(group.computers) { computer in
                         Button {
@@ -220,7 +220,7 @@ struct ComputerHome: View {
             Button {
                 pairing = true
             } label: {
-                Label("Connect a computer", systemImage: "plus")
+                Label("Connect to a Scope", systemImage: "plus")
                     .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity)
             }

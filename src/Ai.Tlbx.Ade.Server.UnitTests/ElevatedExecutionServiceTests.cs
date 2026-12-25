@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Ai.Tlbx.Ade.Server.Services.Elevated;
+using Ai.Tlbx.Ade.Server.Services.Secrets;
 using Ai.Tlbx.Ade.Server.Settings;
 using Xunit;
 
@@ -123,7 +124,7 @@ public sealed class ElevatedExecutionServiceTests : IDisposable
         Assert.NotNull(snapshot);
         Assert.Equal("Write-Host 'original-v1'", snapshot.Content);
 
-        svc.Approve(requestId);
+        await svc.ApproveAsync(requestId, null, TestContext.Current.CancellationToken);
         var result = await runTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         Assert.Equal("completed", result.Status);
@@ -176,5 +177,93 @@ public sealed class ElevatedExecutionServiceTests : IDisposable
         Assert.Equal("denied", result.Status);
         Assert.Equal("Wait until maintenance window", result.DenialReason);
         Assert.False(ran);
+    }
+
+    [Fact]
+    public async Task Sudo_WrongPasswordKeepsRequestPendingAndRightPasswordRunsApprovedBytes()
+    {
+        EnableElevated();
+        var sudo = new FakeSudo("right pass");
+        var svc = new ElevatedExecutionService(_settings, () => false, () => "user", sudo: sudo);
+        var (requestId, run) = await SubmitAsync(svc);
+        Assert.True(svc.GetStatus().Available);
+        Assert.True(svc.GetSnapshot().Items.Single().RequiresPassword);
+
+        var rejected = await Assert.ThrowsAsync<ElevatedAccessException>(() =>
+            svc.ApproveAsync(requestId, new ElevatedApprovalRequest { SudoPassword = "wrong", RememberSudoPassword = true }, TestContext.Current.CancellationToken));
+        Assert.Equal("TLBX_ELEVATED_SUDO_REJECTED", rejected.ErrorCode);
+        var missing = await Assert.ThrowsAsync<ElevatedAccessException>(() =>
+            svc.ApproveAsync(requestId, null, TestContext.Current.CancellationToken));
+        Assert.Equal("TLBX_ELEVATED_SUDO_PASSWORD_REQUIRED", missing.ErrorCode);
+        Assert.Null(_settings.SecretStorage.GetSecret(SecretKeys.SudoPassword));
+        Assert.Null(sudo.Executed);
+
+        await svc.ApproveAsync(requestId, new ElevatedApprovalRequest { SudoPassword = "right pass" }, TestContext.Current.CancellationToken);
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal("completed", result.Status);
+        Assert.Equal("id -u", System.Text.Encoding.UTF8.GetString(sudo.Executed!.Script));
+        Assert.Equal(_tempDir, sudo.Executed.WorkingDirectory);
+        Assert.Null(_settings.SecretStorage.GetSecret(SecretKeys.SudoPassword));
+        Assert.Empty(Directory.GetFiles(Path.Combine(_tempDir, "elevated-snapshots")));
+        var audit = await File.ReadAllTextAsync(Path.Combine(_tempDir, "elevated-audit.jsonl"), TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("right pass", audit, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Sudo_RememberedPasswordIsReusedUntilSudoRejectsIt()
+    {
+        EnableElevated();
+        var sudo = new FakeSudo("first");
+        var svc = new ElevatedExecutionService(_settings, () => false, () => "user", sudo: sudo);
+        await svc.StoreSudoPasswordAsync("first", TestContext.Current.CancellationToken);
+
+        var (firstId, firstRun) = await SubmitAsync(svc);
+        Assert.False(svc.GetSnapshot().Items.Single().RequiresPassword);
+        await svc.ApproveAsync(firstId, null, TestContext.Current.CancellationToken);
+        Assert.Equal("completed", (await firstRun.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Status);
+
+        sudo.Password = "changed";
+        var (secondId, secondRun) = await SubmitAsync(svc);
+        await Assert.ThrowsAsync<ElevatedAccessException>(() => svc.ApproveAsync(secondId, null, TestContext.Current.CancellationToken));
+        Assert.Null(_settings.SecretStorage.GetSecret(SecretKeys.SudoPassword));
+        Assert.True(svc.GetSnapshot().Items.Single().RequiresPassword);
+        svc.Deny(secondId, null);
+        Assert.Equal("denied", (await secondRun.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Status);
+    }
+
+    private async Task<(string RequestId, Task<ElevatedRunResponse> Run)> SubmitAsync(ElevatedExecutionService svc)
+    {
+        var pendingId = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnState(ElevatedStateMessage msg)
+        {
+            if (msg.Item is { State: "pending" } item) pendingId.TrySetResult(item.RequestId);
+        }
+
+        svc.OnStateChanged += OnState;
+        var run = svc.RequestAndExecuteAsync(
+            new ElevatedRunRequest { Purpose = "Check", ScriptContent = "id -u", Interpreter = "bash", WorkingDirectory = _tempDir },
+            "s1",
+            "Test",
+            TestContext.Current.CancellationToken);
+        var requestId = await pendingId.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        svc.OnStateChanged -= OnState;
+        return (requestId, run);
+    }
+
+    private sealed class FakeSudo(string password) : ISudoElevation
+    {
+        public string Password { get; set; } = password;
+        public SudoCommand? Executed { get; private set; }
+        public bool IsAvailable => true;
+
+        public Task<string?> VerifyAsync(string? password, CancellationToken ct) =>
+            Task.FromResult(password == Password ? null : "1 incorrect password attempt");
+
+        public Task<ElevatedExecutionService.ProcessRunOutcome> RunAsync(string? password, SudoCommand command, CancellationToken ct)
+        {
+            Executed = command;
+            return Task.FromResult(new ElevatedExecutionService.ProcessRunOutcome(0, "0", "", false));
+        }
     }
 }

@@ -45,12 +45,13 @@ export function normalizeHistoryItemType(value: string | null | undefined): stri
     .replace(/[^a-z0-9]+/g, '');
 }
 
-export function normalizeHistoryBodyLines(body: string): string[] {
-  return body.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+export function normalizeHistoryBodyLines(body: string | null | undefined): string[] {
+  return (body ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
 }
 
-function countHistoryBodyLines(body: string): number {
-  return body.trim() ? normalizeHistoryBodyLines(body).length : 0;
+function countHistoryBodyLines(body: string | null | undefined): number {
+  const safe = body ?? '';
+  return safe.trim() ? normalizeHistoryBodyLines(safe).length : 0;
 }
 
 function isMachineHistoryKind(kind: HistoryKind): boolean {
@@ -790,10 +791,10 @@ function resolveHistoryAverageCharWidth(kind: HistoryKind): number {
   return usesCompactHistoryChrome(kind) ? 7.4 : 8.1;
 }
 
-function estimateWrappedTextLines(body: string, charsPerLine: number): number {
+function estimateWrappedTextLines(body: string | null | undefined, charsPerLine: number): number {
   return Math.max(
     1,
-    body
+    (body ?? '')
       .split('\n')
       .reduce(
         (sum, line) => sum + Math.max(1, Math.ceil(Math.max(1, line.length) / charsPerLine)),
@@ -817,6 +818,7 @@ function resolveHistoryEntryBaseHeight(kind: HistoryKind): number {
       return 52;
     case 'system':
     case 'notice':
+    default:
       return 64;
   }
 }

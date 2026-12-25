@@ -632,6 +632,169 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/sessions/{id}/automation': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SessionAutomationView'];
+          };
+        };
+      };
+    };
+    put: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SessionAutomationConfig'];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SessionAutomationView'];
+          };
+        };
+      };
+    };
+    post?: never;
+    delete: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SessionAutomationView'];
+          };
+        };
+      };
+    };
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sessions/{id}/automation/preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SessionAutomationConfig'];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SessionAutomationView'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/sessions/{id}/automation/pause': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query: {
+          paused: boolean;
+        };
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SessionAutomationView'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/sessions/{id}/resize': {
     parameters: {
       query?: never;
@@ -4405,6 +4568,24 @@ export interface components {
       tailText: string;
       emptyMessage: string;
     };
+    AgentsPolicy: {
+      enabled: boolean;
+      allowYoloMode: boolean;
+      allowAutomationSchedules: boolean;
+      allowBench: boolean;
+      allowActionGraphs: boolean;
+      allowedProfiles: string[];
+      allowedWorkingDirectories: string[];
+    };
+    AiPolicy: {
+      voiceEnabled: boolean;
+      allowPersonalApiKeys: boolean;
+      allowPromptSuggestions: boolean;
+      allowedProviders: string[];
+      forcedEndpoints: {
+        [key: string]: string;
+      };
+    };
     ApiKeyInfoResponse: {
       id: string;
       name: string;
@@ -4454,6 +4635,31 @@ export interface components {
       attachments: components['schemas']['AppServerControlAttachmentReference'][];
       terminalReplay: components['schemas']['AppServerControlTerminalReplayStep'][];
     };
+    AuditPolicy: {
+      enabled: boolean;
+      logTerminalInput: boolean;
+      fileDirectory: null | string;
+      /** Format: int32 */
+      retentionDays: number;
+      /** Format: int32 */
+      maxFileSizeMb: number;
+      windowsEventLog: boolean;
+      stdoutJson: boolean;
+      syslogEndpoint: null | string;
+      allowUiAuditViewer: boolean;
+    };
+    AuthPolicy: {
+      mode: string;
+      allowLocalPasswordFallback: boolean;
+      allowApiKeys: boolean;
+      /** Format: int32 */
+      apiKeyMaxTtlDays: null | number;
+      /** Format: int32 */
+      sessionMaxLifetimeMinutes: null | number;
+      /** Format: int32 */
+      idleTimeoutMinutes: null | number;
+      oidc: components['schemas']['OidcPolicy'];
+    };
     AuthResponse: {
       success: boolean;
       error: null | string;
@@ -4466,6 +4672,7 @@ export interface components {
     BellStyleSetting: 'notification' | 'sound' | 'visual' | 'both' | 'off';
     BootstrapLoginResponse: {
       certificate: null | components['schemas']['CertificateInfoResponse'];
+      oidc: null | components['schemas']['OidcLoginStatusDto'];
     };
     BootstrapResponse: {
       auth: components['schemas']['AuthStatusResponse'];
@@ -4485,6 +4692,7 @@ export interface components {
       features: components['schemas']['FeatureFlags'];
       gitVersion: null | string;
       codeSigned: boolean;
+      policy: components['schemas']['EnterprisePolicyPublic'];
     };
     BrowserBatchRequest: {
       sessionId?: null | string;
@@ -4668,8 +4876,14 @@ export interface components {
       /** Format: date-time */
       expiresAtUtc: string;
     };
+    ClipboardPolicy: {
+      allowServerWrite: boolean;
+    };
     /** @enum {unknown} */
     ClipboardShortcutsSetting: 'auto' | 'windows' | 'unix';
+    ComputerUsePolicy: {
+      enabled: boolean;
+    };
     CreateApiKeyRequest: {
       name: string;
     };
@@ -4728,6 +4942,10 @@ export interface components {
     CursorInactiveStyleSetting: 'outline' | 'block' | 'bar' | 'underline' | 'none';
     /** @enum {unknown} */
     CursorStyleSetting: 'bar' | 'block' | 'underline';
+    DesktopPolicy: {
+      rdpEnabled: boolean;
+      vncEnabled: boolean;
+    };
     DirectoryEntry: {
       name: string;
       isDirectory: boolean;
@@ -4743,6 +4961,57 @@ export interface components {
       path: string;
       entries: components['schemas']['DirectoryEntry'][];
       visibility: components['schemas']['FileVisibilitySummary'];
+    };
+    ElevatedPolicy: {
+      enabled: boolean;
+      allowStoredSudoPassword: boolean;
+    };
+    EnterprisePolicy: {
+      /** Format: int32 */
+      schemaVersion: number;
+      enforced: boolean;
+      organizationName: null | string;
+      profileName: null | string;
+      policyVersion: null | string;
+      network: components['schemas']['NetworkPolicy'];
+      tls: components['schemas']['TlsPolicy'];
+      link: components['schemas']['LinkPolicy'];
+      auth: components['schemas']['AuthPolicy'];
+      share: components['schemas']['SharePolicy'];
+      agents: components['schemas']['AgentsPolicy'];
+      mcp: components['schemas']['McpPolicy'];
+      ai: components['schemas']['AiPolicy'];
+      computerUse: components['schemas']['ComputerUsePolicy'];
+      elevated: components['schemas']['ElevatedPolicy'];
+      desktop: components['schemas']['DesktopPolicy'];
+      mobileLab: components['schemas']['MobileLabPolicy'];
+      files: components['schemas']['FilesPolicy'];
+      clipboard: components['schemas']['ClipboardPolicy'];
+      webPreview: components['schemas']['WebPreviewPolicy'];
+      vault: components['schemas']['VaultPolicy'];
+      mods: components['schemas']['ModsPolicy'];
+      updates: components['schemas']['UpdatesPolicy'];
+      audit: components['schemas']['AuditPolicy'];
+    };
+    EnterprisePolicyPublic: {
+      isCorporateManaged: boolean;
+      organizationName: null | string;
+      profileName: null | string;
+      policyVersion: null | string;
+      source: string;
+      sourceDetail: null | string;
+      signatureVerified: boolean;
+      egressMode: string;
+      oidcEnabled: boolean;
+      oidcProviderName: null | string;
+      allowLocalPasswordFallback: boolean;
+      auditEnabled: boolean;
+      auditViewerEnabled: boolean;
+      disabledCapabilities: string[];
+      lockedSettings: {
+        [key: string]: string;
+      };
+      effectivePolicy: null | components['schemas']['EnterprisePolicy'];
     };
     FeatureFlags: {
       voiceChat: boolean;
@@ -4908,6 +5177,13 @@ export interface components {
       isGitRepo: boolean;
       ignoreAvailable: boolean;
     };
+    FilesPolicy: {
+      browserEnabled: boolean;
+      allowDownload: boolean;
+      allowUpload: boolean;
+      allowedRoots: string[];
+      blockedPathGlobs: string[];
+    };
     FirewallRuleStatusResponse: {
       supported: boolean;
       canManage: boolean;
@@ -4970,6 +5246,15 @@ export interface components {
       sessionId: null | string;
       direction: null | string;
       children: null | components['schemas']['LayoutNode'][];
+    };
+    LinkPolicy: {
+      enabled: boolean;
+      allowedServerUrls: string[];
+      allowedScopeIds: string[];
+      allowQrPairing: boolean;
+      allowPeerMcpDispatch: boolean;
+      allowIncomingTunnels: boolean;
+      allowOutgoingTunnels: boolean;
     };
     LocalUpdateInfo: {
       available: boolean;
@@ -5049,6 +5334,13 @@ export interface components {
       repeatEveryUnit: string;
       schedule: components['schemas']['ManagerBarScheduleEntry'][];
     };
+    McpPolicy: {
+      enabled: boolean;
+      allowCrossSessionControl: boolean;
+      allowWorkflowScripts: boolean;
+      allowedTools: string[];
+      disabledTools: string[];
+    };
     MidTermSettingsPublic: {
       defaultShell: null | components['schemas']['ShellType'];
       /** Format: int32 */
@@ -5064,8 +5356,8 @@ export interface components {
       agentCodeFontFamily: string;
       showAgentMessageTimestamps: boolean;
       showAgentTechnicalDetails: boolean;
-      agentWarmPoolEnabled: boolean;
       acpPromptSuggestionsViaAir: boolean;
+      enableBench: boolean;
       /** Format: int32 */
       toolCallOutputLines: number;
       /** Format: int32 */
@@ -5099,6 +5391,7 @@ export interface components {
       terminalColorScheme: string;
       terminalColorSchemes: components['schemas']['TerminalColorSchemeDefinition'][];
       backgroundImageEnabled: boolean;
+      backgroundImagePreset: string;
       hideBackgroundImageOnMobile: boolean;
       backgroundImageFileName: null | string;
       /** Format: int64 */
@@ -5114,6 +5407,7 @@ export interface components {
       terminalTransparency: null | number;
       /** Format: int32 */
       terminalCellBackgroundTransparency: null | number;
+      onboardingCompleted: boolean;
       tabTitleMode: components['schemas']['TabTitleModeSetting'];
       /** Format: double */
       minimumContrastRatio: number;
@@ -5136,6 +5430,7 @@ export interface components {
       scrollbackProtection: boolean;
       mobileKineticTerminalScroll: boolean;
       mobileDenseTerminalMode: boolean;
+      mobilePictureInPicture: boolean;
       keepSystemAwakeWithActiveSessions: boolean;
       runtimePriorityClass: string;
       resumeMode: components['schemas']['TerminalResumeModeSetting'];
@@ -5169,6 +5464,15 @@ export interface components {
       authenticationEnabled: boolean;
       certificatePath: null | string;
     };
+    MobileLabPolicy: {
+      enabled: boolean;
+    };
+    ModsPolicy: {
+      enabled: boolean;
+      allowScriptMods: boolean;
+      allowRemoteAssetFetch: boolean;
+      allowedModIds: string[];
+    };
     NetworkEndpointInfo: {
       name: string;
       url: string;
@@ -5177,8 +5481,34 @@ export interface components {
       name: string;
       ip: string;
     };
+    NetworkPolicy: {
+      egressMode: string;
+      forcedBindAddress: null | string;
+      /** Format: int32 */
+      forcedPort: null | number;
+      allowFirewallMutation: boolean;
+      allowedEgressHosts: string[];
+      forcedProxyUrl: null | string;
+    };
     /** @enum {unknown} */
     NotificationPrioritySetting: 'normal' | 'important';
+    OidcLoginStatusDto: {
+      enabled: boolean;
+      providerName: null | string;
+      organizationName: null | string;
+      allowLocalPasswordFallback: boolean;
+    };
+    OidcPolicy: {
+      providerName: null | string;
+      issuerUrl: null | string;
+      clientId: null | string;
+      clientSecretEnvVar: null | string;
+      redirectUri: null | string;
+      scopes: string[];
+      groupClaimName: string;
+      allowedGroups: string[];
+      allowedEmails: string[];
+    };
     PathsResponse: {
       settingsFile: string;
       secretsFile: string;
@@ -5260,6 +5590,42 @@ export interface components {
       attentionCount: number;
       sessions: components['schemas']['SessionAttentionItem'][];
     };
+    SessionAutomationConfig: {
+      prompt: string;
+      schedule: string;
+      /** Format: int32 */
+      intervalMinutes: number;
+      dailyTimes: string[];
+      cron: string;
+      /** Format: int32 */
+      jitterMinutes: number;
+      quietFrom: null | string;
+      quietUntil: null | string;
+      /** Format: int32 */
+      queueLimit: number;
+      /** Format: int32 */
+      runLimit: null | number;
+    };
+    SessionAutomationStatus: {
+      paused: boolean;
+      /** Format: date-time */
+      nextRunAt: null | string;
+      /** Format: date-time */
+      lastRunAt: null | string;
+      /** Format: int64 */
+      runs: number;
+      /** Format: int32 */
+      queued: number;
+      /** Format: int64 */
+      dropped: number;
+    };
+    SessionAutomationView: {
+      timeZone: string;
+      /** Format: date-time */
+      hostTime: string;
+      config: null | components['schemas']['SessionAutomationConfig'];
+      status: null | components['schemas']['SessionAutomationStatus'];
+    };
     SessionBellEvent: {
       /** Format: date-time */
       timestamp: string;
@@ -5310,6 +5676,7 @@ export interface components {
       isAdHoc: boolean;
       agentControlled: boolean;
       appServerControlOnly: boolean;
+      automation: null | components['schemas']['SessionAutomationStatus'];
       profileHint: null | string;
       appServerControlResumeThreadId: null | string;
       hasAppServerControlHistory: boolean;
@@ -5429,6 +5796,12 @@ export interface components {
       trustPageUrl: string;
       /** Format: int32 */
       port: number;
+    };
+    SharePolicy: {
+      enabled: boolean;
+      allowInteractive: boolean;
+      /** Format: int32 */
+      maxGrantMinutes: null | number;
     };
     ShellInfoDto: {
       type: string;
@@ -5565,7 +5938,15 @@ export interface components {
       recoveryFailed: number;
     };
     /** @enum {unknown} */
-    ThemeSetting: 'dark' | 'light' | 'solarizedDark' | 'solarizedLight';
+    ThemeSetting: 'dark' | 'dim' | 'light' | 'solarizedDark' | 'solarizedLight';
+    TlsPolicy: {
+      certificateSource: string;
+      certificateThumbprint: null | string;
+      certificateFilePath: null | string;
+      certificateKeyFilePath: null | string;
+      allowSelfSignedGeneration: boolean;
+      minTlsVersion: string;
+    };
     TtyHostInfo: {
       version: null | string;
       expected: null | string;
@@ -5601,6 +5982,12 @@ export interface components {
     };
     /** @enum {unknown} */
     UpdateType: 'none' | 'webOnly' | 'full';
+    UpdatesPolicy: {
+      mode: string;
+      allowedChannels: string[];
+      mirrorUrl: null | string;
+      allowHarnessAutoUpdate: boolean;
+    };
     UserInfo: {
       username: string;
       sid: null | string;
@@ -5608,6 +5995,9 @@ export interface components {
       uid: null | number;
       /** Format: int32 */
       gid: null | number;
+    };
+    VaultPolicy: {
+      enabled: boolean;
     };
     VersionManifest: {
       web: string;
@@ -5652,6 +6042,11 @@ export interface components {
     WebPreviewCookiesResponse: {
       header: string;
       cookies: components['schemas']['WebPreviewCookieInfo'][];
+    };
+    WebPreviewPolicy: {
+      enabled: boolean;
+      loopbackOnly: boolean;
+      allowedTargetPorts: number[];
     };
     WebPreviewProxyLogEntry: {
       /** Format: int32 */

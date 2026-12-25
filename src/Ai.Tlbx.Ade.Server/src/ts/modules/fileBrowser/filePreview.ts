@@ -13,6 +13,7 @@ import type { FileTreeEntry } from './treeApi';
 import { escapeHtml } from '../../utils';
 import {
   formatSize,
+  isImageFile,
   formatViewerHeaderSubtitle,
   buildViewUrl,
   createLineNumberedViewer,
@@ -24,6 +25,7 @@ import {
   loadBinaryPreviewPage,
   resolveFilePreviewKind,
 } from '../fileViewer/shared';
+import { treeImagePaths, selectTreeImage } from './treeView';
 import { createImageView } from '../fileViewer/imageView';
 import { FileEditState, releaseFileEdits, trackFileEdits } from '../fileViewer/editState';
 import { checkFilePath } from '../fileViewer/navigationApi';
@@ -201,6 +203,13 @@ function appendPreviewFileActions(
     </svg>`,
   );
   copyBtn.addEventListener('click', () => {
+    const imageCopy = actions
+      .closest('.preview-text-shell')
+      ?.querySelector<HTMLButtonElement>('.file-viewer-image-copy');
+    if (imageCopy) {
+      imageCopy.click();
+      return;
+    }
     void copyFileToClipboard({
       path: entry.fullPath,
       sessionId,
@@ -261,7 +270,7 @@ export function renderPreview(
     return;
   }
 
-  if (entry.isText == null) {
+  if (entry.isText == null && !isImageFile(entry.name, entry.mimeType ?? undefined)) {
     container.textContent = t('fileViewer.loading');
     void checkFilePath(load).then((info) => {
       if (!load.isActive()) return;
@@ -269,6 +278,7 @@ export function renderPreview(
         container.textContent = t('fileViewer.fileNotFound');
         return;
       }
+      container.replaceChildren();
       showPreview(container, { ...entry, ...info }, sessionId, load);
     });
     return;
@@ -289,7 +299,17 @@ function showPreview(
   if (previewKind === 'image') {
     const { shell, body, actions } = createPreviewShell(entry);
     appendPreviewFileActions(actions, entry, sessionId);
-    body.appendChild(createImageView(viewUrl, entry.name));
+    body.appendChild(
+      createImageView(
+        viewUrl,
+        entry.name,
+        load,
+        treeImagePaths(sessionId, entry.fullPath),
+        (path) => {
+          selectTreeImage(sessionId, path);
+        },
+      ),
+    );
     container.appendChild(shell);
     return;
   }

@@ -50,6 +50,19 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime
         }
     }
 
+    private void ApplyClaudeContext(JsonElement root)
+    {
+        if (Traverse(root, "context") is not { ValueKind: JsonValueKind.Object } context) return;
+        var window = ReadClaudeUsageCount(context, "windowTokens");
+        var used = ReadClaudeUsageCount(context, "usedTokens");
+        if (window is not > 0) return;
+        var usage = _usage?.Clone() ?? new AppServerControlUsageSummary();
+        // A turn result carries the model's own window, which this readback can report smaller.
+        if (usage.InputTokens is null) usage.ContextWindowTokens = window;
+        if (used is > 0 && (_activeTurnId is null || usage.ContextUsedTokens is null)) usage.ContextUsedTokens = used;
+        _usage = usage;
+    }
+
     private void UpdateClaudeResultUsage(JsonElement root, string rawLine)
     {
         lock (_usageSync)

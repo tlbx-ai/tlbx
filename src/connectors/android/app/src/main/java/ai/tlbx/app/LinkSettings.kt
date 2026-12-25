@@ -37,6 +37,22 @@ internal class LinkSettings(private val host: MainActivity) : AppViews(host) {
                     }
                 }, 8)
                 item(text(R.string.lock_detail, 14, secondary))
+                val graceOptions = intArrayOf(0, 60, 300, 900)
+                fun graceLabel(sec: Int) = when (sec) {
+                    0 -> string(R.string.grace_immediate)
+                    300 -> string(R.string.grace_5m)
+                    900 -> string(R.string.grace_15m)
+                    else -> string(R.string.grace_1m)
+                }
+                val graceBtn = button(R.string.lock_grace, plain = true) {}
+                graceBtn.text = "${string(R.string.lock_grace)}: ${graceLabel(host.store.lockGraceSeconds)}"
+                graceBtn.setOnClickListener {
+                    val idx = graceOptions.indexOf(host.store.lockGraceSeconds).let { if (it < 0) 1 else it }
+                    val next = graceOptions[(idx + 1) % graceOptions.size]
+                    host.store.lockGraceSeconds = next
+                    graceBtn.text = "${string(R.string.lock_grace)}: ${graceLabel(next)}"
+                }
+                item(graceBtn, 4)
                 if (host.bridge.canRevoke) {
                     item(button(R.string.revoke_ai, plain = true) { host.bridge.revoke() }, 6)
                 }

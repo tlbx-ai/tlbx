@@ -28,7 +28,29 @@ internal sealed class UsageLedgerRecord
     public decimal CostUsd { get; set; }
     public bool CostEstimated { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CounterScope { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public UsageCounterTotals? Totals { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<UsageLedgerQuotaEntry>? Quotas { get; set; }
+}
+
+internal sealed class UsageCounterTotals
+{
+    public long InputTokens { get; set; }
+    public long OutputTokens { get; set; }
+    public long CachedReadTokens { get; set; }
+    public long ReasoningTokens { get; set; }
+    public decimal CostUsd { get; set; }
+
+    public void RaiseTo(UsageCounterTotals other)
+    {
+        InputTokens = Math.Max(InputTokens, other.InputTokens);
+        OutputTokens = Math.Max(OutputTokens, other.OutputTokens);
+        CachedReadTokens = Math.Max(CachedReadTokens, other.CachedReadTokens);
+        ReasoningTokens = Math.Max(ReasoningTokens, other.ReasoningTokens);
+        CostUsd = Math.Max(CostUsd, other.CostUsd);
+    }
 }
 
 internal sealed class UsageLedgerQuotaEntry
@@ -58,17 +80,8 @@ public sealed class UsageHistoryService
     private readonly string _filePath;
     private readonly Lock _lock = new();
     private readonly List<UsageLedgerRecord> _records = [];
-    private readonly Dictionary<string, SessionWatermark> _watermarks = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, UsageCounterTotals> _watermarks = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _lastQuotaRecordedByProvider = new(StringComparer.OrdinalIgnoreCase);
-
-    private sealed class SessionWatermark
-    {
-        public long InputTokens;
-        public long OutputTokens;
-        public long CachedReadTokens;
-        public long ReasoningTokens;
-        public decimal CostUsd;
-    }
 
     public UsageHistoryService(SettingsService settingsService)
         : this(Path.Combine(settingsService.SettingsDirectory, "usage-history.jsonl"))
@@ -88,15 +101,14 @@ public sealed class UsageHistoryService
         string? model,
         string? workingDirectory,
         string? topic,
-        AppServerControlUsageSummary? usage)
+        AppServerControlUsageSummary? usage,
+        string? counterScope = null)
     {
         if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(provider) || usage is null)
             return;
 
         var normalizedProvider = provider.Trim().ToLowerInvariant();
-        var watermarkKey = !string.IsNullOrWhiteSpace(nativeThreadId)
-            ? $"{normalizedProvider}:{nativeThreadId.Trim()}"
-            : $"{normalizedProvider}:session:{sessionId.Trim()}";
+        var watermarkKey = GetWatermarkKey(normalizedProvider, nativeThreadId, sessionId, null);
 
         var curInput = Math.Max(0L, usage.InputTokens ?? 0L);
         var curOutput = Math.Max(0L, usage.OutputTokens ?? 0L);
@@ -112,11 +124,10 @@ public sealed class UsageHistoryService
 
         lock (_lock)
         {
-            if (!_watermarks.TryGetValue(watermarkKey, out var wm))
-            {
-                wm = new SessionWatermark();
-                _watermarks[watermarkKey] = wm;
-            }
+            var hasCounters = curInput > 0 || curOutput > 0 || curCached > 0 || curReasoning > 0 || curNativeCost > 0m;
+            var wm = hasCounters
+                ? GetWatermark(watermarkKey, counterScope, curInput, curOutput)
+                : new UsageCounterTotals();
 
             var dInput = curInput > wm.InputTokens ? curInput - wm.InputTokens : 0L;
             var dOutput = curOutput > wm.OutputTokens ? curOutput - wm.OutputTokens : 0L;
@@ -124,11 +135,14 @@ public sealed class UsageHistoryService
             var dReasoning = curReasoning > wm.ReasoningTokens ? curReasoning - wm.ReasoningTokens : 0L;
             var dCost = curNativeCost > wm.CostUsd ? curNativeCost - wm.CostUsd : 0m;
 
-            wm.InputTokens = Math.Max(wm.InputTokens, curInput);
-            wm.OutputTokens = Math.Max(wm.OutputTokens, curOutput);
-            wm.CachedReadTokens = Math.Max(wm.CachedReadTokens, curCached);
-            wm.ReasoningTokens = Math.Max(wm.ReasoningTokens, curReasoning);
-            wm.CostUsd = Math.Max(wm.CostUsd, curNativeCost);
+            wm.RaiseTo(new UsageCounterTotals
+            {
+                InputTokens = curInput,
+                OutputTokens = curOutput,
+                CachedReadTokens = curCached,
+                ReasoningTokens = curReasoning,
+                CostUsd = curNativeCost
+            });
 
             var hasTokenDelta = dInput > 0 || dOutput > 0 || dCached > 0 || dReasoning > 0 || dCost > 0m;
 
@@ -185,6 +199,17 @@ public sealed class UsageHistoryService
                 ReasoningTokens = dReasoning,
                 CostUsd = Math.Round(dCost, 6),
                 CostEstimated = costEstimated,
+                CounterScope = counterScope,
+                Totals = hasCounters
+                    ? new UsageCounterTotals
+                    {
+                        InputTokens = wm.InputTokens,
+                        OutputTokens = wm.OutputTokens,
+                        CachedReadTokens = wm.CachedReadTokens,
+                        ReasoningTokens = wm.ReasoningTokens,
+                        CostUsd = wm.CostUsd
+                    }
+                    : null,
                 Quotas = quotas
             };
 
@@ -444,6 +469,68 @@ public sealed class UsageHistoryService
         return (input * inRate + (output + reasoning) * outRate + cachedRead * cacheRate) / 1_000_000m;
     }
 
+    private static string GetWatermarkKey(string provider, string? threadId, string sessionId, string? counterScope)
+    {
+        var key = string.IsNullOrWhiteSpace(threadId)
+            ? $"{provider}:session:{sessionId.Trim()}"
+            : $"{provider}:{threadId.Trim()}";
+        return counterScope is null ? key : $"{key}@{counterScope}";
+    }
+
+    private UsageCounterTotals GetWatermark(string key, string? counterScope, long input, long output)
+    {
+        var scopedKey = counterScope is null ? key : $"{key}@{counterScope}";
+        if (_watermarks.TryGetValue(scopedKey, out var watermark)) return watermark;
+        // Records written before counter scopes existed still cover a process that has kept running.
+        if (counterScope is null || !_watermarks.Remove(key, out watermark) ||
+            input < watermark.InputTokens || output < watermark.OutputTokens)
+            watermark = new UsageCounterTotals();
+        _watermarks[scopedKey] = watermark;
+        return watermark;
+    }
+
+    private void RestoreWatermark(UsageLedgerRecord record)
+    {
+        var key = GetWatermarkKey(record.Provider, record.ThreadId, record.SessionId, record.CounterScope);
+        if (!_watermarks.TryGetValue(key, out var watermark))
+            _watermarks[key] = watermark = new UsageCounterTotals();
+        if (record.Totals is { } totals)
+        {
+            watermark.RaiseTo(totals);
+            return;
+        }
+
+        RemoveRepeatedTotal(record, watermark);
+        watermark.InputTokens += record.InputTokens;
+        watermark.OutputTokens += record.OutputTokens;
+        watermark.CachedReadTokens += record.CachedReadTokens;
+        watermark.ReasoningTokens += record.ReasoningTokens;
+        if (!record.CostEstimated) watermark.CostUsd += record.CostUsd;
+    }
+
+    // Before records carried totals, each server restart booked the whole conversation again.
+    // Codex reports per model call, so an input beyond any context window is such a repeat
+    // plus the usage since the previous record.
+    private static void RemoveRepeatedTotal(UsageLedgerRecord record, UsageCounterTotals previous)
+    {
+        const long maxCodexCallInput = 2_000_000;
+        if (previous.InputTokens <= 0) return;
+        var input = record.InputTokens - previous.InputTokens;
+        var output = record.OutputTokens - previous.OutputTokens;
+        var cached = record.CachedReadTokens - previous.CachedReadTokens;
+        var reasoning = record.ReasoningTokens - previous.ReasoningTokens;
+        var isExactRepeat = input == 0 && output == 0 && cached == 0 && reasoning == 0;
+        var isCodexRepeat = record.Provider == "codex" && record.InputTokens > maxCodexCallInput &&
+            input >= 0 && output >= 0 && cached >= 0 && reasoning >= 0;
+        if (!isExactRepeat && !isCodexRepeat) return;
+
+        record.CostUsd = Math.Round(record.CostUsd * input / record.InputTokens, 6);
+        record.InputTokens = input;
+        record.OutputTokens = output;
+        record.CachedReadTokens = cached;
+        record.ReasoningTokens = reasoning;
+    }
+
     private void LoadFromDisk()
     {
         if (!File.Exists(_filePath)) return;
@@ -461,6 +548,7 @@ public sealed class UsageHistoryService
                     {
                         var record = JsonSerializer.Deserialize(line, UsageHistoryJsonContext.Default.UsageLedgerRecord);
                         if (record is null) continue;
+                        RestoreWatermark(record);
                         if (record.Ts < cutoff)
                         {
                             pruned = true;

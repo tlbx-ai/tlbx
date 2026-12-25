@@ -27,6 +27,7 @@ internal sealed partial class ClaudeAppServerControlAgentRuntime
             AppServerControlUsageSummary usage;
             lock (_usageSync)
             {
+                ApplyClaudeContext(response);
                 usage = _usage?.Clone() ?? new();
                 var account = response.TryGetProperty("account", out var a) ? a : default;
                 usage.AccountLabel = GetString(account, "email") ?? GetString(account, "apiProvider");

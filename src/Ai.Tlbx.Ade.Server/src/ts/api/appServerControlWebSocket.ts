@@ -18,6 +18,7 @@ import { NativeHistoryDecoder } from './nativeHistoryDecoder';
 import { AppServerControlHttpError } from './errors';
 import { ReconnectController } from '../utils/reconnect';
 import { createWsUrl } from '../utils/websocket';
+import { socketProgressTimeoutMs } from '../modules/comms/socketReadiness';
 import { handleAuthenticatedWebSocketClose } from '../modules/auth/sessionLifetime';
 
 type AppServerControlWsRequestAction =
@@ -521,22 +522,25 @@ async function ensureConnected(): Promise<void> {
     connectReject = reject;
     const socket = new WebSocket(createWsUrl('/ws/app-server-control'), 'tlbx-history-ach1');
     ws = socket;
-    connectTimeout = globalThis.setTimeout(() => {
-      if (generation !== connectionGeneration || ws !== socket) {
-        return;
-      }
+    connectTimeout = globalThis.setTimeout(
+      () => {
+        if (generation !== connectionGeneration || ws !== socket) {
+          return;
+        }
 
-      ws = null;
-      closeSupersededSocket(socket);
-      rejectConnectAttempt(
-        createAppServerControlWsError('AppServerControl WebSocket connection timed out.'),
-      );
-      if (subscriptions.size > 0) {
-        reconnect.schedule(() => {
-          void ensureConnected().catch(() => {});
-        });
-      }
-    }, APP_SERVER_CONTROL_CONNECT_TIMEOUT_MS);
+        ws = null;
+        closeSupersededSocket(socket);
+        rejectConnectAttempt(
+          createAppServerControlWsError('AppServerControl WebSocket connection timed out.'),
+        );
+        if (subscriptions.size > 0) {
+          reconnect.schedule(() => {
+            void ensureConnected().catch(() => {});
+          });
+        }
+      },
+      Math.max(APP_SERVER_CONTROL_CONNECT_TIMEOUT_MS, socketProgressTimeoutMs()),
+    );
 
     socket.onopen = () => {
       if (generation !== connectionGeneration || ws !== socket) {

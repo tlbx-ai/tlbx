@@ -8,7 +8,7 @@ final class AppLock {
     private var cover: UIWindow?
     private var pending = false
     private var onAccess: (() -> Void)?
-    private var locked = UserDefaults.standard.bool(forKey: AppLock.key)
+    private(set) var locked = UserDefaults.standard.bool(forKey: AppLock.key)
     private var backgroundedAt: Date?
 
     private static var graceSeconds: TimeInterval {

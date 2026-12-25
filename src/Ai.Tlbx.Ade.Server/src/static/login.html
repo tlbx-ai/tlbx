@@ -18,6 +18,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="tlbx" />
+    <script src="/js/appRefreshBootstrap.js?v=__MIDTERM_ASSET_VERSION__"></script>
 
     <link rel="stylesheet" href="/css/app.css?v=__MIDTERM_ASSET_VERSION__" />
 </head>
@@ -52,6 +53,13 @@
                 Before entering your password, compare the SHA-256 fingerprint in your browser’s certificate viewer with the fingerprint obtained directly from this host or its administrator over a trusted channel. A fingerprint displayed by this page alone does not verify the connection.
             </div>
         </div>
+
+            <div id="oidc-login-section" class="oidc-login-section hidden">
+                <a id="oidc-login-btn" href="/api/auth/oidc/login" class="login-btn oidc-login-btn" data-i18n="auth.signInWithSso">Sign in with SSO</a>
+                <div id="oidc-login-divider" class="oidc-login-divider hidden">
+                    <span data-i18n="auth.or">or</span>
+                </div>
+            </div>
 
             <form id="login-form" class="login-form" method="post">
                 <input type="text" name="username" autocomplete="username" tabindex="-1" style="position:absolute;left:-9999px;opacity:0" aria-hidden="true" />

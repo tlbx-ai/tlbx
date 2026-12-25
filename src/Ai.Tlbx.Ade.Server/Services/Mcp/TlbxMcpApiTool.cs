@@ -33,8 +33,8 @@ internal sealed class TlbxMcpApiTool : McpServerTool
             InputSchema = JsonSerializer.SerializeToElement(operation.BuildSchema(), McpJsonContext.Default.JsonObject),
             Annotations = new ToolAnnotations
             {
-                ReadOnlyHint = operation.Method == "GET",
-                DestructiveHint = operation.Method == "DELETE",
+                ReadOnlyHint = operation.Method == "GET" || operation.Name == "bench_read",
+                DestructiveHint = operation.Method == "DELETE" || operation.Name == "bench_write",
                 OpenWorldHint = operation.OpenWorld
             }
         };

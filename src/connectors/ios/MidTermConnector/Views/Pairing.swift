@@ -16,7 +16,7 @@ struct Pairing: View {
             Form {
                 Section("How to connect") {
                     Text(
-                        "Open lnk.tlbx.ai on a signed-in device → Pair Device, or scan a pairing QR code / paste a pairing token below."
+                        "Open lnk.tlbx.ai in a signed-in browser → + Add Browser / App, then scan the QR code or paste a pairing token / Recovery Kit."
                     )
                     Link("Set up tlbx", destination: TlbxApp.supportURL)
                 }
@@ -43,11 +43,11 @@ struct Pairing: View {
                             "Open Settings",
                             destination: URL(string: UIApplication.openSettingsURLString)!)
                     }
-                    SecureField("Paste pairing token or code", text: $key)
+                    SecureField("Pairing token or Recovery Kit", text: $key)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                         .onChange(of: key) { _ in failed = false }
                     if failed {
-                        Text("Pairing token expired or invalid. Generate a fresh code on lnk.tlbx.ai.")
+                        Text("Couldn’t connect. Get a new pairing token on lnk.tlbx.ai or check your Recovery Kit.")
                             .foregroundStyle(.orange)
                     }
                 }
@@ -56,6 +56,11 @@ struct Pairing: View {
                         let token = key.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard let scope = valid(token), let controller = model.controller else {
                             failed = true
+                            return
+                        }
+                        if scope == "__link_url__" {
+                            controller.openPairingURL(token)
+                            dismiss()
                             return
                         }
                         busy = true
@@ -79,7 +84,7 @@ struct Pairing: View {
             }
             .disabled(busy)
             .interactiveDismissDisabled(busy)
-            .navigationTitle("Connect a computer")
+            .navigationTitle("Connect to a Scope")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -91,8 +96,14 @@ struct Pairing: View {
                     Scanner { value in
                         scanning = false
                         if let value {
-                            key = value
-                            failed = valid(value) == nil
+                            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if valid(trimmed) == "__link_url__", let controller = model.controller {
+                                controller.openPairingURL(trimmed)
+                                dismiss()
+                            } else {
+                                key = trimmed
+                                failed = valid(trimmed) == nil
+                            }
                         } else {
                             cameraError = true
                         }
@@ -109,7 +120,8 @@ struct Pairing: View {
         }
     }
 
-    // Only allow browser invitations for the configured origin. Link verifies the signed grant.
+    // Accept compact Link v3 pairing/courier QR URLs (/c/... or /p/...), Recovery Kits (tlbx-s3-...),
+    // and legacy browser invitations (tlbx-i3-...) for the configured origin.
     private func valid(_ token: String) -> String? {
         func object(_ value: String) -> [String: Any]? {
             var b64 = value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(
@@ -118,7 +130,23 @@ struct Pairing: View {
             guard let data = Data(base64Encoded: b64) else { return nil }
             return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         }
-        guard token.count < 16384, token.hasPrefix("tlbx-i3-"),
+        guard token.count < 16384 else { return nil }
+        if token.lowercased().hasPrefix("https://"),
+            let url = URL(string: token),
+            let origin = model.controller?.origin,
+            origin.allows(url, workspace: false),
+            url.path.hasPrefix("/c/") || url.path.hasPrefix("/p/")
+        {
+            return "__link_url__"
+        }
+        if token.hasPrefix("tlbx-s3-"),
+            let payload = object(String(token.dropFirst(8))), payload["v"] as? Int == 3,
+            let origin = payload["origin"] as? String,
+            origin == model.controller?.origin.url.absoluteString
+        {
+            return payload["scopeId"] as? String
+        }
+        guard token.hasPrefix("tlbx-i3-"),
             let payload = object(String(token.dropFirst(8))), payload["v"] as? Int == 3,
             let origin = payload["origin"] as? String,
             origin == model.controller?.origin.url.absoluteString,

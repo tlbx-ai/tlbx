@@ -27,6 +27,13 @@ import {
   type DesktopProtocol,
   type SidebarRemotePeer,
 } from './remotePeersState';
+import {
+  formatRdpSettingsSummary,
+  loadRdpSettings,
+  saveRdpSettings,
+  type RdpColorDepth,
+  type RdpSessionSettings,
+} from './rdpSettings';
 import { promptVncVault, vncProfile } from './vncVault';
 
 export interface DesktopLogin {
@@ -38,6 +45,8 @@ export interface DesktopConnectedControls {
   ctrlAltDel?: () => void;
   resize?: () => void;
   updateVisibility?: () => void;
+  isAudioMuted?: () => boolean;
+  toggleAudioMute?: () => void;
 }
 
 export type DesktopClient = (options: {
@@ -220,6 +229,17 @@ export function addDesktopActions(
     return;
   }
   if (entry.controls?.ctrlAltDel) action('Ctrl+Alt+Del', entry.controls.ctrlAltDel);
+  if (entry.controls?.toggleAudioMute) {
+    const muted = entry.controls.isAudioMuted?.() ?? false;
+    action(muted ? 'Unmute Audio' : 'Mute Audio', () => {
+      entry.controls?.toggleAudioMute?.();
+    });
+  }
+  if (entry.protocol === 'rdp') {
+    action('RDP Settings…', () => {
+      openRdpSettingsOverlay(entry);
+    });
+  }
   action(t(entry.connected ? 'desktop.reconnect' : 'actionGraphs.connect'), entry.reconnect);
   if (entry.resolution) {
     action(
@@ -276,6 +296,133 @@ function focusDesktop(entry: DesktopEntry): void {
   });
 }
 
+function buildRdpOptionsEditor(
+  initial: RdpSessionSettings,
+  onChange: (next: RdpSessionSettings) => void,
+): { container: HTMLElement; read: () => RdpSessionSettings } {
+  const container = document.createElement('div');
+  container.className = 'desktop-rdp-fields';
+
+  const colorRow = document.createElement('label');
+  colorRow.className = 'desktop-rdp-field';
+  const colorLabel = document.createElement('span');
+  colorLabel.textContent = 'Color depth';
+  const colorSelect = document.createElement('select');
+  colorSelect.setAttribute('aria-label', 'Color depth');
+  for (const bpp of [16, 24, 32] as const) {
+    const opt = document.createElement('option');
+    opt.value = String(bpp);
+    opt.textContent =
+      bpp === 16 ? '16-bit (lowest bandwidth)' : bpp === 24 ? '24-bit (balanced)' : '32-bit (full)';
+    opt.selected = initial.colorDepth === bpp;
+    colorSelect.append(opt);
+  }
+  colorRow.append(colorLabel, colorSelect);
+  container.append(colorRow);
+
+  const checksWrap = document.createElement('div');
+  checksWrap.className = 'desktop-rdp-checks';
+
+  const makeCheck = (labelText: string, checked: boolean): HTMLInputElement => {
+    const row = document.createElement('label');
+    row.className = 'desktop-remember';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = checked;
+    row.append(input, labelText);
+    checksWrap.append(row);
+    return input;
+  };
+
+  const animationsInput = makeCheck('UI animations & window drag', initial.animations);
+  const wallpaperInput = makeCheck('Desktop wallpaper', initial.wallpaper);
+  const fontSmoothingInput = makeCheck('Font smoothing (ClearType)', initial.fontSmoothing);
+  const h264Input = makeCheck('H.264 video acceleration', initial.h264);
+  const audioInput = makeCheck('Audio playback (remote → browser)', initial.audioPlayback);
+  container.append(checksWrap);
+
+  const micHint = document.createElement('div');
+  micHint.className = 'desktop-rdp-hint';
+  micHint.textContent = 'Microphone input is not yet supported by IronRDP web.';
+  container.append(micHint);
+
+  const read = (): RdpSessionSettings => {
+    const parsedDepth = Number(colorSelect.value);
+    const colorDepth: RdpColorDepth =
+      parsedDepth === 16 || parsedDepth === 24 || parsedDepth === 32 ? parsedDepth : 24;
+    return {
+      colorDepth,
+      animations: animationsInput.checked,
+      wallpaper: wallpaperInput.checked,
+      fontSmoothing: fontSmoothingInput.checked,
+      h264: h264Input.checked,
+      audioPlayback: audioInput.checked,
+    };
+  };
+
+  const emit = (): void => {
+    onChange(read());
+  };
+  colorSelect.onchange = emit;
+  animationsInput.onchange = emit;
+  wallpaperInput.onchange = emit;
+  fontSmoothingInput.onchange = emit;
+  h264Input.onchange = emit;
+  audioInput.onchange = emit;
+
+  return { container, read };
+}
+
+function openRdpSettingsOverlay(entry: DesktopEntry): void {
+  entry.stage.querySelector('.desktop-rdp-settings-form')?.remove();
+
+  const form = document.createElement('form');
+  form.className = 'desktop-login desktop-rdp-settings-form';
+  form.onkeydown = (event) => {
+    event.stopPropagation();
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      form.remove();
+      focusDesktop(entry);
+    }
+  };
+
+  const heading = document.createElement('div');
+  heading.className = 'desktop-login-title';
+  heading.textContent = 'RDP Session Settings';
+  form.append(heading);
+
+  const editor = buildRdpOptionsEditor(loadRdpSettings(), () => {});
+  form.append(editor.container);
+
+  const actions = document.createElement('div');
+  actions.className = 'desktop-rdp-settings-actions';
+  const cancelBtn = makeButton(t('dialog.cancel'), () => {
+    form.remove();
+    focusDesktop(entry);
+  });
+  const applyBtn = document.createElement('button');
+  applyBtn.type = 'submit';
+  applyBtn.className = 'desktop-login-submit';
+  applyBtn.textContent = entry.connected ? 'Save & Reconnect' : 'Save';
+  actions.append(cancelBtn, applyBtn);
+  form.append(actions);
+
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    saveRdpSettings(editor.read());
+    form.remove();
+    if (entry.connected) {
+      entry.reconnect();
+    } else {
+      focusDesktop(entry);
+    }
+  };
+
+  entry.stage.append(form);
+  applyBtn.focus();
+}
+
 function requestLogin(
   stage: HTMLElement,
   title: string,
@@ -283,6 +430,7 @@ function requestLogin(
   signal: AbortSignal,
   cancel: () => void,
   saveLabel?: string,
+  includeRdpOptions = false,
 ): Promise<{ login: DesktopLogin; remember: boolean }> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -330,6 +478,19 @@ function requestLogin(
       label.className = 'desktop-remember';
       label.append(remember, saveLabel);
       form.append(label);
+    }
+    if (includeRdpOptions) {
+      const currentSettings = loadRdpSettings();
+      const details = document.createElement('details');
+      details.className = 'desktop-rdp-options';
+      const summary = document.createElement('summary');
+      summary.textContent = `Display & Audio · ${formatRdpSettingsSummary(currentSettings)}`;
+      const editor = buildRdpOptionsEditor(currentSettings, (next) => {
+        const saved = saveRdpSettings(next);
+        summary.textContent = `Display & Audio · ${formatRdpSettingsSummary(saved)}`;
+      });
+      details.append(summary, editor.container);
+      form.append(details);
     }
     form.append(submit);
 
@@ -527,6 +688,8 @@ function createDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol): Desk
                   user ? 'User or DOMAIN\\User' : null,
                   signal,
                   close,
+                  undefined,
+                  true,
                 )
               : await requestVncLogin(stage, peer, user, signal, close);
           signal.throwIfAborted();

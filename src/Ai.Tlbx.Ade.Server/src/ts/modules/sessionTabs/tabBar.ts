@@ -126,6 +126,7 @@ interface GitRepoActionHandlers {
 }
 
 const gitChipModels = new WeakMap<HTMLElement, Pick<GitIndicatorViewModel, 'repoRoot'> | null>();
+const GIT_CHIP_MIN_WIDTH_PX = 72;
 const gitIndicatorResizeObservers = new WeakMap<HTMLElement, ResizeObserver>();
 const pendingGitIndicatorOverflowSyncs = new WeakSet<HTMLElement>();
 let gitRepoActionHandlers: GitRepoActionHandlers = {};
@@ -414,7 +415,7 @@ function syncGitIndicatorOverflow(group: HTMLElement): void {
     chip.style.display = '';
   }
 
-  const visibleCount = resolveVisibleGitChipCount(strip, chips);
+  const visibleCount = resolveVisibleGitChipCount(group, strip, overflow, chips.length);
   for (let index = 0; index < chips.length; index += 1) {
     const chip = chips[index];
     if (!chip) {
@@ -444,35 +445,22 @@ function getGitRepoChipElements(strip: HTMLElement): HTMLElement[] {
   );
 }
 
-function resolveVisibleGitChipCount(strip: HTMLElement, chips: HTMLElement[]): number {
-  if (chips.length <= 1) {
-    return chips.length;
+// Every input here is independent of the current count. Otherwise the resize
+// observer sees its own result and two counts can alternate forever.
+function resolveVisibleGitChipCount(
+  group: HTMLElement,
+  strip: HTMLElement,
+  overflow: HTMLElement,
+  chipCount: number,
+): number {
+  if (chipCount <= 1 || group.clientWidth <= 0) {
+    return chipCount;
   }
 
-  const availableWidth = strip.clientWidth;
-  if (!Number.isFinite(availableWidth) || availableWidth <= 0) {
-    return chips.length;
-  }
-
+  const availableWidth = group.clientWidth - overflow.offsetWidth - getGitIndicatorStripGap(group);
   const gap = getGitIndicatorStripGap(strip);
-  let usedWidth = 0;
-  let visibleCount = 0;
-  for (const chip of chips) {
-    const width = chip.offsetWidth;
-    if (!Number.isFinite(width) || width <= 0) {
-      return chips.length;
-    }
-
-    const nextWidth = usedWidth + (visibleCount > 0 ? gap : 0) + width;
-    if (nextWidth > availableWidth) {
-      break;
-    }
-
-    usedWidth = nextWidth;
-    visibleCount += 1;
-  }
-
-  return Math.max(1, visibleCount);
+  const fitting = Math.floor((availableWidth + gap) / (GIT_CHIP_MIN_WIDTH_PX + gap));
+  return Math.min(chipCount, Math.max(1, fitting));
 }
 
 function getGitIndicatorStripGap(strip: HTMLElement): number {
@@ -865,8 +853,6 @@ export function updateGitIndicator(bar: HTMLDivElement, input: GitIndicatorInput
   group.dataset.gitRepos = JSON.stringify(repos);
   group.classList.toggle('git-indicator-group-empty', repos.length === 0);
   overflow.hidden = false;
-  overflow.textContent = '+';
-  overflow.title = t('git.repositories');
   queueGitIndicatorOverflowSync(group);
 
   const openPopover = group.querySelector<HTMLElement>('.git-repo-popover');

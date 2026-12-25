@@ -246,6 +246,10 @@ public sealed class StateWebSocketHandler
             {
                 session.Supervisor = _sessionSupervisor.Describe(session);
                 session.HasAppServerControlHistory = _appServerControlRuntime.HasHistory(session.Id);
+                if (shareAccess is null && !isSizeControlOnly)
+                {
+                    session.Automation = _managerBarQueueService.GetAutomationStatus(session.Id);
+                }
             }
 
             if (shareAccess is null && _peerSessionService is not null)

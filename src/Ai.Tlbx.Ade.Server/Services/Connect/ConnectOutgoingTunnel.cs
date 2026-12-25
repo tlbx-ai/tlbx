@@ -18,7 +18,7 @@ public readonly record struct ConnectOutgoingWsMessage(byte[] Payload, bool IsBi
 /// </summary>
 public sealed class ConnectOutgoingWebSocket : IAsyncDisposable
 {
-    private const int VncQueueCapacity = 8 * 1024 * 1024 / ConnectWebSocketRelay.DesktopChunkSize;
+    private const int DesktopQueueCapacity = 8 * 1024 * 1024 / ConnectWebSocketRelay.DesktopChunkSize;
     private readonly string _id;
     private readonly Func<string, ReadOnlyMemory<byte>, bool, CancellationToken, Task> _sendData;
     private readonly Func<string, int, string?, Task> _sendClose;
@@ -39,7 +39,7 @@ public sealed class ConnectOutgoingWebSocket : IAsyncDisposable
         // Older desktop relays cannot pace their first screen update. Allow
         // up to 8 MiB of 32 KiB reads while retaining the video frame limit.
         _incoming = boundedStream
-            ? Channel.CreateBounded<ConnectOutgoingWsMessage>(new BoundedChannelOptions(sendAck is null ? 8 : VncQueueCapacity) { SingleReader = true })
+            ? Channel.CreateBounded<ConnectOutgoingWsMessage>(new BoundedChannelOptions(sendAck is null ? 8 : DesktopQueueCapacity) { SingleReader = true })
             : Channel.CreateUnbounded<ConnectOutgoingWsMessage>(new UnboundedChannelOptions { SingleReader = true });
         _id = id;
         _sendData = sendData;
@@ -68,7 +68,7 @@ public sealed class ConnectOutgoingWebSocket : IAsyncDisposable
         {
             // Neither desktop bytes nor dependent H.264 frames can be dropped.
             if (_sendAck is not null && payload.Length > ConnectWebSocketRelay.DesktopChunkSize)
-                _incoming.Writer.TryComplete(new InvalidDataException("VNC message exceeded the desktop chunk limit."));
+                _incoming.Writer.TryComplete(new InvalidDataException("Desktop message exceeded the chunk limit."));
             else if (!_incoming.Writer.TryWrite(new ConnectOutgoingWsMessage(payload, isBinary)))
                 _incoming.Writer.TryComplete(new IOException("The device stream receiver is too slow."));
         }
@@ -459,15 +459,13 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
         await WaitForAuthenticatedAsync(ct).ConfigureAwait(false);
 
         var id = Guid.NewGuid().ToString("N")[..16];
-        var vnc = path == "/ws/desktop?protocol=vnc"
-            || path.StartsWith("/ws/desktop?protocol=vnc&", StringComparison.Ordinal);
+        var desktop = UsesDesktopFlowControl(path);
         var socket = new ConnectOutgoingWebSocket(
             id,
             SendWsDataAsync,
             SendWsCloseAsync,
-            boundedStream: path.StartsWith("/ws/device-stream?", StringComparison.Ordinal)
-                || path.StartsWith("/ws/desktop?", StringComparison.Ordinal),
-            sendAck: vnc ? SendWsAckAsync : null);
+            boundedStream: desktop || path.StartsWith("/ws/device-stream?", StringComparison.Ordinal),
+            sendAck: desktop ? SendWsAckAsync : null);
 
         if (!_sockets.TryAdd(id, socket))
         {
@@ -480,7 +478,7 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
             {
                 Type = "ws-open",
                 Id = id,
-                DesktopFlowControl = vnc ? true : null,
+                DesktopFlowControl = desktop ? true : null,
                 Path = path,
                 Protocols = protocols is { Length: > 0 } ? protocols : null,
                 AcceptBodyEncoding = "gzip"
@@ -498,6 +496,9 @@ internal sealed class ConnectOutgoingTunnel : IAsyncDisposable
             throw;
         }
     }
+
+    internal static bool UsesDesktopFlowControl(string path) =>
+        path.StartsWith("/ws/desktop?", StringComparison.Ordinal);
 
     private Task SendWsAckAsync(string id, CancellationToken ct) =>
         SendEnvelopeAsync(new ConnectEnvelope { Type = "ws-ack", Id = id }, ct);

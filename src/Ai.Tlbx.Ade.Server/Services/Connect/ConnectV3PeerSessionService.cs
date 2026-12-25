@@ -405,6 +405,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
                     SessionLabel = item.SessionLabel,
                     Purpose = item.Purpose,
                     State = item.State,
+                    RequiresPassword = item.RequiresPassword,
                     HostPrivilegeLabel = item.HostPrivilegeLabel,
                     Platform = item.Platform,
                     Executable = item.Executable,
@@ -667,6 +668,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
             IsAdHoc = true,
             AgentControlled = remote.AgentControlled,
             AppServerControlOnly = remote.AppServerControlOnly,
+            Automation = remote.Automation,
             ProfileHint = remote.ProfileHint,
             AppServerControlResumeThreadId = remote.AppServerControlResumeThreadId,
             HasAppServerControlHistory = remote.HasAppServerControlHistory,
@@ -698,6 +700,8 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
               .Append(s.ForegroundName).Append('|')
               .Append(s.AgentControlled ? '1' : '0').Append('|')
               .Append(s.AppServerControlOnly ? '1' : '0').Append('|')
+              .Append(s.Automation?.Paused).Append('|').Append(s.Automation?.NextRunAt?.UtcTicks).Append('|')
+              .Append(s.Automation?.Runs).Append('|').Append(s.Automation?.Queued).Append('|').Append(s.Automation?.Dropped).Append('|')
               .Append(s.Supervisor?.State).Append('|').Append(s.Supervisor?.Swarm?.Revision).Append(';');
         }
         return sb.ToString();
@@ -743,6 +747,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
             sb.Append(item.OriginPeerNodeId).Append('|')
               .Append(item.RequestId).Append('|')
               .Append(item.State).Append('|')
+              .Append(item.RequiresPassword).Append('|')
               .Append(item.Purpose).Append('|')
               .Append(item.ScriptSha256).Append(';');
         }

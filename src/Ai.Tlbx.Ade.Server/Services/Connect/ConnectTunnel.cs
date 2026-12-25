@@ -24,14 +24,18 @@ internal sealed class ConnectTunnel : IAsyncDisposable
     private readonly Uri? _previewOrigin;
     private readonly BrowserPreviewRegistry _previewRegistry;
     private readonly string _browserClientId = Guid.NewGuid().ToString("D");
-    private readonly ConnectV3PeerAuthentication _peer;
+    private readonly ConnectTunnelLink _link;
+    private readonly Func<string, ConnectTunnel?>? _claimResumable;
+    private readonly Func<ConnectTunnel, string>? _registerResumable;
+    private readonly Action<string>? _onDetached;
+    private readonly Action<string>? _onEnded;
+    private readonly SemaphoreSlim _dispatchGate = new(1, 1);
+    private ConnectResumableStream? _stream;
+    private string? _resumeToken;
+    private ConnectTunnel? _resumed;
     private readonly HttpClient _http;
     private readonly ConnectPeerSession _session;
     private readonly CancellationTokenSource _lifetime;
-    private readonly ConnectFrames _frames = new();
-    private readonly ConnectFrameSender _sender;
-    private readonly Func<ReadOnlyMemory<byte>, CancellationToken, Task>? _sendBulk;
-    private readonly Func<bool>? _bulkOpen;
     private readonly SemaphoreSlim _requestSlots = new(16, 16);
     private readonly ConcurrentDictionary<string, ConnectWebSocketRelay> _sockets = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Task> _requests = new(StringComparer.Ordinal);
@@ -47,7 +51,8 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         ConnectPeerSession session, HttpClient http,
         Func<ReadOnlyMemory<byte>, CancellationToken, Task> send, ConnectV3PeerAuthentication peer, CancellationToken ct,
         Func<ReadOnlyMemory<byte>, CancellationToken, Task>? sendBulk = null, Func<bool>? bulkOpen = null,
-        Action? onSignedIn = null)
+        Action? onSignedIn = null, Func<string, ConnectTunnel?>? claimResumable = null,
+        Func<ConnectTunnel, string>? registerResumable = null, Action<string>? onDetached = null, Action<string>? onEnded = null)
     {
         var host = binding.BindAddress is "0.0.0.0" or "*" or "+" ? "127.0.0.1"
             : binding.BindAddress == "::" ? "::1" : binding.BindAddress;
@@ -55,11 +60,12 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         _previewOrigin = previewOrigin.IsEnabled ? new UriBuilder("https", host, previewOrigin.PreviewPort).Uri : null;
         _previewRegistry = previewRegistry;
         _session = session;
-        _peer = peer;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _sender = new ConnectFrameSender(send, _lifetime.Token);
-        _sendBulk = sendBulk;
-        _bulkOpen = bulkOpen;
+        _link = new ConnectTunnelLink(send, peer, sendBulk, bulkOpen, ct);
+        _claimResumable = claimResumable;
+        _registerResumable = registerResumable;
+        _onDetached = onDetached;
+        _onEnded = onEnded;
         _onSignedIn = onSignedIn;
         _http = http;
     }
@@ -80,19 +86,19 @@ internal sealed class ConnectTunnel : IAsyncDisposable
             && own.RawData.AsSpan().SequenceEqual(certificate.GetRawCertData());
     }
 
-    public Task BeginAuthenticationAsync() => SendEnvelopeAsync(_peer.CreateChallenge(), _lifetime.Token);
+    public Task BeginAuthenticationAsync() => SendDirectAsync(_link, _link.Peer.CreateChallenge(), _link.Lifetime);
 
     public async Task ReceiveFrameAsync(ReadOnlyMemory<byte> frame)
     {
-        if (!_peer.Authenticated && (frame.Length < ConnectFrames.HeaderSize || frame.Span[0] != ConnectFrames.JsonFrameVersion || BinaryPrimitives.ReadUInt32LittleEndian(frame.Span[9..]) > 4096))
+        if (!_link.Peer.Authenticated && (frame.Length < ConnectFrames.HeaderSize || frame.Span[0] != ConnectFrames.JsonFrameVersion || BinaryPrimitives.ReadUInt32LittleEndian(frame.Span[9..]) > 4096))
             throw new InvalidDataException("Unauthenticated Connect frame exceeds the authentication limit.");
-        var completed = _frames.ReceiveFrame(frame.Span);
+        var completed = _link.Frames.ReceiveFrame(frame.Span);
         if (completed is null) return;
         ConnectEnvelope message;
         ReadOnlyMemory<byte>? rawPayload = null;
         if (completed.Value.Version == ConnectFrames.BinaryEnvelopeVersion)
         {
-            if (!_peer.Authenticated)
+            if (!_link.Peer.Authenticated)
                 throw new InvalidDataException("Binary Connect frame received before authentication.");
             var (metadataUtf8, payload) = ConnectFrames.UnpackBinaryEnvelope(completed.Value.Payload);
             message = JsonSerializer.Deserialize(metadataUtf8.Span, ConnectJsonContext.Default.ConnectEnvelope)
@@ -104,26 +110,103 @@ internal sealed class ConnectTunnel : IAsyncDisposable
             message = JsonSerializer.Deserialize(completed.Value.Payload, ConnectJsonContext.Default.ConnectEnvelope)
                 ?? throw new InvalidDataException("Empty Connect request.");
         }
-        if (!_peer.Authenticated)
+        if (!_link.Peer.Authenticated)
         {
-            _peer.AcceptProof(message);
-            _binaryFrames = message.BinaryFrames == true;
-            await SendEnvelopeAsync(new ConnectEnvelope
-            {
-                Type = "authOk",
-                BodyEncoding = "gzip",
-                BulkHttp = _sendBulk is null ? null : true,
-                BinaryFrames = _binaryFrames ? true : null
-            }, _lifetime.Token);
+            _link.Peer.AcceptProof(message);
+            await CompleteHandshakeAsync(message);
+            return;
+        }
+        await (_resumed ?? this).ReceiveEnvelopeAsync(_link, message, rawPayload, completed.Value.Payload.Length);
+    }
+
+    private async Task CompleteHandshakeAsync(ConnectEnvelope proof)
+    {
+        _binaryFrames = proof.BinaryFrames == true;
+        // An older browser omits the field. It keeps the plain, single-transport session.
+        if (proof.Resume is null || !_binaryFrames || _registerResumable is null)
+        {
+            await SendDirectAsync(_link, AuthOk(), _link.Lifetime);
+            return;
+        }
+
+        if (proof.Resume.Length == 64 && _claimResumable?.Invoke(proof.Resume) is { } resumed)
+        {
+            // Only a signed-in transport prepares the next standby worker.
+            if (_session.GetToken() is not null) Interlocked.Exchange(ref _onSignedIn, null)?.Invoke();
+            _resumed = resumed;
+            await resumed.ResumeAsync(_link, proof.Ack ?? 0);
+            return;
+        }
+
+        _stream = new ConnectResumableStream(_lifetime.Token);
+        _resumeToken = _registerResumable(this);
+        _stream.Attach(_link);
+        var authOk = AuthOk();
+        authOk.Resume = _resumeToken;
+        await SendDirectAsync(_link, authOk, _link.Lifetime);
+        await _stream.ReplayAsync(_link);
+    }
+
+    private ConnectEnvelope AuthOk() => new()
+    {
+        Type = "authOk",
+        BodyEncoding = "gzip",
+        BulkHttp = _link.HasBulk ? true : null,
+        BinaryFrames = _binaryFrames ? true : null
+    };
+
+    private async Task ResumeAsync(ConnectTunnelLink link, long acknowledged)
+    {
+        var stream = _stream!;
+        stream.Attach(link)?.Cancel();
+        stream.Acknowledge(acknowledged);
+        var authOk = AuthOk();
+        authOk.Resume = _resumeToken;
+        authOk.Resumed = true;
+        authOk.Ack = stream.Received;
+        await SendDirectAsync(link, authOk, link.Lifetime);
+        // Replay can exceed the send window. Keep receiving, because the
+        // acknowledgements which open that window use the same frame reader.
+        _ = stream.ReplayAsync(link);
+    }
+
+    private async Task ReceiveEnvelopeAsync(ConnectTunnelLink link, ConnectEnvelope message, ReadOnlyMemory<byte>? rawPayload, int size)
+    {
+        if (message.Ack is { } acknowledged) _stream?.Acknowledge(acknowledged);
+        if (message.Type == "ack") return;
+        if (message.Type == "session-end")
+        {
+            if (_resumeToken is not null) _onEnded?.Invoke(_resumeToken);
             return;
         }
         if (string.IsNullOrEmpty(message.Id) || message.Id.Length > 100 || message.Id.Any(char.IsControl))
             throw new InvalidDataException("Invalid Connect request identifier.");
         if (message.Type == "ping")
         {
-            await SendEnvelopeAsync(new ConnectEnvelope { Type = "pong", Id = message.Id }, _lifetime.Token);
+            await SendDirectAsync(link, new ConnectEnvelope { Type = "pong", Id = message.Id, Ack = _stream?.Received }, link.Lifetime);
             return;
         }
+        if (_stream is null)
+        {
+            await DispatchEnvelopeAsync(message, rawPayload);
+            return;
+        }
+        // During a transport change both readers can deliver. Accept and dispatch
+        // as one step, so a local socket sees every message once and in order.
+        long? acknowledge;
+        await _dispatchGate.WaitAsync(_lifetime.Token);
+        try
+        {
+            if (!_stream.Accept(message.Seq ?? 0, size, out acknowledge)) return;
+            await DispatchEnvelopeAsync(message, rawPayload);
+        }
+        finally { _dispatchGate.Release(); }
+        if (acknowledge is not null)
+            await SendDirectAsync(link, new ConnectEnvelope { Type = "ack", Ack = acknowledge }, link.Lifetime);
+    }
+
+    private async Task DispatchEnvelopeAsync(ConnectEnvelope message, ReadOnlyMemory<byte>? rawPayload)
+    {
         if (message.Type is "ws-data" or "ws-close" or "ws-ack")
         {
             await DispatchSocketAsync(message, rawPayload, _lifetime.Token);
@@ -141,7 +224,13 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         if (message.Type is not ("http" or "ws-open"))
             throw new InvalidDataException("Unsupported Connect request type.");
         if (_requests.ContainsKey(message.Id)) throw new InvalidDataException("Duplicate Connect request identifier.");
-        if (_requests.Count >= 128) { await RejectBusyAsync(message); return; }
+        if (_requests.Count >= 128)
+        {
+            // A full resumable window opens only through this reader, so it must not wait here.
+            var rejection = RejectBusyAsync(message);
+            if (_stream is null) await rejection;
+            return;
+        }
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!_requests.TryAdd(message.Id, completion.Task))
             throw new InvalidDataException("Duplicate Connect request identifier.");
@@ -309,25 +398,35 @@ internal sealed class ConnectTunnel : IAsyncDisposable
             }, ct);
             return false;
         }
-        var gzip = !eventStream && message.AcceptBodyEncoding == "gzip" && contentLength is not < 1024
-            && (mediaType?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true
-                || mediaType is "application/javascript" or "application/json" or "application/xml" or "application/wasm" or "image/svg+xml");
-
         // Content-agnostic streaming for any large or unbounded response when the peer supports streaming.
+        // Never stream null-body status codes (204/205/304): browsers reject `new Response(stream, { status: 204 })`.
+        // Decide streaming before whole-body gzip so large text/HTML documents (> StreamThreshold, e.g. local HTML
+        // files with embedded assets) stream cleanly instead of hitting the 20 MB non-streaming buffer cap.
+        var isNullBodyStatus = response.StatusCode is HttpStatusCode.NoContent
+            or HttpStatusCode.ResetContent
+            or HttpStatusCode.NotModified;
         var shouldStream = message.AcceptStream == true
-            && !gzip
+            && !isNullBodyStatus
             && method != "HEAD"
             && (eventStream || contentLength is null || contentLength > StreamThreshold);
+        var gzip = !shouldStream && !eventStream && !isNullBodyStatus
+            && message.AcceptBodyEncoding == "gzip" && contentLength is not < 1024
+            && (mediaType?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true
+                || mediaType is "application/javascript" or "application/json" or "application/xml" or "application/wasm" or "image/svg+xml");
 
         if (shouldStream)
         {
             if (contentLength is >= 0)
                 headers["Content-Length"] = contentLength.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+            // Keep all frames of a single HTTP stream ordered on the same DataChannel.
+            // Use the bulk DataChannel when open so large preview/file streams do not block interactive traffic.
+            var useBulk = !eventStream;
+
             await SendEnvelopeAsync(new ConnectEnvelope
             {
                 Type = "http-head", Id = message.Id, Status = (int)response.StatusCode, Headers = headers
-            }, ct);
+            }, useBulk, ct);
 
             using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             using var lease = token is null ? null : _session.TrackLifetime(token, () =>
@@ -348,14 +447,14 @@ internal sealed class ConnectTunnel : IAsyncDisposable
                         await SendBinaryEnvelopeAsync(new ConnectEnvelope
                         {
                             Type = "http-chunk", Id = message.Id
-                        }, buffer.AsMemory(0, read), streamToken);
+                        }, buffer.AsMemory(0, read), useBulk, streamToken);
                     }
                     else
                     {
                         await SendEnvelopeAsync(new ConnectEnvelope
                         {
                             Type = "http-chunk", Id = message.Id, Body = Convert.ToBase64String(buffer, 0, read)
-                        }, streamToken);
+                        }, useBulk, streamToken);
                     }
                 }
             }
@@ -376,7 +475,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
                             Reason = streamToken.IsCancellationRequested && !ct.IsCancellationRequested
                                 ? "Authentication required."
                                 : PreviewProxyFailure.Describe(ex, message.Surface == "preview" && _previewOrigin is not null ? _previewOrigin : _origin, "Link tunnel stream to local tlbx listener")
-                        }, _lifetime.Token);
+                        }, useBulk, _lifetime.Token);
                     }
                     catch (Exception sendEx) when (sendEx is IOException or OperationCanceledException or ObjectDisposedException) { }
                 }
@@ -387,7 +486,7 @@ internal sealed class ConnectTunnel : IAsyncDisposable
                 ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
             }
 
-            await SendEnvelopeAsync(new ConnectEnvelope { Type = "http-end", Id = message.Id }, ct);
+            await SendEnvelopeAsync(new ConnectEnvelope { Type = "http-end", Id = message.Id }, useBulk, ct);
             return true;
         }
 
@@ -526,24 +625,47 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         await owner.DispatchAsync(message, ct, rawPayload);
     }
 
-    private async Task SendEnvelopeAsync(ConnectEnvelope envelope, CancellationToken ct)
+    private Task SendEnvelopeAsync(ConnectEnvelope envelope, CancellationToken ct) =>
+        SendEnvelopeAsync(envelope, forceBulk: false, ct);
+
+    private Task SendEnvelopeAsync(ConnectEnvelope envelope, bool forceBulk, CancellationToken ct) =>
+        SendAsync(envelope, null, forceBulk, ct);
+
+    private Task SendBinaryEnvelopeAsync(ConnectEnvelope envelope, ReadOnlyMemory<byte> payload, CancellationToken ct) =>
+        SendBinaryEnvelopeAsync(envelope, payload, forceBulk: false, ct);
+
+    private Task SendBinaryEnvelopeAsync(ConnectEnvelope envelope, ReadOnlyMemory<byte> payload, bool forceBulk, CancellationToken ct) =>
+        SendAsync(envelope, payload, forceBulk, ct);
+
+    private async Task SendAsync(ConnectEnvelope envelope, ReadOnlyMemory<byte>? payload, bool forceBulk, CancellationToken ct)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, ConnectJsonContext.Default.ConnectEnvelope);
-        if (envelope.Type == "http-result" && bytes.Length > ConnectFrameSender.InteractiveMessageSize && _sendBulk is not null && _bulkOpen?.Invoke() == true)
-            await _sender.SendBulkAsync(bytes, _sendBulk, ct);
-        else
-            await _sender.SendAsync(bytes, ct);
+        var version = payload is null ? ConnectFrames.JsonFrameVersion : ConnectFrames.BinaryEnvelopeVersion;
+        var endOfStream = envelope.Type is "http-end" or "http-error" or "http-result";
+        if (_stream is { } stream)
+        {
+            var size = (payload?.Length ?? 0) + (envelope.Body?.Length ?? 0) + (envelope.Data?.Length ?? 0);
+            var bulk = forceBulk || (envelope.Type == "http-result" && size > ConnectFrameSender.InteractiveMessageSize);
+            await stream.SendAsync(sequence =>
+            {
+                envelope.Seq = sequence;
+                return Encode(envelope, payload);
+            }, size, version, bulk, envelope.Id, endOfStream, ct);
+            return;
+        }
+        var bytes = Encode(envelope, payload);
+        var useBulk = forceBulk || (envelope.Type == "http-result" && bytes.Length > ConnectFrameSender.InteractiveMessageSize);
+        await _link.SendAsync(bytes, version, useBulk, envelope.Id, endOfStream, ct);
     }
 
-    private async Task SendBinaryEnvelopeAsync(ConnectEnvelope envelope, ReadOnlyMemory<byte> payload, CancellationToken ct)
+    private static byte[] Encode(ConnectEnvelope envelope, ReadOnlyMemory<byte>? payload)
     {
-        var metaBytes = JsonSerializer.SerializeToUtf8Bytes(envelope, ConnectJsonContext.Default.ConnectEnvelope);
-        var packed = ConnectFrames.PackBinaryEnvelope(metaBytes, payload.Span);
-        if (envelope.Type == "http-result" && packed.Length > ConnectFrameSender.InteractiveMessageSize && _sendBulk is not null && _bulkOpen?.Invoke() == true)
-            await _sender.SendBulkAsync(packed, _sendBulk, ct, ConnectFrames.BinaryEnvelopeVersion);
-        else
-            await _sender.SendAsync(packed, ct, ConnectFrames.BinaryEnvelopeVersion);
+        var metadata = JsonSerializer.SerializeToUtf8Bytes(envelope, ConnectJsonContext.Default.ConnectEnvelope);
+        return payload is { } raw ? ConnectFrames.PackBinaryEnvelope(metadata, raw.Span) : metadata;
     }
+
+    // Handshake and liveness envelopes belong to one transport and are never replayed.
+    private static Task SendDirectAsync(ConnectTunnelLink link, ConnectEnvelope envelope, CancellationToken ct) =>
+        link.SendAsync(Encode(envelope, null), ConnectFrames.JsonFrameVersion, bulk: false, envelope.Id, endOfStream: false, ct);
 
     private static async Task<byte[]> ReadBoundedBytesAsync(Stream source, int limit, long? contentLength, bool gzip, CancellationToken ct)
     {
@@ -571,17 +693,32 @@ internal sealed class ConnectTunnel : IAsyncDisposable
         finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
     }
 
+    /// <summary>Ends this transport. A resumable session stays with its registry until it expires.</summary>
+    public async ValueTask CloseLinkAsync()
+    {
+        _link.Cancel();
+        var owner = _resumed ?? this;
+        if (owner._stream is { } stream)
+        {
+            if (stream.Detach(_link)) owner._onDetached?.Invoke(owner._resumeToken!);
+            if (ReferenceEquals(owner, this)) return;
+        }
+        await DisposeAsync();
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
         _disposed = true;
         _lifetime.Cancel();
+        _link.Cancel();
         var sockets = _sockets.Values.ToArray();
         foreach (var owner in sockets) owner.Abort();
         await Task.WhenAll(_requests.Values);
         foreach (var owner in sockets) await owner.DisposeAsync();
         foreach (var preview in _previews.Values) preview.Dispose();
-        _sender.Dispose();
+        _link.Dispose();
+        _dispatchGate.Dispose();
         _requestSlots.Dispose();
         _lifetime.Dispose();
     }

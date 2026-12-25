@@ -405,7 +405,7 @@ public sealed class MtAgentHostClaudeIntegrationTests
             Assert.Equal("claude-test", Assert.Single(initial.QuickSettings.ModelOptions).Value);
             Assert.Equal(2, Assert.Single(initial.QuickSettings.ModelOptions).EffortOptions?.Count);
             Assert.Contains(initial.Session.AvailableCommands, command => command.Name == "review" && command.InputHint == "<file>");
-            Assert.Contains(initial.Notices, notice => notice.Detail?.Contains("0.3.300", StringComparison.Ordinal) == true);
+            Assert.Contains(initial.Notices, notice => notice.Detail?.Contains("0.3.346", StringComparison.Ordinal) == true);
             var iteration = 0;
             foreach (var effort in new string?[] { "low", "high", null })
             {

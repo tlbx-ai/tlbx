@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TerminalSizeControlStatus } from '../types';
 import {
   $terminalSizeControls,
+  OUTPUT_GRID_CONFIRMATION_MS,
+  forgetTerminalOutputGrid,
   getTerminalSizeControl,
   getTerminalSizeDimensions,
+  observeTerminalOutputGrid,
   removeTerminalSizeControlSource,
   setTerminalSizeControl,
   setTerminalSizeControlsForSource,
@@ -26,6 +29,8 @@ function status(epoch: number, isOwner: boolean): TerminalSizeControlStatus {
 describe('terminal size-control projection', () => {
   afterEach(() => {
     removeTerminalSizeControlSource(source);
+    forgetTerminalOutputGrid(sessionId);
+    vi.useRealTimers();
   });
 
   it('keeps unchanged snapshots and unaffected sessions stable', () => {
@@ -75,5 +80,44 @@ describe('terminal size-control projection', () => {
   it('uses output dimensions until the remote host provides a confirmed grid', () => {
     setTerminalSizeControl(status(9, false));
     expect(getTerminalSizeDimensions(sessionId, 158, 54)).toEqual({ cols: 158, rows: 54 });
+  });
+
+  const wide = { cols: 190, rows: 50 };
+  const narrow = { cols: 148, rows: 40 };
+  const control = (sizeRevision: number, grid: { cols: number; rows: number }) => {
+    setTerminalSizeControl({ ...status(9, false), ...grid, sizeRevision });
+  };
+  const output = (grid: { cols: number; rows: number }) => {
+    observeTerminalOutputGrid(sessionId, grid.cols, grid.rows);
+    return getTerminalSizeDimensions(sessionId, grid.cols, grid.rows);
+  };
+
+  it('follows output into a new grid before the control update arrives', () => {
+    control(1, narrow);
+    expect(output(narrow)).toEqual(narrow);
+    expect(output(wide)).toEqual(wide);
+    control(2, wide);
+    expect(output(narrow)).toEqual(narrow);
+    control(3, narrow);
+    expect(output(wide)).toEqual(wide);
+  });
+
+  it('keeps the confirmed grid while output of replaced grids still arrives', () => {
+    control(1, narrow);
+    output(narrow);
+    control(2, { cols: 160, rows: 44 });
+    control(3, wide);
+    expect(output(narrow)).toEqual(wide);
+    expect(output({ cols: 160, rows: 44 })).toEqual(wide);
+    expect(output(wide)).toEqual(wide);
+  });
+
+  it('returns to the control state when an announced grid is never confirmed', () => {
+    vi.useFakeTimers();
+    control(1, narrow);
+    output(narrow);
+    expect(output(wide)).toEqual(wide);
+    vi.advanceTimersByTime(OUTPUT_GRID_CONFIRMATION_MS);
+    expect(getTerminalSizeDimensions(sessionId, wide.cols, wide.rows)).toEqual(narrow);
   });
 });

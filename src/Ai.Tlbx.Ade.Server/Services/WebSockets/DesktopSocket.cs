@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Authentication;
+using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Server.Services.Connect;
 
 namespace Ai.Tlbx.Ade.Server.Services.WebSockets;
@@ -32,7 +33,6 @@ internal static class DesktopSocket
             return;
         }
 
-        var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("DesktopSocket");
         using var socket = await context.WebSockets.AcceptWebSocketAsync();
         using var lease = auth.TrackWebSocketAuthentication(identity, socket);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
@@ -82,8 +82,7 @@ internal static class DesktopSocket
         {
             status = WebSocketCloseStatus.InternalServerError;
             closeReason = DescribeSafeError(ex, rdp, peerId.Length != 0);
-            logger?.LogWarning(ex, "Desktop {Protocol} session failed (peer={HasPeer}): {Reason}",
-                rdp ? "rdp" : "vnc", peerId.Length != 0, closeReason);
+            Log.Warn(() => $"Desktop {protocol} session failed (peer={peerId.Length != 0}): {closeReason} ({ex.GetType().Name}: {ex.Message})");
         }
         if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
         {

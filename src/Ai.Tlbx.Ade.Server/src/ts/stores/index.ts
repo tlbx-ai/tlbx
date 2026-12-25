@@ -528,6 +528,7 @@ function publishTerminalSizeControls(): void {
   let changed = Object.keys(previous).length !== Object.keys(combined).length;
   for (const [sessionId, status] of Object.entries(combined)) {
     const oldStatus = previous[sessionId];
+    trackSupersededGrid(oldStatus, status);
     const keys = Object.keys(status) as (keyof TerminalSizeControlStatus)[];
     if (
       oldStatus &&
@@ -590,13 +591,80 @@ export function getTerminalSizeControl(sessionId: string): TerminalSizeControlSt
   return $terminalSizeControls.get()[sessionId];
 }
 
-/** Versioned control state wins over unversioned output/session metadata. */
+interface OutputGrid {
+  cols: number;
+  rows: number;
+  /** Grids the control channel already replaced, but whose output may still arrive. */
+  superseded: { cols: number; rows: number }[];
+  /** Set while output announces a resize which the control channel has not confirmed yet. */
+  ahead: { sizeRevision: number; expiresAt: number } | null;
+}
+
+export const OUTPUT_GRID_CONFIRMATION_MS = 3000;
+const outputGrids = new Map<string, OutputGrid>();
+
+function trackSupersededGrid(
+  previous: TerminalSizeControlStatus | undefined,
+  next: TerminalSizeControlStatus,
+): void {
+  const output = outputGrids.get(next.sessionId);
+  if (!output || !previous?.cols || !previous.rows) return;
+  if (previous.cols === next.cols && previous.rows === next.rows) return;
+  if (output.cols === next.cols && output.rows === next.rows) output.superseded = [];
+  else output.superseded.push({ cols: previous.cols, rows: previous.rows });
+}
+
+/**
+ * Output and size control travel on separate sockets. A changed grid in the
+ * output stream can therefore precede its control update, and its bytes only
+ * render correctly in that grid. Returns true when the output runs ahead.
+ */
+export function observeTerminalOutputGrid(sessionId: string, cols: number, rows: number): boolean {
+  const output = outputGrids.get(sessionId);
+  if (!output) {
+    outputGrids.set(sessionId, { cols, rows, superseded: [], ahead: null });
+    return false;
+  }
+  if (output.cols === cols && output.rows === rows) return false;
+  output.cols = cols;
+  output.rows = rows;
+  output.ahead = null;
+  const status = getTerminalSizeControl(sessionId);
+  if (!status || (status.cols === cols && status.rows === rows)) {
+    output.superseded = [];
+    return false;
+  }
+  const stale = output.superseded.findIndex((grid) => grid.cols === cols && grid.rows === rows);
+  if (stale >= 0) {
+    output.superseded.splice(0, stale + 1);
+    return false;
+  }
+  output.ahead = {
+    sizeRevision: status.sizeRevision ?? 0,
+    expiresAt: Date.now() + OUTPUT_GRID_CONFIRMATION_MS,
+  };
+  return true;
+}
+
+export function forgetTerminalOutputGrid(sessionId: string): void {
+  outputGrids.delete(sessionId);
+}
+
+/** Versioned control state wins over output/session metadata, unless output runs ahead of it. */
 export function getTerminalSizeDimensions(
   sessionId: string,
   cols: number,
   rows: number,
 ): { cols: number; rows: number } {
   const status = getTerminalSizeControl(sessionId);
+  const output = outputGrids.get(sessionId);
+  if (
+    output?.ahead &&
+    output.ahead.sizeRevision === (status?.sizeRevision ?? 0) &&
+    output.ahead.expiresAt > Date.now()
+  ) {
+    return { cols: output.cols, rows: output.rows };
+  }
   if (
     status &&
     (status.sizeRevision ?? 0) > 0 &&

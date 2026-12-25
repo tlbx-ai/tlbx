@@ -26,6 +26,18 @@ const dark: CssThemePalette = {
   '--bg-session-active': '#1C1E2A',
   '--bg-settings': '#161821',
   '--bg-tertiary': '#05050A',
+  '--bg-dialog': '#161821',
+  '--bg-dialog-muted': '#242735',
+  '--bg-dialog-chrome': '#0D0E14',
+  '--bg-primary-opaque': '#0D0E14',
+  '--bg-elevated-opaque': '#161821',
+  '--bg-sidebar-opaque': '#05050A',
+  '--bg-settings-opaque': '#161821',
+  '--bg-dropdown-opaque': '#242735',
+  '--bg-session-hover-opaque': '#1C1E2A',
+  '--bg-session-active-opaque': '#1C1E2A',
+  '--bg-hover-opaque': '#2D3044',
+  '--bg-active-opaque': '#363A50',
 
   '--border-color': '#1E202B',
   '--border-default': '#1E202B',
@@ -130,6 +142,141 @@ const dark: CssThemePalette = {
 
   '--logo-filter': 'none',
   '--text-on-accent': '#FFFFFF',
+  '--agent-chat-text-primary': '#FFFFFF',
+};
+
+const dim: CssThemePalette = {
+  '--bg-terminal': '#13161D',
+  '--terminal-bg': '#13161D',
+  '--bg-primary': '#181C24',
+  '--bg-elevated': '#202531',
+  '--bg-sidebar': '#151922',
+  '--bg-surface': '#2A303F',
+  '--bg-input': '#2A303F',
+  '--bg-dropdown': '#262C3A',
+  '--bg-hover': '#32394A',
+  '--bg-active': '#3B4357',
+  '--bg-session-hover': '#242A37',
+  '--bg-session-active': '#2B3242',
+  '--bg-settings': '#202531',
+  '--bg-tertiary': '#151922',
+  '--bg-dialog': '#202531',
+  '--bg-dialog-muted': '#2A303F',
+  '--bg-dialog-chrome': '#181C24',
+  '--bg-primary-opaque': '#181C24',
+  '--bg-elevated-opaque': '#202531',
+  '--bg-sidebar-opaque': '#151922',
+  '--bg-settings-opaque': '#202531',
+  '--bg-dropdown-opaque': '#262C3A',
+  '--bg-session-hover-opaque': '#242A37',
+  '--bg-session-active-opaque': '#2B3242',
+  '--bg-hover-opaque': '#32394A',
+  '--bg-active-opaque': '#3B4357',
+
+  '--border-color': '#2B3140',
+  '--border-default': '#2B3140',
+  '--border-subtle': '#333A4C',
+  '--border-emphasis': '#464F66',
+
+  '--text-primary': '#DCE0EC',
+  '--text-terminal': '#E2E6F2',
+  '--text-secondary': '#969DB4',
+  '--text-muted': '#7C849C',
+  '--sidebar-readable-text-color': 'color-mix(in srgb, white 92%, var(--text-primary) 8%)',
+  '--sidebar-readable-muted-text-color': 'color-mix(in srgb, white 82%, var(--text-secondary) 18%)',
+  '--sidebar-readable-shadow-core':
+    'color-mix(in srgb, var(--bg-sidebar-opaque, var(--bg-sidebar)) 82%, transparent)',
+  '--sidebar-readable-shadow-soft':
+    'color-mix(in srgb, var(--bg-sidebar-opaque, var(--bg-sidebar)) 60%, transparent)',
+  '--sidebar-readable-shadow-wide':
+    'color-mix(in srgb, var(--bg-sidebar-opaque, var(--bg-sidebar)) 42%, transparent)',
+  '--sidebar-readable-text-shadow':
+    '0 0 2px var(--sidebar-readable-shadow-core), 0 1px 10px var(--sidebar-readable-shadow-soft), 0 2px 22px var(--sidebar-readable-shadow-wide)',
+  '--sidebar-readable-icon-shadow':
+    'drop-shadow(0 0 2px var(--sidebar-readable-shadow-core)) drop-shadow(0 1px 14px var(--sidebar-readable-shadow-soft)) drop-shadow(0 2px 28px var(--sidebar-readable-shadow-wide))',
+
+  '--accent-blue': '#7AA2F7',
+  '--accent-blue-hover': '#90B3FF',
+  '--accent-cyan': '#7DCFFF',
+  '--accent-green': '#8FD694',
+  '--accent-orange': '#F5A962',
+  '--accent-red': '#F07A8D',
+  '--accent-violet': '#A594FF',
+
+  '--accent-gold': '#E5B567',
+  '--accent-gold-muted': '#C79B52',
+  '--cta-primary': '#E5B567',
+  '--cta-primary-muted': '#C79B52',
+  '--cta-primary-text': '#141820',
+
+  '--btn-primary': '#7AA2F7',
+  '--btn-primary-hover': '#90B3FF',
+  '--btn-secondary': '#3B4357',
+  '--btn-secondary-hover': '#4B556E',
+
+  '--bg-success': '#1B3126',
+  '--border-success': '#316249',
+  '--bg-error': '#331C21',
+  '--border-error': '#663B40',
+  '--bg-warning': '#332A1B',
+  '--border-warning': '#665432',
+  '--accent-warning': '#F5A962',
+
+  '--diag-exception': '#F07A8D',
+  '--progress-bar': '#7AA2F7',
+  '--progress-warning': '#F5A962',
+  '--warning-badge': '#F5A962',
+
+  '--accent-blue-08': 'rgba(122, 162, 247, 0.08)',
+  '--accent-blue-10': 'rgba(122, 162, 247, 0.1)',
+  '--accent-blue-15': 'rgba(122, 162, 247, 0.15)',
+  '--accent-blue-25': 'rgba(122, 162, 247, 0.25)',
+  '--accent-blue-40': 'rgba(122, 162, 247, 0.4)',
+
+  '--accent-gold-10': 'rgba(229, 181, 103, 0.1)',
+  '--accent-gold-15': 'rgba(229, 181, 103, 0.15)',
+  '--accent-gold-25': 'rgba(229, 181, 103, 0.25)',
+  '--accent-gold-40': 'rgba(229, 181, 103, 0.4)',
+  '--cta-primary-25': 'rgba(229, 181, 103, 0.25)',
+  '--cta-primary-40': 'rgba(229, 181, 103, 0.4)',
+
+  '--accent-orange-08': 'rgba(245, 169, 98, 0.08)',
+  '--accent-orange-10': 'rgba(245, 169, 98, 0.1)',
+  '--accent-orange-15': 'rgba(245, 169, 98, 0.15)',
+
+  '--accent-red-10': 'rgba(240, 122, 141, 0.1)',
+  '--accent-red-15': 'rgba(240, 122, 141, 0.15)',
+
+  '--accent-green-10': 'rgba(143, 214, 148, 0.1)',
+  '--accent-green-15': 'rgba(143, 214, 148, 0.15)',
+
+  '--accent-purple': '#A594FF',
+
+  '--tool-yellow-bg': 'rgba(229, 181, 103, 0.1)',
+  '--tool-yellow-border': 'rgba(229, 181, 103, 0.2)',
+  '--tool-yellow-border-strong': 'rgba(229, 181, 103, 0.3)',
+  '--tool-yellow-border-emphasis': 'rgba(229, 181, 103, 0.4)',
+  '--tool-yellow-gradient':
+    'linear-gradient(135deg, rgba(229, 181, 103, 0.15), rgba(199, 155, 82, 0.15))',
+  '--tool-purple-bg': 'rgba(165, 148, 255, 0.08)',
+  '--tool-purple-bg-light': 'rgba(165, 148, 255, 0.12)',
+  '--tool-purple-border': 'rgba(165, 148, 255, 0.15)',
+  '--tool-purple-border-strong': 'rgba(165, 148, 255, 0.35)',
+  '--tool-purple-gradient':
+    'linear-gradient(135deg, rgba(165, 148, 255, 0.12), rgba(122, 162, 247, 0.12))',
+
+  '--shadow-color': 'rgba(0, 0, 0, 0.26)',
+  '--shadow-color-md': 'rgba(0, 0, 0, 0.36)',
+  '--shadow-color-lg': 'rgba(0, 0, 0, 0.46)',
+  '--overlay-bg': 'rgba(10, 12, 18, 0.56)',
+  '--overlay-bg-dark': 'rgba(10, 12, 18, 0.68)',
+
+  '--white-03': 'rgba(255, 255, 255, 0.04)',
+  '--white-60': 'rgba(255, 255, 255, 0.62)',
+
+  '--logo-filter': 'none',
+  '--text-on-accent': '#FFFFFF',
+  '--agent-chat-text-primary': '#EDF0F7',
 };
 
 const light: CssThemePalette = {
@@ -147,6 +294,18 @@ const light: CssThemePalette = {
   '--bg-session-active': '#D5CBBD',
   '--bg-settings': '#FEFCF9',
   '--bg-tertiary': '#F5F0E8',
+  '--bg-dialog': '#FEFCF9',
+  '--bg-dialog-muted': '#F3ECE2',
+  '--bg-dialog-chrome': '#EAE2D8',
+  '--bg-primary-opaque': '#EAE2D8',
+  '--bg-elevated-opaque': '#FEFCF9',
+  '--bg-sidebar-opaque': '#F5F0E8',
+  '--bg-settings-opaque': '#FEFCF9',
+  '--bg-dropdown-opaque': '#FEFCF9',
+  '--bg-session-hover-opaque': '#DDD4C8',
+  '--bg-session-active-opaque': '#D5CBBD',
+  '--bg-hover-opaque': '#DDD4C8',
+  '--bg-active-opaque': '#D5CBBD',
 
   '--border-color': '#D2C8BA',
   '--border-default': '#D2C8BA',
@@ -243,6 +402,7 @@ const light: CssThemePalette = {
 
   '--logo-filter': 'invert(1) hue-rotate(180deg)',
   '--text-on-accent': '#FFFEFA',
+  '--agent-chat-text-primary': '#241E18',
 };
 
 const solarizedDark: CssThemePalette = {
@@ -260,6 +420,18 @@ const solarizedDark: CssThemePalette = {
   '--bg-session-active': '#115564',
   '--bg-settings': '#073642',
   '--bg-tertiary': '#002B36',
+  '--bg-dialog': '#073642',
+  '--bg-dialog-muted': '#0A3F4C',
+  '--bg-dialog-chrome': '#04313D',
+  '--bg-primary-opaque': '#04313D',
+  '--bg-elevated-opaque': '#073642',
+  '--bg-sidebar-opaque': '#002B36',
+  '--bg-settings-opaque': '#073642',
+  '--bg-dropdown-opaque': '#0A3F4C',
+  '--bg-session-hover-opaque': '#0D4A58',
+  '--bg-session-active-opaque': '#115564',
+  '--bg-hover-opaque': '#0D4A58',
+  '--bg-active-opaque': '#115564',
 
   '--border-color': '#0D4A58',
   '--border-default': '#0D4A58',
@@ -361,6 +533,7 @@ const solarizedDark: CssThemePalette = {
 
   '--logo-filter': 'none',
   '--text-on-accent': '#FFFFFF',
+  '--agent-chat-text-primary': '#EAEFF0',
 };
 
 const solarizedLight: CssThemePalette = {
@@ -378,6 +551,18 @@ const solarizedLight: CssThemePalette = {
   '--bg-session-active': '#D3CCB7',
   '--bg-settings': '#EEE8D5',
   '--bg-tertiary': '#FDF6E3',
+  '--bg-dialog': '#FDF6E3',
+  '--bg-dialog-muted': '#F5EEDB',
+  '--bg-dialog-chrome': '#EEE8D5',
+  '--bg-primary-opaque': '#F7F0DC',
+  '--bg-elevated-opaque': '#EEE8D5',
+  '--bg-sidebar-opaque': '#FDF6E3',
+  '--bg-settings-opaque': '#EEE8D5',
+  '--bg-dropdown-opaque': '#E6DFC8',
+  '--bg-session-hover-opaque': '#DDD6C1',
+  '--bg-session-active-opaque': '#D3CCB7',
+  '--bg-hover-opaque': '#DDD6C1',
+  '--bg-active-opaque': '#D3CCB7',
 
   '--border-color': '#D3CCB7',
   '--border-default': '#D3CCB7',
@@ -474,10 +659,12 @@ const solarizedLight: CssThemePalette = {
 
   '--logo-filter': 'invert(1) hue-rotate(180deg)',
   '--text-on-accent': '#FFFDF6',
+  '--agent-chat-text-primary': '#2E3B3E',
 };
 
 export const CSS_THEMES: Record<string, CssThemePalette> = {
   dark,
+  dim,
   light,
   solarizedDark,
   solarizedLight,
@@ -502,10 +689,14 @@ export function applyCssTheme(themeName: ThemeName): void {
     if (!styleEl) {
       styleEl = document.createElement('style');
       styleEl.id = THEME_VARS_STYLE_ID;
-      // Insert before any mod stylesheets so mod :root overrides win without !important
-      const firstModLink = document.head.querySelector('link[data-tlbx-mod-style]');
-      if (firstModLink) {
-        document.head.insertBefore(styleEl, firstModLink);
+      // Insert before background overrides and mod stylesheets so precedence stays:
+      // @layer tlbx-base < @layer tlbx-theme < @layer tlbx-background < unlayered Mods.
+      const insertBeforeEl =
+        document.getElementById('tlbx-background-vars') ??
+        document.head.querySelector('link[data-tlbx-mod-style]') ??
+        document.getElementById('tlbx-mod-setting-vars');
+      if (insertBeforeEl) {
+        document.head.insertBefore(styleEl, insertBeforeEl);
       } else {
         document.head.appendChild(styleEl);
       }
@@ -513,14 +704,16 @@ export function applyCssTheme(themeName: ThemeName): void {
     const decls = Object.entries(palette)
       .map(([prop, value]) => `  ${prop}: ${value};`)
       .join('\n');
-    styleEl.textContent = `:root {\n${decls}\n}`;
+    styleEl.textContent = `@layer tlbx-theme {\n:root {\n${decls}\n}\n}`;
     root.style.colorScheme = nativeColorScheme;
+    root.dataset.theme = themeName;
     root.dataset.nativeColorScheme = nativeColorScheme;
     updateThemeColor(palette['--bg-primary'] ?? '#0D0E14');
   } else {
     // Dark is the base theme in app.css; remove any theme override sheet.
     styleEl?.remove();
     root.style.colorScheme = 'dark';
+    root.dataset.theme = 'dark';
     root.dataset.nativeColorScheme = 'dark';
     updateThemeColor('#0D0E14');
   }

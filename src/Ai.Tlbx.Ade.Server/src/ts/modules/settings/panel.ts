@@ -16,6 +16,7 @@ import { stopLatencyMeasurement } from '../diagnostics';
 import { refreshTerminalPresentation } from '../terminal/scaling';
 import { createLogger } from '../logging';
 import { bindApiKeyControls, fetchApiKeys } from './apiKeys';
+import { bindSudoPasswordControls, refreshSudoPasswordSettings } from './sudoPassword';
 import {
   addFirewallRule,
   getFirewallRuleStatus,
@@ -29,11 +30,13 @@ import { t } from '../i18n';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
 import { beginServerRestartLifecycle } from '../updating';
 import { bindTerminalLinkSecuritySetting } from '../terminal/linkConfirmation';
+import { bindRdpSettingsPanel } from '../sidebar/rdpSettings';
 import { initSessionWorkspace } from './sessionWorkspace';
-import { initConnectSetup } from './connectSetup';
+import { applyEnterprisePolicyLocks } from './policyLocks';
 
 const log = createLogger('settings');
 let releaseBackButtonLayer: (() => void) | null = null;
+let onboardingBtnBound = false;
 
 /**
  * Close the mobile sidebar
@@ -76,18 +79,33 @@ export function openSettings(): void {
   if (dom.settingsView) dom.settingsView.classList.remove('hidden');
 
   initSettingsTabs();
-  void initConnectSetup();
   void initSessionWorkspace();
   void initAiProviderSettings();
   bindTerminalLinkSecuritySetting();
+  bindRdpSettingsPanel();
+  bindRunOnboardingButton();
   void fetchSettings();
   fetchSystemStatus();
   fetchCertificateInfo();
   bindRegenerateCertButton();
   bindFirewallButtons();
   bindApiKeyControls();
+  bindSudoPasswordControls();
   void fetchFirewallRuleStatus();
   void fetchApiKeys();
+  void refreshSudoPasswordSettings();
+  applyEnterprisePolicyLocks();
+}
+
+function bindRunOnboardingButton(): void {
+  if (onboardingBtnBound) return;
+  const btn = document.getElementById('btn-run-onboarding');
+  if (!btn) return;
+  onboardingBtnBound = true;
+  btn.addEventListener('click', () => {
+    closeSettings();
+    window.dispatchEvent(new CustomEvent('tlbx:open-onboarding'));
+  });
 }
 
 /**

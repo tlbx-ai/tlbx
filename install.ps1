@@ -5,6 +5,14 @@ param(
     [switch]$Dev, [int]$Port, [switch]$SystemMode, [switch]$UserMode,
     [switch]$NoBrowser, [switch]$NonInteractive, [switch]$Uninstall,
     [SecureString]$Password, [string]$LogFile,
+    # Opt-in Corporate Mode (default OFF): writes OS-enforced enterprise policy to HKLM\SOFTWARE\Policies\tlbx
+    [switch]$CorporateMode,
+    [ValidateSet('airgapped','workstation-ai','selfhosted-link','agentic-lab','break-glass')]
+    [string]$CorporateProfile = 'workstation-ai',
+    [string]$OrganizationName = '',
+    [string]$LinkServerUrl = '',
+    [string]$OidcIssuerUrl = '',
+    [string]$OidcClientId = '',
     # Internal parameters for the elevated worker. No password or replay file on disk.
     [string]$PasswordHash, [object]$WorkerStream
 )
@@ -303,7 +311,18 @@ function New-WorkerPipe($Name) {
 
 function Invoke-ElevatedSetup {
     $name = 'tlbx-' + [Guid]::NewGuid().ToString('N')
-    $packet = @{ body = Get-SelfScriptContent; dev = [bool]$Dev; port = $Port; hash = $PasswordHash } | ConvertTo-Json -Compress
+    $packet = @{
+        body = Get-SelfScriptContent
+        dev = [bool]$Dev
+        port = $Port
+        hash = $PasswordHash
+        corp = [bool]$CorporateMode
+        corpProfile = $CorporateProfile
+        orgName = $OrganizationName
+        linkUrl = $LinkServerUrl
+        oidcIssuer = $OidcIssuerUrl
+        oidcClient = $OidcClientId
+    } | ConvertTo-Json -Compress
     $bytes = $utf8.GetBytes($packet)
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $digest = [Convert]::ToBase64String($sha.ComputeHash($bytes)) } finally { $sha.Dispose() }
@@ -322,7 +341,7 @@ try {
         throw 'Elevation payload verification failed.'
     }
     $p = $utf8.GetString($bytes) | ConvertFrom-Json
-    & ([scriptblock]::Create($p.body)) -Dev:$p.dev -Port $p.port -SystemMode -NonInteractive -NoBrowser -PasswordHash $p.hash -WorkerStream $writer *>&1 |
+    & ([scriptblock]::Create($p.body)) -Dev:$p.dev -Port $p.port -SystemMode -NonInteractive -NoBrowser -CorporateMode:$p.corp -CorporateProfile $p.corpProfile -OrganizationName $p.orgName -LinkServerUrl $p.linkUrl -OidcIssuerUrl $p.oidcIssuer -OidcClientId $p.oidcClient -PasswordHash $p.hash -WorkerStream $writer *>&1 |
         ForEach-Object { $writer.WriteLine("OUT|[$(Get-Date -Format HH:mm:ss)] $_") }
     $writer.WriteLine('DONE|ok')
 } catch {
@@ -518,6 +537,18 @@ function Install-Package {
                 !(Test-PasswordConfigured @($settings[0]))) { throw 'Password could not be saved. Check settings folder permissions.' }
         } else { Write-InstallLog 'Preserving existing password.' OK }
 
+        if ($CorporateMode) {
+            if (!$SystemMode) { throw 'Corporate Mode writes OS-protected policy to HKLM\SOFTWARE\Policies\tlbx and requires -SystemMode.' }
+            Write-InstallLog "Applying OS-enforced Corporate Mode policy profile '$CorporateProfile'..." INFO
+            $policyArgs = @('--write-corporate-policy', $CorporateProfile)
+            if ($OrganizationName) { $policyArgs += @('--org', $OrganizationName) }
+            if ($LinkServerUrl) { $policyArgs += @('--link-server', $LinkServerUrl) }
+            if ($OidcIssuerUrl) { $policyArgs += @('--oidc-issuer', $OidcIssuerUrl) }
+            if ($OidcClientId) { $policyArgs += @('--oidc-client-id', $OidcClientId) }
+            $policyExit = Invoke-LoggedNative $server $policyArgs 'Writing corporate policy' -TimeoutSec 30
+            if ($policyExit -ne 0) { throw "Failed to write corporate policy (exit code $policyExit)." }
+        }
+
         Write-Step 8 "Running tlbx setup on port $Port..."
         $mode = if ($SystemMode) { '--system' } else { '--user' }
         $options = @('setup','--from-dir',$dir,'--port',"$Port",'--version',$version,'--no-browser',$mode)
@@ -582,6 +613,18 @@ try {
         }
     }
     if ($Port -lt 1 -or $Port -gt 65535) { throw 'Port must be from 1 to 65535.' }
+    if ($CorporateMode -and $UserMode) { throw '-CorporateMode requires -SystemMode (administrator privileges).' }
+    if ($CorporateMode -and !$SystemMode) { $SystemMode = $true }
+    if ($interactive -and !$WorkerStream -and $SystemMode -and !$CorporateMode) {
+        $corpAnswer = Read-Host 'Enable Corporate Mode (OS-enforced enterprise policy)? [y/N] (default N)'
+        if ($corpAnswer -and $corpAnswer.Trim() -match '^(y|yes|j|ja)$') {
+            $CorporateMode = $true
+            $profAnswer = Read-Host 'Corporate profile [airgapped / workstation-ai / selfhosted-link / agentic-lab / break-glass] (default workstation-ai)'
+            if ($profAnswer -and $profAnswer.Trim()) { $CorporateProfile = $profAnswer.Trim().ToLowerInvariant() }
+            $orgAnswer = Read-Host 'Organization name (default Corporate IT)'
+            if ($orgAnswer -and $orgAnswer.Trim()) { $OrganizationName = $orgAnswer.Trim() }
+        }
+    }
     if ($SystemMode -and !$admin -and (!$interactive -or $env:SSH_CONNECTION)) {
         throw 'Run from an elevated interactive shell or choose -UserMode. UAC cannot be completed here.'
     }

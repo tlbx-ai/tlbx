@@ -396,11 +396,6 @@ public sealed class SettingsService
             settings.ShowBookmarks = true;
         }
 
-        if (!json.Contains("\"agentWarmPoolEnabled\"", StringComparison.OrdinalIgnoreCase))
-        {
-            settings.AgentWarmPoolEnabled = true;
-        }
-
         if (!json.Contains("\"hideBackgroundImageOnMobile\"", StringComparison.OrdinalIgnoreCase))
         {
             settings.HideBackgroundImageOnMobile = true;
@@ -449,6 +444,33 @@ public sealed class SettingsService
         if (!json.Contains("\"terminalEnterMode\"", StringComparison.OrdinalIgnoreCase))
         {
             settings.TerminalEnterMode = TerminalEnterModeSetting.ShiftEnterLineFeed;
+        }
+
+        if (!json.Contains("\"onboardingCompleted\"", StringComparison.OrdinalIgnoreCase))
+        {
+            // Existing settings files predate the first-run onboarding wizard;
+            // keep existing installations undisturbed instead of popping onboarding up.
+            settings.OnboardingCompleted = true;
+        }
+
+        if (!json.Contains("\"backgroundImagePreset\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.BackgroundImagePreset = string.Empty;
+        }
+
+        if (!json.Contains("\"backgroundImageEnabled\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.BackgroundImageEnabled = false;
+        }
+
+        if (!json.Contains("\"uiTransparency\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.UiTransparency = 0;
+        }
+
+        if (!json.Contains("\"agentChatPanelTransparency\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.AgentChatPanelTransparency = null;
         }
 
         if (!json.Contains("\"terminalTransparency\"", StringComparison.OrdinalIgnoreCase))
@@ -577,8 +599,8 @@ public sealed class SettingsService
         current.CodexYoloDefault = old.CodexYoloDefault;
         current.CodexDefaultAppServerControlModel = old.CodexDefaultAppServerControlModel;
         current.CodexEnvironmentVariables = old.CodexEnvironmentVariables;
-        current.AgentWarmPoolEnabled = old.AgentWarmPoolEnabled;
         current.AcpPromptSuggestionsViaAir = old.AcpPromptSuggestionsViaAir;
+        current.EnableBench = old.EnableBench;
         current.FontSize = old.FontSize;
         current.FontFamily = old.FontFamily;
         current.CustomGlyphs = old.CustomGlyphs;
@@ -591,8 +613,10 @@ public sealed class SettingsService
         current.TerminalColorScheme = old.TerminalColorScheme;
         current.TerminalColorSchemes = old.TerminalColorSchemes;
         current.BackgroundImageEnabled = old.BackgroundImageEnabled;
+        current.BackgroundImagePreset = old.BackgroundImagePreset;
         current.BackgroundImageFileName = old.BackgroundImageFileName;
         current.BackgroundImageRevision = old.BackgroundImageRevision;
+        current.OnboardingCompleted = old.OnboardingCompleted;
         current.BackgroundKenBurnsEnabled = old.BackgroundKenBurnsEnabled;
         current.BackgroundKenBurnsZoomPercent = old.BackgroundKenBurnsZoomPercent;
         current.BackgroundKenBurnsSpeedPxPerSecond = old.BackgroundKenBurnsSpeedPxPerSecond;

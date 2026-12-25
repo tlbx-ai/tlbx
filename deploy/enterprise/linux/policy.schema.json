@@ -1,0 +1,109 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://tlbx.ai/schemas/enterprise-policy.v1.json",
+  "title": "tlbx Enterprise Policy v1",
+  "type": "object",
+  "required": ["schemaVersion"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "enforced": { "type": "boolean", "default": true },
+    "organizationName": { "type": "string" },
+    "profileName": { "type": "string" },
+    "policyVersion": { "type": "string" },
+    "network": {
+      "type": "object",
+      "properties": {
+        "egressMode": { "type": "string", "enum": ["unrestricted", "allowlist", "airgapped"] },
+        "forcedBindAddress": { "type": "string" },
+        "forcedPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "allowFirewallMutation": { "type": "boolean" },
+        "allowedEgressHosts": { "type": "array", "items": { "type": "string" } },
+        "forcedProxyUrl": { "type": "string" }
+      }
+    },
+    "tls": {
+      "type": "object",
+      "properties": {
+        "certificateSource": { "type": "string", "enum": ["auto", "windows-store", "file"] },
+        "certificateThumbprint": { "type": "string" },
+        "certificateFilePath": { "type": "string" },
+        "certificateKeyFilePath": { "type": "string" },
+        "allowSelfSignedGeneration": { "type": "boolean" },
+        "minTlsVersion": { "type": "string", "enum": ["1.2", "1.3"] }
+      }
+    },
+    "link": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "allowedServerUrls": { "type": "array", "items": { "type": "string", "format": "uri" } },
+        "allowedScopeIds": { "type": "array", "items": { "type": "string" } },
+        "allowQrPairing": { "type": "boolean" },
+        "allowPeerMcpDispatch": { "type": "boolean" },
+        "allowIncomingTunnels": { "type": "boolean" },
+        "allowOutgoingTunnels": { "type": "boolean" }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["local", "oidc"] },
+        "allowLocalPasswordFallback": { "type": "boolean" },
+        "allowApiKeys": { "type": "boolean" },
+        "apiKeyMaxTtlDays": { "type": "integer", "minimum": 1 },
+        "sessionMaxLifetimeMinutes": { "type": "integer", "minimum": 1 },
+        "idleTimeoutMinutes": { "type": "integer", "minimum": 1 },
+        "oidc": {
+          "type": "object",
+          "properties": {
+            "providerName": { "type": "string" },
+            "issuerUrl": { "type": "string", "format": "uri" },
+            "clientId": { "type": "string" },
+            "clientSecretEnvVar": { "type": "string" },
+            "redirectUri": { "type": "string", "format": "uri" },
+            "scopes": { "type": "array", "items": { "type": "string" } },
+            "groupClaimName": { "type": "string" },
+            "allowedGroups": { "type": "array", "items": { "type": "string" } },
+            "allowedEmails": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "share": { "type": "object" },
+    "agents": { "type": "object" },
+    "mcp": { "type": "object" },
+    "ai": { "type": "object" },
+    "computerUse": { "type": "object" },
+    "elevated": { "type": "object" },
+    "desktop": { "type": "object" },
+    "mobileLab": { "type": "object" },
+    "files": { "type": "object" },
+    "clipboard": { "type": "object" },
+    "webPreview": { "type": "object" },
+    "vault": { "type": "object" },
+    "mods": { "type": "object" },
+    "updates": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["online", "mirror", "disabled"] },
+        "allowedChannels": { "type": "array", "items": { "type": "string" } },
+        "mirrorUrl": { "type": "string", "format": "uri" },
+        "allowHarnessAutoUpdate": { "type": "boolean" }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "logTerminalInput": { "type": "boolean", "default": false },
+        "fileDirectory": { "type": "string" },
+        "retentionDays": { "type": "integer", "minimum": 1 },
+        "maxFileSizeMb": { "type": "integer", "minimum": 1 },
+        "windowsEventLog": { "type": "boolean" },
+        "stdoutJson": { "type": "boolean" },
+        "syslogEndpoint": { "type": "string" },
+        "allowUiAuditViewer": { "type": "boolean" }
+      }
+    }
+  }
+}

@@ -20,6 +20,8 @@ using Ai.Tlbx.Ade.Server.Services.WebPreview;
 using Ai.Tlbx.Ade.Server.Services.WebSockets;
 using Ai.Tlbx.Ade.Server.Services.Certificates;
 using Ai.Tlbx.Ade.Server.Services.Security;
+using Ai.Tlbx.Ade.Server.Services.Policy;
+using Ai.Tlbx.Ade.Server.Services.Audit;
 using Ai.Tlbx.Ade.Server.Models.Auth;
 using Ai.Tlbx.Ade.Server.Models.Certificates;
 using Ai.Tlbx.Ade.Server.Models.Files;
@@ -238,11 +240,13 @@ Start-Service -Name $serviceName -ErrorAction Stop
         string version)
     {
         var shellRegistry = app.Services.GetRequiredService<ShellRegistry>();
+        SystemUserProvider.WarmUp();
 
         app.MapGet("/api/bootstrap", () =>
         {
+            var policyService = app.Services.GetRequiredService<EffectivePolicyService>();
             var settings = settingsService.Load();
-            var publicSettings = MidTermSettingsPublic.FromSettings(settings);
+            var publicSettings = policyService.ApplyPolicyClamps(MidTermSettingsPublic.FromSettings(settings));
 
             var authStatus = new AuthStatusResponse
             {
@@ -274,7 +278,7 @@ Start-Service -Name $serviceName -ErrorAction Stop
 
             var features = new FeatureFlags
             {
-                VoiceChat = true
+                VoiceChat = !policyService.IsCorporateManaged || (policyService.Policy.Ai.VoiceEnabled && !policyService.IsAirGapped)
             };
 
             var response = new BootstrapResponse
@@ -291,10 +295,11 @@ Start-Service -Name $serviceName -ErrorAction Stop
                 Users = users,
                 Shells = shells,
                 UpdateResult = updateResult,
-                DevMode = isDevMode,
+                DevMode = isDevMode && (!policyService.IsCorporateManaged || policyService.EvaluateUpdateChannel("dev").Allowed),
                 Features = features,
                 GitVersion = _gitVersionChecked ? _cachedGitVersion : null,
-                CodeSigned = _codeSigningChecked && _codeSigned
+                CodeSigned = _codeSigningChecked && _codeSigned,
+                Policy = policyService.ToPublicDto()
             };
 
             return Results.Json(response, AppJsonContext.Default.BootstrapResponse);
@@ -303,11 +308,23 @@ Start-Service -Name $serviceName -ErrorAction Stop
         app.MapGet("/api/bootstrap/login", () =>
         {
             var certService = app.Services.GetRequiredService<CertificateInfoService>();
+            var policyService = app.Services.GetRequiredService<EffectivePolicyService>();
             var certInfo = certService.GetInfo();
+
+            OidcLoginStatusDto? oidcStatus = policyService.IsOidcEnabled
+                ? new OidcLoginStatusDto
+                {
+                    Enabled = true,
+                    ProviderName = policyService.Policy.Auth.Oidc.ProviderName ?? policyService.Policy.OrganizationName ?? "SSO",
+                    OrganizationName = policyService.Policy.OrganizationName,
+                    AllowLocalPasswordFallback = policyService.Policy.Auth.AllowLocalPasswordFallback
+                }
+                : null;
 
             var response = new BootstrapLoginResponse
             {
-                Certificate = certInfo
+                Certificate = certInfo,
+                Oidc = oidcStatus
             };
 
             return Results.Json(response, AppJsonContext.Default.BootstrapLoginResponse);
@@ -677,15 +694,18 @@ Start-Service -Name $serviceName -ErrorAction Stop
 
         app.MapGet("/api/settings", () =>
         {
+            var policyService = app.Services.GetRequiredService<EffectivePolicyService>();
             var settings = settingsService.Load();
-            var publicSettings = Settings.MidTermSettingsPublic.FromSettings(settings);
+            var publicSettings = policyService.ApplyPolicyClamps(Settings.MidTermSettingsPublic.FromSettings(settings));
             return Results.Json(publicSettings, AppJsonContext.Default.MidTermSettingsPublic);
         });
 
-        IResult SaveSettings(JsonElement payload, bool partial, string method)
+        IResult SaveSettings(HttpContext ctx, JsonElement payload, bool partial, string method)
         {
             try
             {
+                var policyService = app.Services.GetRequiredService<EffectivePolicyService>();
+                var auditLog = app.Services.GetRequiredService<AuditLogService>();
                 var currentSettings = settingsService.Load();
                 var previousUpdateChannel = currentSettings.UpdateChannel;
                 var previousComputerUseEnabled = currentSettings.ComputerUseEnabled;
@@ -694,6 +714,18 @@ Start-Service -Name $serviceName -ErrorAction Stop
                 var publicSettings = partial
                     ? MidTermSettingsPatch.Merge(currentPublicSettings, payload)
                     : MidTermSettingsPatch.Replace(currentPublicSettings, payload);
+
+                var policyDecision = policyService.ValidateSettingsMutation(currentSettings, publicSettings);
+                if (!policyDecision.Allowed)
+                {
+                    auditLog.RecordPolicyDenied(ctx, policyDecision);
+                    return Results.Json(
+                        policyService.CreateDeniedPayload(policyDecision),
+                        EnterprisePolicyJsonContext.Default.PolicyDeniedResponse,
+                        statusCode: StatusCodes.Status403Forbidden);
+                }
+
+                policyService.ApplyPolicyClamps(publicSettings);
                 publicSettings.ApplyTo(currentSettings);
                 if (!string.Equals(previousUpdateChannel, currentSettings.UpdateChannel, StringComparison.Ordinal))
                 {
@@ -701,6 +733,7 @@ Start-Service -Name $serviceName -ErrorAction Stop
                         $"UpdateChannel changing via {method} /api/settings: {previousUpdateChannel} -> {currentSettings.UpdateChannel}");
                 }
                 settingsService.Save(currentSettings);
+                auditLog.RecordHttp(ctx, "settings", "settings.update", "allow", target: $"{method} /api/settings");
                 if (previousComputerUseEnabled != currentSettings.ComputerUseEnabled)
                 {
                     app.Services.GetService<Services.ComputerUse.ComputerUseService>()?.NotifyGlobalSettingChanged();
@@ -708,10 +741,6 @@ Start-Service -Name $serviceName -ErrorAction Stop
                 if (previousAllowElevatedExecution != currentSettings.AllowElevatedExecution)
                 {
                     app.Services.GetService<Services.Elevated.ElevatedExecutionService>()?.NotifyGlobalSettingChanged();
-                }
-                if (!currentSettings.AgentWarmPoolEnabled)
-                {
-                    _ = app.Services.GetService<SessionAppServerControlHostRuntimeService>()?.DrainWarmPoolAsync();
                 }
                 return Results.Ok();
             }
@@ -726,23 +755,24 @@ Start-Service -Name $serviceName -ErrorAction Stop
             }
         }
 
-        app.MapPut("/api/settings", (JsonElement replacement) =>
-            SaveSettings(replacement, partial: false, "PUT"))
+        app.MapPut("/api/settings", (HttpContext ctx, JsonElement replacement) =>
+            SaveSettings(ctx, replacement, partial: false, "PUT"))
             .Accepts<MidTermSettingsPublic>("application/json");
 
-        app.MapPatch("/api/settings", (JsonElement patch) =>
-            SaveSettings(patch, partial: true, "PATCH"))
+        app.MapPatch("/api/settings", (HttpContext ctx, JsonElement patch) =>
+            SaveSettings(ctx, patch, partial: true, "PATCH"))
             .Accepts<JsonElement>("application/json");
 
         app.MapPost("/api/settings/reload", () =>
         {
+            var policyService = app.Services.GetRequiredService<EffectivePolicyService>();
             settingsService.InvalidateCache();
             var settings = settingsService.Load();
-            var publicSettings = Settings.MidTermSettingsPublic.FromSettings(settings);
+            var publicSettings = policyService.ApplyPolicyClamps(Settings.MidTermSettingsPublic.FromSettings(settings));
             return Results.Json(publicSettings, AppJsonContext.Default.MidTermSettingsPublic);
         });
 
-        app.MapGet("/api/settings/background-image", async (BackgroundImageService backgroundImageService) =>
+        app.MapGet("/api/settings/background-image", async (HttpContext http, BackgroundImageService backgroundImageService) =>
         {
             var imagePath = await backgroundImageService.GetNormalizedImagePathAsync();
             if (imagePath is null)
@@ -753,6 +783,21 @@ Start-Service -Name $serviceName -ErrorAction Stop
             var contentType = string.Equals(Path.GetExtension(imagePath), ".webp", StringComparison.OrdinalIgnoreCase)
                 ? "image/webp"
                 : "image/jpeg";
+            var fileInfo = new FileInfo(imagePath);
+            var etag = string.Create(CultureInfo.InvariantCulture, $"\"{fileInfo.LastWriteTimeUtc.Ticks:x}-{fileInfo.Length:x}\"");
+            if (http.Request.Query.ContainsKey("v"))
+            {
+                http.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+            }
+            else
+            {
+                http.Response.Headers.CacheControl = "no-cache";
+            }
+            http.Response.Headers.ETag = etag;
+            if (string.Equals(http.Request.Headers.IfNoneMatch.ToString().Trim(), etag, StringComparison.Ordinal))
+            {
+                return Results.StatusCode(StatusCodes.Status304NotModified);
+            }
             return Results.File(imagePath, contentType, enableRangeProcessing: false);
         });
 

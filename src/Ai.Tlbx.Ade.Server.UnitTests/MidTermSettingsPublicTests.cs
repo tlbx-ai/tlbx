@@ -34,6 +34,30 @@ public sealed class MidTermSettingsPublicTests
     }
 
     [Fact]
+    public void MobilePictureInPicture_IsOffForExistingInstallationsUntilEnabled()
+    {
+        var directory = Directory.CreateTempSubdirectory("tlbx-pip-settings-");
+        try
+        {
+            File.WriteAllText(Path.Combine(directory.FullName, "settings.json"), """{"mobileDenseTerminalMode":true}""");
+            var service = new SettingsService(directory.FullName);
+            var settings = service.Load();
+            Assert.True(settings.MobileDenseTerminalMode);
+            Assert.False(MidTermSettingsPublic.FromSettings(settings).MobilePictureInPicture);
+
+            using var enable = JsonDocument.Parse("""{"mobilePictureInPicture":true}""");
+            MidTermSettingsPatch.Merge(MidTermSettingsPublic.FromSettings(settings), enable.RootElement).ApplyTo(settings);
+            service.Save(settings);
+            var saved = new SettingsService(directory.FullName).Load();
+            Assert.True(MidTermSettingsPublic.FromSettings(saved).MobilePictureInPicture);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
     public void AcpPromptSuggestionsViaAir_SettingsControlOnlyEligibleAdapters()
     {
         var directory = Directory.CreateTempSubdirectory("tlbx-acp-settings-");
@@ -172,6 +196,84 @@ public sealed class MidTermSettingsPublicTests
         Assert.Collection(
             settings.TerminalColorSchemes,
             scheme => Assert.Equal("Personal", scheme.Name));
+    }
+
+    [Fact]
+    public void FreshInstall_GetsCuratedWallpaperTransparencyAndOnboardingDefaults()
+    {
+        var directory = Directory.CreateTempSubdirectory("tlbx-fresh-defaults-");
+        try
+        {
+            var service = new SettingsService(directory.FullName);
+            var settings = service.Load();
+
+            Assert.Equal(SettingsLoadStatus.Default, service.LoadStatus);
+            Assert.False(settings.OnboardingCompleted);
+            Assert.True(settings.BackgroundImageEnabled);
+            Assert.Equal("alpine-dusk", settings.BackgroundImagePreset);
+            Assert.False(settings.HideBackgroundImageOnMobile);
+            Assert.Equal(65, settings.UiTransparency);
+            Assert.Equal(55, settings.TerminalTransparency);
+            Assert.Equal(25, settings.TerminalCellBackgroundTransparency);
+            Assert.Equal(30, settings.AgentChatPanelTransparency);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ExistingInstall_WithoutNewKeys_PreservesOpaqueStateAndSkipsOnboarding()
+    {
+        var directory = Directory.CreateTempSubdirectory("tlbx-existing-defaults-");
+        try
+        {
+            File.WriteAllText(Path.Combine(directory.FullName, "settings.json"), """{"theme":"dark"}""");
+            var service = new SettingsService(directory.FullName);
+            var settings = service.Load();
+
+            Assert.Equal(SettingsLoadStatus.LoadedFromFile, service.LoadStatus);
+            Assert.True(settings.OnboardingCompleted);
+            Assert.False(settings.BackgroundImageEnabled);
+            Assert.Equal(string.Empty, settings.BackgroundImagePreset);
+            Assert.Equal(0, settings.UiTransparency);
+            Assert.Equal(0, settings.TerminalTransparency);
+            Assert.Null(settings.AgentChatPanelTransparency);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DimThemeAndBackgroundPreset_RoundTripAndValidateAllowlist()
+    {
+        var settings = new MidTermSettings();
+        using var patch = JsonDocument.Parse(
+            """{"theme":"dim","backgroundImagePreset":"studio-slate","onboardingCompleted":true}""");
+        MidTermSettingsPatch.Merge(MidTermSettingsPublic.FromSettings(settings), patch.RootElement)
+            .ApplyTo(settings);
+
+        Assert.Equal(ThemeSetting.Dim, settings.Theme);
+        Assert.Equal("studio-slate", settings.BackgroundImagePreset);
+        Assert.True(settings.OnboardingCompleted);
+
+        using var invalidPreset = JsonDocument.Parse("""{"backgroundImagePreset":"../evil.webp"}""");
+        MidTermSettingsPatch.Merge(MidTermSettingsPublic.FromSettings(settings), invalidPreset.RootElement)
+            .ApplyTo(settings);
+
+        Assert.Equal(string.Empty, settings.BackgroundImagePreset);
+    }
+
+    [Fact]
+    public void EmbeddedWebRootFileProvider_MapsWebpBackgroundAssets()
+    {
+        var webPath = Ai.Tlbx.Ade.Server.Services.StaticFiles.EmbeddedWebRootFileProvider
+            .ConvertResourceNameToPath("img.backgrounds.alpine-dusk.webp");
+
+        Assert.Equal("img/backgrounds/alpine-dusk.webp", webPath);
     }
 
 }

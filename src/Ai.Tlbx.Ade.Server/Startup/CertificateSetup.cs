@@ -6,6 +6,7 @@ using Ai.Tlbx.Ade.Server.Services;
 using Ai.Tlbx.Ade.Server.Settings;
 
 using Ai.Tlbx.Ade.Server.Services.Certificates;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 namespace Ai.Tlbx.Ade.Server.Startup;
 
 public static class CertificateSetup
@@ -82,9 +83,25 @@ public static class CertificateSetup
     public static X509Certificate2? LoadOrGenerateCertificate(
         MidTermSettings settings,
         SettingsService settingsService,
-        Action<string, bool>? writeEventLog = null)
+        Action<string, bool>? writeEventLog = null,
+        EffectivePolicyService? policyService = null)
     {
         LastCertificateError = null;
+
+        if (policyService is { IsCorporateManaged: true })
+        {
+            var tlsPolicy = policyService.Policy.Tls;
+            if (string.Equals(tlsPolicy.CertificateSource, "windows-store", StringComparison.OrdinalIgnoreCase))
+            {
+                return LoadFromWindowsCertStore(tlsPolicy.CertificateThumbprint, writeEventLog);
+            }
+
+            if (string.Equals(tlsPolicy.CertificateSource, "file", StringComparison.OrdinalIgnoreCase))
+            {
+                return LoadFromPolicyPemFiles(tlsPolicy.CertificateFilePath, tlsPolicy.CertificateKeyFilePath, writeEventLog);
+            }
+        }
+
         var settingsDir = Path.GetDirectoryName(settingsService.SettingsPath) ?? ".";
         var keyId = ResolveCertificateKeyId(settingsDir, settings.CertificatePath);
 
@@ -214,6 +231,14 @@ public static class CertificateSetup
             }
         }
 
+        if (policyService is { IsCorporateManaged: true } && !policyService.Policy.Tls.AllowSelfSignedGeneration)
+        {
+            const string msg = "No TLS certificate configured and tls.allowSelfSignedGeneration is disabled by organization policy.";
+            LastCertificateError = msg;
+            writeEventLog?.Invoke($"LoadOrGenerateCertificate: {msg}", true);
+            return null;
+        }
+
         Console.WriteLine("  No certificate found. Generating self-signed certificate...");
 
         try
@@ -261,6 +286,88 @@ public static class CertificateSetup
             Console.ForegroundColor = ConsoleColor.Red;
             Console.WriteLine($"Error: Failed to generate HTTPS certificate: {ex.Message}");
             Console.ResetColor();
+            return null;
+        }
+    }
+
+    private static X509Certificate2? LoadFromWindowsCertStore(string? thumbprint, Action<string, bool>? writeEventLog)
+    {
+#if WINDOWS
+        if (!OperatingSystem.IsWindows())
+        {
+            LastCertificateError = "tls.certificateSource='windows-store' is only supported on Windows.";
+            return null;
+        }
+
+        var cleaned = (thumbprint ?? string.Empty).Replace(" ", string.Empty, StringComparison.Ordinal).Replace(":", string.Empty, StringComparison.Ordinal).Trim();
+        if (string.IsNullOrEmpty(cleaned))
+        {
+            LastCertificateError = "tls.certificateThumbprint is empty.";
+            return null;
+        }
+
+        try
+        {
+            using var store = new X509Store(StoreName.My, StoreLocation.LocalMachine);
+            store.Open(OpenFlags.ReadOnly);
+            var matches = store.Certificates.Find(X509FindType.FindByThumbprint, cleaned, validOnly: false);
+            foreach (var candidate in matches)
+            {
+                if (candidate.HasPrivateKey)
+                {
+                    writeEventLog?.Invoke($"LoadFromWindowsCertStore: Loaded LocalMachine\\My cert Thumbprint={candidate.Thumbprint[..8]}...", false);
+                    return candidate;
+                }
+            }
+
+            LastCertificateError = $"Certificate with thumbprint '{cleaned}' and accessible private key was not found in LocalMachine\\My.";
+            writeEventLog?.Invoke($"LoadFromWindowsCertStore: {LastCertificateError}", true);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            LastCertificateError = $"Failed to load certificate from Windows LocalMachine\\My store: {ex.Message}";
+            writeEventLog?.Invoke($"LoadFromWindowsCertStore: {LastCertificateError}", true);
+            return null;
+        }
+#else
+        LastCertificateError = "tls.certificateSource='windows-store' is only supported on Windows.";
+        writeEventLog?.Invoke(LastCertificateError, true);
+        return null;
+#endif
+    }
+
+    private static X509Certificate2? LoadFromPolicyPemFiles(
+        string? certFilePath,
+        string? keyFilePath,
+        Action<string, bool>? writeEventLog)
+    {
+        if (string.IsNullOrWhiteSpace(certFilePath) || string.IsNullOrWhiteSpace(keyFilePath))
+        {
+            LastCertificateError = "tls.certificateFilePath and tls.certificateKeyFilePath are required when tls.certificateSource is 'file'.";
+            return null;
+        }
+
+        if (!File.Exists(certFilePath) || !File.Exists(keyFilePath))
+        {
+            LastCertificateError = $"Enterprise TLS certificate or key file not found ('{certFilePath}', '{keyFilePath}').";
+            writeEventLog?.Invoke(LastCertificateError, true);
+            return null;
+        }
+
+        try
+        {
+            using var ephemeral = X509Certificate2.CreateFromPemFile(certFilePath, keyFilePath);
+            // Re-import via PKCS#12 on Windows so SChannel can access the private key reliably.
+            var pfxBytes = ephemeral.Export(X509ContentType.Pfx);
+            var cert = X509CertificateLoader.LoadPkcs12(pfxBytes, password: null, X509KeyStorageFlags.EphemeralKeySet);
+            writeEventLog?.Invoke($"LoadFromPolicyPemFiles: Loaded enterprise PEM cert Thumbprint={cert.Thumbprint[..8]}...", false);
+            return cert;
+        }
+        catch (Exception ex)
+        {
+            LastCertificateError = $"Failed to load enterprise PEM certificate: {ex.Message}";
+            writeEventLog?.Invoke(LastCertificateError, true);
             return null;
         }
     }

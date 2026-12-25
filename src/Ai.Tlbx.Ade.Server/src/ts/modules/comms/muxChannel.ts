@@ -108,9 +108,12 @@ import { isHubSessionId } from '../hub/runtime';
 import { requestHubBufferRefresh, sendHubInput } from '../hub/channel';
 import {
   $currentSettings,
+  OUTPUT_GRID_CONFIRMATION_MS,
+  forgetTerminalOutputGrid,
   getSession,
   getTerminalSizeControl,
   getTerminalSizeDimensions,
+  observeTerminalOutputGrid,
 } from '../../stores';
 import { requestSizeControlForCurrentInput, resizeTerminalWithControl } from './stateChannel';
 import {
@@ -618,6 +621,7 @@ export async function prepareMuxTerminalCapture(sessionIds: readonly string[]): 
 
 /** Releases every per-session transport owner when a terminal is destroyed. */
 export function forgetMuxSession(sessionId: string): void {
+  forgetTerminalOutputGrid(sessionId);
   clearQueuedOutput(sessionId);
   pendingOutputFrames.delete(sessionId);
   pendingTerminalReplayModes.delete(sessionId);
@@ -1268,6 +1272,14 @@ function writeToTerminal(
     return;
   }
   const cursorVisibility = processTerminalOutputCursorState(state, sessionId, data);
+  if (observeTerminalOutputGrid(sessionId, cols, rows)) {
+    // Without a confirmation the control state applies again.
+    globalThis.setTimeout(() => {
+      if (sessionTerminals.get(sessionId) === state) {
+        applyTerminalResizeIfNeeded(sessionId, state, cols, rows);
+      }
+    }, OUTPUT_GRID_CONFIRMATION_MS);
+  }
   applyTerminalResizeIfNeeded(sessionId, state, cols, rows);
   writeOutputDataWithPathScan(
     sessionId,

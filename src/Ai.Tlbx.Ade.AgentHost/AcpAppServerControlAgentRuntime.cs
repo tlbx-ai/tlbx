@@ -62,6 +62,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
     private string? _defaultModeId;
     private bool _supportsLegacyModels;
     private bool _supportsNativeMidTurnSteer;
+    private bool _supportsCopilotSteering;
     // agy may leave an older prompt open after a steer. Only the newest request owns completion.
     private readonly List<string> _antigravityPrompts = [];
     private bool _supportsImagePrompts;
@@ -213,6 +214,9 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
             // mt reconnects to this persistent host after a web-server restart.
             // Its ownership handshake must not create another provider conversation.
             // Keep the AIR capabilities negotiated at initialize until this process exits.
+            // The running MCP child keeps reading this file, so a server restart or password change must reach it.
+            if (attach.McpServer is not null && _mcpCredentials?.CanRefresh(attach.McpServer) == true)
+                _mcpCredentials.Refresh(attach.McpServer);
             return Accepted(command.CommandId, command.SessionId);
         }
 
@@ -300,6 +304,16 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
                         writer.WriteBoolean("writeTextFile", false);
                         writer.WriteEndObject();
                         writer.WriteBoolean("terminal", false);
+                        if (string.Equals(_provider, "copilot", StringComparison.OrdinalIgnoreCase))
+                        {
+                            writer.WritePropertyName("_meta");
+                            writer.WriteStartObject();
+                            writer.WritePropertyName("github.com/copilot");
+                            writer.WriteStartObject();
+                            writer.WriteBoolean("interactive", true);
+                            writer.WriteEndObject();
+                            writer.WriteEndObject();
+                        }
                         writer.WriteEndObject();
                         writer.WritePropertyName("clientInfo");
                         writer.WriteStartObject();
@@ -316,6 +330,8 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
             _supportsNativeMidTurnSteer = SupportsAntigravityBackgroundReplies &&
                 Version.TryParse(GetString(initializeResult, "agentInfo", "version"), out var version) &&
                 version >= new Version(1, 5, 0);
+            _supportsCopilotSteering = string.Equals(_provider, "copilot", StringComparison.OrdinalIgnoreCase) &&
+                Traverse(initializeResult, "_meta", "steering", "supported") is { ValueKind: JsonValueKind.True };
             CaptureSessionCapabilities(initializeResult);
             CaptureUnstableCapabilities(initializeResult);
             if (_mcpServer is not null && _protocolGeneration == 2 &&
@@ -594,6 +610,27 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         if (blocks.Count == 0)
         {
             throw new InvalidOperationException("ACP steer input must include text or attachments.");
+        }
+
+        if (_supportsCopilotSteering && !string.IsNullOrWhiteSpace(_providerThreadId))
+        {
+            await SendRequestAsync(
+                    "_session/steering",
+                    writer =>
+                    {
+                        writer.WriteStartObject();
+                        writer.WriteString("sessionId", _providerThreadId);
+                        writer.WritePropertyName("prompt");
+                        WritePromptBlocks(writer, blocks);
+                        writer.WriteEndObject();
+                    },
+                    TimeSpan.FromSeconds(15),
+                    ct)
+                .ConfigureAwait(false);
+            return Accepted(command.CommandId, command.SessionId, new AppServerControlCommandAcceptedResponse
+            {
+                SessionId = command.SessionId, Status = "accepted", TurnId = request.ExpectedTurnId
+            });
         }
 
         if (_supportsNativeMidTurnSteer)

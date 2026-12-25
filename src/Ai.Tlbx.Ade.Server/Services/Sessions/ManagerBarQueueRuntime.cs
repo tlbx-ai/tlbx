@@ -12,6 +12,8 @@ public interface IManagerBarQueueRuntime
     SessionHeatSnapshot GetHeatSnapshot(string sessionId);
     bool UsesTurnQueue(string sessionId);
     bool IsTurnQueueReady(string sessionId);
+    bool IsAutomationIdle(string sessionId);
+    Task<bool> TryStartAutomationTurnAsync(string sessionId, string prompt, Func<bool> stillDue, CancellationToken ct);
     Task SendPromptAsync(string sessionId, string prompt, CancellationToken cancellationToken);
     Task SendTurnAsync(string sessionId, AppServerControlTurnRequest request, CancellationToken cancellationToken);
 }
@@ -96,6 +98,12 @@ public sealed class ManagerBarQueueRuntime : IManagerBarQueueRuntime
         var sessionState = historyWindow.Session.State?.Trim().ToLowerInvariant();
         return sessionState is not "starting" and not "running";
     }
+
+    public bool IsAutomationIdle(string sessionId) =>
+        _sessionManager.IsAppServerControlOnly(sessionId) && _appServerControlRuntime.IsAutomationIdle(sessionId);
+
+    public Task<bool> TryStartAutomationTurnAsync(string sessionId, string prompt, Func<bool> stillDue, CancellationToken ct) =>
+        _appServerControlRuntime.TryStartAutomationTurnAsync(sessionId, prompt, stillDue, ct);
 
     public async Task SendPromptAsync(string sessionId, string prompt, CancellationToken cancellationToken)
     {

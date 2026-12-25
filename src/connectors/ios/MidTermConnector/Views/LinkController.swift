@@ -29,7 +29,9 @@ final class LinkController: UIViewController {
     private let session = LinkSession()
     private var browser: LinkBrowser?
     private let model = ComputerModel()
-    private lazy var home = UIHostingController(rootView: ComputerHome(model: model))
+    private var home: UIHostingController<ComputerHome>?
+    private var homeVisible: Bool { home?.viewIfLoaded?.isHidden == false }
+    private let connecting = UIActivityIndicatorView(style: .medium)
     private let portalBack = UIButton(type: .system)
     private var portalTop: NSLayoutConstraint?
     private var managing = false
@@ -64,17 +66,14 @@ final class LinkController: UIViewController {
             bottomFill.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         model.controller = self
-        addChild(home)
-        home.view.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(home.view)
+        connecting.translatesAutoresizingMaskIntoConstraints = false
+        connecting.accessibilityLabel = String(localized: "Connecting…")
+        view.addSubview(connecting)
         NSLayoutConstraint.activate([
-            home.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            home.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            home.view.topAnchor.constraint(equalTo: view.topAnchor),
-            home.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            connecting.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            connecting.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
-        home.didMove(toParent: self)
-        portalBack.setTitle(String(localized: "Return to computers"), for: .normal)
+        portalBack.setTitle(String(localized: "Return to tlbx Hosts"), for: .normal)
         portalBack.setImage(UIImage(systemName: "chevron.backward"), for: .normal)
         portalBack.addAction(UIAction { [weak self] _ in self?.refresh() }, for: .touchUpInside)
         portalBack.translatesAutoresizingMaskIntoConstraints = false
@@ -114,8 +113,8 @@ final class LinkController: UIViewController {
         model.ready = false
         model.unavailable = false
         managing = false
-        showHome(true)
         if reset {
+            showHome(true)
             model.connections = []
             WKWebsiteDataStore.default().removeData(
                 ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast
@@ -139,11 +138,16 @@ final class LinkController: UIViewController {
             web.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
             webBottom!,
         ])
-        open(session.target)
+        let target = session.target
+        open(target)
+        let restoring = !target.path.isEmpty && target.path != "/"
+        showHome(!restoring)
+        if restoring { connecting.startAnimating() }
         timeout = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 15_000_000_000)
             guard !Task.isCancelled, let self, !model.ready else { return }
             model.unavailable = true
+            if !managing { showHome(true) }
         }
     }
 
@@ -152,7 +156,7 @@ final class LinkController: UIViewController {
         let safe = view.safeAreaLayoutGuide.layoutFrame
         let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
         let overlap = safe.maxY - keyboardTop
-        let visible = terminalFocused && home.view.isHidden && overlap > 60
+        let visible = terminalFocused && !homeVisible && overlap > 60
         commandKeys.isHidden = !visible
         arrowKeys.isHidden = !visible
         let keyHeight: CGFloat = visible ? 44 : 0
@@ -245,7 +249,23 @@ final class LinkController: UIViewController {
     }
 
     private func showHome(_ show: Bool) {
-        home.view.isHidden = !show
+        connecting.stopAnimating()
+        if show && home == nil {
+            // Direct workspace launches don't need to build the computer list.
+            let home = UIHostingController(rootView: ComputerHome(model: model))
+            self.home = home
+            addChild(home)
+            home.view.translatesAutoresizingMaskIntoConstraints = false
+            view.insertSubview(home.view, belowSubview: portalBack)
+            NSLayoutConstraint.activate([
+                home.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                home.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                home.view.topAnchor.constraint(equalTo: view.topAnchor),
+                home.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
+            home.didMove(toParent: self)
+        }
+        home?.view.isHidden = !show
         portalBack.isHidden = show || !managing
         portalTop?.constant = portalBack.isHidden ? 0 : 44
         browser?.web.accessibilityElementsHidden = show
@@ -258,6 +278,15 @@ final class LinkController: UIViewController {
     func manage() {
         managing = true
         showHome(false)
+    }
+
+    func openPairingURL(_ urlString: String) {
+        guard let url = URL(string: urlString), session.origin.allows(url, workspace: false) else {
+            return
+        }
+        managing = true
+        showHome(false)
+        browser?.web.load(URLRequest(url: url))
     }
 
     func overview(_ groups: [Connection], workspace: Bool) {
@@ -287,7 +316,7 @@ final class LinkController: UIViewController {
     }
 
     func theme(_ background: UIColor) {
-        guard home.view.isHidden, background.cgColor.alpha == 1 else { return }
+        guard !homeVisible, background.cgColor.alpha == 1 else { return }
         applyChrome(top: background, bottom: background)
     }
 

@@ -43,6 +43,7 @@ public sealed partial class MidTermSettingsPublic
         "auto",
         "dark",
         "dark2",
+        "dim",
         "light",
         "campbell",
         "macTerminalDark",
@@ -50,6 +51,12 @@ public sealed partial class MidTermSettingsPublic
         "solarizedDark",
         "solarizedLight",
         "matrix"
+    };
+    private static readonly HashSet<string> BuiltInBackgroundImagePresets = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "alpine-dusk",
+        "studio-slate",
+        "morning-mist"
     };
 
     public static MidTermSettingsPublic FromSettings(MidTermSettings settings)
@@ -70,8 +77,8 @@ public sealed partial class MidTermSettingsPublic
             AgentCodeFontFamily = NormalizeAgentCodeFontFamily(settings.AgentCodeFontFamily),
             ShowAgentMessageTimestamps = settings.ShowAgentMessageTimestamps,
             ShowAgentTechnicalDetails = settings.ShowAgentTechnicalDetails,
-            AgentWarmPoolEnabled = settings.AgentWarmPoolEnabled,
             AcpPromptSuggestionsViaAir = settings.AcpPromptSuggestionsViaAir,
+            EnableBench = settings.EnableBench,
             ToolCallOutputLines = NormalizeToolCallOutputLines(settings.ToolCallOutputLines),
             AgentImagePreviewWidth = Math.Clamp(settings.AgentImagePreviewWidth, 120, 1000),
             AgentChatFontScale = Math.Clamp(settings.AgentChatFontScale, 80, 160),
@@ -97,6 +104,7 @@ public sealed partial class MidTermSettingsPublic
                 : "auto",
             TerminalColorSchemes = terminalColorSchemes,
             BackgroundImageEnabled = settings.BackgroundImageEnabled,
+            BackgroundImagePreset = NormalizeBackgroundImagePreset(settings.BackgroundImagePreset),
             HideBackgroundImageOnMobile = settings.HideBackgroundImageOnMobile,
             BackgroundImageFileName = settings.BackgroundImageFileName,
             BackgroundImageRevision = settings.BackgroundImageRevision,
@@ -106,6 +114,7 @@ public sealed partial class MidTermSettingsPublic
             UiTransparency = settings.UiTransparency,
             TerminalTransparency = settings.TerminalTransparency,
             TerminalCellBackgroundTransparency = settings.TerminalCellBackgroundTransparency,
+            OnboardingCompleted = settings.OnboardingCompleted,
             TabTitleMode = settings.TabTitleMode,
             MinimumContrastRatio = settings.MinimumContrastRatio,
             SmoothScrolling = settings.SmoothScrolling,
@@ -124,6 +133,7 @@ public sealed partial class MidTermSettingsPublic
             ScrollbackProtection = settings.ScrollbackProtection,
             MobileKineticTerminalScroll = settings.MobileKineticTerminalScroll,
             MobileDenseTerminalMode = settings.MobileDenseTerminalMode,
+            MobilePictureInPicture = settings.MobilePictureInPicture,
             KeepSystemAwakeWithActiveSessions = settings.KeepSystemAwakeWithActiveSessions,
             RuntimePriorityClass = settings.RuntimePriorityClass,
             ResumeMode = settings.ResumeMode,
@@ -176,8 +186,8 @@ public sealed partial class MidTermSettingsPublic
             DefaultAgentCodeFontFamily);
         settings.ShowAgentMessageTimestamps = ShowAgentMessageTimestamps;
         settings.ShowAgentTechnicalDetails = ShowAgentTechnicalDetails;
-        settings.AgentWarmPoolEnabled = AgentWarmPoolEnabled;
         settings.AcpPromptSuggestionsViaAir = AcpPromptSuggestionsViaAir;
+        settings.EnableBench = EnableBench;
         settings.ToolCallOutputLines = NormalizeToolCallOutputLines(ToolCallOutputLines);
         settings.AgentImagePreviewWidth = Math.Clamp(AgentImagePreviewWidth, 120, 1000);
         settings.AgentChatFontScale = Math.Clamp(AgentChatFontScale, 80, 160);
@@ -205,6 +215,7 @@ public sealed partial class MidTermSettingsPublic
             ? terminalColorScheme
             : "auto";
         settings.BackgroundImageEnabled = BackgroundImageEnabled;
+        settings.BackgroundImagePreset = NormalizeBackgroundImagePreset(BackgroundImagePreset);
         settings.HideBackgroundImageOnMobile = HideBackgroundImageOnMobile;
         settings.BackgroundKenBurnsEnabled = BackgroundKenBurnsEnabled;
         settings.BackgroundKenBurnsZoomPercent = Math.Clamp(
@@ -227,6 +238,7 @@ public sealed partial class MidTermSettingsPublic
                 0,
                 100);
         }
+        settings.OnboardingCompleted = OnboardingCompleted;
         settings.TabTitleMode = TabTitleMode;
         settings.MinimumContrastRatio = MinimumContrastRatio;
         settings.SmoothScrolling = SmoothScrolling;
@@ -248,6 +260,7 @@ public sealed partial class MidTermSettingsPublic
         settings.ScrollbackProtection = ScrollbackProtection;
         settings.MobileKineticTerminalScroll = MobileKineticTerminalScroll;
         settings.MobileDenseTerminalMode = MobileDenseTerminalMode;
+        settings.MobilePictureInPicture = MobilePictureInPicture;
         settings.KeepSystemAwakeWithActiveSessions = KeepSystemAwakeWithActiveSessions;
         settings.RuntimePriorityClass = Ai.Tlbx.Ade.Common.Process.MidTermProcessPriority
             .ResolvePriorityClass(RuntimePriorityClass) switch
@@ -303,6 +316,19 @@ public sealed partial class MidTermSettingsPublic
         // Background image metadata is managed by the background image endpoints
         // Hub machine configuration is managed by the hub endpoints so credentials are not lost
         // These fields are read-only in the GET response and ignored on PUT.
+    }
+
+    private static string NormalizeBackgroundImagePreset(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = value.Trim();
+        return BuiltInBackgroundImagePresets.TryGetValue(trimmed, out var canonical)
+            ? canonical
+            : string.Empty;
     }
 
     private static string NormalizeOptionalDirectorySetting(string? value)

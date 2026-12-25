@@ -23,8 +23,17 @@ using Ai.Tlbx.Ade.Server.Models.ControlPlane;
 using Ai.Tlbx.Ade.Server.Models.Mods;
 using Ai.Tlbx.Ade.Server.Services.Git;
 using Ai.Tlbx.Ade.Server.Services.Security;
+using Ai.Tlbx.Ade.Server.Services.Bench;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 namespace Ai.Tlbx.Ade.Server.Services;
 
+[JsonSerializable(typeof(BenchItem))]
+[JsonSerializable(typeof(List<BenchItem>))]
+[JsonSerializable(typeof(BenchReadRequest))]
+[JsonSerializable(typeof(BenchReadResponse))]
+[JsonSerializable(typeof(BenchWriteRequest))]
+[JsonSerializable(typeof(BenchStartRequest))]
+[JsonSerializable(typeof(BenchStartResponse))]
 // --- Agent control plane ---
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(ControlPlaneWorkItem))]
@@ -68,6 +77,9 @@ namespace Ai.Tlbx.Ade.Server.Services;
 // --- Bootstrap & System ---
 [JsonSerializable(typeof(BootstrapResponse))]
 [JsonSerializable(typeof(BootstrapLoginResponse))]
+[JsonSerializable(typeof(OidcLoginStatusDto))]
+[JsonSerializable(typeof(EnterprisePolicyPublic))]
+[JsonSerializable(typeof(PolicyDeniedResponse))]
 [JsonSerializable(typeof(FeatureFlags))]
 [JsonSerializable(typeof(SystemResponse))]
 [JsonSerializable(typeof(SystemHealth))]
@@ -277,6 +289,8 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(ManagerBarQueueEntryDto))]
 [JsonSerializable(typeof(List<ManagerBarQueueEntryDto>))]
 [JsonSerializable(typeof(ManagerBarQueueEnqueueRequest))]
+[JsonSerializable(typeof(SessionAutomationConfig))]
+[JsonSerializable(typeof(SessionAutomationView))]
 [JsonSerializable(typeof(InputHistoryEntry))]
 [JsonSerializable(typeof(List<InputHistoryEntry>))]
 [JsonSerializable(typeof(InputHistoryListResponse))]
@@ -453,6 +467,7 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(List<Services.Elevated.ElevatedRequestItem>))]
 [JsonSerializable(typeof(Services.Elevated.ElevatedSnapshotMessage))]
 [JsonSerializable(typeof(Services.Elevated.ElevatedStateMessage))]
+[JsonSerializable(typeof(Services.Elevated.ElevatedApprovalRequest))]
 [JsonSerializable(typeof(Services.Elevated.ElevatedDecisionRequest))]
 [JsonSerializable(typeof(Services.Elevated.ElevatedScriptResponse))]
 [JsonSerializable(typeof(Services.Elevated.ElevatedErrorResponse))]

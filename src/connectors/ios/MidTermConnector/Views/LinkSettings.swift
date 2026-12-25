@@ -9,12 +9,13 @@ struct LinkSettings: View {
     @State private var revoked = false
     @State private var lockError: String?
     @AppStorage(AppLock.key) private var locked = false
+    @AppStorage(AppLock.graceKey) private var lockGraceSeconds: Double = 60
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Button("Show computers") { connect(.init(server) ?? .standard, true, false) }
+                    Button("Show tlbx Hosts") { connect(.init(server) ?? .standard, true, false) }
                         .disabled(LinkOrigin(server)?.isAppBound != true)
                     NavigationLink("Privacy") { PrivacyDetails() }
                     Link("Support", destination: TlbxApp.supportURL)
@@ -34,6 +35,14 @@ struct LinkSettings: View {
                                 }
                             }))
                     if let lockError { Text(lockError).foregroundStyle(.orange) }
+                    if locked {
+                        Picker("Lock grace period", selection: $lockGraceSeconds) {
+                            Text("Immediate").tag(0.0)
+                            Text("1 minute").tag(60.0)
+                            Text("5 minutes").tag(300.0)
+                            Text("15 minutes").tag(900.0)
+                        }
+                    }
                     if let revoke {
                         Button("Revoke AI permissions") { Task { revoked = await revoke() } }
                         if revoked { Text("Permissions revoked").foregroundStyle(.secondary) }

@@ -1,12 +1,10 @@
 import type { Node as ProseMirrorNode, Slice } from 'prosemirror-model';
 import {
   type EditorState,
-  NodeSelection,
   Selection,
   Plugin,
   type Command,
   type Transaction,
-  type SelectionBookmark,
 } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 import { closeHistory } from 'prosemirror-history';
@@ -71,34 +69,18 @@ export function richComposerAttachmentCaretAnchors(): Plugin {
   });
 }
 
-export function replaceRichAttachment(
-  state: EditorState,
-  position: number,
-  expectedId: string,
-  replacementId: string,
-): Transaction | null {
-  if (position < 0 || position >= state.doc.content.size) return null;
-  const node = state.doc.nodeAt(position);
-  if (node?.type.name !== 'attachment' || String(node.attrs.referenceId) !== expectedId)
-    return null;
-  const tr = closeHistory(state.tr).replaceWith(
-    position,
-    position + node.nodeSize,
-    richNode('attachment').create({ referenceId: replacementId }),
-  );
-  return tr.setSelection(NodeSelection.create(tr.doc, position));
-}
-
-export function replaceBookmarkedRichAttachment(
-  state: EditorState,
-  bookmark: SelectionBookmark,
-  expectedId: string,
-  replacementId: string,
-): Transaction | null {
-  const selection = bookmark.resolve(state.doc);
-  return selection instanceof NodeSelection
-    ? replaceRichAttachment(state, selection.from, expectedId, replacementId)
-    : null;
+// The previous selection can include the source image, or even an entire table.
+export function appendRichAttachment(state: EditorState, referenceId: string): Transaction {
+  const attachment = richNode('attachment').create({ referenceId });
+  const last = state.doc.lastChild;
+  const end = state.doc.content.size;
+  const tr = closeHistory(state.tr);
+  if (last?.isTextblock && last.canReplaceWith(last.childCount, last.childCount, attachment.type)) {
+    tr.insert(end - 1, attachment);
+  } else {
+    tr.insert(end, richNode('paragraph').create(null, attachment));
+  }
+  return tr.setSelection(Selection.atEnd(tr.doc)).scrollIntoView();
 }
 
 export function pasteRichSlice(

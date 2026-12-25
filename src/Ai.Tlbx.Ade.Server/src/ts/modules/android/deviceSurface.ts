@@ -11,6 +11,7 @@ interface SurfaceInput {
   phone: boolean;
   liveTouch: boolean;
   longPress: boolean;
+  rotary: boolean;
 }
 
 interface Contact {
@@ -32,7 +33,10 @@ export class DeviceSurface {
 
   constructor(
     private readonly input: () => SurfaceInput | null,
-    private readonly send: (action: 'tap' | 'swipe', payload: Record<string, unknown>) => void,
+    private readonly send: (
+      action: 'tap' | 'swipe' | 'rotary',
+      payload: Record<string, unknown>,
+    ) => void,
     private readonly sendLive: (payload: Record<string, unknown>) => void,
   ) {}
 
@@ -183,7 +187,7 @@ export class DeviceSurface {
       this.send('tap', {
         x,
         y,
-        durationMs: input.longPress && held >= 500 ? Math.min(held, 1000) : undefined,
+        durationMs: input.longPress && held >= 450 ? Math.min(held, 1500) : undefined,
       });
     }
   }
@@ -193,6 +197,13 @@ export class DeviceSurface {
     if (!input || Math.abs(event.deltaY) < 4) return;
     event.preventDefault();
     const now = Date.now();
+    if (input.rotary) {
+      if (this.contact || now - this.lastWheelSwipeAt < 60) return;
+      this.lastWheelSwipeAt = now;
+      const step = Math.max(1, Math.min(6, Math.round(Math.abs(event.deltaY) / 40)));
+      this.send('rotary', { delta: event.deltaY > 0 ? -step : step });
+      return;
+    }
     if (this.contact || now - this.lastWheelSwipeAt < (input.phone ? 220 : 140)) return;
     this.lastWheelSwipeAt = now;
     const center = mapDevicePoint(surface, event.clientX, event.clientY, input.dimensions);

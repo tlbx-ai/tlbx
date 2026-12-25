@@ -22,7 +22,7 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
         self.session = session
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        config.applicationNameForUserAgent = "tlbx-ios/3.0"
+        config.applicationNameForUserAgent = "tlbx-ios/3.1"
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         // The workspace iframe uses a service worker to serve the encrypted session.
@@ -113,24 +113,26 @@ final class LinkBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
           const workspace = document.getElementById('workspace-view');
           if (!root || !workspace) return;
           const sync = () => {
-            if (!root.children.length) return;
+            // A restored workspace skips the overview. At first paint the same
+            // container also covers the launcher until Link chooses a route.
+            const active = !workspace.classList.contains('hidden');
+            if (!root.children.length && !(active && document.readyState === 'complete')) return;
             const groups = Array.from(root.querySelectorAll('.scope-section'), section => ({
-              id: section.querySelector('[data-action="remove-scope"]')?.dataset.scope || '',
+              id: section.querySelector('[data-action="remove-scope"], [data-action="end-temp"]')?.dataset.scope || '',
               name: section.querySelector('.scope-name')?.textContent || '',
-              computers: Array.from(section.querySelectorAll('.box-card'), card => ({
+              computers: Array.from(section.querySelectorAll('.box-card:not(.device-card)'), card => ({
                 node: card.dataset.node || '',
                 name: card.querySelector('.box-name')?.textContent || '',
                 platform: card.querySelector('.box-sub')?.textContent.split(' · ')[1] || '',
                 online: card.dataset.action === 'connect-box'
               }))
             }));
-            window.webkit.messageHandlers.tlbxPortal.postMessage({
-              groups, workspace: !workspace.classList.contains('hidden')
-            });
+            window.webkit.messageHandlers.tlbxPortal.postMessage({ groups, workspace: active });
           };
           const observer = new MutationObserver(sync);
           observer.observe(root, {childList:true,subtree:true,attributes:true});
           observer.observe(workspace, {attributes:true,attributeFilter:['class']});
+          window.addEventListener('pageshow', sync);
           sync();
         })();
         """

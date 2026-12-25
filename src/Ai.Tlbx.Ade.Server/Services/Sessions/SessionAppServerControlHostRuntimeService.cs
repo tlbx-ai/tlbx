@@ -42,7 +42,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
     public event Action<string>? StateChanged;
     public event Action<TerminalNotificationMessage>? NotificationRequested;
     public event Action<string, string, string, AppServerControlHistoryWindowResponse>? HistoryWindowCached;
-    public event Action<string, string, string?, string?, string?, AppServerControlUsageSummary>? UsageObserved;
+    public event Action<string, string, string?, string?, string?, AppServerControlUsageSummary, string?>? UsageObserved;
 
     private readonly ConcurrentDictionary<string, HostRuntimeState> _states = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _pendingHandoffEnvelopes = new(StringComparer.Ordinal);
@@ -562,74 +562,61 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                     return false;
                 }
 
-                RecordWarmPoolProfileUsed(profile);
-                if (!settings.AgentWarmPoolEnabled)
+                if (!TryResolveLaunch(profile, _mode, _settingsService.SettingsDirectory, out var launch))
                 {
-                    _ = DrainWarmPoolAsync();
+                    state.Status = HostRuntimeStatus.Error;
+                    state.LastError = "mtagenthost executable could not be resolved.";
+                    return false;
                 }
 
-                var claimedWarm = settings.AgentWarmPoolEnabled && TryClaimWarmHost(profile, state);
-                if (!claimedWarm)
+                TtyHostSpawner.RedirectedProcessHandle? launchedProcess = null;
+                try
                 {
-                    if (!TryResolveLaunch(profile, _mode, _settingsService.SettingsDirectory, out var launch))
+                    if (!_launcher(
+                            launch.FileName,
+                            BuildIpcLaunchArguments(launch.Arguments, sessionId, _instanceIdentity.InstanceId, _instanceIdentity.OwnerToken),
+                            // Bootstrap the trusted host independently of the selected workspace.
+                            // The provider receives its workspace through runtime.attach below.
+                            AppContext.BaseDirectory,
+                            environmentOverrides,
+                            pathPrependEntries,
+                            settings.RunAsUser,
+                            settings.RunAsUserSid,
+                            out launchedProcess,
+                            out var launchFailure))
                     {
                         state.Status = HostRuntimeStatus.Error;
-                        state.LastError = "mtagenthost executable could not be resolved.";
+                        state.LastError = string.IsNullOrWhiteSpace(launchFailure)
+                            ? "mtagenthost process failed to start."
+                            : launchFailure;
                         return false;
                     }
 
-                    TtyHostSpawner.RedirectedProcessHandle? launchedProcess = null;
-                    try
+                    if (launchedProcess is null)
                     {
-                        if (!_launcher(
-                                launch.FileName,
-                                BuildIpcLaunchArguments(launch.Arguments, sessionId, _instanceIdentity.InstanceId, _instanceIdentity.OwnerToken),
-                                // Bootstrap the trusted host independently of the selected workspace.
-                                // The provider receives its workspace through runtime.attach below.
-                                AppContext.BaseDirectory,
-                                environmentOverrides,
-                                pathPrependEntries,
-                                settings.RunAsUser,
-                                settings.RunAsUserSid,
-                                out launchedProcess,
-                                out var launchFailure))
-                        {
-                            state.Status = HostRuntimeStatus.Error;
-                            state.LastError = string.IsNullOrWhiteSpace(launchFailure)
-                                ? "mtagenthost process failed to start."
-                                : launchFailure;
-                            return false;
-                        }
-
-                        if (launchedProcess is null)
-                        {
-                            state.Status = HostRuntimeStatus.Error;
-                            state.LastError = "mtagenthost process launcher returned no handle.";
-                            return false;
-                        }
-
-                        var launchedResources = launchedProcess.DetachForIpc();
-                        state.AttachOwnedLaunch(launchedResources.Process, launchedResources.Error);
-                        launchedProcess.Dispose();
-                        launchedProcess = null;
-
-                        if (!await ConnectToSpawnedHostAsync(state, ct).ConfigureAwait(false))
-                        {
-                            state.LastError = "mtagenthost IPC endpoint did not become available.";
-                            await DisposeStateAsync(state, terminateHost: true).ConfigureAwait(false);
-                            state.Status = HostRuntimeStatus.Error;
-                            return false;
-                        }
+                        state.Status = HostRuntimeStatus.Error;
+                        state.LastError = "mtagenthost process launcher returned no handle.";
+                        return false;
                     }
-                    finally
+
+                    var launchedResources = launchedProcess.DetachForIpc();
+                    state.AttachOwnedLaunch(launchedResources.Process, launchedResources.Error);
+                    // Recorded before the provider attach so a restarted server knows every host it has to look after.
+                    _ownershipRegistry.Upsert(sessionId, launchedResources.Process.Id, profile, workingDirectory);
+                    launchedProcess.Dispose();
+                    launchedProcess = null;
+
+                    if (!await ConnectToSpawnedHostAsync(state, ct).ConfigureAwait(false))
                     {
-                        launchedProcess?.Dispose();
+                        state.LastError = "mtagenthost IPC endpoint did not become available.";
+                        await DisposeOwnedStateAsync(state, terminateHost: true).ConfigureAwait(false);
+                        state.Status = HostRuntimeStatus.Error;
+                        return false;
                     }
                 }
-
-                if (settings.AgentWarmPoolEnabled)
+                finally
                 {
-                    ScheduleWarmPoolRefill(profile, settings, environmentOverrides, pathPrependEntries);
+                    launchedProcess?.Dispose();
                 }
             }
 
@@ -829,11 +816,35 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         AppServerControlTurnRequest request,
         CancellationToken ct = default)
     {
+        return (await StartTurnCoreAsync(sessionId, request, null, ct).ConfigureAwait(false))!;
+    }
+
+    internal async Task<bool> TryStartAutomationTurnAsync(
+        string sessionId, string prompt, Func<bool> stillDue, CancellationToken ct)
+    {
+        var request = new AppServerControlTurnRequest { Text = prompt, Attachments = [] };
+        return await StartTurnCoreAsync(sessionId, request, stillDue, ct).ConfigureAwait(false) is not null;
+    }
+
+    private async Task<AppServerControlTurnStartResponse?> StartTurnCoreAsync(
+        string sessionId, AppServerControlTurnRequest request, Func<bool>? stillDue, CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(request);
         var state = await AcquireReadyStateAsync(sessionId, ct).ConfigureAwait(false);
+        var marked = false;
         try
         {
+            if (stillDue is not null)
+            {
+                // A manual turn or approval may have arrived after the queue checked the cache.
+                // Recheck under the same gate as the composer. Never steer an existing turn.
+                if (IsBusy(sessionId)) return null;
+                var current = await ReadCurrentTurnAsync(state, sessionId, ct).ConfigureAwait(false);
+                if (HasOpenRequest(current) || IsHistoryBusy(current) || !stillDue()) return null;
+            }
+
             MarkPendingTurnStart(state);
+            marked = true;
             var effectiveRequest = ApplyPendingHandoffIfEligible(sessionId, request, out var deliveredPendingHandoff);
             var result = await SendCommandAsync(
                 state,
@@ -858,13 +869,30 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         }
         catch
         {
-            ClearPendingTurnStart(state);
+            if (marked) ClearPendingTurnStart(state);
             throw;
         }
         finally
         {
             state.Gate.Release();
         }
+    }
+
+    private async Task<AppServerControlHistoryWindowResponse> ReadCurrentTurnAsync(
+        HostRuntimeState state, string sessionId, CancellationToken ct)
+    {
+        var result = await SendCommandAsync(state, id => new AppServerControlHostCommandEnvelope
+        {
+            CommandId = id,
+            SessionId = sessionId,
+            Type = "history.window.get",
+            HistoryWindow = new AppServerControlHostHistoryWindowRequest { Count = 1 }
+        }, ct).ConfigureAwait(false);
+        if (result.HistoryWindow?.CurrentTurn is null)
+        {
+            throw new InvalidOperationException("Agent Controller host did not return current turn metadata.");
+        }
+        return result.HistoryWindow;
     }
 
     public async Task<AppServerControlTurnStartResponse> SendComposerTurnAsync(
@@ -879,15 +907,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             MarkPendingTurnStart(state);
             // Read authoritative turn metadata under the same dispatch gate.
             // This also covers a second send before the first start patch arrives.
-            var current = await SendCommandAsync(state, id => new AppServerControlHostCommandEnvelope
-            {
-                CommandId = id,
-                SessionId = sessionId,
-                Type = "history.window.get",
-                HistoryWindow = new AppServerControlHostHistoryWindowRequest { Count = 1 }
-            }, ct).ConfigureAwait(false);
-            var turn = current.HistoryWindow?.CurrentTurn
-                ?? throw new InvalidOperationException("Agent Controller host did not return current turn metadata.");
+            var current = await ReadCurrentTurnAsync(state, sessionId, ct).ConfigureAwait(false);
+            var turn = current.CurrentTurn;
             var running = turn.State?.Trim().ToLowerInvariant() is "running" or "in_progress" or "started" or "submitted";
             if (running && string.IsNullOrWhiteSpace(turn.TurnId))
             {
@@ -919,9 +940,9 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             return sent.TurnStarted ?? new AppServerControlTurnStartResponse
             {
                 SessionId = sessionId, Provider = state.Profile ?? string.Empty,
-                ThreadId = current.HistoryWindow!.Thread.ThreadId ?? string.Empty,
+                ThreadId = current.Thread.ThreadId ?? string.Empty,
                 TurnId = sent.Accepted?.TurnId ?? turn.TurnId,
-                QuickSettings = current.HistoryWindow.QuickSettings
+                QuickSettings = current.QuickSettings
             };
         }
         catch
@@ -1766,6 +1787,17 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         }
     }
 
+    internal bool IsAutomationIdle(string sessionId)
+    {
+        if (!_states.TryGetValue(sessionId, out var state) || !state.ProviderReady ||
+            state.ReaderTask?.IsCompleted == true) return false;
+        lock (state.HistoryCacheSync)
+        {
+            var history = state.CachedHistoryWindow;
+            return !HasOpenRequest(history) && !IsStateBusyLocked(state, history);
+        }
+    }
+
     private void MarkPendingTurnStart(HostRuntimeState state)
     {
         var notify = false;
@@ -2225,9 +2257,15 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         }
         if (!string.IsNullOrWhiteSpace(profile))
         {
-            UsageObserved?.Invoke(sessionId, profile, threadId, model, cwd, usage.Clone());
+            UsageObserved?.Invoke(sessionId, profile, threadId, model, cwd, usage.Clone(), GetUsageCounterScope(state));
         }
     }
+
+    // Claude counts tokens per provider process, other providers per conversation.
+    private static string? GetUsageCounterScope(HostRuntimeState state) =>
+        string.Equals(state.Profile, "claude", StringComparison.OrdinalIgnoreCase) && state.HostPid > 0
+            ? $"{state.SessionId}:{state.HostPid.ToString(CultureInfo.InvariantCulture)}"
+            : null;
 
     private async Task<AppServerControlHostCommandResultEnvelope> ReadHostStateAsync(
         string sessionId, string type, AppServerControlHostHistoryWindowRequest? historyWindow, CancellationToken ct)
@@ -2395,15 +2433,64 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             terminated++;
         }
 
-        await DrainWarmPoolAsync().ConfigureAwait(false);
+        return terminated;
+    }
+
+    /// <summary>Ends agent hosts of this instance whose session no longer exists.</summary>
+    public async Task<int> TerminateOrphanedHostsAsync(IReadOnlySet<string> sessionIds, CancellationToken ct = default)
+    {
+        // Endpoints are listed before the registry: a host launched meanwhile is recorded by the time its endpoint exists.
+        var endpoints = AppServerControlHostEndpointDiscovery.GetExistingEndpoints(_instanceIdentity.InstanceId);
+        var records = _ownershipRegistry.GetSessions();
+        var terminalHosts = SessionEndpointDiscovery.GetExistingEndpoints(_instanceIdentity.InstanceId)
+            .Select(static endpoint => endpoint.sessionId)
+            .ToHashSet(StringComparer.Ordinal);
+        bool IsLive(string sessionId) =>
+            sessionIds.Contains(sessionId) || terminalHosts.Contains(sessionId) || _states.ContainsKey(sessionId);
+
+        var terminated = 0;
+        foreach (var (endpointSessionId, hostPid) in endpoints)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (IsLive(endpointSessionId) ||
+                records.Any(record => record.HostPid == hostPid && IsLive(record.SessionId)))
+            {
+                continue;
+            }
+
+            if (IsAgentHostProcess(hostPid))
+            {
+                await TerminateHostProcessAsync(null, hostPid).ConfigureAwait(false);
+                terminated++;
+            }
+
+            AppServerControlHostEndpointDiscovery.CleanupEndpoint(_instanceIdentity.InstanceId, endpointSessionId, hostPid);
+        }
+
+        foreach (var record in records.Where(record => !IsLive(record.SessionId)))
+        {
+            _ownershipRegistry.Remove(record.SessionId);
+        }
 
         return terminated;
     }
 
+    // A stale Unix socket can name a process id that now belongs to another program.
+    private static bool IsAgentHostProcess(int processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return process.ProcessName is "tlbx-agent" or "mtagenthost";
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        await DrainWarmPoolAsync().ConfigureAwait(false);
-
         foreach (var state in _states.Values)
         {
             await DisposeOwnedStateAsync(state, terminateHost: !_preserveHostsOnDispose).ConfigureAwait(false);
@@ -2833,7 +2920,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                     state.CachedHistoryWindow.Thread?.ThreadId,
                     state.CachedHistoryWindow.QuickSettings?.Model ?? state.CachedHistoryWindow.CurrentTurn?.Model,
                     state.WorkingDirectory,
-                    observedUsage.Clone());
+                    observedUsage.Clone(),
+                    GetUsageCounterScope(state));
             }
         }
         if (notifyStateChanged)
@@ -2913,7 +3001,8 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                     state.CachedHistoryWindow.Thread?.ThreadId,
                     state.CachedHistoryWindow.QuickSettings?.Model ?? state.CachedHistoryWindow.CurrentTurn?.Model,
                     state.WorkingDirectory,
-                    observedUsage.Clone());
+                    observedUsage.Clone(),
+                    GetUsageCounterScope(state));
             }
         }
         if (notifyStateChanged)

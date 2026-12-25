@@ -11,6 +11,7 @@ using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Server.Startup;
 using Ai.Tlbx.Ade.Server.Models.Update;
 using Ai.Tlbx.Ade.Server.Services;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Ai.Tlbx.Ade.Server.Settings;
 
@@ -44,6 +45,7 @@ public sealed partial class UpdateService : IDisposable
     private readonly HttpClient _httpClient;
     private readonly SettingsService _settingsService;
     private readonly SessionAppServerControlHostRuntimeService? _appServerControlHostRuntime;
+    private readonly EffectivePolicyService _policy;
     private readonly ConcurrentDictionary<string, Action<UpdateInfo>> _updateListeners = new(StringComparer.Ordinal);
     private readonly Timer _checkTimer;
     private readonly Timer _pruneTimer;
@@ -66,6 +68,7 @@ public sealed partial class UpdateService : IDisposable
     public string CurrentVersion => _currentVersion;
     public VersionManifest InstalledManifest => _installedManifest;
     public Func<UpdateType, CancellationToken, Task>? BeforeApplyUpdateAsync { get; set; }
+    public Func<Task>? AfterFailedUpdateAsync { get; set; }
 
     public UpdateService() : this(new SettingsService(), null)
     {
@@ -75,25 +78,48 @@ public sealed partial class UpdateService : IDisposable
     {
     }
 
-    public UpdateService(SettingsService settingsService, SessionAppServerControlHostRuntimeService? appServerControlHostRuntime)
-        : this(settingsService, appServerControlHostRuntime, SharedHttpClient)
+    public UpdateService(
+        SettingsService settingsService,
+        SessionAppServerControlHostRuntimeService? appServerControlHostRuntime,
+        EffectivePolicyService? policy = null)
+        : this(settingsService, appServerControlHostRuntime, SharedHttpClient, policy: policy)
     {
     }
 
-    internal UpdateService(SettingsService settingsService, SessionAppServerControlHostRuntimeService? appServerControlHostRuntime,
-        HttpClient httpClient, TimeProvider? timeProvider = null, string? currentVersion = null)
+    internal UpdateService(
+        SettingsService settingsService,
+        SessionAppServerControlHostRuntimeService? appServerControlHostRuntime,
+        HttpClient httpClient,
+        TimeProvider? timeProvider = null,
+        string? currentVersion = null,
+        EffectivePolicyService? policy = null)
     {
         _settingsService = settingsService;
         _appServerControlHostRuntime = appServerControlHostRuntime;
         _httpClient = httpClient;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _policy = policy ?? EffectivePolicyService.CreateUnrestricted();
 
         _currentVersion = currentVersion ?? GetCurrentVersion();
         _installedManifest = ReadInstalledManifest();
         var interval = (IsDevEnvironment || settingsService.Load().DevMode) ? DevCheckInterval : CheckInterval;
-        _checkTimer = new Timer(OnCheckTimer, null, TimeSpan.FromSeconds(10), interval);
+        if (_policy.IsUpdatesEffectivelyEnabled)
+        {
+            _checkTimer = new Timer(OnCheckTimer, null, TimeSpan.FromSeconds(10), interval);
+        }
+        else
+        {
+            _checkTimer = new Timer(static _ => { }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
         _pruneTimer = new Timer(OnPruneTimer, null, TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(30));
     }
+
+    private string EffectiveDistributionOrigin =>
+        _policy.IsCorporateManaged &&
+        string.Equals(_policy.Policy.Updates.Mode, "mirror", StringComparison.OrdinalIgnoreCase) &&
+        !string.IsNullOrWhiteSpace(_policy.Policy.Updates.MirrorUrl)
+            ? _policy.Policy.Updates.MirrorUrl.Trim().TrimEnd('/')
+            : DistributionOrigin;
 
     private static string GetCurrentVersion()
     {
@@ -242,7 +268,20 @@ public sealed partial class UpdateService : IDisposable
 
     public Task<UpdateInfo?> CheckForUpdateAsync(bool forceFull = false)
     {
+        if (!_policy.IsUpdatesEffectivelyEnabled)
+        {
+            return Task.FromResult<UpdateInfo?>(null);
+        }
+
         var channel = GetDevEnvironment() is not null ? "dev" : _settingsService.Load().UpdateChannel;
+        if (!_policy.EvaluateUpdateChannel(channel).Allowed)
+        {
+            channel = _policy.Policy.Updates.AllowedChannels.FirstOrDefault() ?? "stable";
+            if (!_policy.EvaluateUpdateChannel(channel).Allowed)
+            {
+                return Task.FromResult<UpdateInfo?>(null);
+            }
+        }
         var key = channel + "/" + forceFull;
         lock (_checkGate)
         {
@@ -386,7 +425,7 @@ public sealed partial class UpdateService : IDisposable
 
     private async Task<List<GitHubRelease>> FetchCatalogAsync(string channel)
     {
-        var json = await FetchMetadataAsync($"{DistributionOrigin}/v1/channels/{channel}/releases.json", 2 * 1024 * 1024);
+        var json = await FetchMetadataAsync($"{EffectiveDistributionOrigin}/v1/channels/{channel}/releases.json", 2 * 1024 * 1024);
         return JsonSerializer.Deserialize(json, GitHubReleaseContext.Default.ListGitHubRelease)
             ?? throw new InvalidDataException("Build distribution returned no release catalog.");
     }
@@ -538,7 +577,7 @@ public sealed partial class UpdateService : IDisposable
     internal async Task<VersionManifest> FetchReleaseManifestAsync(string tagName, string platform)
     {
         if (!ReleaseTagRegex().IsMatch(tagName)) throw new SecurityException("Invalid release tag.");
-        var json = await FetchMetadataAsync($"{DistributionOrigin}/v1/releases/{tagName}/{platform}/version.json", 128 * 1024);
+        var json = await FetchMetadataAsync($"{EffectiveDistributionOrigin}/v1/releases/{tagName}/{platform}/version.json", 128 * 1024);
         var manifest = JsonSerializer.Deserialize(json, VersionManifestContext.Default.VersionManifest);
         if (manifest is null || !UpdateVerification.VerifyManifest(manifest, platform, tagName,
                 HasPrerelease(tagName) ? "dev" : "stable"))
@@ -976,7 +1015,21 @@ public sealed partial class UpdateService : IDisposable
         finally
         {
             // Keep ownership through the detached installer handoff until this server exits.
-            if (!success) Interlocked.Exchange(ref _updateInProgress, 0);
+            if (!success)
+            {
+                try
+                {
+                    if (AfterFailedUpdateAsync is { } cleanup) await cleanup().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(() => $"Could not clear the failed update handoff: {ex.Message}");
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _updateInProgress, 0);
+                }
+            }
         }
     }
 

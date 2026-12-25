@@ -2,6 +2,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -92,7 +93,7 @@ internal static partial class TlbxMcpInstallation
         };
     }
 
-    private static string GetCredentialsPath(string workspace, string storage, McpStdioOptions options)
+    internal static string GetCredentialsPath(string workspace, string storage, McpStdioOptions options)
     {
         if (!string.IsNullOrEmpty(options.BootstrapToken))
             throw new InvalidOperationException("TLBX_MCP_INSTALL: Install from an ordinary terminal; controller runtime credentials cannot be persisted.");
@@ -130,7 +131,15 @@ internal static partial class TlbxMcpInstallation
         var args = new JsonArray();
         foreach (var argument in arguments) args.Add((JsonNode?)JsonValue.Create(argument));
         servers["tlbx"] = new JsonObject { ["type"] = "stdio", ["command"] = command, ["args"] = args };
-        return root.ToJsonString() + "\n";
+        return FormatJson(root);
+    }
+
+    internal static string FormatJson(JsonObject root)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+            root.WriteTo(writer);
+        return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
     }
 
     private static void WriteCredentials(string directory, string path, McpStdioOptions options)
@@ -149,10 +158,16 @@ internal static partial class TlbxMcpInstallation
                 // Never narrow or replace another user's existing directory or follow a link.
                 if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
                     throw new UnauthorizedAccessException("TLBX_MCP_INSTALL: Credential directory must not be a link.");
-                if (Directory.GetFileSystemEntries(directory).Length > 0) _ = McpStdioOptions.ReadCredentialsFile(path);
+                if (Directory.EnumerateFileSystemEntries(directory).Any(entry => Path.GetFileName(entry) != TlbxMcpStdioCommand.StartupErrorFileName))
+                    _ = McpStdioOptions.ReadCredentialsFile(path);
                 new DirectoryInfo(directory).SetAccessControl(acl);
             }
-            else new DirectoryInfo(directory).Create(acl);
+            else
+            {
+                // Create(acl) would apply this project's rules to missing parents as well.
+                Directory.CreateDirectory(Path.GetDirectoryName(directory)!);
+                new DirectoryInfo(directory).Create(acl);
+            }
         }
         else
         {

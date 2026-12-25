@@ -423,6 +423,175 @@
         }
       }
     },
+    "/api/sessions/{id}/automation": {
+      "get": {
+        "tags": [
+          "Ai.Tlbx.Ade.OpenApi"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAutomationView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Ai.Tlbx.Ade.OpenApi"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionAutomationConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAutomationView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Ai.Tlbx.Ade.OpenApi"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAutomationView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{id}/automation/preview": {
+      "post": {
+        "tags": [
+          "Ai.Tlbx.Ade.OpenApi"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionAutomationConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAutomationView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{id}/automation/pause": {
+      "post": {
+        "tags": [
+          "Ai.Tlbx.Ade.OpenApi"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "paused",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAutomationView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/sessions/{id}/resize": {
       "post": {
         "tags": [
@@ -4015,6 +4184,80 @@
           }
         }
       },
+      "AgentsPolicy": {
+        "required": [
+          "enabled",
+          "allowYoloMode",
+          "allowAutomationSchedules",
+          "allowBench",
+          "allowActionGraphs",
+          "allowedProfiles",
+          "allowedWorkingDirectories"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "allowYoloMode": {
+            "type": "boolean"
+          },
+          "allowAutomationSchedules": {
+            "type": "boolean"
+          },
+          "allowBench": {
+            "type": "boolean"
+          },
+          "allowActionGraphs": {
+            "type": "boolean"
+          },
+          "allowedProfiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowedWorkingDirectories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AiPolicy": {
+        "required": [
+          "voiceEnabled",
+          "allowPersonalApiKeys",
+          "allowPromptSuggestions",
+          "allowedProviders",
+          "forcedEndpoints"
+        ],
+        "type": "object",
+        "properties": {
+          "voiceEnabled": {
+            "type": "boolean"
+          },
+          "allowPersonalApiKeys": {
+            "type": "boolean"
+          },
+          "allowPromptSuggestions": {
+            "type": "boolean"
+          },
+          "allowedProviders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "forcedEndpoints": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ApiKeyInfoResponse": {
         "required": [
           "id",
@@ -4233,6 +4476,104 @@
           }
         }
       },
+      "AuditPolicy": {
+        "required": [
+          "enabled",
+          "logTerminalInput",
+          "fileDirectory",
+          "retentionDays",
+          "maxFileSizeMb",
+          "windowsEventLog",
+          "stdoutJson",
+          "syslogEndpoint",
+          "allowUiAuditViewer"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "logTerminalInput": {
+            "type": "boolean"
+          },
+          "fileDirectory": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "retentionDays": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxFileSizeMb": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "windowsEventLog": {
+            "type": "boolean"
+          },
+          "stdoutJson": {
+            "type": "boolean"
+          },
+          "syslogEndpoint": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "allowUiAuditViewer": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AuthPolicy": {
+        "required": [
+          "mode",
+          "allowLocalPasswordFallback",
+          "allowApiKeys",
+          "apiKeyMaxTtlDays",
+          "sessionMaxLifetimeMinutes",
+          "idleTimeoutMinutes",
+          "oidc"
+        ],
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "allowLocalPasswordFallback": {
+            "type": "boolean"
+          },
+          "allowApiKeys": {
+            "type": "boolean"
+          },
+          "apiKeyMaxTtlDays": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "sessionMaxLifetimeMinutes": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "idleTimeoutMinutes": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "oidc": {
+            "$ref": "#/components/schemas/OidcPolicy"
+          }
+        }
+      },
       "AuthResponse": {
         "required": [
           "success",
@@ -4277,7 +4618,8 @@
       },
       "BootstrapLoginResponse": {
         "required": [
-          "certificate"
+          "certificate",
+          "oidc"
         ],
         "type": "object",
         "properties": {
@@ -4288,6 +4630,16 @@
               },
               {
                 "$ref": "#/components/schemas/CertificateInfoResponse"
+              }
+            ]
+          },
+          "oidc": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OidcLoginStatusDto"
               }
             ]
           }
@@ -4310,7 +4662,8 @@
           "devMode",
           "features",
           "gitVersion",
-          "codeSigned"
+          "codeSigned",
+          "policy"
         ],
         "type": "object",
         "properties": {
@@ -4384,6 +4737,9 @@
           },
           "codeSigned": {
             "type": "boolean"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/EnterprisePolicyPublic"
           }
         }
       },
@@ -5175,12 +5531,34 @@
           }
         }
       },
+      "ClipboardPolicy": {
+        "required": [
+          "allowServerWrite"
+        ],
+        "type": "object",
+        "properties": {
+          "allowServerWrite": {
+            "type": "boolean"
+          }
+        }
+      },
       "ClipboardShortcutsSetting": {
         "enum": [
           "auto",
           "windows",
           "unix"
         ]
+      },
+      "ComputerUsePolicy": {
+        "required": [
+          "enabled"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
       },
       "CreateApiKeyRequest": {
         "required": [
@@ -5443,6 +5821,21 @@
           "underline"
         ]
       },
+      "DesktopPolicy": {
+        "required": [
+          "rdpEnabled",
+          "vncEnabled"
+        ],
+        "type": "object",
+        "properties": {
+          "rdpEnabled": {
+            "type": "boolean"
+          },
+          "vncEnabled": {
+            "type": "boolean"
+          }
+        }
+      },
       "DirectoryEntry": {
         "required": [
           "name",
@@ -5508,6 +5901,233 @@
           },
           "visibility": {
             "$ref": "#/components/schemas/FileVisibilitySummary"
+          }
+        }
+      },
+      "ElevatedPolicy": {
+        "required": [
+          "enabled",
+          "allowStoredSudoPassword"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "allowStoredSudoPassword": {
+            "type": "boolean"
+          }
+        }
+      },
+      "EnterprisePolicy": {
+        "required": [
+          "schemaVersion",
+          "enforced",
+          "organizationName",
+          "profileName",
+          "policyVersion",
+          "network",
+          "tls",
+          "link",
+          "auth",
+          "share",
+          "agents",
+          "mcp",
+          "ai",
+          "computerUse",
+          "elevated",
+          "desktop",
+          "mobileLab",
+          "files",
+          "clipboard",
+          "webPreview",
+          "vault",
+          "mods",
+          "updates",
+          "audit"
+        ],
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "enforced": {
+            "type": "boolean"
+          },
+          "organizationName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "profileName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "policyVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "network": {
+            "$ref": "#/components/schemas/NetworkPolicy"
+          },
+          "tls": {
+            "$ref": "#/components/schemas/TlsPolicy"
+          },
+          "link": {
+            "$ref": "#/components/schemas/LinkPolicy"
+          },
+          "auth": {
+            "$ref": "#/components/schemas/AuthPolicy"
+          },
+          "share": {
+            "$ref": "#/components/schemas/SharePolicy"
+          },
+          "agents": {
+            "$ref": "#/components/schemas/AgentsPolicy"
+          },
+          "mcp": {
+            "$ref": "#/components/schemas/McpPolicy"
+          },
+          "ai": {
+            "$ref": "#/components/schemas/AiPolicy"
+          },
+          "computerUse": {
+            "$ref": "#/components/schemas/ComputerUsePolicy"
+          },
+          "elevated": {
+            "$ref": "#/components/schemas/ElevatedPolicy"
+          },
+          "desktop": {
+            "$ref": "#/components/schemas/DesktopPolicy"
+          },
+          "mobileLab": {
+            "$ref": "#/components/schemas/MobileLabPolicy"
+          },
+          "files": {
+            "$ref": "#/components/schemas/FilesPolicy"
+          },
+          "clipboard": {
+            "$ref": "#/components/schemas/ClipboardPolicy"
+          },
+          "webPreview": {
+            "$ref": "#/components/schemas/WebPreviewPolicy"
+          },
+          "vault": {
+            "$ref": "#/components/schemas/VaultPolicy"
+          },
+          "mods": {
+            "$ref": "#/components/schemas/ModsPolicy"
+          },
+          "updates": {
+            "$ref": "#/components/schemas/UpdatesPolicy"
+          },
+          "audit": {
+            "$ref": "#/components/schemas/AuditPolicy"
+          }
+        }
+      },
+      "EnterprisePolicyPublic": {
+        "required": [
+          "isCorporateManaged",
+          "organizationName",
+          "profileName",
+          "policyVersion",
+          "source",
+          "sourceDetail",
+          "signatureVerified",
+          "egressMode",
+          "oidcEnabled",
+          "oidcProviderName",
+          "allowLocalPasswordFallback",
+          "auditEnabled",
+          "auditViewerEnabled",
+          "disabledCapabilities",
+          "lockedSettings",
+          "effectivePolicy"
+        ],
+        "type": "object",
+        "properties": {
+          "isCorporateManaged": {
+            "type": "boolean"
+          },
+          "organizationName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "profileName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "policyVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "sourceDetail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "signatureVerified": {
+            "type": "boolean"
+          },
+          "egressMode": {
+            "type": "string"
+          },
+          "oidcEnabled": {
+            "type": "boolean"
+          },
+          "oidcProviderName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "allowLocalPasswordFallback": {
+            "type": "boolean"
+          },
+          "auditEnabled": {
+            "type": "boolean"
+          },
+          "auditViewerEnabled": {
+            "type": "boolean"
+          },
+          "disabledCapabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "lockedSettings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "effectivePolicy": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EnterprisePolicy"
+              }
+            ]
           }
         }
       },
@@ -6193,6 +6813,39 @@
           }
         }
       },
+      "FilesPolicy": {
+        "required": [
+          "browserEnabled",
+          "allowDownload",
+          "allowUpload",
+          "allowedRoots",
+          "blockedPathGlobs"
+        ],
+        "type": "object",
+        "properties": {
+          "browserEnabled": {
+            "type": "boolean"
+          },
+          "allowDownload": {
+            "type": "boolean"
+          },
+          "allowUpload": {
+            "type": "boolean"
+          },
+          "allowedRoots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blockedPathGlobs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "FirewallRuleStatusResponse": {
         "required": [
           "supported",
@@ -6479,6 +7132,47 @@
             "items": {
               "$ref": "#/components/schemas/LayoutNode"
             }
+          }
+        }
+      },
+      "LinkPolicy": {
+        "required": [
+          "enabled",
+          "allowedServerUrls",
+          "allowedScopeIds",
+          "allowQrPairing",
+          "allowPeerMcpDispatch",
+          "allowIncomingTunnels",
+          "allowOutgoingTunnels"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "allowedServerUrls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowedScopeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowQrPairing": {
+            "type": "boolean"
+          },
+          "allowPeerMcpDispatch": {
+            "type": "boolean"
+          },
+          "allowIncomingTunnels": {
+            "type": "boolean"
+          },
+          "allowOutgoingTunnels": {
+            "type": "boolean"
           }
         }
       },
@@ -6798,6 +7492,39 @@
           }
         }
       },
+      "McpPolicy": {
+        "required": [
+          "enabled",
+          "allowCrossSessionControl",
+          "allowWorkflowScripts",
+          "allowedTools",
+          "disabledTools"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "allowCrossSessionControl": {
+            "type": "boolean"
+          },
+          "allowWorkflowScripts": {
+            "type": "boolean"
+          },
+          "allowedTools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "disabledTools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "MidTermSettingsPublic": {
         "required": [
           "defaultShell",
@@ -6812,8 +7539,8 @@
           "agentCodeFontFamily",
           "showAgentMessageTimestamps",
           "showAgentTechnicalDetails",
-          "agentWarmPoolEnabled",
           "acpPromptSuggestionsViaAir",
+          "enableBench",
           "toolCallOutputLines",
           "agentImagePreviewWidth",
           "agentChatFontScale",
@@ -6837,6 +7564,7 @@
           "terminalColorScheme",
           "terminalColorSchemes",
           "backgroundImageEnabled",
+          "backgroundImagePreset",
           "hideBackgroundImageOnMobile",
           "backgroundImageFileName",
           "backgroundImageRevision",
@@ -6846,6 +7574,7 @@
           "uiTransparency",
           "terminalTransparency",
           "terminalCellBackgroundTransparency",
+          "onboardingCompleted",
           "tabTitleMode",
           "minimumContrastRatio",
           "smoothScrolling",
@@ -6864,6 +7593,7 @@
           "scrollbackProtection",
           "mobileKineticTerminalScroll",
           "mobileDenseTerminalMode",
+          "mobilePictureInPicture",
           "keepSystemAwakeWithActiveSessions",
           "runtimePriorityClass",
           "resumeMode",
@@ -6943,10 +7673,10 @@
           "showAgentTechnicalDetails": {
             "type": "boolean"
           },
-          "agentWarmPoolEnabled": {
+          "acpPromptSuggestionsViaAir": {
             "type": "boolean"
           },
-          "acpPromptSuggestionsViaAir": {
+          "enableBench": {
             "type": "boolean"
           },
           "toolCallOutputLines": {
@@ -7034,6 +7764,9 @@
           "backgroundImageEnabled": {
             "type": "boolean"
           },
+          "backgroundImagePreset": {
+            "type": "string"
+          },
           "hideBackgroundImageOnMobile": {
             "type": "boolean"
           },
@@ -7075,6 +7808,9 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "onboardingCompleted": {
+            "type": "boolean"
           },
           "tabTitleMode": {
             "$ref": "#/components/schemas/TabTitleModeSetting"
@@ -7132,6 +7868,9 @@
             "type": "boolean"
           },
           "mobileDenseTerminalMode": {
+            "type": "boolean"
+          },
+          "mobilePictureInPicture": {
             "type": "boolean"
           },
           "keepSystemAwakeWithActiveSessions": {
@@ -7245,6 +7984,43 @@
           }
         }
       },
+      "MobileLabPolicy": {
+        "required": [
+          "enabled"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ModsPolicy": {
+        "required": [
+          "enabled",
+          "allowScriptMods",
+          "allowRemoteAssetFetch",
+          "allowedModIds"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "allowScriptMods": {
+            "type": "boolean"
+          },
+          "allowRemoteAssetFetch": {
+            "type": "boolean"
+          },
+          "allowedModIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "NetworkEndpointInfo": {
         "required": [
           "name",
@@ -7275,11 +8051,151 @@
           }
         }
       },
+      "NetworkPolicy": {
+        "required": [
+          "egressMode",
+          "forcedBindAddress",
+          "forcedPort",
+          "allowFirewallMutation",
+          "allowedEgressHosts",
+          "forcedProxyUrl"
+        ],
+        "type": "object",
+        "properties": {
+          "egressMode": {
+            "type": "string"
+          },
+          "forcedBindAddress": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "forcedPort": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "allowFirewallMutation": {
+            "type": "boolean"
+          },
+          "allowedEgressHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "forcedProxyUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "NotificationPrioritySetting": {
         "enum": [
           "normal",
           "important"
         ]
+      },
+      "OidcLoginStatusDto": {
+        "required": [
+          "enabled",
+          "providerName",
+          "organizationName",
+          "allowLocalPasswordFallback"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "providerName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "organizationName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "allowLocalPasswordFallback": {
+            "type": "boolean"
+          }
+        }
+      },
+      "OidcPolicy": {
+        "required": [
+          "providerName",
+          "issuerUrl",
+          "clientId",
+          "clientSecretEnvVar",
+          "redirectUri",
+          "scopes",
+          "groupClaimName",
+          "allowedGroups",
+          "allowedEmails"
+        ],
+        "type": "object",
+        "properties": {
+          "providerName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "issuerUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "clientId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "clientSecretEnvVar": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "redirectUri": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "groupClaimName": {
+            "type": "string"
+          },
+          "allowedGroups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowedEmails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       },
       "PathsResponse": {
         "required": [
@@ -7563,6 +8479,149 @@
           }
         }
       },
+      "SessionAutomationConfig": {
+        "required": [
+          "prompt",
+          "schedule",
+          "intervalMinutes",
+          "dailyTimes",
+          "cron",
+          "jitterMinutes",
+          "quietFrom",
+          "quietUntil",
+          "queueLimit",
+          "runLimit"
+        ],
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "intervalMinutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "dailyTimes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cron": {
+            "type": "string"
+          },
+          "jitterMinutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "quietFrom": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "quietUntil": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "queueLimit": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "runLimit": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "SessionAutomationStatus": {
+        "required": [
+          "paused",
+          "nextRunAt",
+          "lastRunAt",
+          "runs",
+          "queued",
+          "dropped"
+        ],
+        "type": "object",
+        "properties": {
+          "paused": {
+            "type": "boolean"
+          },
+          "nextRunAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "lastRunAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "queued": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "dropped": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SessionAutomationView": {
+        "required": [
+          "timeZone",
+          "hostTime",
+          "config",
+          "status"
+        ],
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string"
+          },
+          "hostTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "config": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SessionAutomationConfig"
+              }
+            ]
+          },
+          "status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SessionAutomationStatus"
+              }
+            ]
+          }
+        }
+      },
       "SessionBellEvent": {
         "required": [
           "timestamp",
@@ -7641,6 +8700,7 @@
           "isAdHoc",
           "agentControlled",
           "appServerControlOnly",
+          "automation",
           "profileHint",
           "appServerControlResumeThreadId",
           "hasAppServerControlHistory",
@@ -7798,6 +8858,16 @@
           },
           "appServerControlOnly": {
             "type": "boolean"
+          },
+          "automation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SessionAutomationStatus"
+              }
+            ]
           },
           "profileHint": {
             "type": [
@@ -8349,6 +9419,29 @@
           }
         }
       },
+      "SharePolicy": {
+        "required": [
+          "enabled",
+          "allowInteractive",
+          "maxGrantMinutes"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "allowInteractive": {
+            "type": "boolean"
+          },
+          "maxGrantMinutes": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "ShellInfoDto": {
         "required": [
           "type",
@@ -8858,10 +9951,51 @@
       "ThemeSetting": {
         "enum": [
           "dark",
+          "dim",
           "light",
           "solarizedDark",
           "solarizedLight"
         ]
+      },
+      "TlsPolicy": {
+        "required": [
+          "certificateSource",
+          "certificateThumbprint",
+          "certificateFilePath",
+          "certificateKeyFilePath",
+          "allowSelfSignedGeneration",
+          "minTlsVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "certificateSource": {
+            "type": "string"
+          },
+          "certificateThumbprint": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "certificateFilePath": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "certificateKeyFilePath": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "allowSelfSignedGeneration": {
+            "type": "boolean"
+          },
+          "minTlsVersion": {
+            "type": "string"
+          }
+        }
       },
       "TtyHostInfo": {
         "required": [
@@ -9034,6 +10168,35 @@
           "full"
         ]
       },
+      "UpdatesPolicy": {
+        "required": [
+          "mode",
+          "allowedChannels",
+          "mirrorUrl",
+          "allowHarnessAutoUpdate"
+        ],
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "allowedChannels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mirrorUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "allowHarnessAutoUpdate": {
+            "type": "boolean"
+          }
+        }
+      },
       "UserInfo": {
         "required": [
           "username",
@@ -9065,6 +10228,17 @@
               "integer"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "VaultPolicy": {
+        "required": [
+          "enabled"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
           }
         }
       },
@@ -9240,6 +10414,29 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WebPreviewCookieInfo"
+            }
+          }
+        }
+      },
+      "WebPreviewPolicy": {
+        "required": [
+          "enabled",
+          "loopbackOnly",
+          "allowedTargetPorts"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "loopbackOnly": {
+            "type": "boolean"
+          },
+          "allowedTargetPorts": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
             }
           }
         }

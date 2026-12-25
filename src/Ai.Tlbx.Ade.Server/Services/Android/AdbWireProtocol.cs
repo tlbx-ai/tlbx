@@ -347,8 +347,12 @@ public sealed partial class AdbWireClient
             "LEFT" or "DPAD_LEFT" => "KEYCODE_DPAD_LEFT",
             "RIGHT" or "DPAD_RIGHT" => "KEYCODE_DPAD_RIGHT",
             "CENTER" or "DPAD_CENTER" => "KEYCODE_DPAD_CENTER",
-            "WAKEUP" => "KEYCODE_WAKEUP",
-            "SLEEP" => "KEYCODE_SLEEP",
+            "CROWN" or "STEM_PRIMARY" => "KEYCODE_STEM_PRIMARY",
+            "SIDE" or "SIDE_BUTTON" or "STEM_1" => "KEYCODE_STEM_1",
+            "STEM_2" => "KEYCODE_STEM_2",
+            "STEM_3" => "KEYCODE_STEM_3",
+            "WAKE" or "WAKEUP" => "KEYCODE_WAKEUP",
+            "AMBIENT" or "PALM" or "SLEEP" => "KEYCODE_SLEEP",
             _ => "KEYCODE_" + normalized
         };
     }
@@ -459,6 +463,63 @@ public sealed partial class AdbWireClient
             return (w, h);
         }
         return (0, 0);
+    }
+
+    public static bool IsWatchCharacteristics(string? characteristics)
+    {
+        if (string.IsNullOrWhiteSpace(characteristics)) return false;
+        foreach (var part in characteristics.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (string.Equals(part, "watch", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static bool IsRoundDisplayOutput(string? dumpsysOutput, int width = 0, int height = 0)
+    {
+        if (!string.IsNullOrWhiteSpace(dumpsysOutput))
+        {
+            if (ContainsWord(dumpsysOutput, "round"))
+            {
+                return true;
+            }
+            if (dumpsysOutput.Contains("notround", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return width > 0 && width == height;
+    }
+
+    private static bool ContainsWord(string text, string word)
+    {
+        var start = 0;
+        while ((start = text.IndexOf(word, start, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            var beforeOk = start == 0 || (!char.IsAsciiLetterOrDigit(text[start - 1]) && text[start - 1] != '_');
+            var afterIndex = start + word.Length;
+            var afterOk = afterIndex >= text.Length || (!char.IsAsciiLetterOrDigit(text[afterIndex]) && text[afterIndex] != '_');
+            if (beforeOk && afterOk)
+            {
+                return true;
+            }
+            start = afterIndex;
+        }
+        return false;
+    }
+
+    public static string BuildRotaryScrollCommand(double delta)
+    {
+        if (!double.IsFinite(delta) || delta == 0)
+        {
+            throw new ArgumentException("rotary requires a non-zero finite delta.");
+        }
+        var clamped = Math.Clamp(delta, -50.0, 50.0);
+        var formatted = clamped.ToString("0.##", CultureInfo.InvariantCulture);
+        return $"input rotaryencoder scroll --axis SCROLL,{formatted}";
     }
 
     [GeneratedRegex(@"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 1000)]

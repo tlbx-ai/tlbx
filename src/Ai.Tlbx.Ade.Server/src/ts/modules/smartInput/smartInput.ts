@@ -77,6 +77,7 @@ import {
   setSession,
 } from '../../stores';
 import { GOAL_CHANGED_EVENT, openAppServerControlGoalEditor } from '../appServerControl/goals';
+import { openSessionAutomation } from '../agentView/sessionAutomation';
 import { t } from '../i18n';
 import { sendCommandBayPrompt } from '../commandBay/queue';
 import { submitSessionText } from '../input/submit';
@@ -287,7 +288,7 @@ let tiledToolsHost: HTMLElement | null = null;
 let tiledToolsTriggerBtn: HTMLButtonElement | null = null;
 let tiledComposerHooks: {
   insertText: (sessionId: string, text: string) => boolean;
-  onFilesSelected: (sessionId: string, files: readonly File[]) => Promise<boolean>;
+  onFilesSelected: (sessionId: string, files: readonly File[]) => Promise<boolean | 'failed'>;
 } | null = null;
 
 const AUTO_SEND_LONG_PRESS_MS = 520;
@@ -805,14 +806,14 @@ function stageOptimisticRichComposerFile(
 async function stageRichComposerFile(
   sessionId: string,
   file: File,
-  original?: AppServerControlComposerDraftAttachment,
+  originalPath?: string,
   signal?: AbortSignal,
 ): Promise<AppServerControlComposerDraftAttachment> {
   const path = await uploadRichComposerFile({
     sessionId,
     file,
     uploadFile,
-    ...(original ? { originalPath: original.uploadedPath } : {}),
+    ...(originalPath ? { originalPath } : {}),
     ...(signal ? { signal } : {}),
     tooLarge: t('smartInput.imageTooLarge'),
     failed: t('smartInput.attachmentUploadFailed'),
@@ -1014,6 +1015,7 @@ const SESSION_TOOL_HANDLERS: Record<
   handoff: (sid) => {
     appServerControlHandoffHandler?.(sid);
   },
+  automate: openSessionAutomation,
   resume: async (sid) => {
     const resumeArgs = getAppServerControlResumeArgs(sid);
     if (resumeArgs && appServerControlResumeConversationHandler) {
@@ -1116,8 +1118,15 @@ function initializeRichComposer(textarea: HTMLTextAreaElement): void {
     stageFileOptimistic: stageOptimisticRichComposerFile,
     stageText: stageRichComposerText,
     attachments: getAppServerControlDraftAttachments,
-    open: (sessionId, attachment, imageAnnotation) => {
-      void openAppServerControlDraftAttachment(sessionId, attachment, imageAnnotation);
+    open: (sessionId, attachment) => {
+      void openAppServerControlDraftAttachment(
+        sessionId,
+        attachment,
+        orderedRichAttachments(
+          getSessionDraft(sessionId),
+          getAppServerControlDraftAttachments(sessionId),
+        ),
+      );
     },
     pending: enqueueComposerPendingOperation,
   });
@@ -1886,7 +1895,7 @@ export function closeTiledPopovers(): void {
 
 export function registerTiledComposerHooks(hooks: {
   insertText: (sessionId: string, text: string) => boolean;
-  onFilesSelected: (sessionId: string, files: readonly File[]) => Promise<boolean>;
+  onFilesSelected: (sessionId: string, files: readonly File[]) => Promise<boolean | 'failed'>;
 }): void {
   tiledComposerHooks = hooks;
 }
@@ -3223,7 +3232,11 @@ function renderAppServerControlAttachmentDrafts(sessionId: string | null): void 
         : [],
     host: appServerControlAttachmentHost,
     onOpenAttachment: (currentSessionId, attachment) => {
-      void openAppServerControlDraftAttachment(currentSessionId, attachment);
+      void openAppServerControlDraftAttachment(
+        currentSessionId,
+        attachment,
+        getAppServerControlDraftAttachments(currentSessionId),
+      );
     },
     onFocusTextarea: () => {
       focusSmartInput();
@@ -3612,6 +3625,30 @@ function handleSmartInputCut(event: ClipboardEvent, textarea: HTMLTextAreaElemen
   removeAttachmentsByIds(sessionId, deleteResult.removedReferenceIds);
 }
 
+// Viewer exports always append. A selection left in the editor may include the source image.
+export async function attachViewerImage(
+  sessionId: string,
+  file: File,
+  originalPath: string,
+): Promise<void> {
+  if ($activeSessionId.get() !== sessionId) throw new Error(t('smartInput.richTargetChanged'));
+  if ($layout.get().root && !isMobileViewport() && tiledComposerHooks) {
+    const result = await tiledComposerHooks.onFilesSelected(sessionId, [file]);
+    if (result === 'failed') throw new Error(t('smartInput.attachmentUploadFailed'));
+    if (result) return;
+  }
+  if (richComposer?.isActive(sessionId))
+    return richComposer.appendImage(sessionId, file, originalPath);
+  const mode = $currentSettings.get()?.inputMode;
+  if (mode !== 'smartinput' && mode !== 'both') throw new Error(t('fileViewer.noChat'));
+  await enqueueComposerPendingOperation(sessionId, async () => {
+    const attachment = await stageRichComposerFile(sessionId, file, originalPath);
+    const end = getSessionDraftText(sessionId).length;
+    finalizeInsertedComposerReferences(sessionId, { start: end, end }, [attachment.id]);
+    renderAppServerControlAttachmentDrafts($activeSessionId.get());
+  });
+}
+
 async function handleDroppedSessionFiles(
   sessionId: string,
   files: readonly File[],
@@ -3744,8 +3781,8 @@ async function sendQuestionComposerAnswer(args: {
   isCurrentDocument: () => boolean;
 }): Promise<boolean> {
   const { sessionId, ta, draft, attachments, text, isCurrentDocument } = args;
-  // A local handoff can open in parallel while the source waits for an answer.
-  if (attachments.length === 0 && text.trim().toLowerCase() === '/handoff') return false;
+  // Local dialogs must never be treated as an answer to a pending controller request.
+  if (attachments.length === 0 && /^\/(?:handoff|automate)$/i.test(text.trim())) return false;
   const answerTarget = getQuestionAnswer(sessionId);
   if (answerTarget) {
     if (!answerTarget.isCurrent()) throw new Error(t('appServerControl.request.noLongerOpen'));

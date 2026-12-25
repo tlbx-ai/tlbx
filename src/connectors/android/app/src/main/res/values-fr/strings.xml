@@ -81,6 +81,11 @@
     <string name="connection_data">Données de connexion</string>
     <string name="connection_data_body">L’opérateur Link choisi traite les adresses réseau et les métadonnées de connexion. Sa politique de conservation des données s’applique. Contactez-le pour demander leur suppression.</string>
     <string name="lock_detail">Déverrouillez tlbx avec la biométrie ou le verrouillage de votre appareil.</string>
+    <string name="lock_grace">Délai de verrouillage</string>
+    <string name="grace_immediate">Immédiat</string>
+    <string name="grace_1m">1 min</string>
+    <string name="grace_5m">5 min</string>
+    <string name="grace_15m">15 min</string>
     <string name="lock_required">Configurez d’abord un verrouillage de l’écran dans les paramètres Android.</string>
     <string name="download_started">Téléchargement lancé</string>
     <string name="no_app_for_link">Aucune application ne peut ouvrir ce lien.</string>

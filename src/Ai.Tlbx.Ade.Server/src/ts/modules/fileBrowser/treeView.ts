@@ -20,6 +20,7 @@ import {
   createListingControls,
   createListingHeader,
   fileType,
+  listingImages,
   matchesListing,
   modifiedLabel,
   sortListing,
@@ -241,6 +242,23 @@ export function createTreeView(
 
 function findEntry(state: TreeState, path: string): FileTreeEntry | undefined {
   return state.visibleEntries.get(path);
+}
+
+export function treeImagePaths(sessionId: string, path: string): string[] {
+  const state = treeStates.get(sessionId);
+  if (!state) return [];
+  for (const entries of state.treeData.values()) {
+    if (entries.some((entry) => entry.fullPath === path)) {
+      return listingImages(entries, state.view).map((entry) => entry.fullPath);
+    }
+  }
+  return [];
+}
+
+export function selectTreeImage(sessionId: string, path: string): void {
+  const state = treeStates.get(sessionId);
+  const entry = state?.visibleEntries.get(path);
+  if (state && entry) void selectFile(state, entry, true);
 }
 
 function openSelectedPath(state: TreeState, path: string): void {

@@ -41,13 +41,11 @@ import {
 } from './richComposerClipboard';
 import { richAttachmentView } from './richComposerAttachmentView';
 import { RichComposerMenu, positionComposerPopup } from './richComposerMenu';
-import { openImageAnnotation } from './imageAnnotation';
-import type { ImageAnnotationOptions } from '../fileViewer/imageAnnotationLayer';
 import { shouldConvertPastedTextToSmartInputReference } from './smartInputTextReferences';
 import {
   moveRichTableCell,
   pasteRichSlice,
-  replaceBookmarkedRichAttachment,
+  appendRichAttachment,
   richComposerAttachmentCaretAnchors,
   richComposerOwnsShortcut,
   restoreRichComposerSelection,
@@ -65,7 +63,7 @@ export interface RichComposerCallbacks {
   stageFile: (
     sessionId: string,
     file: File,
-    original?: AppServerControlComposerDraftAttachment,
+    originalPath?: string,
     signal?: AbortSignal,
   ) => Promise<AppServerControlComposerDraftAttachment>;
   stageFileOptimistic?: (
@@ -82,11 +80,7 @@ export interface RichComposerCallbacks {
     signal: AbortSignal,
   ) => Promise<AppServerControlComposerDraftAttachment>;
   attachments: (sessionId: string) => readonly AppServerControlComposerDraftAttachment[];
-  open: (
-    sessionId: string,
-    attachment: AppServerControlComposerDraftAttachment,
-    imageAnnotation?: ImageAnnotationOptions,
-  ) => void;
+  open: (sessionId: string, attachment: AppServerControlComposerDraftAttachment) => void;
   pending: (sessionId: string, action: () => Promise<void>) => Promise<void>;
 }
 interface SessionEditor {
@@ -512,15 +506,8 @@ export class RichComposer {
         attachment: (node, _view, getPos) =>
           richAttachmentView(node, getPos, {
             resolve: (id) => this.resolve(id),
-            open: (id, position) => {
-              this.open(id, position);
-            },
-            annotate: (position, id) => {
-              this.annotate(position, id);
-            },
-            remove: (position, id) => {
-              this.remove(position, id);
-            },
+            open: this.open.bind(this),
+            remove: this.remove.bind(this),
             refreshers: this.refreshers,
           }),
       },
@@ -849,14 +836,23 @@ export class RichComposer {
       ? this.callbacks.attachments(this.sessionId).find((attachment) => attachment.id === id)
       : undefined;
   }
-  private open(id: string, position?: number): void {
+  private open(id: string): void {
     const attachment = this.resolve(id);
     if (!attachment || !this.sessionId || !attachment.uploadedPath) return;
-    const annotation =
-      attachment.kind === 'image' && position !== undefined
-        ? this.createImageAnnotationBinding(position, id, attachment)
-        : undefined;
-    this.callbacks.open(this.sessionId, attachment, annotation ?? undefined);
+    this.callbacks.open(this.sessionId, attachment);
+  }
+  appendImage(sessionId: string, file: File, originalPath: string): Promise<void> {
+    const signal = this.lifetimes.get(sessionId)?.signal;
+    const generation = this.editors.get(sessionId)?.generation;
+    if (!signal || !generation) throw new Error(t('smartInput.richTargetChanged'));
+    return this.callbacks.pending(sessionId, async () => {
+      signal.throwIfAborted();
+      const attachment = await this.callbacks.stageFile(sessionId, file, originalPath, signal);
+      signal.throwIfAborted();
+      const current = this.editors.get(sessionId);
+      if (current?.generation !== generation) throw new Error(t('smartInput.richTargetChanged'));
+      this.applySessionTransaction(sessionId, appendRichAttachment(current.state, attachment.id));
+    });
   }
   private remove(position: number, id: string): void {
     const view = this.view;
@@ -892,68 +888,6 @@ export class RichComposer {
       this.callbacks.changed(sessionId, draft, tr.docChanged);
     }
   }
-  private createImageAnnotationBinding(
-    position: number,
-    id: string,
-    attachment: AppServerControlComposerDraftAttachment,
-  ): ImageAnnotationOptions | null {
-    const sessionId = this.sessionId;
-    if (!sessionId) return null;
-    const saved = this.editors.get(sessionId);
-    if (!saved || saved.state.doc.nodeAt(position)?.attrs.referenceId !== id) return null;
-    const pending = {
-      sessionId,
-      generation: saved.generation,
-      bookmark: NodeSelection.create(saved.state.doc, position).getBookmark(),
-    };
-    this.bookmarks.add(pending);
-    const lifetime = this.lifetimes.get(sessionId);
-    const uploaded = new Map<File, AppServerControlComposerDraftAttachment>();
-    const target = (): SessionEditor => {
-      const current = this.editors.get(sessionId);
-      if (!current || current.generation !== pending.generation || !this.bookmarks.has(pending))
-        throw new Error(t('smartInput.richTargetChanged'));
-      return current;
-    };
-    return {
-      ...(lifetime ? { signal: lifetime.signal } : {}),
-      closed: () => {
-        this.bookmarks.delete(pending);
-      },
-      save: (file, signal) =>
-        this.callbacks.pending(sessionId, async () => {
-          signal.throwIfAborted();
-          if (!replaceBookmarkedRichAttachment(target().state, pending.bookmark, id, id))
-            throw new Error(t('smartInput.richTargetChanged'));
-          let edited = uploaded.get(file);
-          if (!edited) {
-            edited = await this.callbacks.stageFile(sessionId, file, attachment, signal);
-            uploaded.set(file, edited);
-          }
-          signal.throwIfAborted();
-          const tr = replaceBookmarkedRichAttachment(
-            target().state,
-            pending.bookmark,
-            id,
-            edited.id,
-          );
-          if (!tr) throw new Error(t('smartInput.richTargetChanged'));
-          this.applySessionTransaction(sessionId, tr);
-        }),
-    };
-  }
-  private annotate(position: number, id: string): void {
-    const attachment = this.resolve(id);
-    if (!attachment?.previewUrl) return;
-    const binding = this.createImageAnnotationBinding(position, id, attachment);
-    if (!binding) return;
-    openImageAnnotation({
-      src: attachment.previewUrl,
-      name: attachment.displayName,
-      ...binding,
-    });
-  }
-
   private applySessionTransaction(sessionId: string, tr: Transaction): void {
     if (this.sessionId === sessionId && this.view) {
       this.dispatch(tr);

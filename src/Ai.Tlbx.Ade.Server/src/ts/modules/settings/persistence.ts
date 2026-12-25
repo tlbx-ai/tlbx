@@ -11,7 +11,13 @@ import type { MidTermSettingsPublic, MidTermSettingsUpdate, UserInfo } from '../
 import type { ITerminalOptions } from '@xterm/xterm';
 import { JS_BUILD_VERSION } from '../../constants';
 import { applyCssTheme } from '../theming/cssThemes';
-import { applyBackgroundAppearance, getBackgroundImageUrl } from '../theming/backgroundAppearance';
+import {
+  applyBackgroundAppearance,
+  getBackgroundImageUrl,
+  resolveActiveBackgroundImageUrl,
+} from '../theming/backgroundAppearance';
+import { getBuiltInBackgroundPreset } from '../theming/backgroundPresets';
+import { hasConfiguredBackgroundImageSource } from '../theming/backgroundVisibility';
 import {
   cacheTheme,
   getEffectiveXtermThemeForSettings,
@@ -61,7 +67,7 @@ import {
   DEFAULT_AGENT_CODE_FONT_FAMILY,
   normalizeAgentCodeFontFamily,
 } from '../agentView/fontConfig';
-import { mountAgentChatAppearance } from './agentChatAppearance';
+import { mountAgentChatAppearance, mountAgentChatTransparencySlider } from './agentChatAppearance';
 import { syncInlineTextInputWrappers, updateInlineTextInputWrapperState } from './inlineInputState';
 import {
   bindTerminalColorSchemeEditor,
@@ -396,6 +402,7 @@ function buildSettingsUpdateFromRegistry(
   );
   result.boxDrawingStyle = normalizeBoxDrawingStyle(result.boxDrawingStyle);
   result.boxDrawingScale = normalizeBoxDrawingScale(result.boxDrawingScale);
+  result.allowAdHocSessionBookmarks = Boolean(result.showBookmarks);
 
   return result as MidTermSettingsUpdate;
 }
@@ -546,10 +553,17 @@ export function populateSettingsForm(settings: MidTermSettingsPublic): void {
   if (agentChatAppearance && !agentChatAppearance.hasChildNodes()) {
     mountAgentChatAppearance(agentChatAppearance);
   }
+  const agentChatTransparencySlot = document.getElementById(
+    'settings-agent-chat-transparency-slot',
+  );
+  if (agentChatTransparencySlot && !agentChatTransparencySlot.hasChildNodes()) {
+    mountAgentChatTransparencySlider(agentChatTransparencySlot);
+  }
   syncTerminalColorSchemeOptions(settings);
   getSettingsRegistryControlEntries().forEach((entry) => {
     setRegistryControlValue(entry, settings[entry.key]);
   });
+  syncThemeCards(settings.theme);
   updateTransparencyValue('setting-ui-transparency-value', settings.uiTransparency);
   updateTransparencyValue(
     'setting-terminal-transparency-value',
@@ -845,11 +859,68 @@ export function bindSettingsAutoSave(): void {
   settingsView.addEventListener('pointerdown', armSettingsSave, { capture: true, signal });
   settingsView.addEventListener('keydown', armSettingsSave, { capture: true, signal });
 
+  // Full-row click target for toggle rows (unslop #8)
+  settingsView.addEventListener(
+    'click',
+    (event) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        !target ||
+        target.closest('input, select, textarea, button, a, label, summary') !== null
+      ) {
+        return;
+      }
+      const row = target.closest('.setting-row');
+      if (!row) return;
+      const checkbox = row.querySelector<HTMLInputElement>(':scope > input[type="checkbox"]');
+      if (!checkbox || checkbox.disabled) return;
+      checkbox.click();
+    },
+    { signal },
+  );
+
   settingsView
-    .querySelectorAll('select[id^="setting-"], input[type="checkbox"][id^="setting-"]')
+    .querySelectorAll(
+      'select[id^="setting-"]:not([data-local-setting="true"]), input[type="checkbox"][id^="setting-"]:not([data-local-setting="true"])',
+    )
     .forEach((el) => {
       el.addEventListener('change', saveAllSettings, { signal });
     });
+
+  const themeSelect = document.getElementById('setting-theme') as HTMLSelectElement | null;
+  themeSelect?.addEventListener(
+    'change',
+    () => {
+      syncThemeCards(themeSelect.value);
+    },
+    { signal },
+  );
+
+  settingsView.querySelectorAll<HTMLButtonElement>('[data-theme-card]').forEach((card) => {
+    card.addEventListener(
+      'click',
+      () => {
+        const nextTheme = card.dataset.themeCard;
+        if (!nextTheme || !themeSelect) return;
+        settingsSaveArmed = true;
+        themeSelect.value = nextTheme;
+        syncThemeCards(nextTheme);
+        saveAllSettings();
+      },
+      { signal },
+    );
+  });
+
+  settingsView.querySelectorAll<HTMLButtonElement>('[data-bg-preset-card]').forEach((card) => {
+    card.addEventListener(
+      'click',
+      () => {
+        const presetChoice = card.dataset.bgPresetCard ?? '';
+        selectBackgroundPreset(presetChoice);
+      },
+      { signal },
+    );
+  });
 
   settingsView.querySelectorAll('input[type="range"][id^="setting-"]').forEach((el) => {
     el.addEventListener('change', saveAllSettings, { signal });
@@ -1330,8 +1401,109 @@ function bindBackgroundKenBurnsPreview(signal: AbortSignal): void {
   );
 }
 
+function syncThemeCards(activeTheme: string): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-theme-card]').forEach((card) => {
+    const isActive = card.dataset.themeCard === activeTheme;
+    card.classList.toggle('active', isActive);
+    card.setAttribute('aria-pressed', String(isActive));
+  });
+}
+
+function selectBackgroundPreset(choice: string): void {
+  const current = $currentSettings.get();
+  if (!current) {
+    return;
+  }
+
+  let nextEnabled: boolean;
+  let nextPreset: string;
+
+  if (choice === 'none') {
+    nextEnabled = false;
+    nextPreset = '';
+  } else if (choice === 'custom') {
+    const hasCustom = Boolean(
+      current.backgroundImageFileName && current.backgroundImageRevision > 0,
+    );
+    if (!hasCustom) {
+      const uploadInput = document.getElementById(
+        'setting-background-upload',
+      ) as HTMLInputElement | null;
+      uploadInput?.click();
+      return;
+    }
+    nextEnabled = true;
+    nextPreset = '';
+  } else if (getBuiltInBackgroundPreset(choice) !== null) {
+    nextEnabled = true;
+    nextPreset = choice;
+  } else {
+    return;
+  }
+
+  const nextUiTransparency =
+    nextEnabled && current.uiTransparency === 0 ? 65 : current.uiTransparency;
+  const currentTerminalTransparency = current.terminalTransparency ?? current.uiTransparency;
+  const nextTerminalTransparency =
+    nextEnabled && currentTerminalTransparency === 0 ? 55 : currentTerminalTransparency;
+
+  const patch: Partial<MidTermSettingsPublic> = {
+    backgroundImageEnabled: nextEnabled,
+    backgroundImagePreset: nextPreset,
+    uiTransparency: nextUiTransparency,
+    terminalTransparency: nextTerminalTransparency,
+  };
+  const nextSettings: MidTermSettingsPublic = { ...current, ...patch };
+  const payload = { ...buildSettingsUpdateFromRegistry(current), ...patch };
+
+  settingsSaveArmed = true;
+  syncTransparencyControl(
+    'setting-ui-transparency',
+    'setting-ui-transparency-value',
+    nextUiTransparency,
+  );
+  syncTransparencyControl(
+    'setting-terminal-transparency',
+    'setting-terminal-transparency-value',
+    nextTerminalTransparency,
+  );
+  updateBackgroundImageUi(nextSettings);
+  persistSettingsSnapshot(current, nextSettings, payload);
+}
+
+function resolveActiveBackgroundCardKey(
+  settings: MidTermSettingsPublic,
+  activePresetId: string | null,
+  hasCustomImage: boolean,
+): string {
+  if (!settings.backgroundImageEnabled) {
+    return 'none';
+  }
+  if (activePresetId) {
+    return activePresetId;
+  }
+  return hasCustomImage ? 'custom' : 'none';
+}
+
+function syncCustomBackgroundThumbnail(hasCustomImage: boolean, revision: number): void {
+  const customThumb = document.getElementById('bg-preset-custom-thumb') as HTMLImageElement | null;
+  const customPlaceholder = document.getElementById('bg-preset-custom-placeholder');
+  if (!customThumb) {
+    return;
+  }
+
+  if (hasCustomImage) {
+    customThumb.src = getBackgroundImageUrl(revision);
+    customThumb.classList.remove('hidden');
+    customPlaceholder?.classList.add('hidden');
+  } else {
+    customThumb.removeAttribute('src');
+    customThumb.classList.add('hidden');
+    customPlaceholder?.classList.remove('hidden');
+  }
+}
+
 function updateBackgroundImageUi(settings: MidTermSettingsPublic): void {
-  const preview = document.getElementById('background-image-preview') as HTMLImageElement | null;
   const empty = document.getElementById('background-image-empty');
   const name = document.getElementById('background-image-name');
   const removeBtn = document.getElementById('btn-background-remove') as HTMLButtonElement | null;
@@ -1339,32 +1511,41 @@ function updateBackgroundImageUi(settings: MidTermSettingsPublic): void {
     'setting-background-image-enabled',
   ) as HTMLInputElement | null;
 
-  const hasImage = Boolean(
+  const hasCustomImage = Boolean(
     settings.backgroundImageFileName && settings.backgroundImageRevision > 0,
   );
+  const activePreset = getBuiltInBackgroundPreset(settings.backgroundImagePreset);
+  const hasAnySource = hasConfiguredBackgroundImageSource(settings);
+  const activeUrl = resolveActiveBackgroundImageUrl(settings);
+  const activeLabel = activePreset
+    ? activePreset.fallbackLabel
+    : hasCustomImage
+      ? (settings.backgroundImageFileName ?? '')
+      : '';
 
-  if (preview) {
-    if (hasImage) {
-      preview.src = getBackgroundImageUrl(settings.backgroundImageRevision);
-      preview.alt = settings.backgroundImageFileName ?? 'Background image';
-      preview.classList.remove('hidden');
-    } else {
-      preview.removeAttribute('src');
-      preview.alt = '';
-      preview.classList.add('hidden');
-    }
-  }
+  syncCustomBackgroundThumbnail(hasCustomImage, settings.backgroundImageRevision);
 
-  empty?.classList.toggle('hidden', hasImage);
+  const activeCardKey = resolveActiveBackgroundCardKey(
+    settings,
+    activePreset?.id ?? null,
+    hasCustomImage,
+  );
+  document.querySelectorAll<HTMLButtonElement>('[data-bg-preset-card]').forEach((card) => {
+    const isActive = card.dataset.bgPresetCard === activeCardKey;
+    card.classList.toggle('active', isActive);
+    card.setAttribute('aria-pressed', String(isActive));
+  });
+
+  empty?.classList.toggle('hidden', Boolean(activeUrl));
   if (name) {
-    name.textContent = hasImage ? (settings.backgroundImageFileName ?? '') : '';
+    name.textContent = activeLabel;
   }
   if (removeBtn) {
-    removeBtn.disabled = !hasImage;
+    removeBtn.disabled = !hasCustomImage;
   }
   if (enabledCheckbox) {
-    enabledCheckbox.disabled = !hasImage;
-    enabledCheckbox.checked = hasImage && settings.backgroundImageEnabled;
+    enabledCheckbox.disabled = !hasAnySource;
+    enabledCheckbox.checked = hasAnySource && settings.backgroundImageEnabled;
   }
 }
 
@@ -1431,6 +1612,7 @@ async function handleBackgroundImageUpload(file: File): Promise<void> {
     const nextSettings = {
       ...current,
       backgroundImageEnabled: true,
+      backgroundImagePreset: '',
       backgroundImageFileName: info.fileName ?? null,
       backgroundImageRevision: info.revision,
       uiTransparency: Math.max(current.uiTransparency, MIN_BACKGROUND_IMAGE_UPLOAD_TRANSPARENCY),
@@ -1471,7 +1653,7 @@ async function handleBackgroundImageDelete(): Promise<void> {
 
     const nextSettings = {
       ...current,
-      backgroundImageEnabled: false,
+      backgroundImageEnabled: Boolean(current.backgroundImagePreset),
       backgroundImageFileName: info.fileName ?? null,
       backgroundImageRevision: info.revision,
     };

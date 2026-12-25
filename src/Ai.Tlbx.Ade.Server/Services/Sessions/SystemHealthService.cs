@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -12,6 +11,7 @@ using Ai.Tlbx.Ade.Server.Services.Mcp;
 using Ai.Tlbx.Ade.Server.Services.Updates;
 using Ai.Tlbx.Ade.Server.Settings;
 using Ai.Tlbx.Ade.Server.Startup;
+using Microsoft.Win32.SafeHandles;
 
 namespace Ai.Tlbx.Ade.Server.Services.Sessions;
 
@@ -74,6 +74,14 @@ public sealed partial class SystemHealthService : IDisposable
         {
             _versionCache.Clear();
             _registryCache.Clear();
+            try
+            {
+                await _updateService.CheckForUpdateAsync().WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Offline or timed-out update check is non-fatal for System Health.
+            }
         }
 
         var settings = _settingsService.Load();
@@ -87,7 +95,7 @@ public sealed partial class SystemHealthService : IDisposable
             : TlbxMcpInstallation.ResolveStableLauncherCommand(processPath);
 
         var specs = BuildHarnessSpecs();
-        var harnessTasks = specs.Select(spec => ProbeHarnessAsync(spec, userProfileDir, resolvedWorkspace, launcherPath, ct)).ToArray();
+        var harnessTasks = specs.Select(spec => ProbeHarnessSafeAsync(spec, userProfileDir, resolvedWorkspace, launcherPath, ct)).ToArray();
         var harnesses = (await Task.WhenAll(harnessTasks).ConfigureAwait(false)).ToList();
 
         var updateInfo = _updateService.LatestUpdate;
@@ -167,65 +175,154 @@ public sealed partial class SystemHealthService : IDisposable
             ? Path.Combine(workspace, ".codex", "config.toml")
             : Path.Combine(workspace, ".mcp.json");
 
-        string? backupPath = null;
+        var baseUrl = new UriBuilder("https", "localhost", _port).Uri.GetLeftPart(UriPartial.Authority);
+        var options = new McpStdioOptions
+        {
+            Origin = new Uri(baseUrl.TrimEnd('/') + "/"),
+            BaseUrl = baseUrl,
+            CookieSeed = _authService.CreateSessionToken(),
+            CertificateSha256 = cert.GetCertHashString(HashAlgorithmName.SHA256)
+        };
+        var storage = ResolveMcpStorageDirectory();
+        var credentialsPath = TlbxMcpInstallation.GetCredentialsPath(workspace, storage, options);
+        string writtenPath;
         try
         {
-            if (File.Exists(configPath))
+            GrantInteractiveUserStorageAccess(Path.GetDirectoryName(credentialsPath)!);
+            writtenPath = RunAsInteractiveUser(() => WriteMcpSetup(profile, workspace, storage, options, command, prefix, configPath, credentialsPath));
+        }
+        catch (Exception ex)
+        {
+            return new SystemHealthRepairResponseDto
             {
-                backupPath = configPath + ".bak." + DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-                File.Copy(configPath, backupPath, overwrite: true);
+                Success = false,
+                Message = $"MCP setup failed: {ex.Message}",
+                ConfigPath = configPath
+            };
+        }
+
+        var report = await GetHealthAsync(workspace, refresh: true, ct).ConfigureAwait(false);
+        return new SystemHealthRepairResponseDto
+        {
+            Success = true,
+            Message = profile == AiCliProfileService.ClaudeProfile
+                ? $"Configured tlbx MCP in {writtenPath}. Restart or resume Claude in this project and approve the tlbx server when asked."
+                : $"Configured tlbx MCP in {writtenPath}. Restart or resume Codex in this project to load it.",
+            ConfigPath = writtenPath,
+            Report = report
+        };
+    }
+
+    private static string WriteMcpSetup(
+        string profile, string workspace, string storage, McpStdioOptions options, string command, string[] prefix,
+        string configPath, string credentialsPath)
+    {
+        var previousConfig = File.Exists(configPath) ? File.ReadAllBytes(configPath) : null;
+        try
+        {
+            if (profile == AiCliProfileService.ClaudeProfile && previousConfig is not null)
+            {
+                RemoveForeignClaudeTlbxEntry(configPath, credentialsPath);
             }
 
             // Defensively handle an unmanaged [mcp_servers.tlbx] table in .codex/config.toml
             // by removing only that table before TlbxMcpInstallation writes the managed block.
-            if (profile == AiCliProfileService.CodexProfile && File.Exists(configPath))
+            if (profile == AiCliProfileService.CodexProfile && previousConfig is not null)
             {
                 var existing = File.ReadAllText(configPath);
                 if (!existing.Contains("# BEGIN tlbx managed MCP", StringComparison.Ordinal) &&
                     UnmanagedCodexTlbxTableRegex().IsMatch(existing))
                 {
-                    var cleaned = RemoveUnmanagedCodexTlbxTable(existing);
-                    File.WriteAllText(configPath, cleaned, new UTF8Encoding(false));
+                    File.WriteAllText(configPath, RemoveUnmanagedCodexTlbxTable(existing), new UTF8Encoding(false));
                 }
             }
 
-            var baseUrl = new UriBuilder("https", "localhost", _port).Uri.GetLeftPart(UriPartial.Authority);
-            var options = new McpStdioOptions
-            {
-                Origin = new Uri(baseUrl.TrimEnd('/') + "/"),
-                BaseUrl = baseUrl,
-                CookieSeed = _authService.CreateSessionToken(),
-                CertificateSha256 = cert.GetCertHashString(HashAlgorithmName.SHA256)
-            };
-
-            var storage = ResolveMcpStorageDirectory();
-            var writtenPath = TlbxMcpInstallation.Install(profile, workspace, storage, options, command, prefix);
-            EnsureInteractiveUserCredentialsAcl(storage, workspace, baseUrl);
-            var report = await GetHealthAsync(workspace, refresh: true, ct).ConfigureAwait(false);
-            return new SystemHealthRepairResponseDto
-            {
-                Success = true,
-                Message = $"Repaired tlbx MCP configuration for {profile} in {writtenPath}.",
-                ConfigPath = writtenPath,
-                BackupPath = backupPath,
-                Report = report
-            };
+            DeleteUnreadableCredentials(credentialsPath);
+            return TlbxMcpInstallation.Install(profile, workspace, storage, options, command, prefix);
         }
-        catch (Exception ex)
+        catch
         {
-            // Restore backup defensively if we mutated the config before failing.
-            if (backupPath is not null && File.Exists(backupPath))
-            {
-                try { File.Copy(backupPath, configPath, overwrite: true); } catch { /* best effort */ }
-            }
+            if (previousConfig is not null) File.WriteAllBytes(configPath, previousConfig);
+            throw;
+        }
+    }
 
-            return new SystemHealthRepairResponseDto
+    /// <summary>Removes only a tlbx entry that uses other credentials. Other MCP servers stay untouched.</summary>
+    internal static void RemoveForeignClaudeTlbxEntry(string configPath, string credentialsPath)
+    {
+        if (JsonNode.Parse(File.ReadAllText(configPath)) is not JsonObject root ||
+            root["mcpServers"] is not JsonObject servers ||
+            servers["tlbx"] is not { } entry)
+        {
+            return;
+        }
+
+        var managed = entry is JsonObject && entry["args"] is JsonArray args &&
+            args.Any(value => value is JsonValue text && text.TryGetValue<string>(out var argument) && argument == credentialsPath);
+        if (managed) return;
+
+        servers.Remove("tlbx");
+        File.WriteAllText(configPath, TlbxMcpInstallation.FormatJson(root), new UTF8Encoding(false));
+    }
+
+    // The installer refuses credentials it cannot validate. The installer replaces readable ones itself.
+    internal static void DeleteUnreadableCredentials(string credentialsPath)
+    {
+        try
+        {
+            if (File.Exists(credentialsPath)) _ = McpStdioOptions.ReadCredentialsFile(credentialsPath);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or ArgumentException or JsonException)
+        {
+            File.Delete(credentialsPath);
+        }
+    }
+
+    private T RunAsInteractiveUser<T>(Func<T> action)
+    {
+        if (!OperatingSystem.IsWindows() || !_settingsService.IsRunningAsService) return action();
+
+#if WINDOWS
+        var settings = _settingsService.Load();
+        if (!TtyHostSpawner.TryGetUserToken(settings.RunAsUser, settings.RunAsUserSid, out var rawToken, out _))
+        {
+            throw new InvalidOperationException("The Windows user session is unavailable. Sign in to Windows and try again.");
+        }
+
+        using var token = new SafeAccessTokenHandle(rawToken);
+        return WindowsIdentity.RunImpersonated(token, action);
+#else
+        return action();
+#endif
+    }
+
+    /// <summary>Opens storage which an earlier repair created for the service account only.</summary>
+    private void GrantInteractiveUserStorageAccess(string credentialsDirectory)
+    {
+        if (!OperatingSystem.IsWindows() || !_settingsService.IsRunningAsService) return;
+
+        var userSid = RunAsInteractiveUser(() => OperatingSystem.IsWindows() ? WindowsIdentity.GetCurrent().User : null)
+            ?? throw new InvalidOperationException("Cannot identify the Windows user.");
+        var storage = Path.GetDirectoryName(credentialsDirectory)!;
+        foreach (var directory in new[] { Path.GetDirectoryName(storage)!, storage, credentialsDirectory })
+        {
+            if (Directory.Exists(directory) && !RunAsInteractiveUser(() => CanListDirectory(directory)))
             {
-                Success = false,
-                Message = $"Repair failed safely (original file preserved): {ex.Message}",
-                ConfigPath = configPath,
-                BackupPath = backupPath
-            };
+                DirectoryAccessGrant.Apply(directory, userSid);
+            }
+        }
+    }
+
+    private static bool CanListDirectory(string directory)
+    {
+        try
+        {
+            _ = Directory.GetFileSystemEntries(directory);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
@@ -247,6 +344,39 @@ public sealed partial class SystemHealthService : IDisposable
             specs.Add(new(def.Profile, def.Name, "ACP", def.CommandName, RequiresNode: false));
         }
         return specs;
+    }
+
+    private async Task<HarnessHealthDto> ProbeHarnessSafeAsync(
+        HarnessSpec spec,
+        string? userProfileDir,
+        string? workspace,
+        string stableLauncherPath,
+        CancellationToken ct)
+    {
+        try
+        {
+            return await ProbeHarnessAsync(spec, userProfileDir, workspace, stableLauncherPath, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new HarnessHealthDto
+            {
+                Profile = spec.Profile,
+                Name = spec.Name,
+                Protocol = spec.Protocol,
+                Installed = false,
+                DependencyIssue = $"Health probe failed: {ex.Message}",
+                Mcp = new HarnessMcpWiringDto
+                {
+                    Status = "warning",
+                    Detail = "Probe failed temporarily."
+                }
+            };
+        }
     }
 
     private async Task<HarnessHealthDto> ProbeHarnessAsync(
@@ -292,7 +422,7 @@ public sealed partial class SystemHealthService : IDisposable
             updateAvailable = true;
         }
 
-        var mcp = InspectMcpWiring(spec.Profile, installed, workspace, stableLauncherPath);
+        var mcp = InspectMcpWiringAsInteractiveUser(spec.Profile, installed, workspace, stableLauncherPath);
 
         return new HarnessHealthDto
         {
@@ -309,6 +439,19 @@ public sealed partial class SystemHealthService : IDisposable
             DependencyIssue = dependencyIssue,
             Mcp = mcp
         };
+    }
+
+    private HarnessMcpWiringDto InspectMcpWiringAsInteractiveUser(
+        string profile, bool installed, string? workspace, string stableLauncherPath)
+    {
+        try
+        {
+            return RunAsInteractiveUser(() => InspectMcpWiring(profile, installed, workspace, stableLauncherPath));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new HarnessMcpWiringDto { Status = "warning", Detail = ex.Message };
+        }
     }
 
     internal static HarnessMcpWiringDto InspectMcpWiring(
@@ -409,6 +552,9 @@ public sealed partial class SystemHealthService : IDisposable
         }
     }
 
+    private const string ClaudeNotConfiguredDetail =
+        "No tlbx entry in .mcp.json. Claude in a terminal has no tlbx MCP here; Agent Controller sessions receive it automatically.";
+
     internal static HarnessMcpWiringDto InspectClaudeMcpWiring(bool installed, string? workspace, string stableLauncherPath)
     {
         if (!installed)
@@ -426,7 +572,7 @@ public sealed partial class SystemHealthService : IDisposable
             {
                 Status = "auto",
                 CommandPath = stableLauncherPath,
-                Detail = "Native MCP injected automatically in Agent Controller sessions."
+                Detail = "Agent Controller sessions receive MCP automatically. Open a workspace session to check the terminal setup."
             };
         }
 
@@ -435,10 +581,10 @@ public sealed partial class SystemHealthService : IDisposable
         {
             return new HarnessMcpWiringDto
             {
-                Status = "auto",
+                Status = "not_configured",
                 ConfigPath = configPath,
-                CanRepair = false,
-                Detail = "Native MCP injected automatically by tlbx."
+                CanRepair = true,
+                Detail = ClaudeNotConfiguredDetail
             };
         }
 
@@ -450,10 +596,10 @@ public sealed partial class SystemHealthService : IDisposable
             {
                 return new HarnessMcpWiringDto
                 {
-                    Status = "auto",
+                    Status = "not_configured",
                     ConfigPath = configPath,
-                    CanRepair = false,
-                    Detail = "Native MCP injected automatically by tlbx."
+                    CanRepair = true,
+                    Detail = ClaudeNotConfiguredDetail
                 };
             }
 
@@ -471,7 +617,12 @@ public sealed partial class SystemHealthService : IDisposable
                 }
             }
 
-            return EvaluateConfiguredMcp(configPath, command, credentialsFile, stableLauncherPath, canRepair: true);
+            var wiring = EvaluateConfiguredMcp(configPath, command, credentialsFile, stableLauncherPath, canRepair: true);
+            if (wiring.Status == "ok")
+            {
+                wiring.Detail += ". Claude loads it after you approve the tlbx server for this project (/mcp).";
+            }
+            return wiring;
         }
         catch (Exception ex)
         {
@@ -479,8 +630,8 @@ public sealed partial class SystemHealthService : IDisposable
             {
                 Status = "broken",
                 ConfigPath = configPath,
-                CanRepair = true,
-                Detail = $"Could not parse .mcp.json: {ex.Message}"
+                CanRepair = false,
+                Detail = $"Could not read .mcp.json; correct the file first: {ex.Message}"
             };
         }
     }
@@ -517,8 +668,25 @@ public sealed partial class SystemHealthService : IDisposable
 
         if (!string.IsNullOrWhiteSpace(credentialsFile))
         {
-            var credCheck = CheckCredentialsFileExistsAndReadable(credentialsFile);
-            if (credCheck == CredentialsFileCheck.Missing)
+            string? problem = null;
+            try
+            {
+                _ = McpStdioOptions.ReadCredentialsFile(credentialsFile);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                problem = $"Credentials file missing: {credentialsFile}";
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                problem = $"Your user account cannot use the MCP credentials: {ex.Message}";
+            }
+            catch (Exception ex)
+            {
+                problem = $"Credentials file invalid: {ex.Message}";
+            }
+
+            if (problem is not null)
             {
                 return new HarnessMcpWiringDto
                 {
@@ -526,31 +694,8 @@ public sealed partial class SystemHealthService : IDisposable
                     ConfigPath = configPath,
                     CommandPath = command,
                     CanRepair = canRepair,
-                    Detail = $"Credentials file missing: {credentialsFile}"
+                    Detail = problem
                 };
-            }
-
-            if (credCheck == CredentialsFileCheck.Readable)
-            {
-                try
-                {
-                    _ = McpStdioOptions.ReadCredentialsFile(credentialsFile);
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    // Running as LocalSystem service while file is owner-only for the interactive user.
-                }
-                catch (Exception ex)
-                {
-                    return new HarnessMcpWiringDto
-                    {
-                        Status = "broken",
-                        ConfigPath = configPath,
-                        CommandPath = command,
-                        CanRepair = canRepair,
-                        Detail = $"Credentials file invalid: {ex.Message}"
-                    };
-                }
             }
         }
 
@@ -737,25 +882,105 @@ public sealed partial class SystemHealthService : IDisposable
 
     internal sealed record HarnessUpdateSpec(string Executable, string[] Arguments, string DisplayCommand);
 
-    internal static HarnessUpdateSpec? ResolveHarnessUpdateSpec(string profile, string? exePath)
+    internal static HarnessUpdateSpec? ResolveHarnessUpdateSpec(string profile, string? exePath, string? resolvedTargetPath = null)
     {
         var normalized = profile.Trim().ToLowerInvariant();
+        var effectiveTarget = resolvedTargetPath ?? TryResolveFinalTargetPath(exePath);
+        var isNpmInstall = IsNodeModulesPath(effectiveTarget) || IsNodeModulesPath(exePath);
+        var isNpmShim = isNpmInstall || (exePath is not null && (exePath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || exePath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)));
+        var unixNpmPrefix = TryExtractUnixNpmPrefix(effectiveTarget);
+
         return normalized switch
         {
-            AiCliProfileService.CodexProfile => new("npm", ["install", "-g", "@openai/codex@latest"], "npm install -g @openai/codex@latest"),
-            AiCliProfileService.ClaudeProfile => exePath is not null && exePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-                ? new(exePath, ["update"], "claude update")
-                : new("npm", ["install", "-g", "@anthropic-ai/claude-code@latest"], "npm install -g @anthropic-ai/claude-code@latest"),
-            "copilot" => exePath is not null && exePath.Contains("WinGet", StringComparison.OrdinalIgnoreCase)
-                ? new("winget", ["upgrade", "--id", "GitHub.Copilot", "--accept-source-agreements", "--accept-package-agreements"], "winget upgrade --id GitHub.Copilot")
-                : new("npm", ["install", "-g", "@github/copilot@latest"], "npm install -g @github/copilot@latest"),
+            AiCliProfileService.CodexProfile => !isNpmInstall && IsHomebrewManagedPath(exePath, effectiveTarget)
+                ? new("brew", ["upgrade", "codex"], "brew upgrade codex")
+                : BuildNpmGlobalUpdateSpec("@openai/codex@latest", unixNpmPrefix),
+            AiCliProfileService.ClaudeProfile => isNpmShim
+                ? BuildNpmGlobalUpdateSpec("@anthropic-ai/claude-code@latest", unixNpmPrefix)
+                : !string.IsNullOrWhiteSpace(exePath)
+                    ? new(exePath, ["update"], "claude update")
+                    : BuildNpmGlobalUpdateSpec("@anthropic-ai/claude-code@latest", unixNpmPrefix),
+            "copilot" => isNpmShim
+                ? BuildNpmGlobalUpdateSpec("@github/copilot@latest", unixNpmPrefix)
+                : new(exePath ?? "copilot", ["update"], "copilot update"),
             "antigravity" => new(exePath ?? "agy", ["update"], "agy update"),
             "grok" => new(exePath ?? "grok", ["update"], "grok update"),
             "opencode" => exePath is not null && exePath.Contains("chocolatey", StringComparison.OrdinalIgnoreCase)
                 ? new("choco", ["upgrade", "opencode", "-y"], "choco upgrade opencode -y")
-                : new("npm", ["install", "-g", "opencode-ai@latest"], "npm install -g opencode-ai@latest"),
+                : !isNpmInstall && IsHomebrewManagedPath(exePath, effectiveTarget)
+                    ? new("brew", ["upgrade", "opencode"], "brew upgrade opencode")
+                    : BuildNpmGlobalUpdateSpec("opencode-ai@latest", unixNpmPrefix),
             _ => null
         };
+    }
+
+    private static HarnessUpdateSpec BuildNpmGlobalUpdateSpec(string packageSpec, string? unixPrefix)
+    {
+        if (!string.IsNullOrWhiteSpace(unixPrefix))
+        {
+            return new("npm", ["install", "-g", "--prefix", unixPrefix, packageSpec], $"npm install -g --prefix {unixPrefix} {packageSpec}");
+        }
+
+        return new("npm", ["install", "-g", packageSpec], $"npm install -g {packageSpec}");
+    }
+
+    private static string? TryResolveFinalTargetPath(string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath)) return null;
+        try
+        {
+            if (!File.Exists(exePath)) return null;
+            var target = File.ResolveLinkTarget(exePath, returnFinalTarget: true)?.FullName ?? Path.GetFullPath(exePath);
+            var directory = Path.GetDirectoryName(target);
+            if (directory is not null && Directory.ResolveLinkTarget(directory, returnFinalTarget: true) is { } resolvedDir)
+            {
+                target = Path.Combine(resolvedDir.FullName, Path.GetFileName(target));
+            }
+
+            return target;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsNodeModulesPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var normalized = path.Replace('\\', '/');
+        return normalized.Contains("/node_modules/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsHomebrewManagedPath(string? exePath, string? resolvedTargetPath)
+    {
+        static bool Matches(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            var normalized = value.Replace('\\', '/');
+            return normalized.StartsWith("/opt/homebrew/", StringComparison.OrdinalIgnoreCase)
+                || normalized.StartsWith("/usr/local/Cellar/", StringComparison.OrdinalIgnoreCase)
+                || normalized.StartsWith("/usr/local/Caskroom/", StringComparison.OrdinalIgnoreCase)
+                || normalized.StartsWith("/home/linuxbrew/.linuxbrew/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return Matches(resolvedTargetPath) || Matches(exePath);
+    }
+
+    internal static string? TryExtractUnixNpmPrefix(string? resolvedTargetPath)
+    {
+        if (string.IsNullOrWhiteSpace(resolvedTargetPath)) return null;
+        var normalized = resolvedTargetPath.Replace('\\', '/');
+        if (!normalized.StartsWith("/", StringComparison.Ordinal)) return null;
+
+        const string marker = "/lib/node_modules/";
+        var idx = normalized.IndexOf(marker, StringComparison.Ordinal);
+        if (idx <= 0) return null;
+
+        var prefix = normalized[..idx];
+        // Keep standard system/Homebrew prefixes implicit so npm uses its native prefix cleanly.
+        if (prefix is "/usr" or "/usr/local" or "/opt/homebrew") return null;
+        return prefix;
     }
 
     public async Task<SystemHealthUpdateResponseDto> UpdateHarnessAsync(SystemHealthUpdateRequestDto request, CancellationToken ct)
@@ -793,20 +1018,35 @@ public sealed partial class SystemHealthService : IDisposable
 
         var toolExe = Path.IsPathFullyQualified(updateSpec.Executable)
             ? updateSpec.Executable
-            : AiCliCommandLocator.FindExecutableInPath(updateSpec.Executable, userProfileDir) ?? updateSpec.Executable;
+            : AiCliCommandLocator.FindExecutableInPath(updateSpec.Executable, userProfileDir);
+
+        if (string.IsNullOrWhiteSpace(toolExe))
+        {
+            return new SystemHealthUpdateResponseDto
+            {
+                Success = false,
+                Command = updateSpec.DisplayCommand,
+                BeforeVersion = beforeVersion,
+                ExecutablePath = exePath,
+                Message = $"Updater '{updateSpec.Executable}' not found in PATH or standard tool directories ({updateSpec.DisplayCommand})."
+            };
+        }
 
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(UpdateProcessTimeout);
-            using var handle = StartHarnessProcess(toolExe, updateSpec.Arguments, userProfileDir);
+            using var handle = StartHarnessProcess(toolExe, updateSpec.Arguments, userProfileDir, out var startFailure);
             if (handle is null)
             {
+                var detail = string.IsNullOrWhiteSpace(startFailure) ? "" : $": {startFailure}";
                 return new SystemHealthUpdateResponseDto
                 {
                     Success = false,
                     Command = updateSpec.DisplayCommand,
-                    Message = $"Could not start updater '{updateSpec.DisplayCommand}'."
+                    BeforeVersion = beforeVersion,
+                    ExecutablePath = exePath,
+                    Message = $"Could not start updater '{updateSpec.DisplayCommand}'{detail}"
                 };
             }
 
@@ -872,7 +1112,7 @@ public sealed partial class SystemHealthService : IDisposable
 
             return new SystemHealthUpdateResponseDto
             {
-                Success = ok,
+                Success = ok && !versionUnchanged,
                 Command = updateSpec.DisplayCommand,
                 Output = combined,
                 Message = message,
@@ -898,6 +1138,10 @@ public sealed partial class SystemHealthService : IDisposable
 
     private TtyHostSpawner.RedirectedProcessHandle? StartHarnessProcess(
         string exePath, string[] arguments, string? userProfileDir)
+        => StartHarnessProcess(exePath, arguments, userProfileDir, out _);
+
+    private TtyHostSpawner.RedirectedProcessHandle? StartHarnessProcess(
+        string exePath, string[] arguments, string? userProfileDir, out string? startFailure)
     {
         var settings = _settingsService.Load();
         var workingDirectory = !string.IsNullOrWhiteSpace(userProfileDir) && Directory.Exists(userProfileDir)
@@ -915,74 +1159,44 @@ public sealed partial class SystemHealthService : IDisposable
                 exePath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
             }
         }
+        else
+        {
+            paths.AddRange(BuildUnixProcessPathEntries(exePath, userProfileDir));
+        }
 
         return TtyHostSpawner.TryStartRedirectedProcess(
             exePath, arguments, workingDirectory, environment, paths,
-            settings.RunAsUser, settings.RunAsUserSid, out var handle, out _) ? handle : null;
+            settings.RunAsUser, settings.RunAsUserSid, out var handle, out startFailure) ? handle : null;
     }
 
-    private enum CredentialsFileCheck { Missing, Readable, OwnerProtected }
-
-    private static CredentialsFileCheck CheckCredentialsFileExistsAndReadable(string path)
+    internal static IReadOnlyList<string> BuildUnixProcessPathEntries(string exePath, string? userProfileDir)
     {
-        if (File.Exists(path)) return CredentialsFileCheck.Readable;
-        try
-        {
-            _ = File.GetAttributes(path);
-            return CredentialsFileCheck.Readable;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return CredentialsFileCheck.OwnerProtected;
-        }
-        catch
-        {
-            return CredentialsFileCheck.Missing;
-        }
-    }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<string>();
 
-    private void EnsureInteractiveUserCredentialsAcl(string storage, string workspace, string baseUrl)
-    {
-        if (!OperatingSystem.IsWindows()) return;
-        var settings = _settingsService.Load();
-        if (string.IsNullOrWhiteSpace(settings.RunAsUserSid)) return;
-
-        try
+        static void AddIfPresent(List<string> target, HashSet<string> dedup, string? dir)
         {
-            var identity = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(workspace) + "\n" + baseUrl)));
-            var dirPath = Path.Combine(storage, identity);
-            var filePath = Path.Combine(dirPath, "credentials.json");
-            if (!File.Exists(filePath)) return;
-
-            var userSid = new SecurityIdentifier(settings.RunAsUserSid);
-            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-            var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-
-            var dirInfo = new DirectoryInfo(dirPath);
-            var dirSec = new DirectorySecurity();
-            dirSec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            dirSec.SetOwner(userSid);
-            dirSec.AddAccessRule(new FileSystemAccessRule(userSid, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            dirSec.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            dirSec.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            dirInfo.SetAccessControl(dirSec);
-
-            var fileInfo = new FileInfo(filePath);
-            var fileSec = new FileSecurity();
-            fileSec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            fileSec.SetOwner(userSid);
-            fileSec.AddAccessRule(new FileSystemAccessRule(userSid, FileSystemRights.FullControl, AccessControlType.Allow));
-            fileSec.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, AccessControlType.Allow));
-            fileSec.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl, AccessControlType.Allow));
-            fileInfo.SetAccessControl(fileSec);
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            var trimmed = dir.Trim();
+            if (trimmed.Length > 0 && dedup.Add(trimmed)) target.Add(trimmed);
         }
-        catch
+
+        if (Path.IsPathFullyQualified(exePath))
         {
-            // Best effort; non-service installs already own the file as the interactive user.
+            AddIfPresent(result, seen, Path.GetDirectoryName(exePath));
         }
+
+        foreach (var dir in AiCliCommandLocator.GetUserCommandDirectories(userProfileDir))
+        {
+            AddIfPresent(result, seen, dir);
+        }
+
+        foreach (var dir in AiCliCommandLocator.GetWellKnownUnixCommandDirectories())
+        {
+            AddIfPresent(result, seen, dir);
+        }
+
+        return result;
     }
 
     private async Task<string?> FetchNpmLatestVersionAsync(string packageName, CancellationToken ct)

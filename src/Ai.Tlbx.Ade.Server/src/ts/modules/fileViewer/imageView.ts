@@ -9,9 +9,14 @@
  */
 
 import { t } from '../i18n';
-import { createImageAnnotationLayer, type ImageAnnotationOptions } from './imageAnnotationLayer';
-
-export type { ImageAnnotationOptions } from './imageAnnotationLayer';
+import { loadAnnotationImageUrl } from '../smartInput/imageAnnotation';
+import { annotationPoint, type AnnotationPoint } from '../smartInput/imageAnnotationModel';
+import {
+  createImageAnnotationLayer,
+  createHudIconButton as createHudButton,
+} from './imageAnnotationLayer';
+import { addImageActions, addImageNavigation } from './imageControls';
+import type { FileViewLoad } from './loadState';
 
 export interface ViewTransform {
   scale: number;
@@ -152,16 +157,6 @@ interface TrackedPointer {
   pinched: boolean;
 }
 
-function createHudButton(svgInner: string, label: string): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'file-viewer-zoom-btn';
-  button.title = label;
-  button.setAttribute('aria-label', label);
-  button.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgInner}</svg>`;
-  return button;
-}
-
 function createHudDivider(): HTMLSpanElement {
   const divider = document.createElement('span');
   divider.className = 'file-viewer-hud-divider';
@@ -243,7 +238,8 @@ function stageToImagePoint(
   rotation: number,
   naturalWidth: number,
   naturalHeight: number,
-): { x: number; y: number } {
+  pressure: number,
+): AnnotationPoint {
   const cx = view.tx + (geometry.imageWidth * view.scale) / 2;
   const cy = view.ty + (geometry.imageHeight * view.scale) / 2;
   const rx = (point.x - cx) / view.scale;
@@ -251,16 +247,20 @@ function stageToImagePoint(
   const rad = (-rotation * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  return {
-    x: Math.min(naturalWidth, Math.max(0, rx * cos - ry * sin + naturalWidth / 2)),
-    y: Math.min(naturalHeight, Math.max(0, rx * sin + ry * cos + naturalHeight / 2)),
-  };
+  return annotationPoint(
+    rx * cos - ry * sin + naturalWidth / 2,
+    rx * sin + ry * cos + naturalHeight / 2,
+    pressure,
+    { left: 0, top: 0, width: naturalWidth, height: naturalHeight },
+  );
 }
 
 export function createImageView(
   viewUrl: string,
   fileName: string,
-  annotation?: ImageAnnotationOptions,
+  load: FileViewLoad,
+  images: readonly string[] | Promise<readonly string[]>,
+  open: (path: string, paths: readonly string[]) => void,
 ): HTMLElement {
   const stage = document.createElement('div');
   stage.className = 'file-viewer-image-stage';
@@ -272,10 +272,12 @@ export function createImageView(
   img.decoding = 'async';
   img.style.visibility = 'hidden';
 
-  const annotationLayer = annotation ? createImageAnnotationLayer(stage, annotation) : null;
+  const annotationLayer = createImageAnnotationLayer(stage);
+  stage.tabIndex = -1;
 
   const hud = document.createElement('div');
   hud.className = 'file-viewer-zoom-hud';
+  hud.inert = true;
   const zoomOutBtn = createHudButton('<path d="M3.5 8h9" />', t('fileViewer.zoomOut'));
   const levelBtn = document.createElement('button');
   levelBtn.type = 'button';
@@ -305,7 +307,7 @@ export function createImageView(
     rotateRightBtn,
     createHudDivider(),
     printBtn,
-    ...(annotationLayer ? annotationLayer.hudElements : []),
+    ...annotationLayer.hudElements,
   );
   hud.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
@@ -346,7 +348,7 @@ export function createImageView(
     );
     levelBtn.textContent = `${Math.round(view.scale * 100)}%`;
     followFit = view.scale <= computeFitScale(geometry) * 1.001;
-    annotationLayer?.syncOverlay(
+    annotationLayer.syncOverlay(
       naturalWidth,
       naturalHeight,
       img.style.transform,
@@ -365,6 +367,7 @@ export function createImageView(
   };
 
   const fitWhenMeasurable = (attempt: number): void => {
+    if (load.signal.aborted) return;
     refreshGeometry();
     if ((geometry.viewWidth > 0 && geometry.viewHeight > 0) || attempt >= 20) {
       img.style.visibility = 'visible';
@@ -382,6 +385,7 @@ export function createImageView(
       return;
     }
     loaded = true;
+    hud.inert = false;
     naturalWidth = img.naturalWidth > 0 ? img.naturalWidth : 512;
     naturalHeight = img.naturalHeight > 0 ? img.naturalHeight : 512;
     syncRotatedGeometry();
@@ -390,13 +394,16 @@ export function createImageView(
     fitWhenMeasurable(0);
   };
 
-  img.addEventListener('load', handleLoad);
-  img.addEventListener('error', () => {
+  img.addEventListener('load', handleLoad, { signal: load.signal });
+  const showError = (): void => {
     const error = document.createElement('div');
     error.className = 'file-viewer-error';
     error.textContent = t('fileViewer.failedToLoadFile');
-    stage.replaceChildren(error);
-  });
+    hud.remove();
+    stage.appendChild(error);
+  };
+  img.addEventListener('error', showError, { signal: load.signal });
+  let objectUrl: string | null = null;
 
   const observer = new ResizeObserver(() => {
     if (!loaded) {
@@ -407,6 +414,17 @@ export function createImageView(
     applyView(keepFit ? fitTransform(geometry) : clampTransform(view, geometry));
   });
   observer.observe(stage);
+  load.signal.addEventListener(
+    'abort',
+    () => {
+      observer.disconnect();
+      img.removeAttribute('src');
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      annotationLayer.canvas.width = annotationLayer.canvas.height = 0;
+      stage.remove();
+    },
+    { once: true },
+  );
 
   const localPoint = (e: { clientX: number; clientY: number }): { x: number; y: number } => {
     const rect = stage.getBoundingClientRect();
@@ -464,16 +482,17 @@ export function createImageView(
       return;
     }
     e.preventDefault();
+    stage.focus({ preventScroll: true });
     try {
       stage.setPointerCapture(e.pointerId);
     } catch {
       // pointer already released before capture; pan still works while it hovers the stage
     }
     const point = localPoint(e);
-    if (annotationLayer?.isDrawingMode() && pointers.size === 0 && drawingPointerId === null) {
+    if (annotationLayer.isDrawingMode() && pointers.size === 0 && drawingPointerId === null) {
       drawingPointerId = e.pointerId;
       annotationLayer.startStroke(
-        stageToImagePoint(point, view, geometry, rotation, naturalWidth, naturalHeight),
+        stageToImagePoint(point, view, geometry, rotation, naturalWidth, naturalHeight, e.pressure),
       );
       return;
     }
@@ -495,9 +514,17 @@ export function createImageView(
   });
 
   stage.addEventListener('pointermove', (e) => {
-    if (drawingPointerId === e.pointerId && annotationLayer) {
+    if (drawingPointerId === e.pointerId) {
       annotationLayer.extendStroke(
-        stageToImagePoint(localPoint(e), view, geometry, rotation, naturalWidth, naturalHeight),
+        stageToImagePoint(
+          localPoint(e),
+          view,
+          geometry,
+          rotation,
+          naturalWidth,
+          naturalHeight,
+          e.pressure,
+        ),
       );
       return;
     }
@@ -534,7 +561,7 @@ export function createImageView(
   });
 
   const finishDrawingPointer = (e: PointerEvent): boolean => {
-    if (drawingPointerId !== e.pointerId || !annotationLayer) return false;
+    if (drawingPointerId !== e.pointerId) return false;
     drawingPointerId = null;
     if (stage.hasPointerCapture(e.pointerId)) stage.releasePointerCapture(e.pointerId);
     annotationLayer.endStroke();
@@ -590,7 +617,7 @@ export function createImageView(
   stage.addEventListener('pointercancel', releasePointer);
 
   stage.addEventListener('dblclick', (e) => {
-    if (!loaded || annotationLayer?.isDrawingMode() || performance.now() < suppressDblclickUntil) {
+    if (!loaded || annotationLayer.isDrawingMode() || performance.now() < suppressDblclickUntil) {
       return;
     }
     e.preventDefault();
@@ -640,7 +667,7 @@ export function createImageView(
     if (!loaded) {
       return;
     }
-    if (annotationLayer?.hasStrokes()) {
+    if (annotationLayer.hasStrokes()) {
       const composite = annotationLayer.renderComposite(img, rotation);
       if (composite) {
         printLoadedImage(img, composite.toDataURL('image/png'), 0);
@@ -650,23 +677,21 @@ export function createImageView(
     printLoadedImage(img, viewUrl, rotation);
   });
 
-  if (annotation && annotationLayer) {
-    annotation.registerLifecycle?.({
-      commitIfEdited: () => annotationLayer.commitIfEdited(img, fileName, rotation),
-      dispose: () => {
-        annotationLayer.dispose();
-      },
-    });
-  }
-
-  img.src = viewUrl;
-  stage.appendChild(img);
-  if (annotationLayer) {
-    stage.appendChild(annotationLayer.canvas);
-  }
-  stage.appendChild(hud);
-  if (img.complete && img.naturalWidth > 0) {
-    handleLoad();
-  }
+  addImageActions(hud, load, fileName, () => annotationLayer.renderComposite(img, rotation));
+  stage.append(img, annotationLayer.canvas, hud);
+  addImageNavigation(stage, load, images, open, annotationLayer);
+  // Abort in-flight transfers on fast key repeats, including before the image has decoded.
+  void loadAnnotationImageUrl(viewUrl, load.signal).then(
+    (url) => {
+      if (load.signal.aborted) URL.revokeObjectURL(url);
+      else {
+        objectUrl = url;
+        img.src = url;
+      }
+    },
+    () => {
+      if (!load.signal.aborted) showError();
+    },
+  );
   return stage;
 }
