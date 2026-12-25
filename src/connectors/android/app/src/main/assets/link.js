@@ -6,6 +6,10 @@
   const main = window === window.top;
 
   // Make the platform available before the workspace bundle initializes.
+  const activeNotifs = new Map();
+  let notifPermission = window.__tlbxAndroidNotifPerm || 'default';
+  const pendingPermResolvers = [];
+
   if (!main) {
     const mark = () => { document.documentElement.dataset.tlbxAndroid = '1'; };
     if (document.documentElement) mark();
@@ -16,6 +20,71 @@
         mark();
       });
       observer.observe(document, { childList: true });
+    }
+
+    // Android WebView does not provide window.Notification; bridge browser Notification API
+    // calls cleanly to native Android NotificationManager (with tap-to-open-session support).
+    if (!('Notification' in window) || typeof window.Notification !== 'function') {
+      let nextNotifSeq = 1;
+      class AndroidNotification extends EventTarget {
+        static get permission() { return notifPermission; }
+        static get maxActions() { return 0; }
+        static requestPermission(callback) {
+          if (notifPermission === 'granted') {
+            if (typeof callback === 'function') try { callback('granted'); } catch {}
+            return Promise.resolve('granted');
+          }
+          return new Promise(resolve => {
+            pendingPermResolvers.push(result => {
+              if (typeof callback === 'function') try { callback(result); } catch {}
+              resolve(result);
+            });
+            try { send('requestNotifPermission'); } catch {}
+          });
+        }
+        constructor(title, options = {}) {
+          super();
+          this._id = 'n-' + (nextNotifSeq++);
+          this.title = String(title ?? '');
+          this.body = String(options?.body ?? '');
+          this.tag = String(options?.tag ?? '');
+          this.icon = String(options?.icon ?? '');
+          this.requireInteraction = Boolean(options?.requireInteraction);
+          this.silent = Boolean(options?.silent);
+          this.data = options?.data ?? null;
+          this.onclick = null;
+          this.onclose = null;
+          this.onerror = null;
+          this.onshow = null;
+          activeNotifs.set(this._id, this);
+          if (this.tag) activeNotifs.set('tag:' + this.tag, this);
+          if (notifPermission === 'granted' && !this.silent) {
+            try {
+              send('notify', {
+                id: this._id,
+                tag: this.tag,
+                title: this.title,
+                body: this.body,
+                important: this.requireInteraction,
+              });
+            } catch {}
+            queueMicrotask(() => {
+              const ev = new Event('show');
+              this.dispatchEvent(ev);
+              this.onshow?.(ev);
+            });
+          }
+        }
+        close() {
+          activeNotifs.delete(this._id);
+          if (this.tag && activeNotifs.get('tag:' + this.tag) === this) activeNotifs.delete('tag:' + this.tag);
+          try { send('notifyCancel', { id: this._id, tag: this.tag }); } catch {}
+          const ev = new Event('close');
+          this.dispatchEvent(ev);
+          this.onclose?.(ev);
+        }
+      }
+      window.Notification = AndroidNotification;
     }
   }
 
@@ -46,7 +115,8 @@
     const workspace = document.querySelector('#workspace-view');
     if (!root || !workspace) return;
     const sync = () => {
-      if (!root.children.length) return;
+      const active = !workspace.classList.contains('hidden');
+      if (!root.children.length && !active) return;
       const groups = Array.from(root.querySelectorAll('.scope-section'), section => ({
         id: section.querySelector('[data-action="remove-scope"], [data-action="end-temp"]')?.dataset.scope || '',
         name: section.querySelector('.scope-name')?.textContent || '',
@@ -57,7 +127,7 @@
           online: card.dataset.action === 'connect-box',
         })),
       }));
-      send('portal', { groups, active: !workspace.classList.contains('hidden') });
+      send('portal', { groups, active });
     };
     port.onmessage = async event => {
       const data = JSON.parse(event.data);
@@ -129,12 +199,576 @@
     for (const node of [root, document.body, app, header]) {
       colors.observe(node, { attributeFilter: ['class', 'style', 'data-theme'] });
     }
+
+    // ---- Wear OS / Pixel Watch telemetry & remote action bridge ----
+    let lastWatchJson = '';
+    let watchTimer = null;
+    let watchSyncInFlight = false;
+    let watchPollInterval = null;
+
+    function trimText(value, maxLen = 140) {
+      const clean = String(value || '').replace(/\s+/g, ' ').trim();
+      return clean.length > maxLen ? clean.slice(0, maxLen - 1) + '…' : clean;
+    }
+
+    function stripMarkdown(raw) {
+      return String(raw || '')
+        .replace(/```[\s\S]*?```/g, ' [code] ')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        .replace(/^\s{0,3}(?:#{1,6}|>|-|\*|\d+\.)\s+/gm, '')
+        .replace(/[*_~]+/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function sessionTitle(session) {
+      return trimText(
+        session.topic || session.name || session.terminalTitle || session.foregroundDisplayName || session.id || 'Session',
+        96,
+      );
+    }
+
+    function sessionProfile(session) {
+      return trimText(
+        session.profileHint || session.supervisor?.profile || session.foregroundProcessIdentity || session.shellType || '',
+        20,
+      );
+    }
+
+    function isSessionActive(session) {
+      const sup = session.supervisor || {};
+      const state = String(sup.state || '').toLowerCase();
+      if (state === 'busy-turn' || state === 'running' || state === 'starting') return true;
+      if (state === 'idle-prompt' || state === 'idle' || state === 'done') return false;
+      if (typeof sup.currentHeat === 'number' && sup.currentHeat > 0.15) return true;
+      if (typeof sup.textActivityAgeMs === 'number' && sup.textActivityAgeMs < 15000) return true;
+      return false;
+    }
+
+    function sessionLastTimestamp(session) {
+      const sup = session.supervisor || {};
+      const candidates = [sup.lastTextOutputAt, sup.lastOutputAt, sup.lastInputAt, session.createdAt];
+      let latest = 0;
+      for (const value of candidates) {
+        if (typeof value === 'string' && value.length > 0) {
+          const parsed = Date.parse(value);
+          if (!Number.isNaN(parsed) && parsed > latest) latest = parsed;
+        }
+      }
+      return latest;
+    }
+
+    function isAcpSession(session) {
+      return Boolean(session && (session.appServerControlOnly || session.hasAppServerControlHistory || session.agentControlled));
+    }
+
+    function readDomAcpApprovals() {
+      const panels = Array.from(document.querySelectorAll('.agent-request-panel-open'));
+      return panels.map((panel, index) => {
+        const summary = trimText(
+          panel.querySelector('.agent-request-summary')?.textContent ||
+            panel.querySelector('.agent-request-question')?.textContent ||
+            panel.querySelector('.agent-request-eyebrow')?.textContent ||
+            'Agent approval',
+          120,
+        );
+        const tool = trimText(panel.querySelector('.agent-request-tool')?.textContent || '', 60);
+        const canApprove = !!panel.querySelector('.agent-view-btn-primary:not(:disabled)');
+        return {
+          kind: 'acp',
+          id: `dom-acp-${index}`,
+          sessionId: '',
+          peerNodeId: '',
+          label: tool || 'Agent',
+          purpose: summary,
+          command: '',
+          requiresPassword: false,
+          canApprove,
+        };
+      });
+    }
+
+    function readHostName() {
+      const raw = document.querySelector('#server-hostname, .mobile-topbar-host, [data-host-name]')?.textContent
+        || document.title
+        || '';
+      const clean = trimText(
+        raw
+          .replace(/\s*[-–—|·]\s*tlbx.*$/i, '')
+          .replace(/^tlbx\s*[-–—|·]?\s*/i, '')
+          .replace(/^[\s\-–—|·]+|[\s\-–—|·]+$/g, ''),
+        40,
+      );
+      return clean || 'tlbx';
+    }
+
+    async function fetchJsonSafe(url) {
+      try {
+        const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+        if (!res.ok) return null;
+        return await res.json();
+      } catch {
+        return null;
+      }
+    }
+
+    const acpOutputCache = new Map();
+
+    async function fetchAcpLastOutput(session, force = false) {
+      if (!session || !session.id || !isAcpSession(session)) return '';
+      const idStr = String(session.id);
+      const ts = sessionLastTimestamp(session);
+      const active = isSessionActive(session);
+      const cached = acpOutputCache.get(idStr);
+      if (!force && cached && cached.ts === ts && !active && (Date.now() - cached.fetchedAt) < 120000) {
+        return cached.output;
+      }
+
+      const id = encodeURIComponent(idStr);
+      let output = '';
+      const history = await fetchJsonSafe(
+        `/api/sessions/${id}/agent-control/history?count=6&includeMetadata=false&order=newestFirst&kind=assistant`,
+      );
+      const streamText = typeof history?.streams?.assistantText === 'string' ? history.streams.assistantText.trim() : '';
+      const turnState = String(history?.currentTurn?.state || '').toLowerCase();
+      if (streamText && (turnState === 'running' || turnState === 'starting' || turnState === 'in_progress')) {
+        output = trimText(stripMarkdown(streamText), 150);
+      }
+      if (!output) {
+        const entries = Array.isArray(history?.history) ? history.history : [];
+        const latest = entries.find(entry => entry && typeof entry.body === 'string' && entry.body.trim().length > 0);
+        if (latest) {
+          output = trimText(stripMarkdown(latest.body), 150);
+        }
+      }
+      if (!output && streamText) {
+        output = trimText(stripMarkdown(streamText), 150);
+      }
+      if (!output) {
+        output = trimText(stripMarkdown(session.supervisor?.programMessage || ''), 150);
+      }
+
+      acpOutputCache.set(idStr, { ts, output, fetchedAt: Date.now() });
+      return output;
+    }
+
+    async function emitWatchState(force = false) {
+      if (watchSyncInFlight && !force) return;
+      watchSyncInFlight = true;
+      try {
+        const [sessionsPayload, elevatedPayload] = await Promise.all([
+          fetchJsonSafe('/api/sessions'),
+          fetchJsonSafe('/api/elevated/snapshot'),
+        ]);
+
+        const rawSessions = Array.isArray(sessionsPayload)
+          ? sessionsPayload
+          : Array.isArray(sessionsPayload?.sessions)
+            ? sessionsPayload.sessions
+            : [];
+        const visibleSessions = rawSessions.filter(s => s && s.isRunning !== false && !s.isBackground);
+        const allSessions = visibleSessions.length > 0 ? visibleSessions : rawSessions.filter(s => s && s.isRunning !== false);
+        allSessions.sort((a, b) => sessionLastTimestamp(b) - sessionLastTimestamp(a));
+
+        const activeList = [];
+        const inactiveList = [];
+        for (const session of allSessions) {
+          if (isSessionActive(session)) activeList.push(session);
+          else inactiveList.push(session);
+        }
+
+        const lastInactive = inactiveList[0] || null;
+        const secondInactive = inactiveList[1] || null;
+
+        const approvals = [];
+        const elevatedItems = Array.isArray(elevatedPayload?.items)
+          ? elevatedPayload.items
+          : Array.isArray(elevatedPayload)
+            ? elevatedPayload
+            : [];
+        for (const item of elevatedItems) {
+          if (!item || item.state !== 'pending') continue;
+          const cmd = trimText([item.executable, ...(Array.isArray(item.args) ? item.args : [])].filter(Boolean).join(' '), 90);
+          approvals.push({
+            kind: 'elevated',
+            id: String(item.requestId || ''),
+            sessionId: String(item.sessionId || ''),
+            peerNodeId: String(item.originPeerNodeId || ''),
+            label: trimText(item.sessionLabel || item.originPeerName || item.hostPrivilegeLabel || 'Elevated', 40),
+            purpose: trimText(item.purpose || cmd || 'Elevated command', 120),
+            command: cmd,
+            requiresPassword: item.requiresPassword === true,
+            canApprove: item.requiresPassword !== true,
+          });
+        }
+
+        for (const acp of readDomAcpApprovals()) {
+          approvals.push(acp);
+        }
+
+        const topSessions = allSessions.slice(0, 8);
+        const topOutputs = await Promise.all(
+          topSessions.map((s, idx) => (idx < 5 && isAcpSession(s) ? fetchAcpLastOutput(s, force) : Promise.resolve(''))),
+        );
+
+        const compactSessions = topSessions.map((s, idx) => ({
+          id: String(s.id || ''),
+          topic: sessionTitle(s),
+          active: isSessionActive(s),
+          needsAttention: s.supervisor?.needsAttention === true,
+          profile: sessionProfile(s),
+          isAcp: isAcpSession(s),
+          output: topOutputs[idx] || '',
+        }));
+
+        const attentionSession = allSessions.find(s => s.supervisor?.needsAttention) || null;
+        const focusSession = attentionSession || lastInactive || activeList[0] || null;
+        const focusState = approvals.length > 0
+          ? 'approval'
+          : attentionSession
+            ? 'attention'
+            : lastInactive
+              ? 'ready'
+              : activeList.length > 0
+                ? 'working'
+                : 'idle';
+        const focusIdx = focusSession ? topSessions.indexOf(focusSession) : -1;
+        const focusOutput = focusIdx >= 0 && topOutputs[focusIdx]
+          ? topOutputs[focusIdx]
+          : (focusSession && isAcpSession(focusSession) ? await fetchAcpLastOutput(focusSession, force) : '');
+
+        const payload = {
+          connected: true,
+          hostName: readHostName(),
+          totalSessions: allSessions.length,
+          activeSessions: activeList.length,
+          inactiveSessions: inactiveList.length,
+          lastInactiveTopic: lastInactive ? sessionTitle(lastInactive) : '',
+          lastInactiveSessionId: lastInactive ? String(lastInactive.id || '') : '',
+          secondInactiveTopic: secondInactive ? sessionTitle(secondInactive) : '',
+          focusState,
+          focusTopic: focusSession ? sessionTitle(focusSession) : '',
+          focusProfile: focusSession ? sessionProfile(focusSession) : '',
+          focusSessionId: focusSession ? String(focusSession.id || '') : '',
+          focusOutput,
+          approvals,
+          sessions: compactSessions,
+          updatedAt: Date.now(),
+        };
+
+        const fingerprint = JSON.stringify({ ...payload, updatedAt: 0 });
+        if (force || fingerprint !== lastWatchJson) {
+          lastWatchJson = fingerprint;
+          send('watchState', payload);
+        }
+      } finally {
+        watchSyncInFlight = false;
+      }
+    }
+
+    function scheduleWatchSync(delayMs = 250) {
+      if (watchTimer) clearTimeout(watchTimer);
+      watchTimer = setTimeout(() => {
+        watchTimer = null;
+        void emitWatchState(false);
+      }, delayMs);
+    }
+
+    async function handleApprovalDecision(data) {
+      const kind = String(data.kind || '');
+      const approve = data.approve === true;
+      if (kind === 'elevated' && data.id) {
+        const peer = String(data.peerNodeId || '').trim();
+        const id = encodeURIComponent(String(data.id));
+        const base = peer
+          ? `/api/connect/v3/peer-proxy/${encodeURIComponent(peer)}/api/elevated/${id}`
+          : `/api/elevated/${id}`;
+        const endpoint = approve ? `${base}/approve` : `${base}/deny`;
+        const init = {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(approve ? { sudoPassword: null, rememberSudoPassword: false } : {}),
+        };
+        await fetch(endpoint, init).catch(() => null);
+      } else if (kind === 'acp') {
+        const index = Number(String(data.id || '').replace(/^dom-acp-/, ''));
+        const panels = Array.from(document.querySelectorAll('.agent-request-panel-open'));
+        const panel = Number.isInteger(index) && panels[index] ? panels[index] : panels[0];
+        if (panel) {
+          const btn = approve
+            ? panel.querySelector('.agent-view-btn-primary:not(:disabled)')
+            : panel.querySelector('.agent-request-button-row button:not(.agent-view-btn-primary):not(:disabled)');
+          btn?.click();
+        }
+      }
+      setTimeout(() => void emitWatchState(true), 350);
+    }
+
+    async function handleSendPrompt(data) {
+      const text = String(data.text || '').trim();
+      if (!text) return;
+      let sessionId = String(data.sessionId || '').trim();
+      if (!sessionId) {
+        const sessionsPayload = await fetchJsonSafe('/api/sessions');
+        const list = Array.isArray(sessionsPayload?.sessions) ? sessionsPayload.sessions : [];
+        sessionId = String(list[0]?.id || '');
+      }
+      if (!sessionId) return;
+      await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/input/prompt`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: text, submit: true }),
+      }).catch(() => null);
+      setTimeout(() => void emitWatchState(true), 400);
+    }
+
+    async function handleSendCtrlC(data) {
+      const sessionId = String(data.sessionId || '').trim();
+      if (!sessionId) return;
+      await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/input/keys`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keys: ['C-c'] }),
+      }).catch(() => null);
+      setTimeout(() => void emitWatchState(true), 400);
+    }
+
+    async function handleInterruptSession(data) {
+      const sessionId = String(data.sessionId || '').trim();
+      if (!sessionId) return;
+      const id = encodeURIComponent(sessionId);
+      if (data.isAcp === true) {
+        await fetch(`/api/sessions/${id}/agent-control/interrupt`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        }).catch(() => null);
+      } else {
+        await handleSendCtrlC(data);
+        return;
+      }
+      setTimeout(() => void emitWatchState(true), 400);
+    }
+
+    async function handleSessionHistory(data) {
+      const sessionId = String(data.sessionId || '').trim();
+      if (!sessionId) return;
+      const sessionsPayload = await fetchJsonSafe('/api/sessions');
+      const rawSessions = Array.isArray(sessionsPayload)
+        ? sessionsPayload
+        : Array.isArray(sessionsPayload?.sessions)
+          ? sessionsPayload.sessions
+          : [];
+      const session = rawSessions.find(s => s && String(s.id) === sessionId) || null;
+      const acp = session ? isAcpSession(session) : true;
+      const active = session ? isSessionActive(session) : false;
+      const id = encodeURIComponent(sessionId);
+      const items = [];
+
+      if (acp) {
+        const history = await fetchJsonSafe(
+          `/api/sessions/${id}/agent-control/history?count=12&includeMetadata=false&order=newestFirst`,
+        );
+        const entries = Array.isArray(history?.history) ? [...history.history].reverse() : [];
+        for (const entry of entries) {
+          if (!entry) continue;
+          const kind = String(entry.kind || entry.role || '').toLowerCase();
+          if (kind !== 'user' && kind !== 'assistant') continue;
+          const text = trimText(stripMarkdown(entry.body || entry.text || ''), 480);
+          if (!text) continue;
+          items.push({ role: kind === 'user' ? 'user' : 'assistant', text });
+        }
+        const streamText = typeof history?.streams?.assistantText === 'string'
+          ? trimText(stripMarkdown(history.streams.assistantText), 480)
+          : '';
+        if (streamText) {
+          const last = items[items.length - 1];
+          if (!last || last.role !== 'assistant' || last.text !== streamText) {
+            items.push({ role: 'assistant', text: streamText });
+          }
+        }
+      } else {
+        try {
+          const res = await fetch(`/api/sessions/${id}/buffer/tail?lines=36&stripAnsi=true`, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+          });
+          if (res.ok) {
+            const raw = (await res.text()).replace(/\r/g, '').trim();
+            if (raw) {
+              const tailLines = raw.split('\n').slice(-28).join('\n');
+              items.push({ role: 'terminal', text: tailLines.slice(-1800) });
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      send('sessionHistory', {
+        sessionId,
+        isAcp: acp,
+        active,
+        items: items.slice(-12),
+      });
+    }
+
+    async function handleWatchVoiceStart(data) {
+      const bridge = window.__tlbxWatchVoice;
+      if (!bridge || typeof bridge.start !== 'function') {
+        send('watchVoiceEvent', {
+          event: { type: 'error', message: 'Voice bridge unavailable on tlbx server' },
+        });
+        return;
+      }
+      const sink = {
+        onAudio: base64Pcm => send('watchVoiceAudio', { audio: base64Pcm }),
+        onClearAudio: () => send('watchVoiceClearAudio'),
+        onEvent: ev => send('watchVoiceEvent', { event: ev }),
+      };
+      const voice = typeof data.voice === 'string' && data.voice.trim() ? data.voice.trim() : undefined;
+      try {
+        const started = await bridge.start(sink, voice);
+        if (!started) {
+          send('watchVoiceEvent', {
+            event: { type: 'error', message: 'Could not start voice session' },
+          });
+        }
+      } catch (err) {
+        send('watchVoiceEvent', {
+          event: { type: 'error', message: err instanceof Error ? err.message : 'Voice start failed' },
+        });
+      }
+    }
+
+    async function handleRecordingUploadStart(data) {
+      const reqId = String(data.reqId || '');
+      try {
+        const res = await fetch('/api/ai/recordings/upload/start', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data.meta || {}),
+        });
+        if (!res.ok) {
+          send('recordingUploadResult', { reqId, ok: false, error: `HTTP ${res.status}` });
+          return;
+        }
+        const json = await res.json();
+        send('recordingUploadResult', {
+          reqId,
+          ok: true,
+          uploadId: String(json?.uploadId || ''),
+          alreadyExists: json?.alreadyExists === true,
+        });
+      } catch (err) {
+        send('recordingUploadResult', { reqId, ok: false, error: String(err) });
+      }
+    }
+
+    async function handleRecordingUploadChunk(data) {
+      const reqId = String(data.reqId || '');
+      const uploadId = encodeURIComponent(String(data.uploadId || ''));
+      try {
+        const raw = atob(String(data.chunkBase64 || ''));
+        const bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        const res = await fetch(`/api/ai/recordings/upload/${uploadId}/chunk`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: bytes,
+        });
+        send('recordingUploadResult', { reqId, ok: res.ok, status: res.status });
+      } catch (err) {
+        send('recordingUploadResult', { reqId, ok: false, error: String(err) });
+      }
+    }
+
+    async function handleRecordingUploadComplete(data) {
+      const reqId = String(data.reqId || '');
+      const uploadId = encodeURIComponent(String(data.uploadId || ''));
+      try {
+        const res = await fetch(`/api/ai/recordings/upload/${uploadId}/complete`, {
+          method: 'POST',
+          credentials: 'same-origin',
+        });
+        if (res.ok) {
+          window.dispatchEvent(new CustomEvent('tlbx:recordings-changed'));
+        }
+        send('recordingUploadResult', { reqId, ok: res.ok, status: res.status });
+      } catch (err) {
+        send('recordingUploadResult', { reqId, ok: false, error: String(err) });
+      }
+    }
+
+    let watchStartupReady = false;
+    let watchLastEmitAt = 0;
+    const watchDomObserver = new MutationObserver(() => {
+      if (!watchStartupReady) return;
+      const since = Date.now() - watchLastEmitAt;
+      scheduleWatchSync(since < 5000 ? 5000 - since : 1500);
+    });
+    const observeIfPresent = selector => {
+      const el = document.querySelector(selector);
+      if (el) watchDomObserver.observe(el, { childList: true, subtree: true, attributes: true, characterData: true });
+    };
+    window.addEventListener('tlbx:elevated-state-changed', () => {
+      if (watchStartupReady) scheduleWatchSync(300);
+    });
+
     port.onmessage = event => {
       const data = JSON.parse(event.data);
       if (data.type === 'key') {
         window.dispatchEvent(new CustomEvent('tlbx:terminal-key', { detail: data.key }));
       } else if (data.type === 'revoke') {
         if (!window.dispatchEvent(new Event('tlbx:revoke-ai-consent', { cancelable: true }))) send('revoked');
+      } else if (data.type === 'watchRefresh') {
+        void emitWatchState(true);
+      } else if (data.type === 'approvalDecision') {
+        void handleApprovalDecision(data);
+      } else if (data.type === 'sendPrompt') {
+        void handleSendPrompt(data);
+      } else if (data.type === 'sendCtrlC') {
+        void handleSendCtrlC(data);
+      } else if (data.type === 'interruptSession') {
+        void handleInterruptSession(data);
+      } else if (data.type === 'sessionHistory') {
+        void handleSessionHistory(data);
+      } else if (data.type === 'watchVoiceStart') {
+        void handleWatchVoiceStart(data);
+      } else if (data.type === 'watchVoiceAudio') {
+        window.__tlbxWatchVoice?.pushAudio?.(String(data.audio || ''));
+      } else if (data.type === 'watchVoiceConfirm') {
+        window.__tlbxWatchVoice?.confirmTool?.(String(data.requestId || ''), data.approved === true);
+      } else if (data.type === 'watchVoiceStop') {
+        void window.__tlbxWatchVoice?.stop?.();
+      } else if (data.type === 'recordingUploadStart') {
+        void handleRecordingUploadStart(data);
+      } else if (data.type === 'recordingUploadChunk') {
+        void handleRecordingUploadChunk(data);
+      } else if (data.type === 'recordingUploadComplete') {
+        void handleRecordingUploadComplete(data);
+      } else if (data.type === 'notifPermission') {
+        notifPermission = data.permission === 'granted' ? 'granted' : 'denied';
+        for (const resolve of pendingPermResolvers.splice(0)) resolve(notifPermission);
+      } else if (data.type === 'notifClick') {
+        const inst = (data.id && activeNotifs.get(data.id)) || (data.tag && activeNotifs.get('tag:' + data.tag));
+        if (inst) {
+          const ev = new Event('click');
+          inst.dispatchEvent(ev);
+          inst.onclick?.(ev);
+        } else if (typeof data.tag === 'string' && data.tag.startsWith('tlbx-terminal-')) {
+          const sid = data.tag.slice('tlbx-terminal-'.length);
+          const item = sid && document.querySelector(`#session-list [data-session-id="${CSS.escape(sid)}"]`);
+          item?.click?.();
+        }
       } else if (data.type === 'layout') {
         settings.title = data.title;
         settings.setAttribute('aria-label', data.title);
@@ -154,8 +788,27 @@
       syncFocus();
       previous = '';
       syncTheme();
+      setTimeout(() => {
+        watchStartupReady = true;
+        observeIfPresent('#elevated-approval-bar');
+        observeIfPresent('#session-list');
+        watchLastEmitAt = Date.now();
+        void emitWatchState(true);
+        if (!watchPollInterval) {
+          watchPollInterval = setInterval(() => {
+            watchLastEmitAt = Date.now();
+            void emitWatchState(false);
+          }, 30000);
+        }
+      }, 2500);
     };
-    window.addEventListener('pagehide', () => send('leave'));
+    window.addEventListener('pagehide', () => {
+      if (watchPollInterval) {
+        clearInterval(watchPollInterval);
+        watchPollInterval = null;
+      }
+      send('leave');
+    });
     window.addEventListener('pageshow', event => { if (event.persisted) ready(); });
     ready();
   }

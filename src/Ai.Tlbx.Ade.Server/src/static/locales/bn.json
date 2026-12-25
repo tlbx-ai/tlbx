@@ -2146,5 +2146,15 @@
   "workspace.saveProgress": "Capturing resume hints and closing sessions. Keep the computer running until this finishes.",
   "workspace.saved": "{count} sessions saved on {date}. Ready to restore, including after a reboot.",
   "workspace.title": "Save sessions for a restart",
-  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first."
+  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first.",
+  "sidebar.voiceRecordings": "মিটিং রেকর্ডিং",
+  "recordings.title": "মিটিং রেকর্ডিং",
+  "recordings.empty": "এখনও কোনো অডিও রেকর্ডিং নেই।",
+  "recordings.transcribe": "ট্রান্সক্রাইব",
+  "recordings.transcribing": "ট্রান্সক্রাইব হচ্ছে…",
+  "recordings.copy": "কপি",
+  "recordings.copied": "কপি হয়েছে",
+  "recordings.sendToSession": "সেশনে পাঠান",
+  "recordings.delete": "মুছুন",
+  "recordings.error": "ট্রান্সক্রিপশন ব্যর্থ হয়েছে।"
 }

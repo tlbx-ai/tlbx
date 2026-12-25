@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using Ai.Tlbx.Inference;
@@ -12,6 +13,7 @@ public static class VoiceEndpoints
     public static void MapVoiceEndpoints(WebApplication app, SettingsService settingsService)
     {
         var settings = new AiProviderSettings(settingsService);
+        var recordings = new RecordingStore(settingsService);
         var group = app.MapGroup("/api/ai");
         group.AddEndpointFilter(async (context, next) => RequestAccessContext.HasFullUserAccess(context.HttpContext)
             ? await next(context) : Results.StatusCode(StatusCodes.Status403Forbidden));
@@ -54,6 +56,141 @@ public static class VoiceEndpoints
             if (!response.IsSuccessStatusCode) return Results.Problem("Transcription failed. Check OpenAI key and model access.", statusCode: 502);
             var result = JsonNode.Parse(await response.Content.ReadAsStringAsync(context.RequestAborted));
             return Json(new JsonObject { ["text"] = result?["text"]?.GetValue<string>() ?? "" });
+        });
+
+        // ---- Meeting Audio Recordings (Pixel Watch / Phone / Web) ----
+        group.MapGet("/recordings", () =>
+            Results.Json(new RecordingListResponse(recordings.List()), AppJsonContext.Default.RecordingListResponse));
+
+        group.MapGet("/recordings/{id}", (string id) =>
+        {
+            try
+            {
+                var item = recordings.Get(id);
+                return item is null
+                    ? Results.NotFound()
+                    : Results.Json(item, AppJsonContext.Default.RecordingEntry);
+            }
+            catch (ArgumentException ex) { return Results.BadRequest(ex.Message); }
+        });
+
+        group.MapPost("/recordings/upload/start", (RecordingUploadStartRequest request) =>
+        {
+            try
+            {
+                var started = recordings.StartUpload(request);
+                return Results.Json(started, AppJsonContext.Default.RecordingUploadStartResponse);
+            }
+            catch (ArgumentException ex) { return Results.BadRequest(ex.Message); }
+        });
+
+        group.MapPost("/recordings/upload/{uploadId}/chunk", async (string uploadId, HttpContext context) =>
+        {
+            try
+            {
+                using var ms = new MemoryStream();
+                var buf = new byte[32768];
+                int read;
+                while ((read = await context.Request.Body.ReadAsync(buf, context.RequestAborted)) > 0)
+                {
+                    if (ms.Length + read > RecordingStore.MaxChunkBytes)
+                        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+                    ms.Write(buf, 0, read);
+                }
+                var progress = recordings.AppendChunk(uploadId, ms.GetBuffer().AsSpan(0, checked((int)ms.Length)));
+                return Results.Json(progress, AppJsonContext.Default.RecordingUploadChunkResponse);
+            }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (ArgumentException ex) { return Results.BadRequest(ex.Message); }
+            catch (InvalidOperationException ex) { return Results.Problem(ex.Message, statusCode: StatusCodes.Status413PayloadTooLarge); }
+        });
+
+        group.MapPost("/recordings/upload/{uploadId}/complete", (string uploadId) =>
+        {
+            try
+            {
+                var saved = recordings.CompleteUpload(uploadId);
+                return Results.Json(saved, AppJsonContext.Default.RecordingEntry);
+            }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (ArgumentException ex) { return Results.BadRequest(ex.Message); }
+        });
+
+        group.MapGet("/recordings/{id}/audio", (string id) =>
+        {
+            try
+            {
+                var (stream, entry) = recordings.OpenAudio(id);
+                return Results.File(stream, entry.ContentType, entry.FileName, enableRangeProcessing: true);
+            }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (ArgumentException ex) { return Results.BadRequest(ex.Message); }
+        });
+
+        group.MapPost("/recordings/{id}/transcribe", async (string id, HttpContext context) =>
+        {
+            var key = settings.GetKey("openai");
+            if (key == null)
+                return Results.Problem("Configure an OpenAI API key in AI & Voice settings.", statusCode: StatusCodes.Status409Conflict);
+
+            Stream audioStream;
+            RecordingEntry entry;
+            try
+            {
+                (audioStream, entry) = recordings.OpenAudio(id);
+            }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (ArgumentException ex) { return Results.BadRequest(ex.Message); }
+
+            recordings.UpdateTranscript(entry.Id, "transcribing", transcript: null, error: null);
+            try
+            {
+                await using (audioStream)
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/audio/transcriptions");
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+                    using var form = new MultipartFormDataContent();
+                    form.Add(new StringContent("gpt-4o-mini-transcribe"), "model");
+                    using var content = new StreamContent(audioStream);
+                    content.Headers.ContentType = new MediaTypeHeaderValue(entry.ContentType);
+                    form.Add(content, "file", entry.FileName);
+                    request.Content = form;
+
+                    using var response = await Http.SendAsync(request, context.RequestAborted);
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        recordings.UpdateTranscript(
+                            entry.Id,
+                            "error",
+                            transcript: null,
+                            error: string.Create(CultureInfo.InvariantCulture, $"HTTP {(int)response.StatusCode}"));
+                        return Results.Problem("Transcription failed. Check OpenAI key and model access.", statusCode: StatusCodes.Status502BadGateway);
+                    }
+                    var body = await response.Content.ReadAsStringAsync(context.RequestAborted);
+                    var text = JsonNode.Parse(body)?["text"]?.GetValue<string>()?.Trim() ?? "";
+                    var updated = recordings.UpdateTranscript(entry.Id, "done", transcript: text, error: null);
+                    return Results.Json(updated, AppJsonContext.Default.RecordingEntry);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                recordings.UpdateTranscript(entry.Id, "none", transcript: null, error: null);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                recordings.UpdateTranscript(entry.Id, "error", transcript: null, error: ex.GetType().Name);
+                return Results.Problem("Transcription failed.", statusCode: StatusCodes.Status502BadGateway);
+            }
+        });
+
+        group.MapDelete("/recordings/{id}", (string id) =>
+        {
+            try
+            {
+                return recordings.Delete(id) ? Results.NoContent() : Results.NotFound();
+            }
+            catch (ArgumentException ex) { return Results.BadRequest(ex.Message); }
         });
     }
 

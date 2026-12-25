@@ -90,4 +90,10 @@
     <string name="download_started">Загрузка началась</string>
     <string name="no_app_for_link">Нет приложения для открытия этой ссылки.</string>
     <string name="certificate_rejected">Сертификат сервера отклонён.</string>
+    <string name="watch_title">Pixel Watch (Wear OS)</string>
+    <string name="watch_checking">Проверка подключения часов…</string>
+    <string name="watch_connected">Подключено: %1$s</string>
+    <string name="watch_disconnected">Сопряжённые часы Wear OS не обнаружены.</string>
+    <string name="watch_sync_now">Синхронизировать часы</string>
+    <string name="watch_synced">Состояние часов синхронизировано</string>
 </resources>

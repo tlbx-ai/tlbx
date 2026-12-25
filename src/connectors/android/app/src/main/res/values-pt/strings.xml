@@ -90,4 +90,10 @@
     <string name="download_started">Download iniciado</string>
     <string name="no_app_for_link">Nenhum app pode abrir este link.</string>
     <string name="certificate_rejected">O certificado do servidor foi rejeitado.</string>
+    <string name="watch_title">Pixel Watch (Wear OS)</string>
+    <string name="watch_checking">Verificando conexão do relógio…</string>
+    <string name="watch_connected">Conectado: %1$s</string>
+    <string name="watch_disconnected">Nenhum relógio Wear OS pareado detectado.</string>
+    <string name="watch_sync_now">Sincronizar relógio agora</string>
+    <string name="watch_synced">Estado do relógio sincronizado</string>
 </resources>

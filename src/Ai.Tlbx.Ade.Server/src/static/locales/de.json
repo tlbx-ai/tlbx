@@ -2146,5 +2146,15 @@
   "workspace.saveProgress": "Resume-Hinweise werden erfasst und Sessions beendet. Rechner bis zum Abschluss eingeschaltet lassen.",
   "workspace.saved": "{count} Sessions vom {date} gesichert. Auch nach einem Rechnerneustart wiederherstellbar.",
   "workspace.title": "Sessions vor einem Neustart sichern",
-  "workspace.unsupported": "Diese laufenden Sessions lassen sich noch nicht sicher speichern: {sessions}. Bitte zuerst abschließen oder schließen."
+  "workspace.unsupported": "Diese laufenden Sessions lassen sich noch nicht sicher speichern: {sessions}. Bitte zuerst abschließen oder schließen.",
+  "sidebar.voiceRecordings": "Meeting-Aufnahmen",
+  "recordings.title": "Meeting-Aufnahmen",
+  "recordings.empty": "Noch keine Audio-Aufnahmen. Nimm Meetings auf der Pixel Watch auf, um sie hier zu transkribieren.",
+  "recordings.transcribe": "Transkribieren",
+  "recordings.transcribing": "Transkribiere…",
+  "recordings.copy": "Kopieren",
+  "recordings.copied": "Kopiert",
+  "recordings.sendToSession": "An Session senden",
+  "recordings.delete": "Löschen",
+  "recordings.error": "Transkription fehlgeschlagen."
 }

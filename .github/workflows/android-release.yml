@@ -126,6 +126,8 @@ jobs:
           path: |
             .artifacts/android-playstore/tlbx.apk
             .artifacts/android-playstore/tlbx.aab
+            .artifacts/android-playstore/tlbx-wear.apk
+            .artifacts/android-playstore/tlbx-watchface.apk
 
       - name: Record the next step
         if: inputs.operation == 'upload'

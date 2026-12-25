@@ -90,4 +90,10 @@
     <string name="download_started">ダウンロードを開始しました</string>
     <string name="no_app_for_link">このリンクを開けるアプリがありません。</string>
     <string name="certificate_rejected">サーバー証明書が拒否されました。</string>
+    <string name="watch_title">Pixel Watch (Wear OS)</string>
+    <string name="watch_checking">ウォッチ接続を確認中…</string>
+    <string name="watch_connected">接続済み: %1$s</string>
+    <string name="watch_disconnected">ペアリングされた Wear OS ウォッチが見つかりません。</string>
+    <string name="watch_sync_now">今すぐウォッチを同期</string>
+    <string name="watch_synced">ウォッチの状態を同期しました</string>
 </resources>

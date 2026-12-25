@@ -22,11 +22,16 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.ServiceWorkerClientCompat
+import androidx.webkit.ServiceWorkerControllerCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 
 /** A single live WebView owns Link storage and sessions across window and posture changes. */
 @SuppressLint("ViewConstructor", "SetJavaScriptEnabled")
 internal class LinkBrowser(private val host: MainActivity) : WebView(host) {
     private val origin = host.store.serverOrigin
+    private val shellCache = ShellAssetCache.get(host.applicationContext, origin)
     private var fileChooser: ValueCallback<Array<Uri>>? = null
     private var pendingPermission: PermissionRequest? = null
     val bridge = LinkBridge(this, origin, host)
@@ -44,11 +49,34 @@ internal class LinkBrowser(private val host: MainActivity) : WebView(host) {
             useWideViewPort = true
             allowFileAccess = false
             allowContentAccess = true
+            setGeolocationEnabled(false)
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            safeBrowsingEnabled = true
+            // Strict origin-pinned Link WebView (external links open in system browser):
+            // disable SafeBrowsing IPC on cold start to avoid Play Services startup latency.
+            safeBrowsingEnabled = false
             userAgentString = "$userAgentString tlbx-android/3.0"
+        }
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.OFF_SCREEN_PRERASTER)) {
+                WebSettingsCompat.setOffscreenPreRaster(settings, true)
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOWNLOAD_FAVICONS_ENABLED)) {
+                WebSettingsCompat.setDownloadFaviconsEnabled(settings, false)
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)) {
+                ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(object : ServiceWorkerClientCompat() {
+                    override fun shouldInterceptRequest(request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                        val path = request.url?.encodedPath.orEmpty()
+                        if (path == "/api/config" || path.startsWith("/__connect/")) {
+                            return shellCache.intercept(request)
+                        }
+                        return null
+                    }
+                })
+            }
         }
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -100,6 +128,13 @@ internal class LinkBrowser(private val host: MainActivity) : WebView(host) {
             }
         }
         webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest,
+            ): android.webkit.WebResourceResponse? {
+                return shellCache.intercept(request)
+            }
+
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (host.browser !== view) return
                 bridge.reset()

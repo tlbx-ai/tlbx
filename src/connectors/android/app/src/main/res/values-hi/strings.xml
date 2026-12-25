@@ -90,4 +90,10 @@
     <string name="download_started">डाउनलोड शुरू हुआ</string>
     <string name="no_app_for_link">इस लिंक को खोलने के लिए कोई ऐप नहीं है।</string>
     <string name="certificate_rejected">सर्वर प्रमाणपत्र अस्वीकार कर दिया गया।</string>
+    <string name="watch_title">Pixel Watch (Wear OS)</string>
+    <string name="watch_checking">घड़ी का कनेक्शन जांचा जा रहा है…</string>
+    <string name="watch_connected">कनेक्टेड: %1$s</string>
+    <string name="watch_disconnected">कोई पेयर की गई Wear OS घड़ी नहीं मिली।</string>
+    <string name="watch_sync_now">घड़ी अभी सिंक करें</string>
+    <string name="watch_synced">घड़ी की स्थिति सिंक हुई</string>
 </resources>

@@ -2146,5 +2146,15 @@
   "workspace.saveProgress": "Capturing resume hints and closing sessions. Keep the computer running until this finishes.",
   "workspace.saved": "{count} sessions saved on {date}. Ready to restore, including after a reboot.",
   "workspace.title": "Save sessions for a restart",
-  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first."
+  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first.",
+  "sidebar.voiceRecordings": "मीटिंग रिकॉर्डिंग",
+  "recordings.title": "मीटिंग रिकॉर्डिंग",
+  "recordings.empty": "अभी कोई ऑडियो रिकॉर्डिंग नहीं है।",
+  "recordings.transcribe": "ट्रांसक्राइब करें",
+  "recordings.transcribing": "ट्रांसक्राइब हो रहा है…",
+  "recordings.copy": "कॉपी करें",
+  "recordings.copied": "कॉपी हो गया",
+  "recordings.sendToSession": "सेशन में भेजें",
+  "recordings.delete": "हटाएं",
+  "recordings.error": "ट्रांसक्रिप्शन विफल रहा।"
 }

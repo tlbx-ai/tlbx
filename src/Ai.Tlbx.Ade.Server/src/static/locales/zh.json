@@ -2146,5 +2146,15 @@
   "workspace.saveProgress": "Capturing resume hints and closing sessions. Keep the computer running until this finishes.",
   "workspace.saved": "{count} sessions saved on {date}. Ready to restore, including after a reboot.",
   "workspace.title": "Save sessions for a restart",
-  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first."
+  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first.",
+  "sidebar.voiceRecordings": "会议录音",
+  "recordings.title": "会议录音",
+  "recordings.empty": "暂无音频录音。",
+  "recordings.transcribe": "转录",
+  "recordings.transcribing": "转录中…",
+  "recordings.copy": "复制",
+  "recordings.copied": "已复制",
+  "recordings.sendToSession": "发送到会话",
+  "recordings.delete": "删除",
+  "recordings.error": "转录失败。"
 }

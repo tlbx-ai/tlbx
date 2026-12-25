@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="watchface_name">tlbx Cockpit</string>
+    <string name="slot_sessions">tlbx Sessions</string>
+    <string name="slot_voice">tlbx Voice-Session</string>
+    <string name="slot_recorder">Meeting-Aufnahme</string>
+    <string name="slot_app">tlbx Watch-App</string>
+    <string name="slot_calories">Verbrannte Kalorien heute</string>
+    <string name="slot_sleep">Schlaf letzte Nacht</string>
+</resources>

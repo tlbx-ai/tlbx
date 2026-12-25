@@ -90,4 +90,10 @@
     <string name="download_started">下载已开始</string>
     <string name="no_app_for_link">没有可打开此链接的应用。</string>
     <string name="certificate_rejected">服务器证书已被拒绝。</string>
+    <string name="watch_title">Pixel Watch (Wear OS)</string>
+    <string name="watch_checking">正在检查手表连接…</string>
+    <string name="watch_connected">已连接：%1$s</string>
+    <string name="watch_disconnected">未检测到已配对的 Wear OS 手表。</string>
+    <string name="watch_sync_now">立即同步手表</string>
+    <string name="watch_synced">手表状态已同步</string>
 </resources>
