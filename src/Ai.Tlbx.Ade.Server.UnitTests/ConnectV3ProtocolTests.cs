@@ -101,6 +101,47 @@ public sealed class ConnectV3ProtocolTests
         var bulkSealed = responder.SealBulk(bulkPlain);
         var bulkOpened = initiator.OpenBulk(bulkSealed);
         Assert.Equal(bulkPlain, bulkOpened.ToArray());
+
+        var expectedKem = ConnectV3Crypto.IsMlKem1024Supported ? "ML-KEM-1024+P-256" : "P-256";
+        Assert.Equal(expectedKem, initiator.NegotiatedKem);
+        Assert.Equal(expectedKem, responder.NegotiatedKem);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void BestMatchHandshakeFallsBackCleanlyToClassicP256WhenEitherPeerLacksMlKem(
+        bool responderMlKem, bool initiatorMlKem)
+    {
+        const string origin = "https://lnk.tlbx.ai";
+        var (_, scopePub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var scopeId = ConnectV3Crypto.ComputeScopeId(origin, scopePub);
+        var (initPriv, initPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var (respPriv, respPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var initId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, initPub);
+        var respId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, respPub);
+        using var initKey = ConnectV3Crypto.ImportP256Private(initPriv, initPub);
+        using var respKey = ConnectV3Crypto.ImportP256Private(respPriv, respPub);
+        var offerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("AA", 32)) + "\r\n";
+        var answerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("BB", 32)) + "\r\n";
+        var scopePqPsk = ConnectV3Crypto.DeriveScopePqPsk(RandomNumberGenerator.GetBytes(32), origin, scopeId);
+
+        using var responder = new ConnectV3PeerAuthentication(scopeId, "conn-fb", respId, initId, initPub, scopePqPsk, respKey, isInitiator: false, allowMlKem: responderMlKem);
+        using var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-fb", initId, respId, respPub, scopePqPsk, initKey, isInitiator: true, allowMlKem: initiatorMlKem);
+        responder.SetOffer(offerSdp);
+        responder.SetAnswer(answerSdp);
+        initiator.SetOffer(offerSdp);
+        initiator.SetAnswer(answerSdp);
+
+        var proof = initiator.VerifyChallengeAndCreateProof(responder.CreateChallenge());
+        responder.AcceptProof(proof);
+
+        Assert.Equal("P-256", initiator.NegotiatedKem);
+        Assert.Equal("P-256", responder.NegotiatedKem);
+
+        var msg = Encoding.UTF8.GetBytes("classic-fallback-ok");
+        Assert.Equal(msg, responder.OpenIncoming(initiator.SealOutgoing(msg)).ToArray());
     }
 
     [Fact]

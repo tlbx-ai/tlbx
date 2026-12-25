@@ -19,8 +19,10 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
     private readonly byte[] _scopePqPsk;
     private readonly ECDsa _localIdentity;
     private readonly bool _isInitiator;
+    private readonly bool _allowMlKem;
     private readonly Lock _gate = new();
     private ECDiffieHellman? _ephemeral;
+    private MLKem? _mlKem;
     private string? _initiatorFingerprint;
     private string? _responderFingerprint;
     private byte[]? _responderTranscript;
@@ -39,7 +41,8 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
         byte[] scopePqPsk,
         ECDsa localIdentity,
         bool isInitiator,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        bool allowMlKem = true)
     {
         _scopeId = scopeId;
         _connectionId = connectionId;
@@ -50,9 +53,11 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
         _localIdentity = localIdentity;
         _isInitiator = isInitiator;
         _time = timeProvider ?? TimeProvider.System;
+        _allowMlKem = allowMlKem;
     }
 
     public bool Authenticated => _send is not null;
+    public string NegotiatedKem { get; private set; } = "P-256";
 
     public void SetOffer(string sdp)
     {
@@ -89,6 +94,16 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
 
             _ephemeral?.Dispose();
             _ephemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+            _mlKem?.Dispose();
+            _mlKem = null;
+            string? mlKemAlg = null;
+            string? mlKemPub = null;
+            if (_allowMlKem && ConnectV3Crypto.IsMlKem1024Supported)
+            {
+                _mlKem = MLKem.GenerateKey(MLKemAlgorithm.MLKem1024);
+                mlKemAlg = ConnectV3Crypto.MlKem1024Alg;
+                mlKemPub = ConnectLinkCrypto.Encode(_mlKem.ExportEncapsulationKey());
+            }
             _expiresAt = _time.GetUtcNow().AddSeconds(30).ToUnixTimeSeconds();
             var payload = new ConnectV3ResponderTranscript(
                 "tlbx-link-peer",
@@ -101,7 +116,9 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
                 _responderFingerprint,
                 ConnectLinkCrypto.Encode(ConnectV3Crypto.ExportUncompressed(_ephemeral)),
                 ConnectLinkCrypto.Encode(RandomNumberGenerator.GetBytes(32)),
-                _expiresAt);
+                _expiresAt,
+                mlKemAlg,
+                mlKemPub);
             _responderTranscript = JsonSerializer.SerializeToUtf8Bytes(payload, ConnectV3JsonContext.Default.ConnectV3ResponderTranscript);
             var sig = ConnectV3Crypto.SignDomain(_localIdentity, "tlbx-link/v3/responder|", _responderTranscript);
             var mac = ConnectV3Crypto.ComputePqMac(_scopePqPsk, "tlbx-link/v3/pq-responder|", _responderTranscript);
@@ -126,7 +143,7 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
                 throw new InvalidDataException("Link v3 peer proof is missing, expired, or already used.");
             _consumed = true;
 
-            var initiatorTranscriptBytes = ConnectLinkCrypto.Decode(envelope.Data, 4096);
+            var initiatorTranscriptBytes = ConnectLinkCrypto.Decode(envelope.Data, 16384);
             var sig = ConnectLinkCrypto.Decode(envelope.Signature, 128);
             var mac = ConnectLinkCrypto.Decode(envelope.Mac, 64);
             var combined = new byte[_responderTranscript.Length + initiatorTranscriptBytes.Length];
@@ -141,7 +158,32 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
                 ?? throw new InvalidDataException("Invalid initiator transcript.");
             var peerEcdhPub = ConnectLinkCrypto.Decode(ta.InitiatorEcdhPub, 128);
             var shared = ConnectV3Crypto.DeriveEcdhSharedSecret(_ephemeral, peerEcdhPub);
-            InstallKeys(shared, _responderTranscript, initiatorTranscriptBytes, isInitiator: false);
+
+            byte[]? mlKemShared = null;
+            if (ta.MlKemAlg is not null || ta.MlKemCiphertext is not null)
+            {
+                if (!string.Equals(ta.MlKemAlg, ConnectV3Crypto.MlKem1024Alg, StringComparison.Ordinal)
+                    || string.IsNullOrEmpty(ta.MlKemCiphertext)
+                    || _mlKem is null)
+                {
+                    CryptographicOperations.ZeroMemory(shared);
+                    throw new InvalidDataException("Invalid or unsupported ML-KEM proof.");
+                }
+                var ct = ConnectLinkCrypto.Decode(ta.MlKemCiphertext, 4096);
+                if (ct.Length != ConnectV3Crypto.MlKem1024CiphertextLength)
+                {
+                    CryptographicOperations.ZeroMemory(shared);
+                    throw new InvalidDataException("Invalid ML-KEM-1024 ciphertext length.");
+                }
+                mlKemShared = _mlKem.Decapsulate(ct);
+                NegotiatedKem = "ML-KEM-1024+P-256";
+            }
+            else
+            {
+                NegotiatedKem = "P-256";
+            }
+
+            InstallKeys(shared, mlKemShared, _responderTranscript, initiatorTranscriptBytes, isInitiator: false);
         }
     }
 
@@ -155,7 +197,7 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
                 throw new InvalidDataException("Link v3 responder challenge is invalid.");
             _consumed = true;
 
-            var tbBytes = ConnectLinkCrypto.Decode(challenge.Data, 8192);
+            var tbBytes = ConnectLinkCrypto.Decode(challenge.Data, 16384);
             var sig = ConnectLinkCrypto.Decode(challenge.Signature, 128);
             var mac = ConnectLinkCrypto.Decode(challenge.Mac, 64);
             if (!ConnectV3Crypto.VerifyDomain(_peerNodePub, "tlbx-link/v3/responder|", tbBytes, sig)
@@ -174,9 +216,34 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
 
             _ephemeral?.Dispose();
             _ephemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+
+            string? mlKemAlg = null;
+            string? mlKemCtB64 = null;
+            byte[]? mlKemShared = null;
+            if (_allowMlKem && ConnectV3Crypto.IsMlKem1024Supported
+                && string.Equals(tb.ResponderMlKemAlg, ConnectV3Crypto.MlKem1024Alg, StringComparison.Ordinal)
+                && !string.IsNullOrEmpty(tb.ResponderMlKemPub))
+            {
+                var peerKemPub = ConnectLinkCrypto.Decode(tb.ResponderMlKemPub, 4096);
+                if (peerKemPub.Length != ConnectV3Crypto.MlKem1024PublicKeyLength)
+                    throw new InvalidDataException("Invalid responder ML-KEM-1024 public key length.");
+                using var peerKem = MLKem.ImportEncapsulationKey(MLKemAlgorithm.MLKem1024, peerKemPub);
+                peerKem.Encapsulate(out byte[] ct, out byte[] kemSecret);
+                mlKemAlg = ConnectV3Crypto.MlKem1024Alg;
+                mlKemCtB64 = ConnectLinkCrypto.Encode(ct);
+                mlKemShared = kemSecret;
+                NegotiatedKem = "ML-KEM-1024+P-256";
+            }
+            else
+            {
+                NegotiatedKem = "P-256";
+            }
+
             var ta = new ConnectV3InitiatorTranscript(
                 ConnectLinkCrypto.Encode(ConnectV3Crypto.ExportUncompressed(_ephemeral)),
-                ConnectLinkCrypto.Encode(RandomNumberGenerator.GetBytes(32)));
+                ConnectLinkCrypto.Encode(RandomNumberGenerator.GetBytes(32)),
+                mlKemAlg,
+                mlKemCtB64);
             var taBytes = JsonSerializer.SerializeToUtf8Bytes(ta, ConnectV3JsonContext.Default.ConnectV3InitiatorTranscript);
             var combined = new byte[tbBytes.Length + taBytes.Length];
             tbBytes.CopyTo(combined, 0);
@@ -186,7 +253,7 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
 
             var peerEcdhPub = ConnectLinkCrypto.Decode(tb.ResponderEcdhPub, 128);
             var shared = ConnectV3Crypto.DeriveEcdhSharedSecret(_ephemeral, peerEcdhPub);
-            InstallKeys(shared, tbBytes, taBytes, isInitiator: true);
+            InstallKeys(shared, mlKemShared, tbBytes, taBytes, isInitiator: true);
 
             return new ConnectEnvelope
             {
@@ -199,9 +266,10 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
         }
     }
 
-    private void InstallKeys(byte[] sharedSecret, byte[] tb, byte[] ta, bool isInitiator)
+    private void InstallKeys(byte[] sharedSecret, byte[]? mlKemShared, byte[] tb, byte[] ta, bool isInitiator)
     {
-        var (c2h, h2c, bulk) = ConnectV3Crypto.DeriveChannelKeys(sharedSecret, _scopePqPsk, tb, ta);
+        var (c2h, h2c, bulk) = ConnectV3Crypto.DeriveChannelKeys(
+            sharedSecret, _scopePqPsk, tb, ta, mlKemShared is not null ? mlKemShared : ReadOnlySpan<byte>.Empty);
         try
         {
             _receive?.Dispose();
@@ -223,11 +291,14 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
         finally
         {
             CryptographicOperations.ZeroMemory(sharedSecret);
+            if (mlKemShared is not null) CryptographicOperations.ZeroMemory(mlKemShared);
             CryptographicOperations.ZeroMemory(c2h);
             CryptographicOperations.ZeroMemory(h2c);
             CryptographicOperations.ZeroMemory(bulk);
             _ephemeral?.Dispose();
             _ephemeral = null;
+            _mlKem?.Dispose();
+            _mlKem = null;
         }
     }
 
@@ -247,6 +318,7 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
     {
         CryptographicOperations.ZeroMemory(_scopePqPsk);
         _ephemeral?.Dispose();
+        _mlKem?.Dispose();
         _receive?.Dispose();
         _send?.Dispose();
         _bulk?.Dispose();
