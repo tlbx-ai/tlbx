@@ -352,6 +352,62 @@ public sealed class BuildProtocolTests
     }
 
     [Fact]
+    public async Task PublishedReleaseAcceptsMissingVerifiedPlatformsAppendOnlyAndRejectsMutations()
+    {
+        await using var f = await Fixture.Start();
+        f.Client.DefaultRequestHeaders.Authorization = new("Bearer", "fixture");
+        var release = ReleaseIdentity.Parse("v12.27.6");
+        var linuxX64 = f.Package(release, "linux-x64");
+        var linuxManifest = f.LastManifest;
+        var winX64 = f.Package(release, "win-x64");
+        var winManifest = f.LastManifest;
+        var macArm64 = f.Package(release, "osx-arm64");
+        var macManifest = f.LastManifest;
+
+        // Pass 1: publish initial linux-x64 platform pair only.
+        foreach (var asset in linuxX64) Assert.Equal(HttpStatusCode.Created, (await f.Upload(release, asset)).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", f.Publication(linuxX64))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await f.Client.GetAsync($"/v1/releases/{release.Tag}/win-x64/version.json")).StatusCode);
+
+        // Existing published asset remains strictly immutable.
+        Assert.Equal(HttpStatusCode.Conflict, (await f.Upload(release, (linuxX64[0].Name, new byte[] { 1, 2, 3 }))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await f.Upload(release, linuxX64[0])).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await f.Upload(release, linuxX64[1])).StatusCode);
+
+        // Tampered newly appended platform fails atomically without disturbing linux-x64.
+        var tamperedWin = f.Package(release, "win-x86", tamper: true);
+        foreach (var asset in tamperedWin) Assert.Equal(HttpStatusCode.Created, (await f.Upload(release, asset)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", f.Publication(linuxX64.Concat(tamperedWin)))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await f.Client.GetAsync($"/v1/releases/{release.Tag}/win-x86/version.json")).StatusCode);
+        Assert.Equal(linuxX64[0].Bytes, await f.Client.GetByteArrayAsync($"/main/{release.Number}/linux-x64/{linuxX64[0].Name}"));
+        // Clean staging of the rejected tampered pair so the valid retry below only stages valid pairs.
+        Directory.Delete(Path.Combine(f.Root, "staging", release.Tag), recursive: true);
+
+        // Pass 2: upload win-x64 + osx-arm64 and reject metadata/asset mutations while allowing pure append.
+        foreach (var asset in winX64.Concat(macArm64)) Assert.Equal(HttpStatusCode.Created, (await f.Upload(release, asset)).StatusCode);
+        var combined = f.Publication(linuxX64.Concat(winX64).Concat(macArm64));
+        Assert.Equal(HttpStatusCode.Conflict, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", combined with { ReleaseNotes = "mutated" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", combined with { SourceCommit = new string('b', 40) })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", f.Publication(winX64.Concat(macArm64)))).StatusCode);
+
+        // Pure append succeeds atomically and serves all 3 platforms.
+        Assert.Equal(HttpStatusCode.Created, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", combined)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", combined)).StatusCode);
+
+        using var catalog = JsonDocument.Parse(await f.Client.GetStringAsync("/v1/channels/main/releases.json"));
+        var names = catalog.RootElement[0].GetProperty("assets").EnumerateArray().Select(a => a.GetProperty("name").GetString()).ToArray();
+        Assert.Equal(6, names.Length);
+        Assert.Contains(linuxX64[0].Name, names);
+        Assert.Contains(winX64[0].Name, names);
+        Assert.Contains(macArm64[0].Name, names);
+        Assert.Equal(linuxManifest, await f.Client.GetByteArrayAsync($"/v1/releases/{release.Tag}/linux-x64/version.json"));
+        Assert.Equal(winManifest, await f.Client.GetByteArrayAsync($"/v1/releases/{release.Tag}/win-x64/version.json"));
+        Assert.Equal(macManifest, await f.Client.GetByteArrayAsync($"/v1/releases/{release.Tag}/osx-arm64/version.json"));
+        Assert.Equal(winX64[0].Bytes, await f.Client.GetByteArrayAsync($"/main/{release.Number}/win-x64/{winX64[0].Name}"));
+        Assert.Equal(macArm64[0].Bytes, await f.Client.GetByteArrayAsync($"/main/{release.Number}/osx-arm64/{macArm64[0].Name}"));
+    }
+
+    [Fact]
     public async Task StorageContainmentRejectsEscapingReleaseRecordsBeforeOpeningAnyFile()
     {
         await using var f = await Fixture.Start();
