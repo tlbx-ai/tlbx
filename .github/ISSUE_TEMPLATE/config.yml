@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: GitHub Discussions
+    url: https://github.com/tlbx-ai/tlbx/discussions
+    about: Ask questions, share workflows, or discuss ideas before opening an issue.
+  - name: Security Vulnerability Report
+    url: https://github.com/tlbx-ai/tlbx/security/advisories/new
+    about: Report security issues privately instead of opening a public issue.
+  - name: Documentation & Install Guide
+    url: https://tlbx.ai/install
+    about: Setup instructions, architecture notes, and tlbx Link guide.

@@ -1,0 +1,27 @@
+name: Feature request
+description: Propose a concrete improvement or workflow capability.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow gap
+      description: Describe the concrete task or friction you are running into.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: What should tlbx do, and how would you expect to use it?
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context or alternatives
+      description: Optional notes, screenshots, or workarounds you currently use.
+    validations:
+      required: false
