@@ -37,4 +37,55 @@ public static class NetworkInterfaceFilter
             .Prepend(new NetworkInterfaceDto { Name = "Localhost", Ip = "localhost" })
             .ToList();
     }
+
+    public static HashSet<string> GetExcludedVirtualAddresses()
+    {
+        var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback || IsPhysicalOrVpn(ni.Name))
+                {
+                    continue;
+                }
+                foreach (var addr in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (addr.Address.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
+                    {
+                        excluded.Add(addr.Address.ToString());
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort adapter filtering
+        }
+        return excluded;
+    }
+
+    public static bool ShouldFilterLocalIceCandidate(string? candidate, IReadOnlySet<string> excludedLocalIps)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return false;
+        }
+        var parts = candidate.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 8 || !string.Equals(parts[6], "typ", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        if (!string.Equals(parts[7], "host", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        var ip = parts[4];
+        if (ip.StartsWith("169.254.", StringComparison.Ordinal) ||
+            ip.StartsWith("fe80:", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return excludedLocalIps.Contains(ip);
+    }
 }

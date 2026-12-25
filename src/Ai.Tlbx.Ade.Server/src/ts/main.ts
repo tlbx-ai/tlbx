@@ -436,9 +436,6 @@ async function init(): Promise<void> {
   initNetworkSection();
   initVoiceSection();
   bindVoiceEvents();
-  // Optional device discovery must not hold dock/bootstrap initialization behind
-  // an OS microphone enumeration or an unavailable voice settings endpoint.
-  void initVoiceControls();
   initChatPanel();
   syncAppModeClasses();
   setupResizeObserver();
@@ -457,40 +454,46 @@ async function init(): Promise<void> {
     bookmarkSession: pinSessionToHistory,
     toggleSidebar,
   });
-  initSystemHealth();
   initSmartInput();
   initDevSoftKeyboardSimulator();
   initManagerBar();
   gitModule.initGitPanel();
-  gitModule.connectGitWebSocket();
   initCommandsPanel();
-  initWebPreview();
   initAndroidDeviceDock((id) => {
     selectSession(id, { userInitiated: true, focusTerminal: false });
   });
   initSessionShareButton();
   initDockState();
-  initHubRuntime();
-  let previousHubSidebarSignature = getHubSidebarRenderSignature();
-  subscribeHubState(() => {
-    const nextHubSidebarSignature = getHubSidebarRenderSignature();
-    if (previousHubSidebarSignature !== nextHubSidebarSignature) {
-      previousHubSidebarSignature = nextHubSidebarSignature;
-      renderSessionList();
-      updateEmptyState();
-      updateMobileTitle();
-      syncMobileTabActionState();
-    }
-    renderHubSettings();
-  });
 
   // Single bootstrap call replaces: fetchVersion, fetchNetworks, fetchSettings,
   // checkAuthStatus, checkUpdateResult, and checkSystemHealth
   initOnboarding();
   void fetchBootstrap();
   bindNotificationPermissionRequest();
-  initDiagnosticsPanel();
   bindHubSettings();
+
+  // Defer secondary background probes briefly so initial session state,
+  // mux replay, and active agent history get uncontested tunnel bandwidth.
+  window.setTimeout(() => {
+    void initVoiceControls();
+    initSystemHealth();
+    gitModule.connectGitWebSocket();
+    initWebPreview();
+    initHubRuntime();
+    let previousHubSidebarSignature = getHubSidebarRenderSignature();
+    subscribeHubState(() => {
+      const nextHubSidebarSignature = getHubSidebarRenderSignature();
+      if (previousHubSidebarSignature !== nextHubSidebarSignature) {
+        previousHubSidebarSignature = nextHubSidebarSignature;
+        renderSessionList();
+        updateEmptyState();
+        updateMobileTitle();
+        syncMobileTabActionState();
+      }
+      renderHubSettings();
+    });
+    initDiagnosticsPanel();
+  }, 350);
 
   let serviceWorker: ServiceWorkerContainer | undefined;
   try {
