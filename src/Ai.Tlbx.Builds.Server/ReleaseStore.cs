@@ -73,8 +73,14 @@ public sealed class ReleaseStore : IDisposable
                     var completed = ReadCompleted(release);
                     if (completed is not null)
                     {
-                        if (!completed.Publication.Assets.Contains(asset)) throw new BuildProtocolException(409, "Published assets are immutable");
-                        return (asset, true);
+                        var published = completed.Publication.Assets.FirstOrDefault(a => a.Name == canonicalName);
+                        if (published is not null)
+                        {
+                            if (published != asset) throw new BuildProtocolException(409, "Published assets are immutable");
+                            return (asset, true);
+                        }
+                        if (completed.Publication.Assets.Any(a => AssetNames.Rid(a.Name) == rid))
+                            throw new BuildProtocolException(409, "Published assets are immutable");
                     }
                     var target = Path.GetFullPath(Path.Combine(stage, canonicalName));
                     if (!target.StartsWith(Path.GetFullPath(Staging) + Path.DirectorySeparatorChar, StringComparison.Ordinal)
@@ -107,11 +113,28 @@ public sealed class ReleaseStore : IDisposable
             CheckFloor(release);
             var normalized = request with { SourceCommit = request.SourceCommit.ToLowerInvariant(), Assets = request.Assets.OrderBy(a => a.Name, StringComparer.Ordinal).ToArray() };
             var completed = ReadCompleted(release);
+            ReleaseAsset[] assetsToStage;
             if (completed is not null)
             {
-                if (JsonSerializer.Serialize(completed.Publication, Json) != JsonSerializer.Serialize(normalized, Json))
+                if (JsonSerializer.Serialize(completed.Publication, Json) == JsonSerializer.Serialize(normalized, Json))
+                    return true;
+                if (!string.Equals(completed.Publication.SourceCommit, normalized.SourceCommit, StringComparison.Ordinal))
                     throw new BuildProtocolException(409, "Published releases are immutable");
-                return true;
+                var publishedByName = completed.Publication.Assets.ToDictionary(a => a.Name, StringComparer.Ordinal);
+                var publishedRids = completed.Publication.Assets.Select(a => AssetNames.Rid(a.Name)).ToHashSet(StringComparer.Ordinal);
+                var requestedByName = normalized.Assets.ToDictionary(a => a.Name, StringComparer.Ordinal);
+                foreach (var existing in completed.Publication.Assets)
+                {
+                    if (!requestedByName.TryGetValue(existing.Name, out var candidate) || candidate != existing)
+                        throw new BuildProtocolException(409, "Published releases are immutable");
+                }
+                assetsToStage = normalized.Assets.Where(a => !publishedByName.ContainsKey(a.Name)).ToArray();
+                if (assetsToStage.Length == 0 || assetsToStage.Any(a => publishedRids.Contains(AssetNames.Rid(a.Name))))
+                    throw new BuildProtocolException(409, "Published releases are immutable");
+            }
+            else
+            {
+                assetsToStage = normalized.Assets;
             }
             if (!publisher.IsBackfill && !request.SourceCommit.Equals(publisher.Sha, StringComparison.OrdinalIgnoreCase))
                 throw new BuildProtocolException(400, "Publisher commit mismatch");
@@ -119,9 +142,9 @@ public sealed class ReleaseStore : IDisposable
             var stage = Stage(release); NoLinks(stage);
             if (!Directory.Exists(stage)) throw new BuildProtocolException(400, "No staged assets");
             var stagedFiles = Directory.EnumerateFiles(stage).Select(Path.GetFileName).ToArray();
-            if (stagedFiles.Length != normalized.Assets.Length || stagedFiles.Any(n => !normalized.Assets.Any(a => a.Name == n)))
+            if (stagedFiles.Length != assetsToStage.Length || stagedFiles.Any(n => !assetsToStage.Any(a => a.Name == n)))
                 throw new BuildProtocolException(400, "Publication must include every staged asset");
-            foreach (var asset in normalized.Assets)
+            foreach (var asset in assetsToStage)
             {
                 var file = Path.GetFullPath(Path.Combine(stage, asset.Name));
                 if (!file.StartsWith(Path.GetFullPath(Staging) + Path.DirectorySeparatorChar, StringComparison.Ordinal)
@@ -136,10 +159,11 @@ public sealed class ReleaseStore : IDisposable
             try
             {
                 var prepared = Path.Combine(working, "release"); Directory.CreateDirectory(prepared);
-                foreach (var rid in normalized.Assets.Select(a => AssetNames.Rid(a.Name)).Distinct(StringComparer.Ordinal))
+                var ridsToStage = assetsToStage.Select(a => AssetNames.Rid(a.Name)).Distinct(StringComparer.Ordinal).ToArray();
+                foreach (var rid in ridsToStage)
                 {
                     var archive = AssetNames.Archive(rid); var sbom = AssetNames.Sbom(rid);
-                    if (!normalized.Assets.Any(a => a.Name == archive) || !normalized.Assets.Any(a => a.Name == sbom))
+                    if (!assetsToStage.Any(a => a.Name == archive) || !assetsToStage.Any(a => a.Name == sbom))
                         throw new BuildProtocolException(400, "Each platform needs its archive and SPDX pair");
                     var scratch = Path.Combine(working, "extract");
                     var originalManifest = await _archives.VerifyAsync(Path.Combine(stage, archive), Path.Combine(stage, sbom), scratch, rid, release, ct);
@@ -153,9 +177,50 @@ public sealed class ReleaseStore : IDisposable
                     }
                     await File.WriteAllBytesAsync(Path.Combine(target, "version.json"), originalManifest, ct);
                 }
-                await File.WriteAllTextAsync(Path.Combine(prepared, "release.json"), JsonSerializer.Serialize(new CompletedRelease(release.Tag, normalized), Json), ct);
-                SetPublicModes(prepared);
-                Directory.Move(prepared, Destination(release));
+                var serialized = JsonSerializer.Serialize(new CompletedRelease(release.Tag, normalized), Json);
+                if (completed is null)
+                {
+                    await File.WriteAllTextAsync(Path.Combine(prepared, "release.json"), serialized, ct);
+                    SetPublicModes(prepared);
+                    Directory.Move(prepared, Destination(release));
+                }
+                else
+                {
+                    var destination = Destination(release); NoLinks(destination);
+                    foreach (var rid in ridsToStage)
+                    {
+                        var targetRid = Path.Combine(destination, rid);
+                        NoLinks(targetRid);
+                        if (Directory.Exists(targetRid) || File.Exists(targetRid))
+                            throw new BuildProtocolException(409, "Published releases are immutable");
+                    }
+                    SetPublicModes(prepared);
+                    var movedRids = new List<string>();
+                    string? tempMetadata = null;
+                    try
+                    {
+                        foreach (var rid in ridsToStage)
+                        {
+                            var targetRid = Path.Combine(destination, rid);
+                            Directory.Move(Path.Combine(prepared, rid), targetRid);
+                            movedRids.Add(targetRid);
+                        }
+                        tempMetadata = Path.Combine(destination, ".release-" + Guid.NewGuid().ToString("N") + ".json.tmp");
+                        await File.WriteAllTextAsync(tempMetadata, serialized, ct);
+                        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(tempMetadata, PublicFile);
+                        File.Move(tempMetadata, Path.Combine(destination, "release.json"), overwrite: true);
+                        tempMetadata = null;
+                    }
+                    catch
+                    {
+                        if (tempMetadata is not null && File.Exists(tempMetadata)) File.Delete(tempMetadata);
+                        foreach (var moved in movedRids)
+                        {
+                            if (Directory.Exists(moved)) Directory.Delete(moved, true);
+                        }
+                        throw;
+                    }
+                }
                 Retain(release.Channel);
                 Directory.Delete(stage, true);
                 return false;
@@ -198,7 +263,9 @@ public sealed class ReleaseStore : IDisposable
     }
     public string? Manifest(ReleaseIdentity release, string rid)
     {
-        if (!AssetNames.Rids.Contains(rid, StringComparer.Ordinal) || ReadCompleted(release) is null) return null;
+        if (!AssetNames.Rids.Contains(rid, StringComparer.Ordinal)) return null;
+        var completed = ReadCompleted(release);
+        if (completed is null || !completed.Publication.Assets.Any(a => AssetNames.Rid(a.Name) == rid)) return null;
         var path = Path.GetFullPath(Path.Combine(Destination(release), rid, "version.json"));
         if (!path.StartsWith(Path.GetFullPath(Public) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             throw new BuildProtocolException(400, "Manifest path escapes published root");
