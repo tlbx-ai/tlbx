@@ -2223,13 +2223,13 @@ public sealed partial class WebPreviewProxyMiddleware
 
             if (!targetUri.IsFile)
             {
-                var policySvc = context.RequestServices.GetService<EffectivePolicyService>();
+                var policySvc = context.RequestServices?.GetService<EffectivePolicyService>();
                 if (policySvc is { IsCorporateManaged: true })
                 {
                     var decision = policySvc.EvaluateWebPreviewTarget(targetUri);
                     if (!decision.Allowed)
                     {
-                        context.RequestServices.GetService<AuditLogService>()?.RecordPolicyDenied(context, decision);
+                        context.RequestServices?.GetService<AuditLogService>()?.RecordPolicyDenied(context, decision);
                         await PolicyEnforcementMiddleware.WriteDeniedResponseAsync(context, policySvc, decision);
                         return;
                     }
