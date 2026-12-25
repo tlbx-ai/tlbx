@@ -274,6 +274,7 @@ async function startRuntime(command) {
       pathToClaudeCodeExecutable: configuration.executablePath,
       systemPrompt: { type: "preset", preset: "claude_code" },
       settingSources: ["user", "project", "local"],
+      settingsDelivery: "argv",
       settings: {
         fastMode: command.fastMode === "on", fastModePerSessionOptIn: true,
         permissions: { ask: ["AskUserQuestion"] },
