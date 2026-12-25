@@ -5,6 +5,16 @@ import {
   type VaultEntry,
   type VaultSummary,
 } from '../../api/vault';
+import {
+  authenticateVaultPasskey,
+  defaultPasskeyLabel,
+  deleteVaultPasskey,
+  getVaultPasskeyStatus,
+  registerVaultPasskey,
+  type VaultPasskeyAssertion,
+  type VaultPasskeyInfo,
+  type VaultPasskeyStatus,
+} from '../../api/vaultPasskey';
 import { t } from '../i18n';
 
 interface ImportResult {
@@ -80,11 +90,217 @@ export function setVaultVisible(visible: boolean): void {
   if (visible) showList(root);
 }
 
+function renderPasskeyCard(
+  root: HTMLElement,
+  container: HTMLElement,
+  status: VaultPasskeyStatus,
+): void {
+  container.replaceChildren();
+  const header = element('div', 'vault-passkey-header');
+  const titleWrap = element('div', 'vault-passkey-title-wrap');
+  titleWrap.append(
+    element('strong', '', label('passkeyTitle')),
+    element('div', 'setting-hint', label('passkeyDesc')),
+  );
+  header.append(titleWrap);
+  if (status.supported) {
+    header.append(
+      button(
+        label('passkeyAdd'),
+        () => {
+          showPasskeyRegisterForm(root);
+        },
+        'btn-secondary',
+      ),
+    );
+  }
+  container.append(header);
+
+  if (!status.supported) {
+    container.append(element('div', 'setting-hint', label('passkeyUnsupported')));
+  }
+
+  if (status.allCredentials.length > 0) {
+    const credList = element('div', 'api-key-list');
+    for (const cred of status.allCredentials) {
+      const row = element('div', 'api-key-item');
+      const info = element('div', 'api-key-item-main');
+      info.append(element('strong', 'api-key-item-name', cred.label));
+      const metaParts = [cred.rpId];
+      if (cred.lastUsedAt) {
+        metaParts.push(new Date(cred.lastUsedAt).toLocaleDateString());
+      } else {
+        metaParts.push(new Date(cred.createdAt).toLocaleDateString());
+      }
+      info.append(element('span', 'api-key-item-meta', metaParts.join(' · ')));
+      row.append(
+        info,
+        actions(
+          button(
+            t('commands.delete'),
+            () => {
+              showPasskeyDeleteForm(root, cred, status.available);
+            },
+            'btn-danger',
+          ),
+        ),
+      );
+      credList.append(row);
+    }
+    container.append(credList);
+  }
+}
+
+function showPasskeyRegisterForm(root: HTMLElement): void {
+  current?.abort();
+  current = new AbortController();
+  const { signal } = current;
+  const close = (message = ''): void => {
+    showList(root, message);
+  };
+
+  const error = element('div');
+  error.role = 'alert';
+  const form = element('form', 'api-key-list');
+  form.autocomplete = 'off';
+  const nameInput = input(label('passkeyLabelPlaceholder'), defaultPasskeyLabel());
+  const password = input(t('connect.setup.password'), '', 'password');
+  password.required = true;
+  const submit = element('button', 'btn-primary', label('passkeyAdd'));
+  submit.type = 'submit';
+
+  form.append(
+    labeled(label('passkeyLabel'), nameInput),
+    labeled(t('connect.setup.password'), password),
+    error,
+    actions(
+      submit,
+      button(t('dialog.cancel'), () => {
+        close();
+      }),
+    ),
+  );
+
+  root.replaceChildren(
+    element('strong', '', label('passkeyTitle')),
+    element('div', 'setting-hint', label('passkeyRegisterHint')),
+    form,
+  );
+  password.focus();
+
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    error.textContent = '';
+    const pwd = password.value;
+    password.value = '';
+    try {
+      await registerVaultPasskey(pwd, nameInput.value, signal);
+      if (!signal.aborted) close(label('passkeyAdded'));
+    } catch (reason) {
+      if (signal.aborted) return;
+      error.textContent = vaultFailure(reason);
+      password.focus();
+    } finally {
+      submit.disabled = false;
+    }
+  };
+}
+
+function showPasskeyDeleteForm(
+  root: HTMLElement,
+  cred: VaultPasskeyInfo,
+  canUsePasskey: boolean,
+): void {
+  current?.abort();
+  current = new AbortController();
+  const { signal } = current;
+  const close = (message = ''): void => {
+    showList(root, message);
+  };
+
+  const error = element('div');
+  error.role = 'alert';
+  const form = element('form', 'api-key-list');
+  form.autocomplete = 'off';
+  const password = input(t('connect.setup.password'), '', 'password');
+  password.required = !canUsePasskey;
+  const submit = element('button', 'btn-danger', t('commands.delete'));
+  submit.type = 'submit';
+
+  let passkeyBtn: HTMLButtonElement | null = null;
+  let busy = false;
+  const setBusy = (next: boolean): void => {
+    busy = next;
+    submit.disabled = next;
+    if (passkeyBtn) passkeyBtn.disabled = next;
+  };
+
+  if (canUsePasskey) {
+    passkeyBtn = element('button', 'btn-danger', label('passkeyUnlock'));
+    passkeyBtn.type = 'button';
+    passkeyBtn.onclick = async () => {
+      if (busy) return;
+      setBusy(true);
+      error.textContent = '';
+      try {
+        const assertion = await authenticateVaultPasskey(signal);
+        await deleteVaultPasskey(cred.id, { passkey: assertion }, signal);
+        if (!signal.aborted) close(label('passkeyRemoved'));
+      } catch (reason) {
+        if (signal.aborted) return;
+        error.textContent = vaultFailure(reason);
+        setBusy(false);
+      }
+    };
+    form.append(actions(passkeyBtn), element('div', 'vault-auth-divider', label('orPassword')));
+  }
+
+  form.append(
+    labeled(t('connect.setup.password'), password),
+    error,
+    actions(
+      submit,
+      button(t('dialog.cancel'), () => {
+        close();
+      }),
+    ),
+  );
+
+  root.replaceChildren(
+    element('strong', '', `${t('commands.delete')} · ${cred.label}`),
+    element('div', 'setting-hint', cred.rpId),
+    form,
+  );
+  if (passkeyBtn) passkeyBtn.focus();
+  else password.focus();
+
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (busy || !password.value) return;
+    setBusy(true);
+    error.textContent = '';
+    const pwd = password.value;
+    password.value = '';
+    try {
+      await deleteVaultPasskey(cred.id, { password: pwd }, signal);
+      if (!signal.aborted) close(label('passkeyRemoved'));
+    } catch (reason) {
+      if (signal.aborted) return;
+      error.textContent = vaultFailure(reason);
+      setBusy(false);
+      password.focus();
+    }
+  };
+}
+
 function showList(root: HTMLElement, message = ''): void {
   current?.abort();
   current = new AbortController();
   const { signal } = current;
   const search = input(t('appServerControl.activity.search'), '', 'search');
+  const passkeyCard = element('div', 'vault-passkey-card');
   const list = element('div', 'api-key-list');
   const status = element('div', 'api-key-empty', t('settings.general.loading'));
   status.role = 'status';
@@ -92,6 +308,7 @@ function showList(root: HTMLElement, message = ''): void {
     showForm(root, action, name);
   };
   root.replaceChildren(
+    passkeyCard,
     actions(
       search,
       button(
@@ -121,6 +338,10 @@ function showList(root: HTMLElement, message = ''): void {
     root.prepend(result);
   }
   list.append(status);
+
+  void getVaultPasskeyStatus(signal).then((pkStatus) => {
+    if (!signal.aborted) renderPasskeyCard(root, passkeyCard, pkStatus);
+  });
 
   void vaultRequest<VaultSummary[]>('list', signal)
     .then((entries) => {
@@ -174,6 +395,36 @@ function showList(root: HTMLElement, message = ''): void {
         status.textContent =
           error instanceof VaultError ? error.message : t('connect.setup.requestFailed');
     });
+}
+
+async function runImportAction(
+  root: HTMLElement,
+  archive: HTMLInputElement,
+  conflict: HTMLSelectElement,
+  auth: { password?: string; passkey?: VaultPasskeyAssertion },
+  signal: AbortSignal,
+): Promise<void> {
+  const file = archive.files?.[0];
+  if (!file) return;
+  // Validate that the file is exactly one JSON value before embedding it.
+  // Preserve duplicate properties for the server to reject, including field names.
+  const raw = await file.text();
+  JSON.parse(raw);
+  const authField = auth.passkey
+    ? '"passkey":' + JSON.stringify(auth.passkey)
+    : '"password":' + JSON.stringify(auth.password ?? '');
+  const body =
+    '{' + authField + ',"conflict":' + JSON.stringify(conflict.value) + ',"archive":' + raw + '}';
+  const result = await vaultRequest<ImportResult>('import', signal, body);
+  if (!signal.aborted) {
+    showList(
+      root,
+      label('result')
+        .replace('{imported}', String(result.imported))
+        .replace('{skipped}', String(result.skipped))
+        .replace('{renamed}', String(result.renamed)),
+    );
+  }
 }
 
 type Action = 'get' | 'set' | 'delete' | 'import' | 'export';
@@ -238,8 +489,13 @@ function showForm(root: HTMLElement, action: Action, name?: string, entry?: Vaul
     form.append(archive, labeled(label('conflict'), conflict));
   }
   if (action === 'export') form.append(element('strong', 'setting-info', label('warning')));
+
+  const passkeyHost = element('div', 'vault-passkey-inline');
+  const passwordLabel = labeled(t('connect.setup.password'), password);
+
   form.append(
-    labeled(t('connect.setup.password'), password),
+    passkeyHost,
+    passwordLabel,
     error,
     actions(submit, button(t('dialog.cancel'), close)),
   );
@@ -251,61 +507,90 @@ function showForm(root: HTMLElement, action: Action, name?: string, entry?: Vaul
   root.scrollIntoView({ block: 'nearest' });
   form.querySelector('input')?.focus();
 
-  const run = async (): Promise<void> => {
-    if (submit.disabled) return;
-    submit.disabled = true;
+  let passkeyBtn: HTMLButtonElement | null = null;
+  let busy = false;
+  const setBusy = (next: boolean): void => {
+    busy = next;
+    submit.disabled = next;
+    if (passkeyBtn) passkeyBtn.disabled = next;
+  };
+
+  const runWithAuth = async (auth: {
+    password?: string;
+    passkey?: VaultPasskeyAssertion;
+  }): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
     error.textContent = '';
-    const auth = { password: password.value, name };
-    password.value = '';
     try {
       if (action === 'get') {
-        const value = await vaultRequest<VaultEntry>('get', signal, auth);
+        const value = await vaultRequest<VaultEntry>('get', signal, { ...auth, name });
         if (!signal.aborted) showForm(root, 'set', name, value);
         return;
       }
-      if (action === 'export') {
-        const value = await vaultRequest<unknown>('export', signal, auth);
-        if (!signal.aborted) download(value);
-      } else if (action === 'import') {
-        const file = archive.files?.[0];
-        if (!file) return;
-        // Validate that the file is exactly one JSON value before embedding it.
-        // Preserve duplicate properties for the server to reject, including field names.
-        const raw = await file.text();
-        JSON.parse(raw);
-        const body =
-          '{"password":' +
-          JSON.stringify(auth.password) +
-          ',"conflict":' +
-          JSON.stringify(conflict.value) +
-          ',"archive":' +
-          raw +
-          '}';
-        const result = await vaultRequest<ImportResult>('import', signal, body);
-        if (!signal.aborted)
-          showList(
-            root,
-            label('result')
-              .replace('{imported}', String(result.imported))
-              .replace('{skipped}', String(result.skipped))
-              .replace('{renamed}', String(result.renamed)),
-          );
+      if (action === 'import') {
+        await runImportAction(root, archive, conflict, auth, signal);
         return;
+      }
+      if (action === 'export') {
+        const value = await vaultRequest<unknown>('export', signal, { ...auth, name });
+        if (!signal.aborted) download(value);
       } else {
-        await vaultRequest<unknown>(action, signal, { ...auth, entry: readEntry?.() });
+        await vaultRequest<unknown>(action, signal, { ...auth, name, entry: readEntry?.() });
       }
       if (!signal.aborted) close();
     } catch (reason) {
       if (signal.aborted) return;
       error.textContent = vaultFailure(reason);
-      password.focus();
+      if (!auth.passkey) password.focus();
     } finally {
-      submit.disabled = false;
+      setBusy(false);
     }
   };
+
+  void getVaultPasskeyStatus(signal).then((pkStatus) => {
+    if (signal.aborted || !pkStatus.available) return;
+    password.required = false;
+    passkeyBtn = element(
+      'button',
+      action === 'delete' ? 'btn-danger' : 'btn-primary',
+      `${titles[action]} · ${label('passkeyUnlock')}`,
+    );
+    passkeyBtn.type = 'button';
+    passkeyBtn.onclick = async () => {
+      if (busy) return;
+      if (action === 'import' && !archive.files?.[0]) {
+        archive.reportValidity();
+        return;
+      }
+      setBusy(true);
+      error.textContent = '';
+      try {
+        const assertion = await authenticateVaultPasskey(signal);
+        setBusy(false);
+        await runWithAuth({ passkey: assertion });
+      } catch (reason) {
+        if (signal.aborted) return;
+        error.textContent = vaultFailure(reason);
+        setBusy(false);
+      }
+    };
+    passkeyHost.replaceChildren(
+      actions(passkeyBtn),
+      element('div', 'vault-auth-divider', label('orPassword')),
+    );
+    if (action !== 'set' && action !== 'import') passkeyBtn.focus();
+  });
+
   form.onsubmit = (event) => {
     event.preventDefault();
-    void run();
+    const pwd = password.value;
+    if (!pwd) {
+      password.focus();
+      return;
+    }
+    password.value = '';
+    void runWithAuth({ password: pwd });
   };
 }
 

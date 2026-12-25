@@ -34,7 +34,13 @@ import {
   type RdpColorDepth,
   type RdpSessionSettings,
 } from './rdpSettings';
-import { promptVncVault, vncProfile } from './vncVault';
+import {
+  getPreferredDesktopUsername,
+  getRememberedDesktopUsernames,
+  rememberDesktopUsername,
+  removeRememberedDesktopUsername,
+} from './desktopUsernames';
+import { desktopProfile, promptDesktopVault } from './vncVault';
 
 export interface DesktopLogin {
   username: string;
@@ -425,6 +431,8 @@ function openRdpSettingsOverlay(entry: DesktopEntry): void {
 
 function requestLogin(
   stage: HTMLElement,
+  peerNodeId: string,
+  protocol: DesktopProtocol,
   title: string,
   usernameLabel: string | null,
   signal: AbortSignal,
@@ -469,7 +477,68 @@ function requestLogin(
     submit.type = 'submit';
     submit.className = 'desktop-login-submit';
 
-    if (usernameLabel) form.append(name);
+    let prefilledUsername = false;
+    if (usernameLabel) {
+      const preferred = getPreferredDesktopUsername(protocol, peerNodeId);
+      if (preferred) {
+        name.value = preferred;
+        prefilledUsername = true;
+      }
+
+      const listId = `desktop-usernames-${protocol}-${Math.random().toString(36).slice(2, 8)}`;
+      const datalist = document.createElement('datalist');
+      datalist.id = listId;
+      name.setAttribute('list', listId);
+
+      const suggestionsRow = document.createElement('div');
+      suggestionsRow.className = 'desktop-username-suggestions';
+      suggestionsRow.setAttribute('aria-label', t('desktop.savedUsernames'));
+
+      const renderSuggestions = (): void => {
+        const candidates = getRememberedDesktopUsernames(protocol, peerNodeId);
+        datalist.replaceChildren();
+        suggestionsRow.replaceChildren();
+        for (const candidate of candidates) {
+          const opt = document.createElement('option');
+          opt.value = candidate;
+          datalist.append(opt);
+        }
+        if (candidates.length === 0) {
+          suggestionsRow.hidden = true;
+          return;
+        }
+        suggestionsRow.hidden = false;
+        for (const candidate of candidates.slice(0, 6)) {
+          const chip = document.createElement('span');
+          chip.className = 'desktop-username-chip';
+          const pick = document.createElement('button');
+          pick.type = 'button';
+          pick.className = 'desktop-username-chip-pick';
+          pick.textContent = candidate;
+          pick.onclick = () => {
+            name.value = candidate;
+            password.focus();
+          };
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'desktop-username-chip-remove';
+          remove.textContent = '×';
+          remove.setAttribute('aria-label', t('desktop.removeUsername'));
+          remove.onclick = () => {
+            removeRememberedDesktopUsername(protocol, peerNodeId, candidate);
+            if (name.value.trim().toLowerCase() === candidate.toLowerCase()) {
+              name.value = getPreferredDesktopUsername(protocol, peerNodeId);
+            }
+            renderSuggestions();
+          };
+          chip.append(pick, remove);
+          suggestionsRow.append(chip);
+        }
+      };
+      renderSuggestions();
+      form.append(name, datalist, suggestionsRow);
+    }
+
     form.append(password);
     const remember = document.createElement('input');
     remember.type = 'checkbox';
@@ -502,8 +571,12 @@ function requestLogin(
     form.onsubmit = (event) => {
       event.preventDefault();
       signal.removeEventListener('abort', abort);
+      const trimmedUser = name.value.trim();
+      if (usernameLabel && trimmedUser) {
+        rememberDesktopUsername(protocol, peerNodeId, trimmedUser);
+      }
       resolve({
-        login: { username: name.value.trim(), password: password.value },
+        login: { username: trimmedUser, password: password.value },
         remember: remember.checked,
       });
       password.value = '';
@@ -511,36 +584,66 @@ function requestLogin(
     };
     signal.addEventListener('abort', abort, { once: true });
     stage.append(form);
-    (usernameLabel ? name : password).focus();
+    (usernameLabel && !prefilledUsername ? name : password).focus();
   });
 }
 
-async function requestVncLogin(
+function desktopLoginMeta(
+  peer: SidebarRemotePeer,
+  protocol: DesktopProtocol,
+  account: boolean,
+): { title: string; usernameLabel: string | null } {
+  if (protocol === 'rdp') {
+    return {
+      title: 'Remote Desktop Sign-In',
+      usernameLabel: account ? 'User or DOMAIN\\User' : null,
+    };
+  }
+  const mac = account && /^macOS\b/i.test(peer.os ?? '');
+  return {
+    title: mac ? 'macOS' : 'VNC',
+    usernameLabel: account ? t(mac ? 'desktop.macUser' : 'auth.username') : null,
+  };
+}
+
+async function requestDesktopLogin(
   stage: HTMLElement,
   peer: SidebarRemotePeer,
+  protocol: DesktopProtocol,
   account: boolean,
   signal: AbortSignal,
   cancel: () => void,
 ): Promise<{ login: DesktopLogin; save?: () => void }> {
-  const profile = await vncProfile(peer, account, signal);
+  const profile = await desktopProfile(peer, protocol, account, signal);
   if (profile?.exists) {
-    const login = await promptVncVault(stage, profile, signal);
-    if (login) return { login };
+    const login = await promptDesktopVault(stage, profile, signal);
+    if (login) {
+      if (account && login.username.trim()) {
+        rememberDesktopUsername(protocol, peer.nodeId, login.username.trim());
+      }
+      return { login };
+    }
   }
-  const mac = account && /^macOS\b/i.test(peer.os ?? '');
+  const { title, usernameLabel } = desktopLoginMeta(peer, protocol, account);
+  const saveLabel = profile
+    ? t(profile.exists ? 'desktop.updateLogin' : 'desktop.saveLogin')
+    : undefined;
   const { login, remember } = await requestLogin(
     stage,
-    mac ? 'macOS' : 'VNC',
-    account ? t(mac ? 'desktop.macUser' : 'auth.username') : null,
+    peer.nodeId,
+    protocol,
+    title,
+    usernameLabel,
     signal,
     cancel,
-    profile ? t(profile.exists ? 'desktop.updateLogin' : 'desktop.saveLogin') : undefined,
+    saveLabel,
+    protocol === 'rdp',
   );
   if (!remember || !profile) return { login };
   return {
     login,
     save: () => {
-      void promptVncVault(stage, profile, signal, login);
+      void promptDesktopVault(stage, profile, signal, login);
     },
   };
 }
@@ -680,20 +783,9 @@ function createDesktop(peer: SidebarRemotePeer, protocol: DesktopProtocol): Desk
         url: createWsUrl('/ws/desktop?' + query.toString()),
         credentials: async (user) => {
           message.textContent = '';
-          const result =
-            protocol === 'rdp'
-              ? await requestLogin(
-                  stage,
-                  'Remote Desktop Sign-In',
-                  user ? 'User or DOMAIN\\User' : null,
-                  signal,
-                  close,
-                  undefined,
-                  true,
-                )
-              : await requestVncLogin(stage, peer, user, signal, close);
+          const result = await requestDesktopLogin(stage, peer, protocol, user, signal, close);
           signal.throwIfAborted();
-          saveLogin = 'save' in result ? result.save : undefined;
+          saveLogin = result.save;
           message.textContent = t('appServerControl.status.connecting');
           return result.login;
         },
