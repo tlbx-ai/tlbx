@@ -73,7 +73,8 @@ internal sealed record ConnectV3PresenceSummary(
     ConnectV3PresenceSession[] Sessions,
     string? Version,
     string? Os,
-    long UpdatedAt);
+    long UpdatedAt,
+    string? PqKem = null);
 
 internal sealed record ConnectV3ResponderTranscript(
     string Kind,
@@ -86,11 +87,15 @@ internal sealed record ConnectV3ResponderTranscript(
     string ResponderFingerprint,
     string ResponderEcdhPub,
     string Nonce,
-    long ExpiresAt);
+    long ExpiresAt,
+    string? ResponderMlKemAlg = null,
+    string? ResponderMlKemPub = null);
 
 internal sealed record ConnectV3InitiatorTranscript(
     string InitiatorEcdhPub,
-    string Nonce);
+    string Nonce,
+    string? MlKemAlg = null,
+    string? MlKemCiphertext = null);
 
 public sealed record ConnectV3CreateScopeRequest(string? ServerUrl, string? ScopeName, string? BoxName, string? UnlockToken);
 public sealed record ConnectV3CreateScopeResponse(string ScopeId, string ScopeName, string NodeId, string RecoveryKey);

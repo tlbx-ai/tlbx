@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Ai.Tlbx.Ade.Server.Services.Connect;
 
-/// <summary>Link v3 P-256 ECDSA, P-256 ECDH, HKDF-SHA-256, and AES-256-GCM cryptography.</summary>
+/// <summary>Link v3 P-256 ECDSA, P-256 ECDH, optional OS-native ML-KEM-1024, HKDF-SHA-256, and AES-256-GCM cryptography.</summary>
 internal static class ConnectV3Crypto
 {
     internal const string InvitePrefix = "tlbx-i3-";
@@ -12,6 +12,12 @@ internal static class ConnectV3Crypto
     internal const int KeySize = 32;
     internal const int UncompressedP256Length = 65;
     internal const int SignatureLength = 64;
+    internal const string MlKem1024Alg = "ML-KEM-1024";
+    internal const int MlKem1024PublicKeyLength = 1568;
+    internal const int MlKem1024CiphertextLength = 1568;
+    internal const int MlKem1024SharedSecretLength = 32;
+
+    internal static bool IsMlKem1024Supported => MLKem.IsSupported;
 
     internal static (byte[] PrivD, byte[] PubUncompressed) GenerateP256KeyPair()
     {
@@ -121,11 +127,17 @@ internal static class ConnectV3Crypto
     }
 
     internal static (byte[] ClientToHost, byte[] HostToClient, byte[] Bulk) DeriveChannelKeys(
-        ReadOnlySpan<byte> sharedSecret, ReadOnlySpan<byte> scopePqPsk, ReadOnlySpan<byte> responderTranscript, ReadOnlySpan<byte> initiatorTranscript)
+        ReadOnlySpan<byte> sharedSecret,
+        ReadOnlySpan<byte> scopePqPsk,
+        ReadOnlySpan<byte> responderTranscript,
+        ReadOnlySpan<byte> initiatorTranscript,
+        ReadOnlySpan<byte> mlKemSharedSecret = default)
     {
-        var ikm = new byte[sharedSecret.Length + scopePqPsk.Length];
+        var ikm = new byte[sharedSecret.Length + mlKemSharedSecret.Length + scopePqPsk.Length];
         sharedSecret.CopyTo(ikm);
-        scopePqPsk.CopyTo(ikm.AsSpan(sharedSecret.Length));
+        if (!mlKemSharedSecret.IsEmpty)
+            mlKemSharedSecret.CopyTo(ikm.AsSpan(sharedSecret.Length));
+        scopePqPsk.CopyTo(ikm.AsSpan(sharedSecret.Length + mlKemSharedSecret.Length));
         var saltInput = new byte[responderTranscript.Length + initiatorTranscript.Length];
         responderTranscript.CopyTo(saltInput);
         initiatorTranscript.CopyTo(saltInput.AsSpan(responderTranscript.Length));

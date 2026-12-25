@@ -672,7 +672,8 @@ public sealed class ConnectV3Service : BackgroundService
         var metaKey = ConnectLinkCrypto.Decode(cfg.MetaKey, 64);
         try
         {
-            var summary = new ConnectV3PresenceSummary([], GetAppVersion(), OsLabel, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            var pqKem = ConnectV3Crypto.IsMlKem1024Supported ? ConnectV3Crypto.MlKem1024Alg : null;
+            var summary = new ConnectV3PresenceSummary([], GetAppVersion(), OsLabel, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), pqKem);
             var json = JsonSerializer.SerializeToUtf8Bytes(summary, ConnectV3JsonContext.Default.ConnectV3PresenceSummary);
             var encrypted = ConnectV3Crypto.EncryptOpaque(metaKey, $"tlbx-link/v3/presence|{cfg.ServerUrl}|{cfg.ScopeId}|{cfg.NodeId}", json);
             await SendSocketJsonAsync(ws, new ConnectV3WsPresenceMessage("presence", encrypted), ConnectV3JsonContext.Default.ConnectV3WsPresenceMessage, ct);
