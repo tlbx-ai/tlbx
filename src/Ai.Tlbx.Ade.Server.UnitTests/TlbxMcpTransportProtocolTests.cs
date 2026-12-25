@@ -905,6 +905,63 @@ public sealed class TlbxMcpTransportProtocolTests
     }
 
     [Fact]
+    public void PinMismatchFailureNamesInterceptingIssuerAndClearsOnValidPin()
+    {
+        using var foreignKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var foreign = new CertificateRequest("CN=Norton Shield Root", foreignKey, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(5));
+        using var genuineKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var genuine = new CertificateRequest("CN=tlbx-local", genuineKey, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(5));
+        var pin = genuine.GetCertHashString(HashAlgorithmName.SHA256);
+
+        var options = new McpStdioOptions { Origin = new Uri("https://localhost:2000/"), BaseUrl = "https://localhost:2000", CertificateSha256 = pin };
+        using var handler = TlbxMcpStdioCommand.CreateHttpHandler(options, new CookieContainer());
+        using var request = new HttpRequestMessage();
+        var tlsFailure = new HttpRequestException("ssl", new System.Security.Authentication.AuthenticationException("custom validation"));
+
+        Assert.False(TlbxMcpStdioCommand.IsPinMismatchFailure(options, tlsFailure));
+        Assert.Same(tlsFailure, TlbxMcpStdioCommand.ExplainPinMismatch(options, tlsFailure));
+
+        Assert.False(handler.ServerCertificateCustomValidationCallback!(request, foreign, null, SslPolicyErrors.None));
+        Assert.True(TlbxMcpStdioCommand.IsPinMismatchFailure(options, tlsFailure));
+
+        var explained = TlbxMcpStdioCommand.ExplainPinMismatch(options, tlsFailure);
+        Assert.StartsWith("TLBX_MCP_TLS_INTERCEPTED:", explained.Message, StringComparison.Ordinal);
+        Assert.Contains("'Norton Shield Root'", explained.Message, StringComparison.Ordinal);
+        Assert.Contains("https://127.0.0.1:2000/*", explained.Message, StringComparison.Ordinal);
+        Assert.Contains("https://localhost:2000/*", explained.Message, StringComparison.Ordinal);
+        Assert.Same(tlsFailure, explained.InnerException);
+
+        var unrelated = new HttpRequestException("refused");
+        Assert.False(TlbxMcpStdioCommand.IsPinMismatchFailure(options, unrelated));
+        Assert.Same(unrelated, TlbxMcpStdioCommand.ExplainPinMismatch(options, unrelated));
+
+        Assert.True(handler.ServerCertificateCustomValidationCallback!(request, genuine, null, SslPolicyErrors.None));
+        Assert.False(TlbxMcpStdioCommand.IsPinMismatchFailure(options, tlsFailure));
+        Assert.Same(tlsFailure, TlbxMcpStdioCommand.ExplainPinMismatch(options, tlsFailure));
+    }
+
+    [Fact]
+    public void PinMismatchFailureForRemoteOperatorOriginOmitsLoopbackExclusion()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var foreign = new CertificateRequest("CN=Corporate Proxy", key, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(5));
+        var options = new McpStdioOptions { Origin = new Uri("https://tlbx.example.com/"), BaseUrl = "https://tlbx.example.com", OperatorMode = true, CertificateSha256 = new string('A', 64) };
+        using var handler = TlbxMcpStdioCommand.CreateHttpHandler(options, new CookieContainer());
+        using var request = new HttpRequestMessage();
+        var tlsFailure = new HttpRequestException("ssl", new System.Security.Authentication.AuthenticationException("custom validation"));
+
+        Assert.False(handler.ServerCertificateCustomValidationCallback!(request, foreign, null, SslPolicyErrors.None));
+
+        var explained = TlbxMcpStdioCommand.ExplainPinMismatch(options, tlsFailure);
+        Assert.StartsWith("TLBX_MCP_TLS_INTERCEPTED:", explained.Message, StringComparison.Ordinal);
+        Assert.Contains("'Corporate Proxy'", explained.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("127.0.0.1", explained.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RunWritesStartupErrorBreadcrumbNextToCredentialsFileOnFailure()
     {
         var directory = Path.Combine(Path.GetTempPath(), "tlbx-mcp-err-" + Guid.NewGuid().ToString("N"));
