@@ -71,6 +71,11 @@
           "Ai.Tlbx.VoiceAssistant": "11.16.0"
         }
       },
+      "Cronos": {
+        "type": "Transitive",
+        "resolved": "0.13.0",
+        "contentHash": "Nkve+Yi0+ol3ntSBRHeW0ka9cJQ8vndSUvvkXqF9LVqwpoqWueyxu/HS275r98RDOmF7/mzRnZW5XXUBXob+TA=="
+      },
       "Microsoft.ApplicationInsights": {
         "type": "Transitive",
         "resolved": "2.23.0",
@@ -492,6 +497,7 @@
           "Ai.Tlbx.Ade.Common": "[4.0.1, )",
           "Ai.Tlbx.Inference": "[2.11.0, )",
           "Ai.Tlbx.VoiceAssistant.Provider.OpenAi": "[11.16.0, )",
+          "Cronos": "[0.13.0, )",
           "Microsoft.Data.Sqlite.Core": "[11.0.0, )",
           "Microsoft.Extensions.Hosting.WindowsServices": "[11.0.0, )",
           "ModelContextProtocol.AspNetCore": "[2.3.0, )",
