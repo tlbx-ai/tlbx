@@ -1,6 +1,7 @@
 {
-  "web": "12.27.3-dev",
+  "web": "12.27.4-dev",
   "pty": "12.27.3-dev",
   "protocol": 1,
-  "minCompatiblePty": "12.27.3-dev"
+  "minCompatiblePty": "12.27.3-dev",
+  "webOnly": true
 }
