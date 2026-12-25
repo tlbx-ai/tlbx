@@ -8,7 +8,68 @@ namespace Ai.Tlbx.Ade.Server.Services.Security;
 
 public static class SystemUserProvider
 {
+    private static readonly Lock CacheLock = new();
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(2);
+    private static List<UserInfo>? _cachedUsers;
+    private static DateTime _cachedAtUtc = DateTime.MinValue;
+    private static int _refreshInFlight;
+
+    public static void WarmUp()
+    {
+        if (Interlocked.CompareExchange(ref _refreshInFlight, 1, 0) != 0)
+        {
+            return;
+        }
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var fresh = LoadSystemUsersUncached();
+                lock (CacheLock)
+                {
+                    _cachedUsers = fresh;
+                    _cachedAtUtc = DateTime.UtcNow;
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _refreshInFlight, 0);
+            }
+        });
+    }
+
     public static List<UserInfo> GetSystemUsers()
+    {
+        List<UserInfo>? snapshot;
+        bool isStale;
+        lock (CacheLock)
+        {
+            snapshot = _cachedUsers;
+            isStale = snapshot is null || (DateTime.UtcNow - _cachedAtUtc) > CacheTtl;
+        }
+
+        if (snapshot is not null)
+        {
+            if (isStale)
+            {
+                WarmUp();
+            }
+            return [.. snapshot];
+        }
+
+        var loaded = LoadSystemUsersUncached();
+        lock (CacheLock)
+        {
+            _cachedUsers = loaded;
+            _cachedAtUtc = DateTime.UtcNow;
+        }
+        return [.. loaded];
+    }
+
+    private static List<UserInfo> LoadSystemUsersUncached()
     {
         if (OperatingSystem.IsWindows())
         {

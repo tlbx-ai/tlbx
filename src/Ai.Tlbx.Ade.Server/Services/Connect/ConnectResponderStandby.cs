@@ -54,7 +54,7 @@ internal sealed class ConnectResponderStandby(string settingsDirectory, Cancella
             child = Process.Start(start);
             if (child is null) return;
             lock (_gate) reservation.Child = child;
-            await reservation.Finished.Task.WaitAsync(TimeSpan.FromMinutes(10), lifetime);
+            await reservation.Finished.Task.WaitAsync(TimeSpan.FromMinutes(60), lifetime);
         }
         catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException
             or System.ComponentModel.Win32Exception or InvalidOperationException)
