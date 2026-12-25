@@ -37,23 +37,28 @@ public static class AuthEndpoints
 
     public static void MapAuthEndpoints(WebApplication app, SettingsService settingsService, AuthService authService)
     {
-        app.MapGet("/api/auth/oidc/config", (EffectivePolicyService policyService) =>
+        var policyService = app.Services.GetService<EffectivePolicyService>();
+        var oidcService = app.Services.GetService<OidcAuthService>();
+        var auditLog = app.Services.GetService<AuditLogService>();
+
+        app.MapGet("/api/auth/oidc/config", () =>
         {
+            var oidcEnabled = policyService?.IsOidcEnabled ?? false;
             var dto = new OidcLoginStatusDto
             {
-                Enabled = policyService.IsOidcEnabled,
-                ProviderName = policyService.IsOidcEnabled
-                    ? (policyService.Policy.Auth.Oidc.ProviderName ?? policyService.Policy.OrganizationName ?? "SSO")
+                Enabled = oidcEnabled,
+                ProviderName = oidcEnabled
+                    ? (policyService!.Policy.Auth.Oidc.ProviderName ?? policyService.Policy.OrganizationName ?? "SSO")
                     : null,
-                OrganizationName = policyService.IsCorporateManaged ? policyService.Policy.OrganizationName : null,
-                AllowLocalPasswordFallback = !policyService.IsOidcEnabled || policyService.Policy.Auth.AllowLocalPasswordFallback
+                OrganizationName = policyService is { IsCorporateManaged: true } ? policyService.Policy.OrganizationName : null,
+                AllowLocalPasswordFallback = !oidcEnabled || policyService!.Policy.Auth.AllowLocalPasswordFallback
             };
             return Results.Json(dto, AppJsonContext.Default.OidcLoginStatusDto);
         });
 
-        app.MapGet("/api/auth/oidc/login", async (HttpContext ctx, OidcAuthService oidcService, AuditLogService auditLog) =>
+        app.MapGet("/api/auth/oidc/login", async (HttpContext ctx) =>
         {
-            if (!oidcService.IsEnabled)
+            if (oidcService is null || !oidcService.IsEnabled)
             {
                 return Results.NotFound();
             }
@@ -64,23 +69,19 @@ public static class AuthEndpoints
                     ctx.Request.Scheme,
                     ctx.Request.Host.Value ?? "localhost",
                     ctx.RequestAborted);
-                auditLog.RecordHttp(ctx, "auth", "auth.oidc.start", "allow");
+                auditLog?.RecordHttp(ctx, "auth", "auth.oidc.start", "allow");
                 return Results.Redirect(start.AuthorizationUrl);
             }
             catch (Exception ex)
             {
-                auditLog.RecordHttp(ctx, "auth", "auth.oidc.start", "error", detail: ex.Message);
+                auditLog?.RecordHttp(ctx, "auth", "auth.oidc.start", "error", detail: ex.Message);
                 return Results.Redirect("/login.html?oidc_error=provider_unavailable");
             }
         });
 
-        app.MapGet("/api/auth/oidc/callback", async (
-            HttpContext ctx,
-            OidcAuthService oidcService,
-            EffectivePolicyService policyService,
-            AuditLogService auditLog) =>
+        app.MapGet("/api/auth/oidc/callback", async (HttpContext ctx) =>
         {
-            if (!oidcService.IsEnabled)
+            if (oidcService is null || !oidcService.IsEnabled)
             {
                 return Results.NotFound();
             }
@@ -93,7 +94,7 @@ public static class AuthEndpoints
             var result = await oidcService.HandleCallbackAsync(code, state, error, errorDesc, ctx.RequestAborted);
             if (!result.Success || result.Identity is null)
             {
-                auditLog.RecordHttp(
+                auditLog?.RecordHttp(
                     ctx,
                     "auth",
                     "auth.oidc.login",
@@ -109,7 +110,7 @@ public static class AuthEndpoints
                 AuthService.SessionCookieName,
                 token,
                 GetSessionCookieOptions(policyService));
-            auditLog.Record(
+            auditLog?.Record(
                 "auth",
                 "auth.oidc.login",
                 "allow",
@@ -119,12 +120,12 @@ public static class AuthEndpoints
             return Results.Redirect("/");
         });
 
-        app.MapPost("/api/auth/login", (LoginRequest request, HttpContext ctx, EffectivePolicyService policyService, AuditLogService auditLog) =>
+        app.MapPost("/api/auth/login", (LoginRequest request, HttpContext ctx) =>
         {
-            if (policyService.IsOidcEnabled && !policyService.Policy.Auth.AllowLocalPasswordFallback)
+            if (policyService is { IsOidcEnabled: true } && !policyService.Policy.Auth.AllowLocalPasswordFallback)
             {
                 var decision = PolicyDecision.Deny("auth.allowLocalPasswordFallback", "Local password login is disabled; sign in with organization SSO.");
-                auditLog.RecordPolicyDenied(ctx, decision);
+                auditLog?.RecordPolicyDenied(ctx, decision);
                 return Results.Json(
                     policyService.CreateDeniedPayload(decision),
                     EnterprisePolicyJsonContext.Default.PolicyDeniedResponse,
@@ -160,7 +161,7 @@ public static class AuthEndpoints
             if (!authService.VerifyPassword(request.Password, loginSettings.PasswordHash))
             {
                 authService.RecordFailedAttempt(ip);
-                auditLog.RecordHttp(ctx, "auth", "auth.login", "deny", detail: "Invalid password");
+                auditLog?.RecordHttp(ctx, "auth", "auth.login", "deny", detail: "Invalid password");
                 return Results.Json(
                     new AuthResponse { Success = false, Error = "Invalid password" },
                     AppJsonContext.Default.AuthResponse,
@@ -178,16 +179,16 @@ public static class AuthEndpoints
                 AuthService.SessionCookieName,
                 token,
                 GetSessionCookieOptions(policyService));
-            auditLog.RecordHttp(ctx, "auth", "auth.login", "allow");
+            auditLog?.RecordHttp(ctx, "auth", "auth.login", "allow");
 
             return Results.Json(new AuthResponse { Success = true }, AppJsonContext.Default.AuthResponse);
         });
 
-        app.MapPost("/api/auth/logout", (HttpContext ctx, AuditLogService auditLog) =>
+        app.MapPost("/api/auth/logout", (HttpContext ctx) =>
         {
             authService.RevokeSessionToken(ctx.Request.Cookies[AuthService.SessionCookieName]);
-            ctx.Response.Cookies.Delete(AuthService.SessionCookieName, GetSessionCookieOptions());
-            auditLog.RecordHttp(ctx, "auth", "auth.logout", "allow");
+            ctx.Response.Cookies.Delete(AuthService.SessionCookieName, GetSessionCookieOptions(policyService));
+            auditLog?.RecordHttp(ctx, "auth", "auth.logout", "allow");
             return Results.Ok();
         });
 
@@ -205,7 +206,7 @@ public static class AuthEndpoints
                 ctx.Response.Cookies.Append(
                     AuthService.SessionCookieName,
                     authService.RenewSessionToken(authentication.SessionTokenId!),
-                    GetSessionCookieOptions());
+                    GetSessionCookieOptions(policyService));
             }
 
             return Results.NoContent();
@@ -244,7 +245,7 @@ public static class AuthEndpoints
             ctx.Response.Cookies.Append(
                 AuthService.SessionCookieName,
                 token,
-                GetSessionCookieOptions());
+                GetSessionCookieOptions(policyService));
 
             return Results.Json(new AuthResponse { Success = true }, AppJsonContext.Default.AuthResponse);
         });
