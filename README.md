@@ -127,7 +127,7 @@ Built-in Agent Controller launchers include **Codex**, **Claude Code**, **OpenCo
 
 ## Private remote access
 
-**[tlbx Link (`lnk.tlbx.ai`)](https://lnk.tlbx.ai)** connects your browser or mobile app to your host through an end-to-end encrypted, post-quantum hardened WebRTC tunnel (direct P2P preferred, encrypted TURN relay fallback, zero inbound port forwarding). Keys are generated locally (`non-extractable` WebCrypto); the signaling server sees only public keys and ciphertext. Use hosted `https://lnk.tlbx.ai` or self-host **[tlbx-ai/tlbx-link](https://github.com/tlbx-ai/tlbx-link)** (AGPL-3.0).
+**[tlbx Link (`lnk.tlbx.ai`)](https://lnk.tlbx.ai)** connects your browser or mobile app to your host through an end-to-end encrypted WebRTC tunnel (direct P2P preferred, encrypted TURN relay fallback, zero inbound port forwarding). Keys are generated locally (`non-extractable` WebCrypto); the signaling server sees only public keys and ciphertext. Use hosted `https://lnk.tlbx.ai` or self-host **[tlbx-ai/tlbx-link](https://github.com/tlbx-ai/tlbx-link)** (AGPL-3.0).
 
 1. **Create a Scope** on [lnk.tlbx.ai](https://lnk.tlbx.ai) (or your self-hosted Link server) and save your **Recovery Kit**.
 2. **Pair a host:** Open **Settings → Link** on `localhost` / LAN, unlock with your local password, and scan the **Connect QR** (or enter its 8-character code) under **+ Add Computer**.
