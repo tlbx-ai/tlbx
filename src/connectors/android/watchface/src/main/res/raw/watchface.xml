@@ -1,0 +1,652 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WatchFace width="450" height="450" clipShape="CIRCLE">
+    <Metadata key="CLOCK_TYPE" value="DIGITAL" />
+    <Metadata key="PREVIEW_TIME" value="21:08:00" />
+    <Metadata key="STEP_GOAL" value="10000" />
+
+    <!-- True OLED black (#FF000000): 0 mW background draw in Interactive and Always-On Display -->
+    <Scene backgroundColor="#FF000000">
+
+        <!-- ================================================================
+             TOP 1/3 (y = 0..149):
+             - Top semicircle: Date (+2-digit year) + Battery with % inside (100-40% green, 40-10% yellow, 10-0% red)
+             - Center row: Big Time + Last Night Sleep (Slot 6) on the right
+             - Strip: HR | Calories (Slot 5) | Weather Today + Temp + Tomorrow | Steps
+             ================================================================ -->
+
+        <!-- Current Date with 2-digit year in top semicircle (left of battery) -->
+        <PartText x="136" y="18" width="108" height="22">
+            <Variant mode="AMBIENT" target="alpha" value="210" />
+            <Text align="END" ellipsis="FALSE">
+                <Font family="SYNC_TO_DEVICE" size="17" weight="MEDIUM" color="#FFA5AFBE">
+                    <Template>%s %s.%s.%02d<Parameter expression="[DAY_OF_WEEK_S]" /><Parameter expression="[DAY_Z]" /><Parameter expression="[MONTH_Z]" /><Parameter expression="[YEAR] % 100" /></Template>
+                </Font>
+            </Text>
+        </PartText>
+
+        <!-- Watch Battery Capsule in top semicircle with percentage INSIDE (abs x=250..309, y=18..39)
+             Color bands: 100..40% green, 40..10% yellow, 10..0% red -->
+        <Group x="250" y="18" width="59" height="21">
+            <Variant mode="AMBIENT" target="alpha" value="215" />
+            <PartDraw x="0" y="0" width="59" height="21">
+                <RoundRectangle x="1" y="1" width="54" height="19" cornerRadiusX="4" cornerRadiusY="4">
+                    <Stroke color="#FF8B949E" thickness="1.5" />
+                </RoundRectangle>
+                <RoundRectangle x="55.5" y="6" width="3" height="9" cornerRadiusX="1" cornerRadiusY="1">
+                    <Fill color="#FF8B949E" />
+                </RoundRectangle>
+            </PartDraw>
+            <Condition>
+                <Expressions>
+                    <Expression name="bat_green">[BATTERY_PERCENT] &gt; 40</Expression>
+                    <Expression name="bat_yellow">[BATTERY_PERCENT] &gt; 10</Expression>
+                </Expressions>
+                <Compare expression="bat_green">
+                    <PartDraw x="3" y="3" width="50" height="15" pivotX="0" pivotY="0.5">
+                        <Transform target="scaleX" value="[BATTERY_PERCENT] / 100.0" />
+                        <RoundRectangle x="0" y="0" width="50" height="15" cornerRadiusX="2.5" cornerRadiusY="2.5">
+                            <Fill color="#FF238636" />
+                        </RoundRectangle>
+                    </PartDraw>
+                </Compare>
+                <Compare expression="bat_yellow">
+                    <PartDraw x="3" y="3" width="50" height="15" pivotX="0" pivotY="0.5">
+                        <Transform target="scaleX" value="[BATTERY_PERCENT] / 100.0" />
+                        <RoundRectangle x="0" y="0" width="50" height="15" cornerRadiusX="2.5" cornerRadiusY="2.5">
+                            <Fill color="#FFC69026" />
+                        </RoundRectangle>
+                    </PartDraw>
+                </Compare>
+                <Default>
+                    <PartDraw x="3" y="3" width="50" height="15" pivotX="0" pivotY="0.5">
+                        <Transform target="scaleX" value="[BATTERY_PERCENT] / 100.0" />
+                        <RoundRectangle x="0" y="0" width="50" height="15" cornerRadiusX="2.5" cornerRadiusY="2.5">
+                            <Fill color="#FFD93025" />
+                        </RoundRectangle>
+                    </PartDraw>
+                </Default>
+            </Condition>
+            <Condition>
+                <Expressions>
+                    <Expression name="bat_charging_txt">[BATTERY_IS_CHARGING]</Expression>
+                </Expressions>
+                <Compare expression="bat_charging_txt">
+                    <PartText x="2" y="1" width="52" height="19">
+                        <Text align="CENTER" ellipsis="FALSE">
+                            <Font family="SYNC_TO_DEVICE" size="13" weight="BOLD" color="#FFFFFFFF">
+                                <Shadow color="#FF000000" offsetX="0" offsetY="1" radius="2" />
+                                <Template>⚡%d%%<Parameter expression="round([BATTERY_PERCENT])" /></Template>
+                            </Font>
+                        </Text>
+                    </PartText>
+                </Compare>
+                <Default>
+                    <PartText x="2" y="1" width="52" height="19">
+                        <Text align="CENTER" ellipsis="FALSE">
+                            <Font family="SYNC_TO_DEVICE" size="14" weight="BOLD" color="#FFFFFFFF">
+                                <Shadow color="#FF000000" offsetX="0" offsetY="1" radius="2" />
+                                <Template>%d%%<Parameter expression="round([BATTERY_PERCENT])" /></Template>
+                            </Font>
+                        </Text>
+                    </PartText>
+                </Default>
+            </Condition>
+        </Group>
+
+        <!-- Large Bold Digital Clock (balanced left so Sleep Duration fits cleanly on the right) -->
+        <DigitalClock x="82" y="35" width="236" height="72">
+            <Variant mode="AMBIENT" target="alpha" value="230" />
+            <TimeText format="hh:mm" hourFormat="SYNC_TO_DEVICE" x="0" y="0" width="236" height="72" align="CENTER">
+                <Font family="SYNC_TO_DEVICE" size="70" weight="BOLD" color="#FFE6EDF3" />
+            </TimeText>
+        </DigitalClock>
+
+        <!-- Health & Weather Strip (abs x=18..432, y=107..143; stays visible in Ambient, dimmed + 50% checkerboard mask) -->
+        <Group x="18" y="107" width="414" height="36">
+            <Variant mode="AMBIENT" target="alpha" value="205" />
+
+            <!-- Heart Rate (rel x=0..84 -> abs 18..102) -->
+            <Condition>
+                <Expressions>
+                    <Expression name="has_hr">[HEART_RATE] &gt; 0</Expression>
+                </Expressions>
+                <Compare expression="has_hr">
+                    <PartText x="0" y="0" width="84" height="36">
+                        <Text align="CENTER" ellipsis="FALSE">
+                            <Font family="SYNC_TO_DEVICE" size="21" weight="MEDIUM" color="#FFFF6B6B">
+                                <Template>♥ %d<Parameter expression="round([HEART_RATE])" /></Template>
+                            </Font>
+                        </Text>
+                    </PartText>
+                </Compare>
+                <Default>
+                    <PartText x="0" y="0" width="84" height="36">
+                        <Text align="CENTER" ellipsis="FALSE">
+                            <Font family="SYNC_TO_DEVICE" size="21" weight="MEDIUM" color="#FFA5AFBE">♥ --</Font>
+                        </Text>
+                    </PartText>
+                </Default>
+            </Condition>
+
+            <!-- Today's Weather Icon (rel x=186..220 -> abs 204..238) -->
+            <Condition>
+                <Expressions>
+                    <Expression name="w_clear">[WEATHER.IS_AVAILABLE] &amp;&amp; ([WEATHER.CONDITION] == 1 || [WEATHER.CONDITION] == 8)</Expression>
+                    <Expression name="w_partly">[WEATHER.IS_AVAILABLE] &amp;&amp; [WEATHER.CONDITION] == 14</Expression>
+                    <Expression name="w_cloudy">[WEATHER.IS_AVAILABLE] &amp;&amp; [WEATHER.CONDITION] == 2</Expression>
+                    <Expression name="w_rain">[WEATHER.IS_AVAILABLE] &amp;&amp; ([WEATHER.CONDITION] == 4 || [WEATHER.CONDITION] == 6 || [WEATHER.CONDITION] == 10 || [WEATHER.CONDITION] == 12)</Expression>
+                    <Expression name="w_storm">[WEATHER.IS_AVAILABLE] &amp;&amp; [WEATHER.CONDITION] == 9</Expression>
+                    <Expression name="w_snow">[WEATHER.IS_AVAILABLE] &amp;&amp; ([WEATHER.CONDITION] == 5 || [WEATHER.CONDITION] == 7 || [WEATHER.CONDITION] == 11)</Expression>
+                    <Expression name="w_fog">[WEATHER.IS_AVAILABLE] &amp;&amp; ([WEATHER.CONDITION] == 3 || [WEATHER.CONDITION] == 13)</Expression>
+                    <Expression name="w_wind">[WEATHER.IS_AVAILABLE] &amp;&amp; [WEATHER.CONDITION] == 15</Expression>
+                </Expressions>
+                <Compare expression="w_clear">
+                    <PartText x="186" y="0" width="34" height="36"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="21" color="#FFF0B429">☀</Font></Text></PartText>
+                </Compare>
+                <Compare expression="w_partly">
+                    <PartText x="186" y="0" width="34" height="36"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="20" color="#FFE6EDF3">⛅</Font></Text></PartText>
+                </Compare>
+                <Compare expression="w_cloudy">
+                    <PartText x="186" y="0" width="34" height="36"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="21" color="#FFA5AFBE">☁</Font></Text></PartText>
+                </Compare>
+                <Compare expression="w_rain">
+                    <PartText x="186" y="0" width="34" height="36"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="20" color="#FF69B7FF">🌧</Font></Text></PartText>
+                </Compare>
+                <Compare expression="w_storm">
+                    <PartText x="186" y="0" width="34" height="36"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="20" color="#FFF0B429">⛈</Font></Text></PartText>
+                </Compare>
+                <Compare expression="w_snow">
+                    <PartText x="186" y="0" width="34" height="36"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="21" color="#FFE6EDF3">❄</Font></Text></PartText>
+                </Compare>
+                <Compare expression="w_fog">
+                    <PartText x="186" y="0" width="34" height="36"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="20" color="#FFA5AFBE">🌫</Font></Text></PartText>
+                </Compare>
+                <Compare expression="w_wind">
+                    <PartText x="186" y="0" width="34" height="36"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="20" color="#FFA5AFBE">💨</Font></Text></PartText>
+                </Compare>
+            </Condition>
+
+            <!-- Current Temperature (rel x=220..278 -> abs 238..296) -->
+            <Condition>
+                <Expressions>
+                    <Expression name="has_weather">[WEATHER.IS_AVAILABLE]</Expression>
+                </Expressions>
+                <Compare expression="has_weather">
+                    <PartText x="220" y="0" width="58" height="36">
+                        <Text align="CENTER" ellipsis="FALSE">
+                            <Font family="SYNC_TO_DEVICE" size="21" weight="BOLD" color="#FF69B7FF">
+                                <Template>%d°<Parameter expression="round([WEATHER.TEMPERATURE])" /></Template>
+                            </Font>
+                        </Text>
+                    </PartText>
+                </Compare>
+                <Default>
+                    <PartText x="220" y="0" width="58" height="36">
+                        <Text align="CENTER" ellipsis="FALSE">
+                            <Font family="SYNC_TO_DEVICE" size="21" weight="MEDIUM" color="#FFA5AFBE">--°</Font>
+                        </Text>
+                    </PartText>
+                </Default>
+            </Condition>
+
+            <!-- Tomorrow's Weather Icon (rel x=278..312 -> abs 296..330) -->
+            <Condition>
+                <Expressions>
+                    <Expression name="t_clear">[WEATHER.DAYS.1.IS_AVAILABLE] &amp;&amp; ([WEATHER.DAYS.1.CONDITION_DAY] == 1 || [WEATHER.DAYS.1.CONDITION_DAY] == 8)</Expression>
+                    <Expression name="t_partly">[WEATHER.DAYS.1.IS_AVAILABLE] &amp;&amp; [WEATHER.DAYS.1.CONDITION_DAY] == 14</Expression>
+                    <Expression name="t_cloudy">[WEATHER.DAYS.1.IS_AVAILABLE] &amp;&amp; [WEATHER.DAYS.1.CONDITION_DAY] == 2</Expression>
+                    <Expression name="t_rain">[WEATHER.DAYS.1.IS_AVAILABLE] &amp;&amp; ([WEATHER.DAYS.1.CONDITION_DAY] == 4 || [WEATHER.DAYS.1.CONDITION_DAY] == 6 || [WEATHER.DAYS.1.CONDITION_DAY] == 10 || [WEATHER.DAYS.1.CONDITION_DAY] == 12)</Expression>
+                    <Expression name="t_storm">[WEATHER.DAYS.1.IS_AVAILABLE] &amp;&amp; [WEATHER.DAYS.1.CONDITION_DAY] == 9</Expression>
+                    <Expression name="t_snow">[WEATHER.DAYS.1.IS_AVAILABLE] &amp;&amp; ([WEATHER.DAYS.1.CONDITION_DAY] == 5 || [WEATHER.DAYS.1.CONDITION_DAY] == 7 || [WEATHER.DAYS.1.CONDITION_DAY] == 11)</Expression>
+                    <Expression name="t_fog">[WEATHER.DAYS.1.IS_AVAILABLE] &amp;&amp; ([WEATHER.DAYS.1.CONDITION_DAY] == 3 || [WEATHER.DAYS.1.CONDITION_DAY] == 13)</Expression>
+                    <Expression name="t_wind">[WEATHER.DAYS.1.IS_AVAILABLE] &amp;&amp; [WEATHER.DAYS.1.CONDITION_DAY] == 15</Expression>
+                </Expressions>
+                <Compare expression="t_clear">
+                    <PartText x="278" y="2" width="34" height="34" alpha="200"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="18" color="#FFF0B429">☀</Font></Text></PartText>
+                </Compare>
+                <Compare expression="t_partly">
+                    <PartText x="278" y="2" width="34" height="34" alpha="200"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="18" color="#FFE6EDF3">⛅</Font></Text></PartText>
+                </Compare>
+                <Compare expression="t_cloudy">
+                    <PartText x="278" y="2" width="34" height="34" alpha="200"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="18" color="#FFA5AFBE">☁</Font></Text></PartText>
+                </Compare>
+                <Compare expression="t_rain">
+                    <PartText x="278" y="2" width="34" height="34" alpha="200"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="18" color="#FF69B7FF">🌧</Font></Text></PartText>
+                </Compare>
+                <Compare expression="t_storm">
+                    <PartText x="278" y="2" width="34" height="34" alpha="200"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="18" color="#FFF0B429">⛈</Font></Text></PartText>
+                </Compare>
+                <Compare expression="t_snow">
+                    <PartText x="278" y="2" width="34" height="34" alpha="200"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="18" color="#FFE6EDF3">❄</Font></Text></PartText>
+                </Compare>
+                <Compare expression="t_fog">
+                    <PartText x="278" y="2" width="34" height="34" alpha="200"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="18" color="#FFA5AFBE">🌫</Font></Text></PartText>
+                </Compare>
+                <Compare expression="t_wind">
+                    <PartText x="278" y="2" width="34" height="34" alpha="200"><Text align="CENTER"><Font family="SYNC_TO_DEVICE" size="18" color="#FFA5AFBE">💨</Font></Text></PartText>
+                </Compare>
+            </Condition>
+
+            <!-- Steps (rel x=314..414 -> abs 332..432) -->
+            <PartText x="314" y="0" width="100" height="36">
+                <Text align="CENTER" ellipsis="FALSE">
+                    <Font family="SYNC_TO_DEVICE" size="21" weight="MEDIUM" color="#FF3FB950">
+                        <Template>👣 %d<Parameter expression="[STEP_COUNT]" /></Template>
+                    </Font>
+                </Text>
+            </PartText>
+        </Group>
+
+        <!-- 1/3 vs 2/3 Divider Line -->
+        <PartDraw x="36" y="149" width="378" height="2">
+            <Variant mode="AMBIENT" target="alpha" value="110" />
+            <RoundRectangle x="0" y="0" width="378" height="2" cornerRadiusX="1" cornerRadiusY="1">
+                <Fill color="#FF262C36" />
+            </RoundRectangle>
+        </PartDraw>
+
+        <!-- ================================================================
+             BOTTOM 2/3 (y = 151..386): 0-FPS tlbx Action Cockpit
+             - Row 1 (Slot 1): {total} (white) {active} (green) {idle} (red)
+             - Row 2 Left (Slot 2): Live tlbx Voice Session button
+             - Row 2 Right (Slot 3): Meeting Audio Record button (red active state when recording)
+             - Row 3 Center (Slot 4): tlbx Watch App button (sessions viewer + voice prompt)
+             ================================================================ -->
+
+        <!-- SLOT 1: Row 1 -> {total} {active green} {idle red} -->
+        <ComplicationSlot
+            x="75"
+            y="151"
+            width="300"
+            height="27"
+            slotId="1"
+            name="tlbx_sessions"
+            displayName="@string/slot_sessions"
+            isCustomizable="FALSE"
+            supportedTypes="RANGED_VALUE">
+            <BoundingRoundBox x="0" y="0" width="300" height="27" cornerRadius="8" />
+            <DefaultProviderPolicy
+                primaryProvider="ai.tlbx.app/ai.tlbx.app.wear.TlbxSessionsComplicationService"
+                primaryProviderType="RANGED_VALUE"
+                defaultSystemProvider="EMPTY"
+                defaultSystemProviderType="RANGED_VALUE" />
+            <Complication type="RANGED_VALUE">
+                <PartText x="68" y="0" width="54" height="27">
+                    <Variant mode="AMBIENT" target="alpha" value="215" />
+                    <Text align="END" ellipsis="FALSE">
+                        <Font family="SYNC_TO_DEVICE" size="22" weight="BOLD" color="#FFE6EDF3">
+                            <Template>%s<Parameter expression="[COMPLICATION.TITLE]" /></Template>
+                        </Font>
+                    </Text>
+                </PartText>
+                <PartText x="125" y="0" width="50" height="27">
+                    <Variant mode="AMBIENT" target="alpha" value="215" />
+                    <Text align="CENTER" ellipsis="FALSE">
+                        <Font family="SYNC_TO_DEVICE" size="22" weight="BOLD" color="#FF3FB950">
+                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" /></Template>
+                        </Font>
+                    </Text>
+                </PartText>
+                <PartText x="178" y="0" width="54" height="27">
+                    <Variant mode="AMBIENT" target="alpha" value="215" />
+                    <Text align="START" ellipsis="FALSE">
+                        <Font family="SYNC_TO_DEVICE" size="22" weight="BOLD" color="#FFFF6B6B">
+                            <Template>%d<Parameter expression="round([COMPLICATION.RANGED_VALUE_VALUE])" /></Template>
+                        </Font>
+                    </Text>
+                </PartText>
+            </Complication>
+        </ComplicationSlot>
+
+        <!-- SLOT 2: Live Voice Session Button (Left, x=24..219, y=188..286) -->
+        <ComplicationSlot
+            x="24"
+            y="188"
+            width="195"
+            height="98"
+            slotId="2"
+            name="tlbx_voice"
+            displayName="@string/slot_voice"
+            isCustomizable="FALSE"
+            supportedTypes="SHORT_TEXT">
+            <BoundingRoundBox x="0" y="0" width="195" height="98" cornerRadius="24" />
+            <DefaultProviderPolicy
+                primaryProvider="ai.tlbx.app/ai.tlbx.app.wear.TlbxVoiceComplicationService"
+                primaryProviderType="SHORT_TEXT"
+                defaultSystemProvider="EMPTY"
+                defaultSystemProviderType="SHORT_TEXT" />
+            <Complication type="SHORT_TEXT">
+                <Condition>
+                    <Expressions>
+                        <Expression name="voice_live">textLength([COMPLICATION.TITLE]) &gt; 0</Expression>
+                    </Expressions>
+                    <Compare expression="voice_live">
+                        <PartDraw x="0" y="0" width="195" height="98">
+                            <Variant mode="AMBIENT" target="alpha" value="0" />
+                            <RoundRectangle x="0" y="0" width="195" height="98" cornerRadiusX="24" cornerRadiusY="24">
+                                <Fill color="#FF0B2216" />
+                            </RoundRectangle>
+                            <RoundRectangle x="1.5" y="1.5" width="192" height="95" cornerRadiusX="22.5" cornerRadiusY="22.5">
+                                <Stroke color="#FF3FB950" thickness="2" />
+                            </RoundRectangle>
+                        </PartDraw>
+                        <PartDraw x="1.5" y="1.5" width="192" height="95" alpha="0">
+                            <Variant mode="AMBIENT" target="alpha" value="150" />
+                            <RoundRectangle x="0" y="0" width="192" height="95" cornerRadiusX="22.5" cornerRadiusY="22.5">
+                                <Stroke color="#FF3FB950" thickness="1.5" />
+                            </RoundRectangle>
+                        </PartDraw>
+                        <PartText x="10" y="14" width="175" height="38">
+                            <Variant mode="AMBIENT" target="alpha" value="215" />
+                            <Text align="CENTER" ellipsis="FALSE">
+                                <Font family="SYNC_TO_DEVICE" size="30" color="#FF3FB950">🎙</Font>
+                            </Text>
+                        </PartText>
+                        <PartText x="10" y="56" width="175" height="28">
+                            <Variant mode="AMBIENT" target="alpha" value="215" />
+                            <Text align="CENTER" ellipsis="TRUE">
+                                <Font family="SYNC_TO_DEVICE" size="19" weight="BOLD" color="#FF3FB950">
+                                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]" /></Template>
+                                </Font>
+                            </Text>
+                        </PartText>
+                    </Compare>
+                    <Default>
+                        <PartDraw x="0" y="0" width="195" height="98">
+                            <Variant mode="AMBIENT" target="alpha" value="0" />
+                            <RoundRectangle x="0" y="0" width="195" height="98" cornerRadiusX="24" cornerRadiusY="24">
+                                <Fill color="#FF0B1526" />
+                            </RoundRectangle>
+                            <RoundRectangle x="1.5" y="1.5" width="192" height="95" cornerRadiusX="22.5" cornerRadiusY="22.5">
+                                <Stroke color="#FF388BFD" thickness="1.8" />
+                            </RoundRectangle>
+                        </PartDraw>
+                        <PartDraw x="1.5" y="1.5" width="192" height="95" alpha="0">
+                            <Variant mode="AMBIENT" target="alpha" value="120" />
+                            <RoundRectangle x="0" y="0" width="192" height="95" cornerRadiusX="22.5" cornerRadiusY="22.5">
+                                <Stroke color="#FF388BFD" thickness="1.5" />
+                            </RoundRectangle>
+                        </PartDraw>
+                        <PartText x="10" y="14" width="175" height="38">
+                            <Variant mode="AMBIENT" target="alpha" value="210" />
+                            <Text align="CENTER" ellipsis="FALSE">
+                                <Font family="SYNC_TO_DEVICE" size="30" color="#FF79C0FF">🎙</Font>
+                            </Text>
+                        </PartText>
+                        <PartText x="10" y="56" width="175" height="28">
+                            <Variant mode="AMBIENT" target="alpha" value="210" />
+                            <Text align="CENTER" ellipsis="TRUE">
+                                <Font family="SYNC_TO_DEVICE" size="19" weight="BOLD" color="#FF79C0FF">
+                                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]" /></Template>
+                                </Font>
+                            </Text>
+                        </PartText>
+                    </Default>
+                </Condition>
+            </Complication>
+        </ComplicationSlot>
+
+        <!-- SLOT 3: Meeting Audio Record Button (Right, x=231..426, y=188..286) -->
+        <ComplicationSlot
+            x="231"
+            y="188"
+            width="195"
+            height="98"
+            slotId="3"
+            name="tlbx_recorder"
+            displayName="@string/slot_recorder"
+            isCustomizable="FALSE"
+            supportedTypes="SHORT_TEXT">
+            <BoundingRoundBox x="0" y="0" width="195" height="98" cornerRadius="24" />
+            <DefaultProviderPolicy
+                primaryProvider="ai.tlbx.app/ai.tlbx.app.wear.TlbxRecorderComplicationService"
+                primaryProviderType="SHORT_TEXT"
+                defaultSystemProvider="EMPTY"
+                defaultSystemProviderType="SHORT_TEXT" />
+            <Complication type="SHORT_TEXT">
+                <Condition>
+                    <Expressions>
+                        <Expression name="rec_active">textLength([COMPLICATION.TITLE]) &gt; 0</Expression>
+                    </Expressions>
+                    <Compare expression="rec_active">
+                        <PartDraw x="0" y="0" width="195" height="98">
+                            <Variant mode="AMBIENT" target="alpha" value="0" />
+                            <RoundRectangle x="0" y="0" width="195" height="98" cornerRadiusX="24" cornerRadiusY="24">
+                                <Fill color="#FF2E0B10" />
+                            </RoundRectangle>
+                            <RoundRectangle x="1.5" y="1.5" width="192" height="95" cornerRadiusX="22.5" cornerRadiusY="22.5">
+                                <Stroke color="#FFFF4D4F" thickness="2.2" />
+                            </RoundRectangle>
+                        </PartDraw>
+                        <PartDraw x="1.5" y="1.5" width="192" height="95" alpha="0">
+                            <Variant mode="AMBIENT" target="alpha" value="175" />
+                            <RoundRectangle x="0" y="0" width="192" height="95" cornerRadiusX="22.5" cornerRadiusY="22.5">
+                                <Stroke color="#FFFF4D4F" thickness="1.5" />
+                            </RoundRectangle>
+                        </PartDraw>
+                        <PartText x="10" y="14" width="175" height="38">
+                            <Variant mode="AMBIENT" target="alpha" value="220" />
+                            <Text align="CENTER" ellipsis="FALSE">
+                                <Font family="SYNC_TO_DEVICE" size="30" color="#FFFF4D4F">⏹</Font>
+                            </Text>
+                        </PartText>
+                        <PartText x="10" y="56" width="175" height="28">
+                            <Variant mode="AMBIENT" target="alpha" value="220" />
+                            <Text align="CENTER" ellipsis="TRUE">
+                                <Font family="SYNC_TO_DEVICE" size="19" weight="BOLD" color="#FFFF6B6B">
+                                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]" /></Template>
+                                </Font>
+                            </Text>
+                        </PartText>
+                    </Compare>
+                    <Default>
+                        <PartDraw x="0" y="0" width="195" height="98">
+                            <Variant mode="AMBIENT" target="alpha" value="0" />
+                            <RoundRectangle x="0" y="0" width="195" height="98" cornerRadiusX="24" cornerRadiusY="24">
+                                <Fill color="#FF1B0E12" />
+                            </RoundRectangle>
+                            <RoundRectangle x="1.5" y="1.5" width="192" height="95" cornerRadiusX="22.5" cornerRadiusY="22.5">
+                                <Stroke color="#FFA63A42" thickness="1.8" />
+                            </RoundRectangle>
+                        </PartDraw>
+                        <PartDraw x="1.5" y="1.5" width="192" height="95" alpha="0">
+                            <Variant mode="AMBIENT" target="alpha" value="120" />
+                            <RoundRectangle x="0" y="0" width="192" height="95" cornerRadiusX="22.5" cornerRadiusY="22.5">
+                                <Stroke color="#FFA63A42" thickness="1.5" />
+                            </RoundRectangle>
+                        </PartDraw>
+                        <PartText x="10" y="14" width="175" height="38">
+                            <Variant mode="AMBIENT" target="alpha" value="210" />
+                            <Text align="CENTER" ellipsis="FALSE">
+                                <Font family="SYNC_TO_DEVICE" size="30" color="#FFFF6B6B">⏺</Font>
+                            </Text>
+                        </PartText>
+                        <PartText x="10" y="56" width="175" height="28">
+                            <Variant mode="AMBIENT" target="alpha" value="210" />
+                            <Text align="CENTER" ellipsis="TRUE">
+                                <Font family="SYNC_TO_DEVICE" size="19" weight="BOLD" color="#FFFF9494">
+                                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]" /></Template>
+                                </Font>
+                            </Text>
+                        </PartText>
+                    </Default>
+                </Condition>
+            </Complication>
+        </ComplicationSlot>
+
+        <!-- SLOT 4: tlbx Watch App Launcher Button (Bottom Center, x=72..378, y=298..382) -->
+        <ComplicationSlot
+            x="72"
+            y="298"
+            width="306"
+            height="84"
+            slotId="4"
+            name="tlbx_app"
+            displayName="@string/slot_app"
+            isCustomizable="FALSE"
+            supportedTypes="SHORT_TEXT">
+            <BoundingRoundBox x="0" y="0" width="306" height="84" cornerRadius="42" />
+            <DefaultProviderPolicy
+                primaryProvider="ai.tlbx.app/ai.tlbx.app.wear.TlbxAppLauncherComplicationService"
+                primaryProviderType="SHORT_TEXT"
+                defaultSystemProvider="EMPTY"
+                defaultSystemProviderType="SHORT_TEXT" />
+            <Complication type="SHORT_TEXT">
+                <Condition>
+                    <Expressions>
+                        <Expression name="has_approvals">textLength([COMPLICATION.TITLE]) &gt; 0</Expression>
+                    </Expressions>
+                    <Compare expression="has_approvals">
+                        <PartDraw x="0" y="0" width="306" height="84">
+                            <Variant mode="AMBIENT" target="alpha" value="0" />
+                            <RoundRectangle x="0" y="0" width="306" height="84" cornerRadiusX="42" cornerRadiusY="42">
+                                <Fill color="#FF221806" />
+                            </RoundRectangle>
+                            <RoundRectangle x="1.5" y="1.5" width="303" height="81" cornerRadiusX="40.5" cornerRadiusY="40.5">
+                                <Stroke color="#FFD29922" thickness="2" />
+                            </RoundRectangle>
+                        </PartDraw>
+                        <PartDraw x="1.5" y="1.5" width="303" height="81" alpha="0">
+                            <Variant mode="AMBIENT" target="alpha" value="150" />
+                            <RoundRectangle x="0" y="0" width="303" height="81" cornerRadiusX="40.5" cornerRadiusY="40.5">
+                                <Stroke color="#FFD29922" thickness="1.5" />
+                            </RoundRectangle>
+                        </PartDraw>
+                        <PartText x="18" y="24" width="270" height="36">
+                            <Variant mode="AMBIENT" target="alpha" value="215" />
+                            <Text align="CENTER" ellipsis="TRUE">
+                                <Font family="SYNC_TO_DEVICE" size="24" weight="BOLD" color="#FFF0B429">
+                                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]" /></Template>
+                                </Font>
+                            </Text>
+                        </PartText>
+                    </Compare>
+                    <Default>
+                        <PartDraw x="0" y="0" width="306" height="84">
+                            <Variant mode="AMBIENT" target="alpha" value="0" />
+                            <RoundRectangle x="0" y="0" width="306" height="84" cornerRadiusX="42" cornerRadiusY="42">
+                                <Fill color="#FF0F1622" />
+                            </RoundRectangle>
+                            <RoundRectangle x="1.5" y="1.5" width="303" height="81" cornerRadiusX="40.5" cornerRadiusY="40.5">
+                                <Stroke color="#FF3B4758" thickness="1.8" />
+                            </RoundRectangle>
+                        </PartDraw>
+                        <PartDraw x="1.5" y="1.5" width="303" height="81" alpha="0">
+                            <Variant mode="AMBIENT" target="alpha" value="120" />
+                            <RoundRectangle x="0" y="0" width="303" height="81" cornerRadiusX="40.5" cornerRadiusY="40.5">
+                                <Stroke color="#FF3B4758" thickness="1.5" />
+                            </RoundRectangle>
+                        </PartDraw>
+                        <PartImage x="88" y="25" width="34" height="34" tintColor="#FFE6EDF3">
+                            <Variant mode="AMBIENT" target="alpha" value="210" />
+                            <Image resource="[COMPLICATION.MONOCHROMATIC_IMAGE]" />
+                        </PartImage>
+                        <PartText x="128" y="24" width="110" height="36">
+                            <Variant mode="AMBIENT" target="alpha" value="215" />
+                            <Text align="START" ellipsis="FALSE">
+                                <Font family="SYNC_TO_DEVICE" size="25" weight="BOLD" color="#FFE6EDF3">
+                                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]" /></Template>
+                                </Font>
+                            </Text>
+                        </PartText>
+                    </Default>
+                </Condition>
+            </Complication>
+        </ComplicationSlot>
+
+        <!-- SLOT 5: Calories Burned Today (top 1/3 next to Heart Rate; stays visible in Ambient) -->
+        <ComplicationSlot
+            x="102"
+            y="107"
+            width="102"
+            height="36"
+            slotId="5"
+            name="health_calories"
+            displayName="@string/slot_calories"
+            supportedTypes="SHORT_TEXT RANGED_VALUE GOAL_PROGRESS">
+            <BoundingRoundBox x="0" y="0" width="102" height="36" cornerRadius="8" />
+            <DefaultProviderPolicy
+                primaryProvider="com.fitbit.FitbitMobile/com.google.android.wearable.fitbit.mainapp.complications.offloadable.calories.OffloadableCaloriesComplicationDataSourceService"
+                primaryProviderType="SHORT_TEXT"
+                secondaryProvider="com.fitbit.FitbitMobile/com.fitbit.complications.calories.CaloriesComplicationDataSourceService"
+                secondaryProviderType="SHORT_TEXT"
+                defaultSystemProvider="EMPTY"
+                defaultSystemProviderType="SHORT_TEXT" />
+            <Complication type="SHORT_TEXT">
+                <PartText x="0" y="0" width="102" height="36">
+                    <Variant mode="AMBIENT" target="alpha" value="205" />
+                    <Text align="CENTER" ellipsis="TRUE">
+                        <Font family="SYNC_TO_DEVICE" size="21" weight="MEDIUM" color="#FFFFA657">
+                            <Template>🔥 %s<Parameter expression="[COMPLICATION.TEXT]" /></Template>
+                        </Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Complication type="RANGED_VALUE">
+                <PartText x="0" y="0" width="102" height="36">
+                    <Variant mode="AMBIENT" target="alpha" value="205" />
+                    <Text align="CENTER" ellipsis="TRUE">
+                        <Font family="SYNC_TO_DEVICE" size="21" weight="MEDIUM" color="#FFFFA657">
+                            <Template>🔥 %s<Parameter expression="[COMPLICATION.TEXT]" /></Template>
+                        </Font>
+                    </Text>
+                </PartText>
+            </Complication>
+            <Complication type="GOAL_PROGRESS">
+                <PartText x="0" y="0" width="102" height="36">
+                    <Variant mode="AMBIENT" target="alpha" value="205" />
+                    <Text align="CENTER" ellipsis="TRUE">
+                        <Font family="SYNC_TO_DEVICE" size="21" weight="MEDIUM" color="#FFFFA657">
+                            <Template>🔥 %d<Parameter expression="round([COMPLICATION.GOAL_PROGRESS_VALUE])" /></Template>
+                        </Font>
+                    </Text>
+                </PartText>
+            </Complication>
+        </ComplicationSlot>
+
+        <!-- SLOT 6: Last Night Sleep Duration in hours (freed space right next to the clock) -->
+        <ComplicationSlot
+            x="320"
+            y="48"
+            width="74"
+            height="48"
+            slotId="6"
+            name="health_sleep"
+            displayName="@string/slot_sleep"
+            isCustomizable="FALSE"
+            supportedTypes="SHORT_TEXT">
+            <BoundingRoundBox x="0" y="0" width="74" height="48" cornerRadius="10" />
+            <DefaultProviderPolicy
+                primaryProvider="ai.tlbx.app/ai.tlbx.app.wear.TlbxSleepComplicationService"
+                primaryProviderType="SHORT_TEXT"
+                secondaryProvider="com.fitbit.FitbitMobile/com.google.android.wearable.fitbit.mainapp.complications.offloadable.sleepduration.OffloadableSleepDurationComplicationDataSourceService"
+                secondaryProviderType="SHORT_TEXT"
+                defaultSystemProvider="EMPTY"
+                defaultSystemProviderType="SHORT_TEXT" />
+            <Complication type="SHORT_TEXT">
+                <PartText x="0" y="0" width="74" height="21">
+                    <Variant mode="AMBIENT" target="alpha" value="205" />
+                    <Text align="CENTER" ellipsis="FALSE">
+                        <Font family="SYNC_TO_DEVICE" size="17" color="#FFA8A2FF">🌙</Font>
+                    </Text>
+                </PartText>
+                <PartText x="0" y="22" width="74" height="25">
+                    <Variant mode="AMBIENT" target="alpha" value="215" />
+                    <Text align="CENTER" ellipsis="FALSE">
+                        <Font family="SYNC_TO_DEVICE" size="19" weight="BOLD" color="#FFC4B5FD">
+                            <Template>%s<Parameter expression="[COMPLICATION.TEXT]" /></Template>
+                        </Font>
+                    </Text>
+                </PartText>
+            </Complication>
+        </ComplicationSlot>
+
+        <!-- Ambient OLED Power-Saving Mesh: 1x1 alternating checkerboard of pure #FF000000 black pixels.
+             Turns off exactly 50% of all OLED subpixels in Ambient mode while keeping every value readable. -->
+        <PartImage x="0" y="0" width="450" height="450" alpha="0">
+            <Variant mode="AMBIENT" target="alpha" value="255" />
+            <Image resource="ambient_checker_mask" />
+        </PartImage>
+
+    </Scene>
+</WatchFace>

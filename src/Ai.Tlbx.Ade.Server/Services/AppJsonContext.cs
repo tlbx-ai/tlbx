@@ -562,6 +562,14 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(MobileDeviceRequest))]
 [JsonSerializable(typeof(ViewportRequest))]
 
+// --- Voice Recordings ---
+[JsonSerializable(typeof(Services.Voice.RecordingEntry))]
+[JsonSerializable(typeof(List<Services.Voice.RecordingEntry>))]
+[JsonSerializable(typeof(Services.Voice.RecordingListResponse))]
+[JsonSerializable(typeof(Services.Voice.RecordingUploadStartRequest))]
+[JsonSerializable(typeof(Services.Voice.RecordingUploadStartResponse))]
+[JsonSerializable(typeof(Services.Voice.RecordingUploadChunkResponse))]
+
 // --- WebSocket Protocol ---
 [JsonSerializable(typeof(WsCommand))]
 [JsonSerializable(typeof(WsCommandPayload))]

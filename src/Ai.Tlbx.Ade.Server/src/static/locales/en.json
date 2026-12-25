@@ -2146,5 +2146,15 @@
   "workspace.saveProgress": "Capturing resume hints and closing sessions. Keep the computer running until this finishes.",
   "workspace.saved": "{count} sessions saved on {date}. Ready to restore, including after a reboot.",
   "workspace.title": "Save sessions for a restart",
-  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first."
+  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first.",
+  "sidebar.voiceRecordings": "Meeting Recordings",
+  "recordings.title": "Meeting Recordings",
+  "recordings.empty": "No audio recordings yet. Record meetings from your Pixel Watch to transcribe them here.",
+  "recordings.transcribe": "Transcribe",
+  "recordings.transcribing": "Transcribing…",
+  "recordings.copy": "Copy",
+  "recordings.copied": "Copied",
+  "recordings.sendToSession": "Send to session",
+  "recordings.delete": "Delete",
+  "recordings.error": "Transcription failed."
 }

@@ -14,7 +14,9 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebStorage
@@ -37,8 +39,16 @@ internal class MainActivity : Activity() {
     val bridge get() = browser.bridge
     private lateinit var root: FrameLayout
     private lateinit var content: FrameLayout
-    private lateinit var home: ComputerHome
+    private var homeView: ComputerHome? = null
+    private val home: ComputerHome
+        get() = homeView ?: ComputerHome(this).also {
+            homeView = it
+            content.addView(it.page.view)
+        }
     private lateinit var workspace: WorkspaceView
+    private var launchStartMs = 0L
+    private var backgroundedAtMs = 0L
+    private var browserPaused = false
     private lateinit var lock: AppLock
     private val pages = ArrayDeque<AppPage>()
     var pairing: Pairing? = null
@@ -46,6 +56,9 @@ internal class MainActivity : Activity() {
     var feature: FoldingFeature? = null
         private set
     private var windowJob: Job? = null
+    private var deferredInitPosted = false
+    private var notifPermissionAsked = false
+    private var pendingNotifClick: Pair<String, String>? = null
     private var predictiveBack: Any? = null
     private var dialog: AlertDialog? = null
     private var started = false
@@ -60,13 +73,50 @@ internal class MainActivity : Activity() {
     private val reconnect = Runnable {
         if (windowJob != null && unavailable && !lock.covered && !resetting) retry()
     }
+    private val pauseBrowser = Runnable {
+        if (!resetting && !browserPaused && !isDestroyed && !WearVoiceRelay.isActive) {
+            browserPaused = true
+            browser.onPause()
+        }
+    }
+
+    fun ensureWebViewRunningForWatch() {
+        root.removeCallbacks(pauseBrowser)
+        if (browserPaused && !isDestroyed && !resetting) {
+            browserPaused = false
+            browser.onResume()
+        }
+    }
+    private val deferredStartInit = Runnable {
+        if (isDestroyed || isFinishing) return@Runnable
+        WearBridge.attach(this)
+        if (windowJob == null) {
+            windowJob = CoroutineScope(Dispatchers.Main.immediate).launch {
+                WindowInfoTracker.getOrCreate(this@MainActivity).windowLayoutInfo(this@MainActivity).collect { layout ->
+                    feature = layout.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull()
+                    render()
+                }
+            }
+        }
+    }
     private val network = object : ConnectivityManager.NetworkCallback() {
+        private var activeNetwork: Network? = null
         private var validated: Network? = null
         override fun onAvailable(network: Network) {
+            val switched = activeNetwork != null && activeNetwork != network
+            activeNetwork = network
             // A local, self-hosted Link may be reachable even without Internet validation.
             validated = null
             root.removeCallbacks(reconnect)
             root.postDelayed(reconnect, 1200)
+            if (switched) {
+                root.post {
+                    if (!isDestroyed && started && viewing && !lock.covered && !resetting && !unavailable) {
+                        Log.i("TlbxPerf", "network handoff -> tlbx-network-changed")
+                        browser.evaluateJavascript("window.dispatchEvent(new CustomEvent('tlbx-network-changed'));", null)
+                    }
+                }
+            }
         }
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
             if (network != validated && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
@@ -79,6 +129,7 @@ internal class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
+        launchStartMs = SystemClock.elapsedRealtime()
         setTheme(R.style.AppTheme)
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) window.setDecorFitsSystemWindows(false)
@@ -88,8 +139,6 @@ internal class MainActivity : Activity() {
         root.addView(content)
         workspace = WorkspaceView(this, root)
         content.addView(workspace.view)
-        home = ComputerHome(this)
-        content.addView(home.page.view)
         lock = AppLock(this, root) { resumeContent() }
         installBrowser()
         setContentView(root)
@@ -97,15 +146,38 @@ internal class MainActivity : Activity() {
         registerBack()
         pendingLaunch = if (savedInstanceState == null) intent else null
         protect()
+        if (!store.locked && !lock.covered) {
+            startInitialLoadIfNeeded()
+        }
+    }
+
+    private fun startInitialLoadIfNeeded() {
+        val launch = pendingLaunch
+        val requested = launch?.dataString?.takeIf { TunnelStore.sameOrigin(it, store.serverOrigin) }
+        val overview = launch?.getBooleanExtra("force_overview", false) == true
+        if (overview) store.showComputers()
+        if (!started || requested != null || overview) {
+            clearPages()
+            started = true
+            managing = requested != null
+            viewing = managing || store.targetUrl != store.overviewUrl
+            val url = requested ?: store.targetUrl
+            Log.i("TlbxPerf", "loadUrl($url) at +${SystemClock.elapsedRealtime() - launchStartMs}ms")
+            browser.loadUrl(url)
+            render()
+        }
     }
 
     private fun installBrowser() {
         browser = LinkBrowser(this)
+        browserPaused = false
         workspace.attach(browser)
     }
 
     private fun disposeBrowser() {
-        workspace.view.removeView(browser)
+        root.removeCallbacks(pauseBrowser)
+        browserPaused = false
+        workspace.detach(browser)
         browser.dispose()
     }
 
@@ -119,7 +191,14 @@ internal class MainActivity : Activity() {
 
     private fun resumeContent() {
         content.visibility = View.VISIBLE
-        browser.onResume()
+        root.removeCallbacks(pauseBrowser)
+        val wasPaused = browserPaused
+        if (browserPaused) {
+            browserPaused = false
+            browser.onResume()
+        }
+        val bgMs = if (backgroundedAtMs > 0L) SystemClock.elapsedRealtime() - backgroundedAtMs else 0L
+        backgroundedAtMs = 0L
         val launch = pendingLaunch
         pendingLaunch = null
         val requested = launch?.dataString?.takeIf { TunnelStore.sameOrigin(it, store.serverOrigin) }
@@ -133,13 +212,22 @@ internal class MainActivity : Activity() {
             browser.loadUrl(requested ?: store.targetUrl)
         } else if (unavailable) {
             retry()
-        } else {
-            browser.evaluateJavascript(
-                "window.dispatchEvent(new Event('online'));window.dispatchEvent(new Event('focus'));", null)
+        } else if (wasPaused || bgMs > 3000L) {
+            browser.evaluateJavascript("window.dispatchEvent(new Event('focus'));", null)
         }
         if (launch?.action == "ai.tlbx.app.ACTION_TUNNEL_SETUP" ||
             launch?.getBooleanExtra("open_setup", false) == true) settings()
+        consumeNotificationIntent(launch)
+        WearBridge.consumeIntent(this, launch)
         render()
+    }
+
+    private fun consumeNotificationIntent(intent: Intent?) {
+        val id = intent?.getStringExtra(SessionNotifier.EXTRA_NOTIFICATION_ID).orEmpty()
+        val tag = intent?.getStringExtra(SessionNotifier.EXTRA_NOTIFICATION_TAG).orEmpty()
+        if (id.isEmpty() && tag.isEmpty()) return
+        if (bridge.workspaceReady) bridge.sendNotificationClick(id, tag)
+        else pendingNotifClick = id to tag
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -151,10 +239,12 @@ internal class MainActivity : Activity() {
 
     private fun render() {
         val top = pages.lastOrNull()
-        home.page.view.visible(!viewing && top == null)
+        val showHome = !viewing && top == null
+        if (showHome) home.page.view.visible(true)
+        else homeView?.page?.view?.visible(false)
         pages.forEach { it.view.visible(it === top) }
         workspace.show(managing, workspaceVisible)
-        (top ?: home.page).panes.feature = feature
+        (top ?: homeView?.page)?.panes?.feature = feature
         lock.secureWindow()
     }
 
@@ -219,7 +309,7 @@ internal class MainActivity : Activity() {
     fun portalChanged(connections: List<Connection>, active: Boolean) {
         root.removeCallbacks(timeout)
         unavailable = false
-        home.update(connections, false)
+        homeView?.update(connections, false)
         pairing?.update()
         if (active) managing = false
         val next = active || managing
@@ -230,13 +320,14 @@ internal class MainActivity : Activity() {
                 workspace.theme()
             }
         }
+        if (!viewing) home.update(connections, false)
         render()
     }
 
     fun loading() {
         root.removeCallbacks(timeout)
         unavailable = false
-        home.update(emptyList(), false)
+        homeView?.update(emptyList(), false)
         pairing?.update()
         workspace.theme()
         root.postDelayed(timeout, 15000)
@@ -245,13 +336,16 @@ internal class MainActivity : Activity() {
     fun loaded(url: String?) {
         if (unavailable || resetting) return
         if (!TunnelStore.trusted(url, store.serverOrigin)) { linkFailed(); return }
+        Log.i("TlbxPerf", "onPageFinished($url) at +${SystemClock.elapsedRealtime() - launchStartMs}ms")
         store.record(url)
         // A WebView without document-start support can still open Link explicitly.
         // Keep the native home, offline demo and settings reachable after returning.
-        if (!bridge.supported) root.removeCallbacks(timeout)
-        if (viewing && !bridge.ready) {
-            managing = true
-            render()
+        if (!bridge.supported) {
+            root.removeCallbacks(timeout)
+            if (viewing && !bridge.ready) {
+                managing = true
+                render()
+            }
         }
     }
 
@@ -314,6 +408,7 @@ internal class MainActivity : Activity() {
         if (resetting) return
         resetting = true
         root.removeCallbacks(timeout)
+        SessionNotifier.cancelAll(this)
         clearPages()
         disposeBrowser()
         home.update(emptyList(), false)
@@ -335,7 +430,39 @@ internal class MainActivity : Activity() {
     }
 
     fun terminalFocus(active: Boolean) = workspace.focus(active)
-    fun workspaceReady() = workspace.update()
+    fun workspaceReady() {
+        Log.i("TlbxPerf", "workspaceReady at +${SystemClock.elapsedRealtime() - launchStartMs}ms")
+        workspace.update()
+        bridge.sendNotificationPermission(SessionNotifier.hasPermission(this))
+        pendingNotifClick?.let { (id, tag) ->
+            pendingNotifClick = null
+            bridge.sendNotificationClick(id, tag)
+        }
+        WearBridge.onWorkspaceConnected(this)
+        if (!SessionNotifier.hasPermission(this) && !notifPermissionAsked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifPermissionAsked = true
+            root.postDelayed({
+                if (!isDestroyed && !isFinishing && !SessionNotifier.hasPermission(this)) {
+                    requestNotificationPermission()
+                }
+            }, 1500L)
+        }
+    }
+    fun showSessionNotification(id: String, tag: String, title: String, body: String, important: Boolean) {
+        SessionNotifier.show(this, id, tag, title, body, important)
+    }
+    fun cancelSessionNotification(tag: String, id: String) {
+        SessionNotifier.cancel(this, tag, id)
+    }
+    fun requestNotificationPermission() {
+        if (SessionNotifier.hasPermission(this)) {
+            bridge.sendNotificationPermission(true)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+        }
+    }
     fun theme(top: Int, bottom: Int) = workspace.theme(top, bottom)
     fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
@@ -368,6 +495,9 @@ internal class MainActivity : Activity() {
         when (requestCode) {
             REQUEST_SCAN -> if (!lock.covered) pairing?.camera(results.firstOrNull() == PackageManager.PERMISSION_GRANTED)
             LinkBrowser.REQUEST_MEDIA -> browser.grantMedia()
+            REQUEST_NOTIFICATIONS -> bridge.sendNotificationPermission(
+                results.firstOrNull() == PackageManager.PERMISSION_GRANTED || SessionNotifier.hasPermission(this)
+            )
             else -> super.onRequestPermissionsResult(requestCode, permissions, results)
         }
     }
@@ -375,11 +505,12 @@ internal class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
-        windowJob = CoroutineScope(Dispatchers.Main.immediate).launch {
-            WindowInfoTracker.getOrCreate(this@MainActivity).windowLayoutInfo(this@MainActivity).collect { layout ->
-                feature = layout.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull()
-                render()
-            }
+        root.removeCallbacks(deferredStartInit)
+        if (deferredInitPosted) {
+            deferredStartInit.run()
+        } else {
+            deferredInitPosted = true
+            root.postDelayed(deferredStartInit, 400L)
         }
         if (!lock.covered && !resetting) resumeContent()
     }
@@ -399,11 +530,16 @@ internal class MainActivity : Activity() {
     override fun onStop() {
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
         root.removeCallbacks(reconnect)
+        root.removeCallbacks(deferredStartInit)
         windowJob?.cancel()
         windowJob = null
         pairing?.stopCamera()
+        backgroundedAtMs = SystemClock.elapsedRealtime()
         protect()
-        if (!resetting) browser.onPause()
+        if (!resetting && !browserPaused && !WearVoiceRelay.isActive) {
+            root.removeCallbacks(pauseBrowser)
+            root.postDelayed(pauseBrowser, BACKGROUND_PAUSE_DELAY_MS)
+        }
         CookieManager.getInstance().flush()
         super.onStop()
     }
@@ -434,6 +570,7 @@ internal class MainActivity : Activity() {
     override fun onBackPressed() = handleBack()
 
     override fun onDestroy() {
+        WearBridge.detach(this)
         root.removeCallbacks(timeout)
         dialog?.dismiss()
         pairing?.close()
@@ -447,5 +584,9 @@ internal class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    companion object { private const val REQUEST_SCAN = 1003 }
+    companion object {
+        private const val REQUEST_SCAN = 1003
+        private const val REQUEST_NOTIFICATIONS = 1004
+        private const val BACKGROUND_PAUSE_DELAY_MS = 180_000L
+    }
 }

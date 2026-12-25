@@ -61,10 +61,27 @@ internal class LinkSettings(private val host: MainActivity) : AppViews(host) {
         }
         val server = column(20).apply {
             item(card().apply {
+                item(text(R.string.watch_title, 18, primary, true))
+                val watchStatus = text(R.string.watch_checking, 14, secondary)
+                item(watchStatus, 6)
+                WearBridge.queryConnectedWatch(ctx) { name ->
+                    watchStatus.text = if (name != null) {
+                        ctx.getString(R.string.watch_connected, name)
+                    } else {
+                        string(R.string.watch_disconnected)
+                    }
+                }
+                item(button(R.string.watch_sync_now, plain = true) {
+                    if (host.bridge.workspaceReady) host.bridge.watchRefresh()
+                    else WearBridge.republishCached(ctx)
+                    host.toast(R.string.watch_synced)
+                }, 8)
+            })
+            item(card().apply {
                 item(text(R.string.link_server, 18, primary, true))
                 item(address, 14)
                 item(button(R.string.open_link, filled = true) { openLink() }, 12)
-            })
+            }, 16)
             item(button(R.string.reset_link, plain = true) {
                 host.confirm(R.string.reset_link, R.string.reset_confirm, R.string.reset) { host.resetLink() }
             }.apply { setTextColor(danger) }, 14)

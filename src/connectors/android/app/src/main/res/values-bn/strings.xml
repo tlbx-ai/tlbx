@@ -90,4 +90,10 @@
     <string name="download_started">ডাউনলোড শুরু হয়েছে</string>
     <string name="no_app_for_link">এই লিঙ্ক খোলার জন্য কোনো অ্যাপ নেই।</string>
     <string name="certificate_rejected">সার্ভারের সার্টিফিকেট প্রত্যাখ্যান করা হয়েছে।</string>
+    <string name="watch_title">Pixel Watch (Wear OS)</string>
+    <string name="watch_checking">ঘড়ির সংযোগ পরীক্ষা করা হচ্ছে…</string>
+    <string name="watch_connected">সংযুক্ত: %1$s</string>
+    <string name="watch_disconnected">কোনো যুক্ত Wear OS ঘড়ি পাওয়া যায়নি।</string>
+    <string name="watch_sync_now">এখনই ঘড়ি সিঙ্ক করুন</string>
+    <string name="watch_synced">ঘড়ির অবস্থা সিঙ্ক হয়েছে</string>
 </resources>

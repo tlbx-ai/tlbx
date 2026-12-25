@@ -2146,5 +2146,15 @@
   "workspace.saveProgress": "Capturing resume hints and closing sessions. Keep the computer running until this finishes.",
   "workspace.saved": "{count} sessions saved on {date}. Ready to restore, including after a reboot.",
   "workspace.title": "Save sessions for a restart",
-  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first."
+  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first.",
+  "sidebar.voiceRecordings": "Gravações de reuniões",
+  "recordings.title": "Gravações de reuniões",
+  "recordings.empty": "Nenhuma gravação de áudio ainda.",
+  "recordings.transcribe": "Transcrever",
+  "recordings.transcribing": "Transcrevendo…",
+  "recordings.copy": "Copiar",
+  "recordings.copied": "Copiado",
+  "recordings.sendToSession": "Enviar para sessão",
+  "recordings.delete": "Excluir",
+  "recordings.error": "Falha na transcrição."
 }

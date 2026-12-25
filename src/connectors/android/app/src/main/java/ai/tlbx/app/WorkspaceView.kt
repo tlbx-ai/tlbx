@@ -44,6 +44,10 @@ internal class WorkspaceView(private val host: MainActivity, private val root: F
         browser.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> update() }
     }
 
+    fun detach(browser: LinkBrowser) {
+        view.removeView(browser)
+    }
+
     fun show(managing: Boolean, visible: Boolean) {
         navigation.visible(managing)
         view.importantForAccessibility = if (visible) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO

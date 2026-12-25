@@ -92,4 +92,10 @@
     <string name="download_started">Download started</string>
     <string name="no_app_for_link">No app can open this link.</string>
     <string name="certificate_rejected">The server certificate was rejected.</string>
+    <string name="watch_title">Pixel Watch (Wear OS)</string>
+    <string name="watch_checking">Checking watch connection…</string>
+    <string name="watch_connected">Connected: %1$s</string>
+    <string name="watch_disconnected">No paired Wear OS watch detected.</string>
+    <string name="watch_sync_now">Sync watch now</string>
+    <string name="watch_synced">Watch state synced</string>
 </resources>

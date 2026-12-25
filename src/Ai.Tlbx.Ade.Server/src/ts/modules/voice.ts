@@ -12,6 +12,7 @@ import {
   finalizeToolGroup,
 } from './chat';
 import { processToolRequest } from './voiceTools';
+import { bindRecordingsEvents, refreshRecordingsCount } from './voiceRecordings';
 import { createLogger } from './logging';
 import { $voiceAvailable } from '../stores';
 import type { VoiceToolName } from '../types';
@@ -26,6 +27,27 @@ let transcriptRole = '';
 let transcriptText = '';
 let transcriptTimer: ReturnType<typeof setTimeout> | null = null;
 let toolQueue: Promise<void> = Promise.resolve();
+
+interface ExternalVoiceSink {
+  onAudio: (base64Pcm: string) => void;
+  onClearAudio: () => void;
+  onEvent: (event: Record<string, unknown>) => void;
+}
+
+let externalSink: ExternalVoiceSink | null = null;
+const pendingExternalConfirmations = new Map<string, (approved: boolean) => void>();
+
+declare global {
+  interface Window {
+    __tlbxWatchVoice?: {
+      start: (sink: ExternalVoiceSink, voice?: string) => Promise<boolean>;
+      pushAudio: (base64Pcm: string) => void;
+      confirmTool: (requestId: string, approved: boolean) => void;
+      stop: () => Promise<void>;
+      isActive: () => boolean;
+    };
+  }
+}
 const orchestrationTools = new Set<VoiceToolName>([
   'session_overview',
   'session_activity',
@@ -111,6 +133,31 @@ function isCurrentSocket(socket: WebSocket): boolean {
   return socket === ws && socket.readyState === WebSocket.OPEN;
 }
 
+function formatToolSummary(tool: string, args: Record<string, unknown>): string {
+  for (const key of ['justification', 'sessionId', 'command'] as const) {
+    const val = args[key];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return tool;
+}
+
+function requestExternalConfirmation(
+  sink: ExternalVoiceSink,
+  requestId: string,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    pendingExternalConfirmations.set(requestId, resolve);
+    sink.onEvent({
+      type: 'tool_confirm',
+      requestId,
+      tool,
+      summary: formatToolSummary(tool, args),
+    });
+  });
+}
+
 async function handleTool(event: VoiceEvent, socket: WebSocket): Promise<void> {
   if (!event.tool || !event.requestId || socket !== ws || socket.readyState !== WebSocket.OPEN)
     return;
@@ -126,9 +173,11 @@ async function handleTool(event: VoiceEvent, socket: WebSocket): Promise<void> {
     return;
   }
   const args = event.args ?? {};
-  const approved =
-    !event.requiresConfirmation ||
-    (await showToolConfirmation(event.tool, args, args.justification as string | undefined));
+  const approved = !event.requiresConfirmation
+    ? true
+    : externalSink
+      ? await requestExternalConfirmation(externalSink, event.requestId, event.tool, args)
+      : await showToolConfirmation(event.tool, args, args.justification as string | undefined);
   // Confirmation can outlive its conversation. Never execute after that connection has ended.
   if (!isCurrentSocket(socket)) return;
   addChatMessage({
@@ -174,18 +223,57 @@ function renderVoiceMessage(event: VoiceEvent): void {
   }
 }
 
+function handleReadyEvent(socket: WebSocket): void {
+  if (externalSink) {
+    starting = false;
+    setToggleRecording(true);
+    setVoiceStatus('Watch · GPT-Live 1.1');
+    externalSink.onEvent({ type: 'ready' });
+  } else {
+    void beginCapture(socket);
+  }
+}
+
+function handleTextEvent(event: VoiceEvent): void {
+  renderVoiceMessage(event);
+  if (event.role && event.content) {
+    externalSink?.onEvent({ type: event.type, role: event.role, content: event.content });
+  }
+}
+
 function onMessage(event: VoiceEvent, socket: WebSocket): void {
-  if (event.type === 'ready') void beginCapture(socket);
-  else if (event.type === 'status') setVoiceStatus(event.status ?? 'Working');
-  else if (event.type === 'transcript' || event.type === 'chat') renderVoiceMessage(event);
-  else if (event.type === 'clear_audio') void window.stopAudioPlayback?.();
-  else if (event.type === 'tool_request') {
-    toolQueue = toolQueue
-      .then(() => handleTool(event, socket))
-      .catch(() => {
-        if (socket === ws) void stopVoiceSession('Tool execution failed');
-      });
-  } else if (event.type === 'error') void stopVoiceSession(event.message ?? 'Voice error');
+  switch (event.type) {
+    case 'ready':
+      handleReadyEvent(socket);
+      break;
+    case 'status': {
+      const status = event.status ?? 'Working';
+      setVoiceStatus(status);
+      externalSink?.onEvent({ type: 'status', status });
+      break;
+    }
+    case 'transcript':
+    case 'chat':
+      handleTextEvent(event);
+      break;
+    case 'clear_audio':
+      if (externalSink) externalSink.onClearAudio();
+      else void window.stopAudioPlayback?.();
+      break;
+    case 'tool_request':
+      toolQueue = toolQueue
+        .then(() => handleTool(event, socket))
+        .catch(() => {
+          if (socket === ws) void stopVoiceSession('Tool execution failed');
+        });
+      break;
+    case 'error': {
+      const message = event.message ?? 'Voice error';
+      externalSink?.onEvent({ type: 'error', message });
+      void stopVoiceSession(message);
+      break;
+    }
+  }
 }
 
 async function beginCapture(socket: WebSocket): Promise<void> {
@@ -220,20 +308,45 @@ async function beginCapture(socket: WebSocket): Promise<void> {
   }
 }
 
-export async function startVoiceSession(): Promise<void> {
-  if (ws || starting) return;
-  starting = true;
-  const current = ++generation;
-  setVoiceStatus('Connecting…');
-  try {
-    if (!(await window.initAudioWithUserInteraction?.()))
-      throw new Error('Audio initialization failed');
-    if (current !== generation) return;
-    if (!(await refreshVoiceAvailability()))
-      throw new Error('Add an OpenAI key in AI & Voice settings');
-    if (current !== generation) return;
+async function ensureVoicePrerequisites(
+  current: number,
+  external: ExternalVoiceSink | undefined,
+): Promise<boolean> {
+  if (!external && !(await window.initAudioWithUserInteraction?.()))
+    throw new Error('Audio initialization failed');
+  if (current !== generation) return false;
+  if (!(await refreshVoiceAvailability()))
+    throw new Error('Add an OpenAI key in AI & Voice settings');
+  if (current !== generation) return false;
+  if (!external) {
     await requireNativeAudioConsent(voiceWorkerProvider);
-    if (current !== generation) return;
+    if (current !== generation) return false;
+  }
+  return true;
+}
+
+function resolveSelectedVoice(overrideVoice?: string): string {
+  return (
+    overrideVoice ||
+    (document.getElementById('voice-select') as HTMLSelectElement | null)?.value ||
+    'marin'
+  );
+}
+
+export async function startVoiceSession(
+  external?: ExternalVoiceSink,
+  overrideVoice?: string,
+): Promise<boolean> {
+  if (ws || starting) {
+    if (external) await stopVoiceSession('Switching to Watch');
+    else return false;
+  }
+  starting = true;
+  externalSink = external ?? null;
+  const current = ++generation;
+  setVoiceStatus(external ? 'Watch connecting…' : 'Connecting…');
+  try {
+    if (!(await ensureVoicePrerequisites(current, external))) return false;
     const socket = new WebSocket(
       `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/voice`,
     );
@@ -245,17 +358,18 @@ export async function startVoiceSession(): Promise<void> {
     }, 30000);
     socket.onopen = () => {
       if (socket !== ws) return;
-      showChatPanel();
-      const voice =
-        (document.getElementById('voice-select') as HTMLSelectElement | null)?.value || 'marin';
-      socket.send(JSON.stringify({ type: 'start', voice }));
+      if (!externalSink) showChatPanel();
+      socket.send(JSON.stringify({ type: 'start', voice: resolveSelectedVoice(overrideVoice) }));
     };
     socket.onmessage = (message: MessageEvent<string | ArrayBuffer>) => {
       if (socket !== ws) return;
       if (message.data instanceof ArrayBuffer) {
+        const bytes = new Uint8Array(message.data);
         let binary = '';
-        for (const byte of new Uint8Array(message.data)) binary += String.fromCharCode(byte);
-        void window.playAudio?.(btoa(binary), 24000);
+        for (const byte of bytes) binary += String.fromCharCode(byte);
+        const b64 = btoa(binary);
+        if (externalSink) externalSink.onAudio(b64);
+        else void window.playAudio?.(b64, 24000);
       } else {
         try {
           onMessage(JSON.parse(message.data) as VoiceEvent, socket);
@@ -272,21 +386,34 @@ export async function startVoiceSession(): Promise<void> {
       clearTimeout(timeout);
       if (socket === ws) void stopVoiceSession('Connection failed · check AI & Voice settings');
     };
+    return true;
   } catch (error) {
-    if (current === generation)
-      await stopVoiceSession(error instanceof Error ? error.message : 'Connection failed');
+    if (current === generation) {
+      const msg = error instanceof Error ? error.message : 'Connection failed';
+      externalSink?.onEvent({ type: 'error', message: msg });
+      await stopVoiceSession(msg);
+    }
+    return false;
   }
 }
 
 export async function stopVoiceSession(status = 'Ready'): Promise<void> {
   generation++;
   starting = false;
+  const sink = externalSink;
+  externalSink = null;
+  for (const resolve of pendingExternalConfirmations.values()) resolve(false);
+  pendingExternalConfirmations.clear();
   const socket = ws;
   ws = null;
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'stop' }));
   socket?.close();
-  await window.stopRecording?.();
-  await window.stopAudioPlayback?.();
+  if (!sink) {
+    await window.stopRecording?.();
+    await window.stopAudioPlayback?.();
+  } else {
+    sink.onEvent({ type: 'stopped', status });
+  }
   flushTranscript();
   finalizeToolGroup();
   setToggleRecording(false);
@@ -299,6 +426,27 @@ export function bindVoiceEvents(): void {
     else void startVoiceSession();
   });
   document.getElementById('btn-voice-chat')?.addEventListener('click', toggleChatPanel);
+  bindRecordingsEvents();
+  window.__tlbxWatchVoice = {
+    start: (sink, voice) => startVoiceSession(sink, voice),
+    pushAudio: (base64Pcm) => {
+      if (!externalSink || !ws || ws.readyState !== WebSocket.OPEN || !base64Pcm) return;
+      if (ws.bufferedAmount > 1024 * 1024) return;
+      const raw = atob(base64Pcm);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      ws.send(bytes);
+    },
+    confirmTool: (requestId, approved) => {
+      const resolve = pendingExternalConfirmations.get(requestId);
+      if (resolve) {
+        pendingExternalConfirmations.delete(requestId);
+        resolve(approved);
+      }
+    },
+    stop: () => stopVoiceSession('Ready'),
+    isActive: () => externalSink !== null && (ws !== null || starting),
+  };
   window.addEventListener(REVOKE_NATIVE_AI_CONSENT, () => {
     if (ws || starting) void stopVoiceSession();
   });
@@ -311,6 +459,7 @@ export async function initVoiceControls(): Promise<void> {
   try {
     await refreshVoiceAvailability();
     await populateMicDropdownPassive();
+    void refreshRecordingsCount();
   } catch (error) {
     log.warn(() => `Voice controls initialization failed: ${String(error)}`);
     setVoiceStatus('Voice controls unavailable');

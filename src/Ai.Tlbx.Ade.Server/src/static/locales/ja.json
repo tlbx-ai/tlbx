@@ -2146,5 +2146,15 @@
   "workspace.saveProgress": "Capturing resume hints and closing sessions. Keep the computer running until this finishes.",
   "workspace.saved": "{count} sessions saved on {date}. Ready to restore, including after a reboot.",
   "workspace.title": "Save sessions for a restart",
-  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first."
+  "workspace.unsupported": "Cannot safely save these running sessions yet: {sessions}. Finish or close them first.",
+  "sidebar.voiceRecordings": "会議録音",
+  "recordings.title": "会議録音",
+  "recordings.empty": "音声録音はまだありません。",
+  "recordings.transcribe": "文字起こし",
+  "recordings.transcribing": "文字起こし中…",
+  "recordings.copy": "コピー",
+  "recordings.copied": "コピーしました",
+  "recordings.sendToSession": "セッションへ送信",
+  "recordings.delete": "削除",
+  "recordings.error": "文字起こしに失敗しました。"
 }
