@@ -383,16 +383,16 @@ public sealed class BuildProtocolTests
         // Clean staging of the rejected tampered pair so the valid retry below only stages valid pairs.
         Directory.Delete(Path.Combine(f.Root, "staging", release.Tag), recursive: true);
 
-        // Pass 2: upload win-x64 + osx-arm64 and reject metadata/asset mutations while allowing pure append.
+        // Pass 2: upload win-x64 + osx-arm64 and reject commit/asset mutations while allowing pure append with updated platform availability notes.
         foreach (var asset in winX64.Concat(macArm64)) Assert.Equal(HttpStatusCode.Created, (await f.Upload(release, asset)).StatusCode);
-        var combined = f.Publication(linuxX64.Concat(winX64).Concat(macArm64));
-        Assert.Equal(HttpStatusCode.Conflict, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", combined with { ReleaseNotes = "mutated" })).StatusCode);
+        var combined = f.Publication(linuxX64.Concat(winX64).Concat(macArm64)) with { ReleaseNotes = "Release notes\n\n## Platform availability\nAvailable: linux-x64, osx-arm64, win-x64." };
         Assert.Equal(HttpStatusCode.Conflict, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", combined with { SourceCommit = new string('b', 40) })).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", f.Publication(winX64.Concat(macArm64)))).StatusCode);
 
-        // Pure append succeeds atomically and serves all 3 platforms.
+        // Pure append succeeds atomically, updates platform availability notes, and serves all 3 platforms; notes-only mutation afterwards is still rejected.
         Assert.Equal(HttpStatusCode.Created, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", combined)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", combined)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await f.Client.PostAsJsonAsync($"/api/v1/releases/{release.Tag}/publish", combined with { ReleaseNotes = "changed-without-new-platform" })).StatusCode);
 
         using var catalog = JsonDocument.Parse(await f.Client.GetStringAsync("/v1/channels/main/releases.json"));
         var names = catalog.RootElement[0].GetProperty("assets").EnumerateArray().Select(a => a.GetProperty("name").GetString()).ToArray();

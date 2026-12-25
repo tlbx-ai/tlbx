@@ -118,8 +118,7 @@ public sealed class ReleaseStore : IDisposable
             {
                 if (JsonSerializer.Serialize(completed.Publication, Json) == JsonSerializer.Serialize(normalized, Json))
                     return true;
-                if (!string.Equals(completed.Publication.SourceCommit, normalized.SourceCommit, StringComparison.Ordinal)
-                    || !string.Equals(completed.Publication.ReleaseNotes, normalized.ReleaseNotes, StringComparison.Ordinal))
+                if (!string.Equals(completed.Publication.SourceCommit, normalized.SourceCommit, StringComparison.Ordinal))
                     throw new BuildProtocolException(409, "Published releases are immutable");
                 var publishedByName = completed.Publication.Assets.ToDictionary(a => a.Name, StringComparer.Ordinal);
                 var publishedRids = completed.Publication.Assets.Select(a => AssetNames.Rid(a.Name)).ToHashSet(StringComparer.Ordinal);
