@@ -13,6 +13,7 @@ import {
 } from './chat';
 import { processToolRequest } from './voiceTools';
 import { bindRecordingsEvents, refreshRecordingsCount } from './voiceRecordings';
+import { openVoiceKeySetupModal, type VoiceVaultEntryMeta } from './voiceKeySetup';
 import { requestSelectSession } from './comms/stateChannel';
 import { createLogger } from './logging';
 import { $voiceAvailable } from '../stores';
@@ -25,6 +26,8 @@ let starting = false;
 let activeVoiceProvider = 'google';
 let activeVoiceModelLabel = 'Gemini 4 Live';
 let voiceWorkerProvider = 'google';
+let missingKeyProvider: string | null = null;
+let latestVaultEntries: VoiceVaultEntryMeta[] = [];
 let generation = 0;
 let transcriptRole = '';
 let transcriptText = '';
@@ -62,15 +65,14 @@ const orchestrationTools = new Set<VoiceToolName>([
   'close_session',
 ]);
 
-function syncVoiceSelectOptions(provider: string, voices: string[]): void {
+function syncVoiceSelectOptions(voices: string[]): void {
   const select = document.getElementById('voice-select') as HTMLSelectElement | null;
   if (!select || voices.length === 0) return;
   const previous = select.value;
-  const suffix = provider === 'google' ? ' · Gemini 4 Live' : ' · GPT-Live 1.1';
   select.replaceChildren(
-    ...voices.map((v, idx) => {
+    ...voices.map((v) => {
       const label = v.charAt(0).toUpperCase() + v.slice(1);
-      return new Option(idx === 0 ? `${label}${suffix}` : label, v);
+      return new Option(label, v);
     }),
   );
   if (voices.includes(previous)) {
@@ -82,6 +84,7 @@ function syncVoiceSelectOptions(provider: string, voices: string[]): void {
 
 interface VoiceAvailabilityResponse {
   providers: { id: string; configured: boolean }[];
+  vaultEntries?: VoiceVaultEntryMeta[];
   voiceProvider?: string;
   voiceProviders?: { id: string; voices?: string[] }[];
   workerModel?: string;
@@ -90,6 +93,7 @@ interface VoiceAvailabilityResponse {
 
 function evaluateOpenAiVoiceAvailability(data: VoiceAvailabilityResponse): {
   available: boolean;
+  missingProvider: string | null;
   status: string;
 } {
   const hasOpenAi = data.providers.some((p) => p.id === 'openai' && p.configured);
@@ -98,12 +102,21 @@ function evaluateOpenAiVoiceAvailability(data: VoiceAvailabilityResponse): {
   const hasWorkerKey =
     !workerProvider || data.providers.some((p) => p.id === workerProvider && p.configured);
   const available = hasOpenAi && hasWorkerKey;
+  const missingProvider = !hasOpenAi ? 'openai' : !hasWorkerKey ? workerProvider : null;
   const status = available
     ? 'Ready · GPT-Live 1.1'
     : !hasOpenAi
-      ? 'Add an OpenAI key in AI & Voice settings'
-      : `Add a ${workerProvider} key in AI & Voice settings`;
-  return { available, status };
+      ? 'OpenAI key missing — click Start to link from Secrets'
+      : `${workerProvider} key missing — click Start to link from Secrets`;
+  return { available, missingProvider, status };
+}
+
+function updateToggleNeedsKeyState(needsKey: boolean): void {
+  const toggleBtn = document.getElementById('btn-voice-toggle');
+  if (!toggleBtn) return;
+  toggleBtn.classList.toggle('needs-key', needsKey);
+  const statusEl = document.getElementById('voice-status');
+  statusEl?.classList.toggle('needs-key', needsKey);
 }
 
 export async function refreshVoiceAvailability(): Promise<boolean> {
@@ -111,12 +124,13 @@ export async function refreshVoiceAvailability(): Promise<boolean> {
     const response = await fetch('/api/ai/settings');
     if (!response.ok) throw new Error('Could not read AI settings');
     const data = (await response.json()) as VoiceAvailabilityResponse;
+    latestVaultEntries = data.vaultEntries ?? [];
     const voiceProvider = data.voiceProvider === 'openai' ? 'openai' : 'google';
     activeVoiceProvider = voiceProvider;
     activeVoiceModelLabel = voiceProvider === 'google' ? 'Gemini 4 Live' : 'GPT-Live 1.1';
     const voiceList = data.voiceProviders?.find((vp) => vp.id === voiceProvider)?.voices;
     if (voiceList && voiceList.length > 0) {
-      syncVoiceSelectOptions(voiceProvider, voiceList);
+      syncVoiceSelectOptions(voiceList);
     }
 
     const result =
@@ -126,18 +140,23 @@ export async function refreshVoiceAvailability(): Promise<boolean> {
             voiceWorkerProvider = 'google';
             return {
               available: hasGoogle,
+              missingProvider: hasGoogle ? null : 'google',
               status: hasGoogle
                 ? 'Ready · Gemini 4 Live'
-                : 'Add a Google AI Studio key in AI & Voice settings',
+                : 'Google AI Studio key missing — click Start to link from Secrets',
             };
           })()
         : evaluateOpenAiVoiceAvailability(data);
 
+    missingKeyProvider = result.missingProvider;
     $voiceAvailable.set(result.available);
+    updateToggleNeedsKeyState(!result.available);
     if (!ws) setVoiceStatus(result.status);
     return result.available;
   } catch {
+    missingKeyProvider = null;
     $voiceAvailable.set(false);
+    updateToggleNeedsKeyState(false);
     setVoiceStatus('AI settings unavailable');
     return false;
   }
@@ -514,10 +533,40 @@ export async function stopVoiceSession(status = 'Ready'): Promise<void> {
   setVoiceStatus(status);
 }
 
+async function promptMissingVoiceKeyIfNeeded(): Promise<boolean> {
+  const ok = await refreshVoiceAvailability();
+  if (ok) return true;
+  if (missingKeyProvider) {
+    openVoiceKeySetupModal({
+      provider: missingKeyProvider,
+      engineLabel: activeVoiceModelLabel,
+      vaultEntries: latestVaultEntries,
+      onConfigured: async () => {
+        if (await refreshVoiceAvailability()) {
+          await startVoiceSession();
+        }
+      },
+    });
+  }
+  return false;
+}
+
 export function bindVoiceEvents(): void {
   document.getElementById('btn-voice-toggle')?.addEventListener('click', () => {
-    if (ws || starting) void stopVoiceSession();
-    else void startVoiceSession();
+    if (ws || starting) {
+      void stopVoiceSession();
+      return;
+    }
+    void (async () => {
+      if (await promptMissingVoiceKeyIfNeeded()) {
+        await startVoiceSession();
+      }
+    })();
+  });
+  document.getElementById('voice-status')?.addEventListener('click', () => {
+    if (!ws && !starting && missingKeyProvider) {
+      void promptMissingVoiceKeyIfNeeded();
+    }
   });
   document.getElementById('btn-voice-chat')?.addEventListener('click', toggleChatPanel);
   bindRecordingsEvents();

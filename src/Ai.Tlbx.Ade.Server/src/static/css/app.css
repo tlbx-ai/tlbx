@@ -11809,28 +11809,58 @@ body.shared-session-mode .session-tab-bar {
 
 .voice-controls {
   display: flex;
-  gap: 8px;
-  padding: 4px 0;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0 4px;
 }
 
 .voice-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border: none;
-  background-color: var(--btn-secondary);
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-input);
   color: var(--text-primary);
-  border-radius: var(--radius-md);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   transition:
     background-color 0.15s,
+    border-color 0.15s,
     color 0.15s;
+}
+
+.voice-btn-primary {
+  flex: 1 1 auto;
+  min-width: 0;
+  background-color: color-mix(in srgb, var(--accent-blue) 18%, var(--bg-input));
+  border-color: color-mix(in srgb, var(--accent-blue) 45%, var(--border-subtle));
+  color: var(--text-primary);
+}
+
+.voice-btn-primary:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--accent-blue) 28%, var(--bg-input));
+  border-color: var(--accent-blue);
+}
+
+.voice-btn-primary.needs-key {
+  background-color: color-mix(in srgb, var(--accent-yellow, #f0b429) 14%, var(--bg-input));
+  border-color: color-mix(in srgb, var(--accent-yellow, #f0b429) 45%, var(--border-subtle));
+}
+
+.voice-btn-icon {
+  flex: 0 0 30px;
+  width: 30px;
+  padding: 0;
 }
 
 .voice-btn:hover:not(:disabled) {
   background-color: var(--btn-secondary-hover);
+  border-color: var(--border-color);
 }
 
 .voice-btn:disabled {
@@ -11840,11 +11870,13 @@ body.shared-session-mode .session-tab-bar {
 
 .voice-btn.active {
   background-color: var(--accent-green);
+  border-color: var(--accent-green);
   color: var(--bg-primary);
 }
 
 .voice-btn.recording {
   background-color: var(--accent-red);
+  border-color: var(--accent-red);
   color: var(--bg-primary);
   animation: voice-pulse 1.5s ease-in-out infinite;
 }
@@ -11855,38 +11887,170 @@ body.shared-session-mode .session-tab-bar {
     opacity: 1;
   }
   50% {
-    opacity: 0.7;
+    opacity: 0.78;
   }
 }
 
 .voice-btn .icon,
 .voice-btn [class^='midFont-'],
 .voice-btn [class*=' midFont-'] {
-  font-size: var(--fs-lg);
+  font-size: var(--fs-md);
 }
 
-.voice-btn.hidden {
+.voice-btn.hidden,
+.voice-btn .hidden {
   display: none;
 }
 
 .voice-btn-recordings {
-  position: relative;
+  flex: 0 0 auto;
+  min-width: 30px;
+  padding: 0 8px;
+  gap: 5px;
 }
 
 .voice-recordings-badge {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
   border-radius: 999px;
-  background-color: var(--accent-red);
-  color: var(--bg-primary);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 15px;
+  background-color: color-mix(in srgb, var(--accent-blue) 28%, var(--bg-secondary));
+  color: var(--text-primary);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.voice-key-setup-dialog {
+  width: min(500px, 100%);
+}
+
+.voice-key-setup-subtitle {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.voice-key-setup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+
+.voice-key-setup-error {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent-red) 55%, transparent);
+  background: color-mix(in srgb, var(--accent-red) 12%, var(--bg-secondary));
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.voice-key-setup-error.hidden {
+  display: none;
+}
+
+.voice-key-setup-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.voice-key-setup-search,
+.voice-key-setup-input {
+  width: 100%;
+  height: 32px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  box-sizing: border-box;
+}
+
+.voice-key-setup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.voice-key-setup-empty {
+  padding: 12px;
+  border-radius: 6px;
+  border: 1px dashed var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
   text-align: center;
+}
+
+.voice-key-setup-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+.voice-key-setup-item.suggested {
+  border-color: color-mix(in srgb, var(--accent-blue) 45%, var(--border-subtle));
+}
+
+.voice-key-setup-item-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.voice-key-setup-item-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-key-setup-item-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-key-setup-divider {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-align: center;
+  padding-top: 2px;
+}
+
+.voice-key-setup-paste-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.voice-key-setup-paste-row .voice-key-setup-input {
+  flex: 1 1 auto;
+}
+
+.voice-key-setup-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .voice-recordings-badge.hidden,
@@ -12029,6 +12193,13 @@ body.shared-session-mode .session-tab-bar {
   padding: 2px 0;
 }
 
+.voice-status.needs-key {
+  color: var(--accent-yellow, #f0b429);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* Voice Settings Controls */
 .voice-settings {
   display: flex;
@@ -12062,7 +12233,7 @@ body.shared-session-mode .session-tab-bar {
   border: 1px solid var(--btn-secondary);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  max-width: 120px;
+  max-width: 150px;
 }
 
 .voice-select:hover {

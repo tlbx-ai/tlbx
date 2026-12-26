@@ -250,6 +250,8 @@ public sealed class AiProviderSettings(
             array.Add(new JsonObject
             {
                 ["name"] = info.Name,
+                ["description"] = info.Description,
+                ["tags"] = new JsonArray(info.Tags.Select(t => (JsonNode)JsonValue.Create(t)!).ToArray()),
                 ["fields"] = new JsonArray(textFields.Select(f => (JsonNode)JsonValue.Create(f)!).ToArray())
             });
         }
