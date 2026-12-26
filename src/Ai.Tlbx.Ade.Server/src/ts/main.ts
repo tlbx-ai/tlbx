@@ -147,6 +147,11 @@ import {
   showAppServerControlDebugScenario,
 } from './modules/agentView';
 import { initDesktopTabs } from './modules/sidebar/desktop';
+import type { CloudSessionLaunchEventDetail } from './modules/sidebar/cloudDeviceActions';
+import {
+  linkLocalSessionToCloudSession,
+  refreshSidebarCloudDevices,
+} from './modules/sidebar/cloudDevicesState';
 import {
   activateMobileTab,
   bindMobileActionsMenu,
@@ -1125,9 +1130,49 @@ function clickActiveSessionTabBarControl(selector: string): void {
   getActiveSessionTabBar()?.querySelector<HTMLButtonElement>(selector)?.click();
 }
 
+async function launchCloudTerminalSession(detail: CloudSessionLaunchEventDetail): Promise<void> {
+  const { launch } = detail;
+  let dimensions: { cols: number; rows: number };
+  try {
+    [dimensions] = await Promise.all([resolveNewSessionDimensions(), waitForApiReachability()]);
+  } catch (error: unknown) {
+    showSessionLaunchFailure(error);
+    return;
+  }
+
+  closeSidebar();
+  try {
+    const cwd = launch.workingDirectory?.trim();
+    const { data, response } = await apiCreateSession({
+      cols: dimensions.cols,
+      rows: dimensions.rows,
+      shell: resolveLauncherShell(),
+      ...(cwd ? { workingDirectory: cwd } : {}),
+      name: launch.name,
+      topic: launch.topic,
+      launchCommand: launch.launchCommand,
+    });
+    if (!response.ok || !data) {
+      throw new Error(`Failed to create cloud terminal session (HTTP ${String(response.status)})`);
+    }
+    setSession(data);
+    newlyCreatedSessions.add(data.id);
+    selectSession(data.id, { userInitiated: true });
+    await linkLocalSessionToCloudSession(launch.session.id, data.id);
+    void refreshSidebarCloudDevices();
+  } catch (error: unknown) {
+    log.error(() => `Failed to launch cloud session: ${String(error)}`);
+    showSessionLaunchFailure(error);
+  }
+}
+
 function bindEvents(): void {
   document.addEventListener('tlbx-new-session-on-device', (event) => {
     void createSession(undefined, (event as CustomEvent<string>).detail);
+  });
+  document.addEventListener('tlbx-launch-cloud-session', (event) => {
+    const detail = (event as CustomEvent<CloudSessionLaunchEventDetail | undefined>).detail;
+    if (detail) void launchCloudTerminalSession(detail);
   });
   bindClick('btn-new-session', () => {
     void createSession();

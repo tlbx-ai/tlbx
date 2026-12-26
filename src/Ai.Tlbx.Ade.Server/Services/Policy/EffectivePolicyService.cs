@@ -164,6 +164,16 @@ public sealed class EffectivePolicyService
             return PolicyDecision.Allow;
         }
 
+        // Cloud device endpoints (subscription CLI cloud sessions)
+        if (MatchesPrefix(path, "/api/cloud"))
+        {
+            if (IsAirGapped)
+            {
+                return PolicyDecision.Deny("network.egressMode", "Cloud devices are disabled by air-gapped organization policy.");
+            }
+            return PolicyDecision.Allow;
+        }
+
         // Voice / AI provider endpoints
         if (MatchesPrefix(path, "/api/voice") || MatchesPrefix(path, "/ws/voice"))
         {

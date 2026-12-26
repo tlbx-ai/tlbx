@@ -7604,6 +7604,7 @@
           "showBookmarks",
           "allowAdHocSessionBookmarks",
           "showSidebarSessionFilter",
+          "showCloudDevices",
           "worktreeRootDirectory",
           "tmuxCompatibility",
           "managerBarEnabled",
@@ -7901,6 +7902,9 @@
             "type": "boolean"
           },
           "showSidebarSessionFilter": {
+            "type": "boolean"
+          },
+          "showCloudDevices": {
             "type": "boolean"
           },
           "worktreeRootDirectory": {

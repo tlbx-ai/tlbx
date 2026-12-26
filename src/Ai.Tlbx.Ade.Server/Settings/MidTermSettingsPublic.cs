@@ -91,6 +91,7 @@ public sealed partial class MidTermSettingsPublic
     public bool ShowBookmarks { get; set; } = true;
     public bool AllowAdHocSessionBookmarks { get; set; } = true;
     public bool ShowSidebarSessionFilter { get; set; } = false;
+    public bool ShowCloudDevices { get; set; } = true;
     public string WorktreeRootDirectory { get; set; } = "";
     public bool TmuxCompatibility { get; set; } = true;
     public bool ManagerBarEnabled { get; set; } = true;

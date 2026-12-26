@@ -508,6 +508,7 @@ public class Program
         Services.Secrets.SecretPromptEndpoints.Map(app);
         AuthEndpoints.MapAuthEndpoints(app, settingsService, authService);
         Services.Connect.ConnectEndpoints.MapConnectEndpoints(app);
+        Services.Cloud.CloudDeviceEndpoints.MapCloudDeviceEndpoints(app);
         Services.Voice.VoiceEndpoints.MapVoiceEndpoints(app, settingsService);
         SecurityEndpoints.MapSecurityEndpoints(app, securityStatusService, apiKeyService);
         PolicyEndpoints.MapPolicyEndpoints(app);
