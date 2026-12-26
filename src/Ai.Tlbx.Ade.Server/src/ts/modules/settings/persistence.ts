@@ -1710,7 +1710,7 @@ export function bindDevModeToggle(): void {
       const updated = { ...settings, devMode: newDevMode };
       $currentSettings.set(updated);
       setDevMode(newDevMode);
-      updateSettings(updated as Parameters<typeof updateSettings>[0]).catch(() => {});
+      updateSettings(updated).catch(() => {});
       const envRow = document.getElementById('dev-environment-row');
       const envEl = document.getElementById('dev-environment-name');
       if (envRow && envEl) {
