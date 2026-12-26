@@ -31040,17 +31040,6 @@ button.tree-expand {
   line-height: 1.2;
 }
 
-.sidebar-cloud-heading {
-  display: flex;
-  align-items: center;
-}
-
-.sidebar-cloud-heading .sidebar-cloud-header {
-  flex: 1 1 auto;
-  min-width: 0;
-  width: auto;
-}
-
 .sidebar-cloud-icon {
   flex: 0 0 auto;
   width: 12px;
@@ -31081,57 +31070,20 @@ button.tree-expand {
 
 .sidebar-cloud-badge {
   flex: 0 0 auto;
-  padding: 1px 4px;
-  border: 1px solid color-mix(in srgb, var(--accent-blue) 38%, transparent);
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--sidebar-readable-text-color) 18%, transparent);
   border-radius: 3px;
-  background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
-  color: var(--sidebar-readable-text-color);
-  font-size: 0.59rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  line-height: 1.2;
-}
-
-.sidebar-cloud-count {
-  flex: 0 0 auto;
-  margin-left: auto;
+  background: color-mix(in srgb, var(--bg-sidebar-opaque, var(--bg-sidebar)) 62%, transparent);
   color: var(--sidebar-readable-muted-text-color);
-  font-size: 0.65rem;
+  text-shadow: var(--sidebar-readable-text-shadow);
+  font-size: 0.62rem;
   font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.25;
 }
 
-.sidebar-cloud-count[hidden],
-.sidebar-cloud-add-btn[hidden],
-.sidebar-cloud-empty[hidden],
-.sidebar-cloud-session-sub[hidden],
-.sidebar-cloud-action-link[hidden] {
+.sidebar-cloud-session-sub[hidden] {
   display: none;
-}
-
-.sidebar-cloud-add-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  background: color-mix(in srgb, var(--bg-sidebar-opaque, var(--bg-sidebar)) 48%, transparent);
-  color: var(--sidebar-readable-muted-text-color);
-  font-size: 0.85rem;
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.sidebar-cloud-add-btn:hover {
-  background: color-mix(
-    in srgb,
-    var(--bg-sidebar-opaque, var(--bg-sidebar)) 64%,
-    var(--sidebar-readable-text-color) 8%
-  );
-  color: var(--sidebar-readable-text-color);
 }
 
 .sidebar-cloud-session {
@@ -31235,33 +31187,45 @@ button.tree-expand {
   color: var(--sidebar-readable-text-color);
 }
 
-.sidebar-cloud-empty {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 4px 8px 6px 20px;
-  color: var(--sidebar-readable-muted-text-color);
-  font-size: 0.67rem;
+.sl-target-cloud-tag {
+  margin-left: 4px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, currentcolor 26%, transparent);
+  border-radius: 3px;
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  opacity: 0.85;
 }
 
-.sidebar-cloud-empty-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.sl-cloud-launch-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
 }
 
-.sidebar-cloud-action-link {
-  padding: 2px 6px;
-  border: 1px solid color-mix(in srgb, var(--sidebar-readable-text-color) 20%, transparent);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--sidebar-readable-text-color);
-  font-size: 0.65rem;
-  cursor: pointer;
+.sl-cloud-input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-input, var(--bg-secondary));
+  color: var(--text-primary);
+  font-size: 0.78rem;
 }
 
-.sidebar-cloud-action-link:hover {
-  background: color-mix(in srgb, var(--sidebar-readable-text-color) 10%, transparent);
+.sl-cloud-input:focus {
+  outline: none;
+  border-color: var(--accent-blue);
+}
+
+@media (max-width: 640px) {
+  .sl-cloud-launch-bar {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .cloud-modal-form .modal-body {

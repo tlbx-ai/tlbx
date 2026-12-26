@@ -8,6 +8,8 @@ import {
   normalizeHistoryAppServerControlProfile,
 } from '../history/launchMode';
 import type { LauncherSurfaceMode } from './launcherCache';
+import type { SidebarCloudDevice } from '../sidebar/cloudDevicesState';
+import { getCloudEnvironmentFieldMeta } from '../sidebar/cloudDeviceActions';
 
 export interface LauncherRenderProviderDef {
   provider: string;
@@ -227,6 +229,48 @@ export function buildBookmarksPaneHtml(
     .join('');
 
   return `${heading}<div class="sl-bookmarks-list">${rows}</div>`;
+}
+
+export function buildCloudLaunchBarHtml(args: {
+  device: SidebarCloudDevice;
+  promptValue: string;
+  environmentValue: string;
+}): string {
+  const { device, promptValue, environmentValue } = args;
+  const envMeta = getCloudEnvironmentFieldMeta(device.id);
+  const envListId = `sl-cloud-envs-${device.id}`;
+  const envOptions = (device.environments ?? [])
+    .map(
+      (env) =>
+        `<option value="${escapeHtml(env.id)}">${escapeHtml(env.repoFullName ? `${env.label} (${env.repoFullName})` : env.label)}</option>`,
+    )
+    .join('');
+  const datalistHtml = envOptions ? `<datalist id="${envListId}">${envOptions}</datalist>` : '';
+
+  return `
+    <div class="sl-cloud-launch-bar" data-cloud-bar-provider="${escapeHtml(device.id)}">
+      <input
+        type="text"
+        class="sl-cloud-input sl-cloud-input-prompt"
+        data-cloud-input="prompt"
+        value="${escapeHtml(promptValue)}"
+        placeholder="${escapeHtml(t('cloudDevices.promptPlaceholder'))}"
+        aria-label="${escapeHtml(t('cloudDevices.promptLabel'))}"
+        autocomplete="off"
+      />
+      <input
+        type="text"
+        class="sl-cloud-input sl-cloud-input-env"
+        data-cloud-input="environment"
+        value="${escapeHtml(environmentValue)}"
+        placeholder="${escapeHtml(envMeta.placeholder)}"
+        aria-label="${escapeHtml(envMeta.label)}"
+        ${envOptions ? `list="${envListId}"` : ''}
+        autocomplete="off"
+      />
+      ${datalistHtml}
+    </div>
+  `;
 }
 
 export function formatPrimaryLaunchLabel(

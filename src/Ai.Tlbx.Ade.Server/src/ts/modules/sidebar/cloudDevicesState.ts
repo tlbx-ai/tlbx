@@ -1,5 +1,11 @@
 export type CloudLaunchAction = 'create' | 'attach' | 'teleport' | 'browse';
 
+export interface SidebarCloudEnvironment {
+  id: string;
+  label: string;
+  repoFullName?: string | null;
+}
+
 export interface SidebarCloudSession {
   id: string;
   providerId: string;
@@ -28,6 +34,7 @@ export interface SidebarCloudDevice {
   supportsBrowse: boolean;
   supportsLiveList: boolean;
   discoveryNote?: string | null;
+  environments?: SidebarCloudEnvironment[];
   sessions: SidebarCloudSession[];
 }
 
@@ -113,13 +120,17 @@ export function expandSidebarCloudDevice(deviceId: string): void {
 
 export function toggleSidebarCloudDevice(deviceId: string): void {
   if (!deviceId) return;
-  if (expandedDevices.has(deviceId)) {
-    expandedDevices.delete(deviceId);
-  } else {
+  const expanding = !expandedDevices.has(deviceId);
+  if (expanding) {
     expandedDevices.add(deviceId);
+  } else {
+    expandedDevices.delete(deviceId);
   }
   saveExpandedDevices();
   onChangeCallback?.();
+  if (expanding) {
+    void refreshSidebarCloudDevices(true);
+  }
 }
 
 function applyFetchedCloudDevices(data: CloudDevicesApiResponse): void {
@@ -171,6 +182,11 @@ export async function refreshSidebarCloudDevices(force = false): Promise<void> {
       failureBackoffUntil = Date.now() + FAILURE_BACKOFF_MS;
     }
   }
+}
+
+export async function fetchOnlineCloudDevices(force = false): Promise<SidebarCloudDevice[]> {
+  await refreshSidebarCloudDevices(force);
+  return getSidebarCloudDevices().filter((device) => device.online && device.supportsCreate);
 }
 
 export function initSidebarCloudDevices(onChange: () => void): void {

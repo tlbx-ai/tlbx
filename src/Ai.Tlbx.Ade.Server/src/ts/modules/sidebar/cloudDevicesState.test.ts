@@ -95,6 +95,15 @@ describe('cloudDevicesState', () => {
 
     toggleSidebarCloudDevice('anthropic');
     expect(isSidebarCloudDeviceExpanded('anthropic')).toBe(false);
+
+    // Expanding a cloud device automatically triggers a forced refresh (auto-discovery).
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    toggleSidebarCloudDevice('openai');
+    expect(isSidebarCloudDeviceExpanded('openai')).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/cloud/devices?refresh=true',
+      expect.objectContaining({ cache: 'no-store' }),
+    );
   });
 
   it('clears devices when disabled by air-gapped policy (HTTP 403)', async () => {

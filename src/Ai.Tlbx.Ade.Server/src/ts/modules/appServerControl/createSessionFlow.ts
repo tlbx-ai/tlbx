@@ -12,6 +12,7 @@ import { showAlert } from '../../utils/dialog';
 import { t } from '../i18n';
 import { transferPendingComposerPrompts } from '../smartInput/pendingPromptBar';
 import { closeSidebar } from '../sidebar';
+import { runCloudSessionLaunch } from '../sidebar/cloudDeviceActions';
 import { setSessionAppServerControlAvailability, switchTab } from '../sessionTabs';
 import { openSessionLauncher, type SessionLauncherSelection } from '../sessionLauncher';
 import { getSessionLaunchErrorMessage, showSessionLaunchFailure } from '../../sessionLaunchErrors';
@@ -131,6 +132,16 @@ export async function runCreateSessionFlow<TShell>(
     return;
   }
   if (!selection) return;
+
+  if (selection.cloudLaunch) {
+    closeSidebar();
+    void runCloudSessionLaunch(selection.cloudLaunch.device, 'create', {
+      prompt: selection.cloudLaunch.prompt,
+      environmentId: selection.cloudLaunch.environmentId,
+      workingDirectory: selection.workingDirectory,
+    });
+    return;
+  }
 
   if (selection.bookmarkEntry && !selection.bookmarkPeerNodeId && deps.launchFromBookmark) {
     closeSidebar();
