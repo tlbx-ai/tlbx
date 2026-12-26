@@ -51,8 +51,8 @@
       },
       "Ai.Tlbx.Inference": {
         "type": "Transitive",
-        "resolved": "2.11.0",
-        "contentHash": "NLJkAtDBIpKog9q8oGDl7xq6kxvgyfrOoIkpjsQvkRblVeLf9FVsFmmVNu36F38F/Eit7T/3iNjjhRJd8e38wg==",
+        "resolved": "2.12.0",
+        "contentHash": "33ZgfQX9nUKF2FFsbFciM0Xg7Gqq9mNbohapJyJJuR8X8gS0iXi0x8NLiKPwkSn221luYGsWbKR7EUAa0IzsFA==",
         "dependencies": {
           "Microsoft.Extensions.Http": "9.0.23",
           "Polly.Core": "8.9.1"
@@ -60,15 +60,23 @@
       },
       "Ai.Tlbx.VoiceAssistant": {
         "type": "Transitive",
-        "resolved": "11.16.0",
-        "contentHash": "tiPJK1ZmmkDnb6LYfobDjDHDKszNC+7V9GyX/i+yVJXnLbBu5D/5+FIuquUhsrTTcdNIrpLJnAo1WL7nuZIGPA=="
+        "resolved": "11.18.0",
+        "contentHash": "WYmhTYlperj0h5VMWWELBXbgf5lO+CbxEKgOBJO4zBCcdVfgfkthttx5oj8RO3dcBixZbW4PD4d4/8J8WDCr1A=="
+      },
+      "Ai.Tlbx.VoiceAssistant.Provider.Google": {
+        "type": "Transitive",
+        "resolved": "11.18.0",
+        "contentHash": "MJ6fH/gVB7ueiTVx5RYTjF+7YFPBbIROFbchX4nWMjlSD7GF4V5wKq9iSbzSEVDxyxOPv6WVMguF01eRFEKsIQ==",
+        "dependencies": {
+          "Ai.Tlbx.VoiceAssistant": "11.18.0"
+        }
       },
       "Ai.Tlbx.VoiceAssistant.Provider.OpenAi": {
         "type": "Transitive",
-        "resolved": "11.16.0",
-        "contentHash": "huutE22dsL4CRcjjh7MN2CtCXvC4yi9rqgd1WRK5q2vKLRjTZdhZyAmxHqlM9ImDGx8xwOMwO63bES+IcZdUCg==",
+        "resolved": "11.18.0",
+        "contentHash": "fK2+p8E7768yE5aGjE+9p8RFLHLqaX8PzwGHwge+s3tnNjP6DIemC6Fei+gvobRmUOqnBu6fhzC8/U+fVyrcXg==",
         "dependencies": {
-          "Ai.Tlbx.VoiceAssistant": "11.16.0"
+          "Ai.Tlbx.VoiceAssistant": "11.18.0"
         }
       },
       "Cronos": {
@@ -495,8 +503,9 @@
         "dependencies": {
           "Acornima": "[1.8.0, )",
           "Ai.Tlbx.Ade.Common": "[4.0.1, )",
-          "Ai.Tlbx.Inference": "[2.11.0, )",
-          "Ai.Tlbx.VoiceAssistant.Provider.OpenAi": "[11.16.0, )",
+          "Ai.Tlbx.Inference": "[2.12.0, )",
+          "Ai.Tlbx.VoiceAssistant.Provider.Google": "[11.18.0, )",
+          "Ai.Tlbx.VoiceAssistant.Provider.OpenAi": "[11.18.0, )",
           "Cronos": "[0.13.0, )",
           "Microsoft.Data.Sqlite.Core": "[11.0.0, )",
           "Microsoft.Extensions.Hosting.WindowsServices": "[11.0.0, )",

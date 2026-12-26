@@ -1401,6 +1401,7 @@
   "settings.aiVoice.voiceAndAgents": "वॉइस और एजेंट",
   "settings.aiVoice.voiceAutoSend": "Auto-send voice dictation",
   "settings.aiVoice.voiceAutoSendHint": "Automatically sends transcribed voice input in the composer. Can also be toggled by long-pressing the Send button.",
+  "settings.aiVoice.voiceProvider": "वॉइस मॉडल",
   "settings.aiVoice.workerModel": "Orchestration worker",
   "settings.appearance": "दिखावट",
   "settings.appearance.backgroundAndTransparency": "बैकग्राउंड और पारदर्शिता",
