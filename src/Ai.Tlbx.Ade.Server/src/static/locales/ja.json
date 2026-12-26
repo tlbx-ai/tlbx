@@ -1401,6 +1401,7 @@
   "settings.aiVoice.voiceAndAgents": "音声とエージェント",
   "settings.aiVoice.voiceAutoSend": "Auto-send voice dictation",
   "settings.aiVoice.voiceAutoSendHint": "Automatically sends transcribed voice input in the composer. Can also be toggled by long-pressing the Send button.",
+  "settings.aiVoice.voiceProvider": "音声モデル",
   "settings.aiVoice.workerModel": "Orchestration worker",
   "settings.appearance": "外観",
   "settings.appearance.backgroundAndTransparency": "背景と透過",

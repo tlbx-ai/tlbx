@@ -6174,17 +6174,30 @@ body::before {
 
 .ai-provider-controls {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  flex: 0 1 360px;
+  flex: 0 1 420px;
   justify-content: flex-end;
 }
 
+.ai-provider-controls .ai-vault-select {
+  flex: 1 1 160px;
+  min-width: 120px;
+  max-width: 220px;
+  height: 28px;
+  padding: 2px 6px;
+  font-size: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+}
+
 .ai-provider-controls input {
-  flex: 1 1 180px;
-  min-width: 0;
+  flex: 1 1 140px;
+  min-width: 110px;
   height: 28px;
   padding: 3px 8px;
   font-size: 12.5px;

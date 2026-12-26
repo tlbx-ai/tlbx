@@ -13,6 +13,7 @@ import {
 } from './chat';
 import { processToolRequest } from './voiceTools';
 import { bindRecordingsEvents, refreshRecordingsCount } from './voiceRecordings';
+import { requestSelectSession } from './comms/stateChannel';
 import { createLogger } from './logging';
 import { $voiceAvailable } from '../stores';
 import type { VoiceToolName } from '../types';
@@ -21,7 +22,9 @@ const log = createLogger('voice');
 
 let ws: WebSocket | null = null;
 let starting = false;
-let voiceWorkerProvider = 'openai';
+let activeVoiceProvider = 'google';
+let activeVoiceModelLabel = 'Gemini 4 Live';
+let voiceWorkerProvider = 'google';
 let generation = 0;
 let transcriptRole = '';
 let transcriptText = '';
@@ -59,31 +62,80 @@ const orchestrationTools = new Set<VoiceToolName>([
   'close_session',
 ]);
 
+function syncVoiceSelectOptions(provider: string, voices: string[]): void {
+  const select = document.getElementById('voice-select') as HTMLSelectElement | null;
+  if (!select || voices.length === 0) return;
+  const previous = select.value;
+  const suffix = provider === 'google' ? ' · Gemini 4 Live' : ' · GPT-Live 1.1';
+  select.replaceChildren(
+    ...voices.map((v, idx) => {
+      const label = v.charAt(0).toUpperCase() + v.slice(1);
+      return new Option(idx === 0 ? `${label}${suffix}` : label, v);
+    }),
+  );
+  if (voices.includes(previous)) {
+    select.value = previous;
+  } else if (voices[0]) {
+    select.value = voices[0];
+  }
+}
+
+interface VoiceAvailabilityResponse {
+  providers: { id: string; configured: boolean }[];
+  voiceProvider?: string;
+  voiceProviders?: { id: string; voices?: string[] }[];
+  workerModel?: string;
+  workerModels?: { id: string; provider: string }[];
+}
+
+function evaluateOpenAiVoiceAvailability(data: VoiceAvailabilityResponse): {
+  available: boolean;
+  status: string;
+} {
+  const hasOpenAi = data.providers.some((p) => p.id === 'openai' && p.configured);
+  const workerProvider = data.workerModels?.find((m) => m.id === data.workerModel)?.provider;
+  voiceWorkerProvider = workerProvider ?? 'openai';
+  const hasWorkerKey =
+    !workerProvider || data.providers.some((p) => p.id === workerProvider && p.configured);
+  const available = hasOpenAi && hasWorkerKey;
+  const status = available
+    ? 'Ready · GPT-Live 1.1'
+    : !hasOpenAi
+      ? 'Add an OpenAI key in AI & Voice settings'
+      : `Add a ${workerProvider} key in AI & Voice settings`;
+  return { available, status };
+}
+
 export async function refreshVoiceAvailability(): Promise<boolean> {
   try {
     const response = await fetch('/api/ai/settings');
     if (!response.ok) throw new Error('Could not read AI settings');
-    const data = (await response.json()) as {
-      providers: { id: string; configured: boolean }[];
-      workerModel?: string;
-      workerModels?: { id: string; provider: string }[];
-    };
-    const hasOpenAi = data.providers.some((p) => p.id === 'openai' && p.configured);
-    const workerProvider = data.workerModels?.find((m) => m.id === data.workerModel)?.provider;
-    voiceWorkerProvider = workerProvider ?? 'openai';
-    const hasWorkerKey =
-      !workerProvider || data.providers.some((p) => p.id === workerProvider && p.configured);
-    const available = hasOpenAi && hasWorkerKey;
-    $voiceAvailable.set(available);
-    if (!ws)
-      setVoiceStatus(
-        available
-          ? 'Ready · GPT-Live 1.1'
-          : !hasOpenAi
-            ? 'Add an OpenAI key in AI & Voice settings'
-            : `Add a ${workerProvider} key in AI & Voice settings`,
-      );
-    return available;
+    const data = (await response.json()) as VoiceAvailabilityResponse;
+    const voiceProvider = data.voiceProvider === 'openai' ? 'openai' : 'google';
+    activeVoiceProvider = voiceProvider;
+    activeVoiceModelLabel = voiceProvider === 'google' ? 'Gemini 4 Live' : 'GPT-Live 1.1';
+    const voiceList = data.voiceProviders?.find((vp) => vp.id === voiceProvider)?.voices;
+    if (voiceList && voiceList.length > 0) {
+      syncVoiceSelectOptions(voiceProvider, voiceList);
+    }
+
+    const result =
+      voiceProvider === 'google'
+        ? (() => {
+            const hasGoogle = data.providers.some((p) => p.id === 'google' && p.configured);
+            voiceWorkerProvider = 'google';
+            return {
+              available: hasGoogle,
+              status: hasGoogle
+                ? 'Ready · Gemini 4 Live'
+                : 'Add a Google AI Studio key in AI & Voice settings',
+            };
+          })()
+        : evaluateOpenAiVoiceAvailability(data);
+
+    $voiceAvailable.set(result.available);
+    if (!ws) setVoiceStatus(result.status);
+    return result.available;
   } catch {
     $voiceAvailable.set(false);
     setVoiceStatus('AI settings unavailable');
@@ -127,6 +179,8 @@ interface VoiceEvent {
   tool?: VoiceToolName;
   args?: Record<string, unknown>;
   requiresConfirmation?: boolean;
+  summary?: string;
+  sessionId?: string;
 }
 
 function isCurrentSocket(socket: WebSocket): boolean {
@@ -223,11 +277,30 @@ function renderVoiceMessage(event: VoiceEvent): void {
   }
 }
 
+async function handleServerToolConfirm(event: VoiceEvent, socket: WebSocket): Promise<void> {
+  if (!event.requestId || !event.tool || !isCurrentSocket(socket)) return;
+  const args: Record<string, unknown> = event.sessionId ? { sessionId: event.sessionId } : {};
+  const approved = externalSink
+    ? await requestExternalConfirmation(externalSink, event.requestId, event.tool, {
+        ...args,
+        justification: event.summary ?? event.tool,
+      })
+    : await showToolConfirmation(event.tool, args, event.summary);
+  if (!isCurrentSocket(socket)) return;
+  socket.send(
+    JSON.stringify({
+      type: 'tool_confirm_reply',
+      requestId: event.requestId,
+      approved,
+    }),
+  );
+}
+
 function handleReadyEvent(socket: WebSocket): void {
   if (externalSink) {
     starting = false;
     setToggleRecording(true);
-    setVoiceStatus('Watch · GPT-Live 1.1');
+    setVoiceStatus(`Watch · ${activeVoiceModelLabel}`);
     externalSink.onEvent({ type: 'ready' });
   } else {
     void beginCapture(socket);
@@ -241,17 +314,41 @@ function handleTextEvent(event: VoiceEvent): void {
   }
 }
 
+function handleControlEvent(event: VoiceEvent, socket: WebSocket): void {
+  if (event.type === 'tool_request') {
+    toolQueue = toolQueue
+      .then(() => handleTool(event, socket))
+      .catch(() => {
+        if (socket === ws) void stopVoiceSession('Tool execution failed');
+      });
+  } else if (event.type === 'tool_confirm') {
+    void handleServerToolConfirm(event, socket);
+  } else if (event.type === 'ui_select_session' && event.sessionId) {
+    requestSelectSession(event.sessionId, { closeSettingsPanel: false, focusTerminal: true });
+  }
+}
+
+function handleStatusOrErrorEvent(event: VoiceEvent): void {
+  if (event.type === 'status') {
+    const status = event.status ?? 'Working';
+    setVoiceStatus(status);
+    externalSink?.onEvent({ type: 'status', status });
+    return;
+  }
+  const message = event.message ?? 'Voice error';
+  externalSink?.onEvent({ type: 'error', message });
+  void stopVoiceSession(message);
+}
+
 function onMessage(event: VoiceEvent, socket: WebSocket): void {
   switch (event.type) {
     case 'ready':
       handleReadyEvent(socket);
       break;
-    case 'status': {
-      const status = event.status ?? 'Working';
-      setVoiceStatus(status);
-      externalSink?.onEvent({ type: 'status', status });
+    case 'status':
+    case 'error':
+      handleStatusOrErrorEvent(event);
       break;
-    }
     case 'transcript':
     case 'chat':
       handleTextEvent(event);
@@ -261,18 +358,10 @@ function onMessage(event: VoiceEvent, socket: WebSocket): void {
       else void window.stopAudioPlayback?.();
       break;
     case 'tool_request':
-      toolQueue = toolQueue
-        .then(() => handleTool(event, socket))
-        .catch(() => {
-          if (socket === ws) void stopVoiceSession('Tool execution failed');
-        });
+    case 'tool_confirm':
+    case 'ui_select_session':
+      handleControlEvent(event, socket);
       break;
-    case 'error': {
-      const message = event.message ?? 'Voice error';
-      externalSink?.onEvent({ type: 'error', message });
-      void stopVoiceSession(message);
-      break;
-    }
   }
 }
 
@@ -301,7 +390,7 @@ async function beginCapture(socket: WebSocket): Promise<void> {
     if (!success) throw new Error('Microphone could not be started');
     starting = false;
     setToggleRecording(true);
-    setVoiceStatus('Listening · GPT-Live 1.1');
+    setVoiceStatus(`Listening · ${activeVoiceModelLabel}`);
     await populateMicDropdownPassive();
   } catch {
     await stopVoiceSession('Microphone could not be started');
@@ -316,7 +405,11 @@ async function ensureVoicePrerequisites(
     throw new Error('Audio initialization failed');
   if (current !== generation) return false;
   if (!(await refreshVoiceAvailability()))
-    throw new Error('Add an OpenAI key in AI & Voice settings');
+    throw new Error(
+      activeVoiceProvider === 'google'
+        ? 'Add a Google AI Studio key in AI & Voice settings'
+        : 'Add an OpenAI key in AI & Voice settings',
+    );
   if (current !== generation) return false;
   if (!external) {
     await requireNativeAudioConsent(voiceWorkerProvider);
@@ -326,10 +419,11 @@ async function ensureVoicePrerequisites(
 }
 
 function resolveSelectedVoice(overrideVoice?: string): string {
+  const fallback = activeVoiceProvider === 'google' ? 'Aoede' : 'marin';
   return (
     overrideVoice ||
     (document.getElementById('voice-select') as HTMLSelectElement | null)?.value ||
-    'marin'
+    fallback
   );
 }
 

@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using Ai.Tlbx.Inference;
+using Ai.Tlbx.Ade.Server.Services.Policy;
+using Ai.Tlbx.Ade.Server.Services.Secrets;
 using Ai.Tlbx.Ade.Server.Services.Voice;
 using Ai.Tlbx.Ade.Server.Settings;
 using Xunit;
@@ -86,12 +88,26 @@ public sealed class AiProviderSettingsTests : IDisposable
     }
 
     [Fact]
-    public void LiveVoiceModelAndVoicesMatchVoiceAssistant1116()
+    public void LiveVoiceModelDefaultsToGemini4Live_AndCanSwitchBackToOpenAiGptLive11()
     {
         Directory.CreateDirectory(_directory);
-        var settings = new AiProviderSettings(new SettingsService(_directory));
+        var store = new SettingsService(_directory);
+        var settings = new AiProviderSettings(store);
         var status = settings.Status();
-        Assert.Equal("gpt-live-1.1", status["voiceModel"]!.GetValue<string>());
+        Assert.Equal("google", status["voiceProvider"]!.GetValue<string>());
+        Assert.Equal("gemini-4-live", status["voiceModel"]!.GetValue<string>());
+
+        foreach (var validGoogleVoice in AiProviderSettings.GoogleVoices)
+        {
+            var parsed = GoogleVoiceSession.ParseGoogleVoice(validGoogleVoice);
+            Assert.Equal(validGoogleVoice, parsed.ToString(), ignoreCase: true);
+        }
+        Assert.Equal("Aoede", GoogleVoiceSession.ParseGoogleVoice("nonexistent").ToString());
+
+        settings.VoiceProvider = "openai";
+        var reloaded = new AiProviderSettings(new SettingsService(_directory));
+        Assert.Equal("openai", reloaded.VoiceProvider);
+        Assert.Equal("gpt-live-1.1", reloaded.Status()["voiceModel"]!.GetValue<string>());
 
         foreach (var validVoice in new[] { "marin", "Cedar", "nuri", "juni", "flitz", "quartz", "ripple", "willow" })
         {
@@ -101,6 +117,53 @@ public sealed class AiProviderSettingsTests : IDisposable
 
         Assert.False(VoiceOrchestrationSession.TryParseLiveVoice("nonexistent-voice", out _));
         Assert.False(VoiceOrchestrationSession.TryParseLiveVoice("", out _));
+        Assert.Throws<ArgumentException>(() => settings.VoiceProvider = "unknown");
+    }
+
+    [Fact]
+    public void GoogleResamplerConverts24kHzTo16kHzCleanly()
+    {
+        // 4800 bytes = 2400 samples @ 24 kHz (100 ms) -> 1600 samples = 3200 bytes @ 16 kHz
+        var pcm24k = new byte[4800];
+        for (var i = 0; i < 2400; i++)
+        {
+            BinaryPrimitives.WriteInt16LittleEndian(pcm24k.AsSpan(i * 2, 2), 12000);
+        }
+
+        var pcm16k = GoogleVoiceSession.Resample24kTo16k(pcm24k);
+        Assert.Equal(3200, pcm16k.Length);
+        for (var i = 0; i < 1600; i++)
+        {
+            Assert.Equal(12000, BinaryPrimitives.ReadInt16LittleEndian(pcm16k.AsSpan(i * 2, 2)));
+        }
+
+        Assert.Empty(GoogleVoiceSession.Resample24kTo16k([]));
+    }
+
+    [Fact]
+    public void DirectTlbxVoiceToolsProduceValidGoogleToolSchemas()
+    {
+        var translator = new Ai.Tlbx.VoiceAssistant.Provider.Google.Translation.GoogleToolTranslator();
+        var ctx = new DirectVoiceToolContext(
+            SessionManager: null!,
+            Supervisor: null!,
+            AcpRuntime: null!,
+            ProfileService: null!,
+            Elevated: null,
+            NotifySelectSession: _ => { },
+            RequestConfirmationAsync: (_, _, _, _) => Task.FromResult(false),
+            Cancellation: CancellationToken.None);
+
+        var tools = DirectTlbxVoiceTools.CreateTools(ctx);
+        Assert.Equal(9, tools.Count);
+        foreach (var tool in tools)
+        {
+            var schema = Ai.Tlbx.VoiceAssistant.Reflection.ToolSchemaInferrer.InferSchema(tool.ArgsType);
+            var decl = translator.TranslateToolDefinition(tool, schema);
+            Assert.NotNull(decl);
+            Assert.False(string.IsNullOrWhiteSpace(tool.Name));
+            Assert.False(string.IsNullOrWhiteSpace(tool.Description));
+        }
     }
 
     [Fact]
@@ -118,6 +181,118 @@ public sealed class AiProviderSettingsTests : IDisposable
         Assert.Equal(350, merged[0]!["end_ms"]!.GetValue<int>());
         Assert.Equal("assistant", merged[1]!["role"]!.GetValue<string>());
         Assert.Equal("Hi!", merged[1]!["text"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void DirectSavedKeysLiveInSecretVault_AndCustomVaultEntriesCanBeLinkedAndUnlinkedSafely()
+    {
+        Directory.CreateDirectory(_directory);
+        var store = new SettingsService(_directory);
+        var vault = new SecretVault(_directory, store.SecretStorage);
+        var settings = new AiProviderSettings(store, vault: vault);
+
+        // Saving directly stores the key in SecretVault under the managed entry name.
+        settings.SetKey("openai", "sk-direct-vault-1234567890");
+        var managed = vault.Get(AiProviderSettings.DefaultVaultEntryName("openai"));
+        Assert.Equal("sk-direct-vault-1234567890", managed.Fields[AiProviderSettings.DefaultVaultField]);
+        Assert.Contains("ai-provider", managed.Tags, StringComparer.Ordinal);
+
+        // Create a user-owned Vault secret with multiple fields and link it to OpenAI.
+        vault.Set(
+            new VaultEntry
+            {
+                Name = "My OpenAI Account",
+                Description = "Shared API credentials",
+                Tags = ["work"],
+                Fields = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["api_key"] = "sk-custom-vault-9876543210",
+                    ["org_id"] = "org-abc"
+                },
+                BinaryFields = []
+            },
+            originalName: null);
+
+        settings.SetVaultReference("openai", "My OpenAI Account", "api_key");
+        Assert.Equal("sk-custom-vault-9876543210", settings.GetKey("openai"));
+        // Previous auto-managed entry is cleaned up when switching to a custom entry.
+        Assert.Throws<KeyNotFoundException>(() => vault.Get(AiProviderSettings.DefaultVaultEntryName("openai")));
+
+        var status = settings.Status();
+        var openaiStatus = status["providers"]!.AsArray().Single(p => p!["id"]!.GetValue<string>() == "openai")!;
+        Assert.Equal("My OpenAI Account", openaiStatus["vaultEntry"]!.GetValue<string>());
+        Assert.Equal("api_key", openaiStatus["vaultField"]!.GetValue<string>());
+        Assert.False(openaiStatus["isManagedVaultEntry"]!.GetValue<bool>());
+        Assert.DoesNotContain("sk-custom-vault-9876543210", status.ToJsonString(), StringComparison.Ordinal);
+
+        // Unlinking a custom vault entry must NOT delete the user's secret from SecretVault.
+        settings.SetKey("openai", null);
+        Assert.Null(settings.GetKey("openai"));
+        var preserved = vault.Get("My OpenAI Account");
+        Assert.Equal("sk-custom-vault-9876543210", preserved.Fields["api_key"]);
+        Assert.Equal("org-abc", preserved.Fields["org_id"]);
+    }
+
+    [Fact]
+    public void LegacySecretStorageKeysMigrateAutomaticallyIntoSecretVault()
+    {
+        Directory.CreateDirectory(_directory);
+        var store = new SettingsService(_directory);
+        store.SecretStorage.SetSecret("tlbx.ai.openai", "sk-legacy-migrated-12345678");
+
+        var vault = new SecretVault(_directory, store.SecretStorage);
+        var settings = new AiProviderSettings(store, vault: vault);
+
+        Assert.Equal("sk-legacy-migrated-12345678", settings.GetKey("openai"));
+        Assert.Null(store.SecretStorage.GetSecret("tlbx.ai.openai"));
+        var migrated = vault.Get(AiProviderSettings.DefaultVaultEntryName("openai"));
+        Assert.Equal("sk-legacy-migrated-12345678", migrated.Fields[AiProviderSettings.DefaultVaultField]);
+    }
+
+    [Fact]
+    public void ImportedManagedVaultEntriesAreAutoDiscovered()
+    {
+        Directory.CreateDirectory(_directory);
+        var store = new SettingsService(_directory);
+        var vault = new SecretVault(_directory, store.SecretStorage);
+        vault.Set(
+            new VaultEntry
+            {
+                Name = AiProviderSettings.DefaultVaultEntryName("google"),
+                Description = "Imported key",
+                Tags = ["ai-provider"],
+                Fields = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    [AiProviderSettings.DefaultVaultField] = "AIza-imported-vault-key-9999"
+                },
+                BinaryFields = []
+            },
+            originalName: null);
+
+        var settings = new AiProviderSettings(store, vault: vault);
+        Assert.Equal("AIza-imported-vault-key-9999", settings.GetKey("google"));
+    }
+
+    [Fact]
+    public void PolicyBlocksVaultReferenceMutationWhenPersonalKeysDisabled()
+    {
+        Directory.CreateDirectory(_directory);
+        var store = new SettingsService(_directory);
+        var vault = new SecretVault(_directory, store.SecretStorage);
+        vault.Set(
+            new VaultEntry
+            {
+                Name = "CorpKey",
+                Fields = new Dictionary<string, string>(StringComparer.Ordinal) { ["api_key"] = "sk-1234567890" }
+            },
+            originalName: null);
+        var policy = EffectivePolicyService.CreateFromPolicy(new EnterprisePolicy
+        {
+            Enforced = true,
+            Ai = new AiPolicy { AllowPersonalApiKeys = false }
+        });
+        var settings = new AiProviderSettings(store, policy, vault);
+        Assert.Throws<UnauthorizedAccessException>(() => settings.SetVaultReference("openai", "CorpKey", "api_key"));
     }
 
     public void Dispose()

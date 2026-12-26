@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using Ai.Tlbx.Inference;
+using Ai.Tlbx.Ade.Server.Services.Elevated;
+using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.Voice;
@@ -12,7 +14,7 @@ public static class VoiceEndpoints
     internal static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(3) };
     public static void MapVoiceEndpoints(WebApplication app, SettingsService settingsService)
     {
-        var settings = new AiProviderSettings(settingsService);
+        var settings = app.Services.GetService<AiProviderSettings>() ?? new AiProviderSettings(settingsService);
         var recordings = new RecordingStore(settingsService);
         var group = app.MapGroup("/api/ai");
         group.AddEndpointFilter(async (context, next) => RequestAccessContext.HasFullUserAccess(context.HttpContext)
@@ -21,17 +23,36 @@ public static class VoiceEndpoints
         group.MapPut("/providers/{provider}", async (string provider, HttpContext context) => {
             try {
                 var body = await ReadJsonAsync(context);
+                if (body.ContainsKey("vaultEntry")) {
+                    var vaultEntry = body["vaultEntry"]?.GetValue<string>() ?? "";
+                    var vaultField = body["vaultField"]?.GetValue<string>() ?? "";
+                    settings.SetVaultReference(provider, vaultEntry, vaultField);
+                    return Json(settings.Status());
+                }
                 if (!body.ContainsKey("apiKey")) return Results.BadRequest();
                 settings.SetKey(provider, body["apiKey"]?.GetValue<string>());
                 return Json(settings.Status());
-            } catch (ArgumentException) { return Results.BadRequest(); }
+            } catch (UnauthorizedAccessException) { return Results.StatusCode(StatusCodes.Status403Forbidden); }
+              catch (KeyNotFoundException) { return Results.NotFound(); }
+              catch (ArgumentException) { return Results.BadRequest(); }
         });
         group.MapPut("/settings", async (HttpContext context) => {
-            var body = await ReadJsonAsync(context);
-            if (!Enum.TryParse<AiModel>(body["workerModel"]?.GetValue<string>(), out var model)
-                || !AiProviderSettings.WorkerModels.Contains(model)) return Results.BadRequest();
-            settings.WorkerModel = model;
-            return Json(settings.Status());
+            try {
+                var body = await ReadJsonAsync(context);
+                var updated = false;
+                if (body.ContainsKey("voiceProvider")) {
+                    var voiceProvider = body["voiceProvider"]?.GetValue<string>() ?? "";
+                    settings.VoiceProvider = voiceProvider;
+                    updated = true;
+                }
+                if (body.ContainsKey("workerModel")) {
+                    if (!Enum.TryParse<AiModel>(body["workerModel"]?.GetValue<string>(), out var model)
+                        || !AiProviderSettings.WorkerModels.Contains(model)) return Results.BadRequest();
+                    settings.WorkerModel = model;
+                    updated = true;
+                }
+                return updated ? Json(settings.Status()) : Results.BadRequest();
+            } catch (ArgumentException) { return Results.BadRequest(); }
         });
         group.MapPost("/transcribe", async (HttpContext context) => {
             var key = settings.GetKey("openai");
@@ -196,14 +217,42 @@ public static class VoiceEndpoints
 
     internal static async Task HandleVoiceAsync(HttpContext context, SettingsService settingsService)
     {
-            var settings = new AiProviderSettings(settingsService);
+            var settings = context.RequestServices.GetService<AiProviderSettings>() ?? new AiProviderSettings(settingsService);
             if (!RequestAccessContext.HasFullUserAccess(context)) { context.Response.StatusCode = 403; return; }
             if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = 400; return; }
+
+            if (settings.VoiceProvider == AiProviderSettings.VoiceProviderGoogle)
+            {
+                if (settings.GetKey("google") == null) { context.Response.StatusCode = 409; return; }
+                using var socket = await context.WebSockets.AcceptWebSocketAsync();
+                DirectVoiceToolContext? toolContext = null;
+                var sessionManager = context.RequestServices.GetService<TtyHostSessionManager>();
+                var supervisor = context.RequestServices.GetService<SessionSupervisorService>();
+                var acpRuntime = context.RequestServices.GetService<SessionAppServerControlRuntimeService>();
+                var profileService = context.RequestServices.GetService<AiCliProfileService>();
+                var elevated = context.RequestServices.GetService<ElevatedExecutionService>();
+                if (sessionManager is not null && supervisor is not null && acpRuntime is not null && profileService is not null)
+                {
+                    toolContext = new DirectVoiceToolContext(
+                        sessionManager,
+                        supervisor,
+                        acpRuntime,
+                        profileService,
+                        elevated,
+                        NotifySelectSession: _ => { },
+                        RequestConfirmationAsync: (_, _, _, _) => Task.FromResult(false),
+                        Cancellation: context.RequestAborted);
+                }
+                using var googleSession = new GoogleVoiceSession(socket, settings, toolContext);
+                await googleSession.RunAsync(context.RequestAborted);
+                return;
+            }
+
             if (settings.GetKey("openai") == null || settings.GetKey(AiProviderSettings.ProviderFor(settings.WorkerModel)) == null) {
                 context.Response.StatusCode = 409; return;
             }
-            using var socket = await context.WebSockets.AcceptWebSocketAsync();
-            using var session = new VoiceOrchestrationSession(socket, settings);
+            using var openAiSocket = await context.WebSockets.AcceptWebSocketAsync();
+            using var session = new VoiceOrchestrationSession(openAiSocket, settings);
             await session.RunAsync(context.RequestAborted);
     }
 
