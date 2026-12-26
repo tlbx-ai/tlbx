@@ -5441,6 +5441,7 @@ export interface components {
       showBookmarks: boolean;
       allowAdHocSessionBookmarks: boolean;
       showSidebarSessionFilter: boolean;
+      showCloudDevices: boolean;
       worktreeRootDirectory: string;
       tmuxCompatibility: boolean;
       managerBarEnabled: boolean;

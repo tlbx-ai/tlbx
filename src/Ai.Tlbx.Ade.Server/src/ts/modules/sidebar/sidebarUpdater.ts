@@ -8,6 +8,7 @@ import { $sessions, $activeSessionId, $currentSettings, $layout } from '../../st
 import type { MidTermSettingsPublic, Session } from '../../types';
 import { createLogger } from '../logging';
 import {
+  applyCloudDevicesSettingChange,
   applySessionFilterSettingChange,
   isSessionFilterActive,
   renderSessionList,
@@ -36,6 +37,7 @@ function getSidebarSettingsSignature(settings: MidTermSettingsPublic | null): st
     settings?.showSidebarSessionFilter ?? '',
     settings?.showBookmarks ?? '',
     settings?.allowAdHocSessionBookmarks ?? '',
+    settings?.showCloudDevices ?? '',
     settings?.language ?? '',
   ].join('\u001f');
 }
@@ -103,6 +105,7 @@ export function initializeSidebarUpdater(): void {
     }
     previousSidebarSettingsSignature = nextSignature;
     applySessionFilterSettingChange();
+    applyCloudDevicesSettingChange();
     renderSessionList();
   });
 }

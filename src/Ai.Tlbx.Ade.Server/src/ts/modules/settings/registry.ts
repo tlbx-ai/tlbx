@@ -612,6 +612,12 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
       applyMode: 'immediate',
     },
   ),
+  controlEntry('showCloudDevices', 'setting-show-cloud-devices', 'checkbox', true, {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'boolean',
+    applyMode: 'immediate',
+  }),
   controlEntry('tmuxCompatibility', 'setting-tmux-compatibility', 'checkbox', true, {
     editable: true,
     storage: 'settings.json',

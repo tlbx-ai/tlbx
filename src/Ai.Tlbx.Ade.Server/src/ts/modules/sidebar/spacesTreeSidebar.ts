@@ -24,7 +24,7 @@ import {
 import { getHubSidebarSections } from '../hub/runtime';
 import { t } from '../i18n';
 import { syncMobileTabActionState } from '../sessionTabs/mobileActions';
-import { bindPeerMenu, createPeerLogin, patchPeerMenu } from './remotePeerLogin';
+import { bindPeerMenu } from './remotePeerLogin';
 import {
   getActiveDesktopForPeer,
   isDesktopWorkspaceVisible,
@@ -77,11 +77,22 @@ import {
   getSidebarLocalServer,
   getSidebarRemotePeers,
   initSidebarRemotePeers,
-  isSidebarRemotePeerExpanded,
-  isSidebarRemotePeerLoading,
-  toggleSidebarRemotePeer,
   type SidebarRemotePeer,
 } from './remotePeersState';
+import {
+  createRemotePeerCategorySection,
+  patchRemotePeerCategorySection,
+} from './remotePeerSection';
+import {
+  getSidebarCloudDevices,
+  initSidebarCloudDevices,
+  refreshSidebarCloudDevices,
+  type SidebarCloudDevice,
+} from './cloudDevicesState';
+import {
+  createCloudDeviceCategorySection,
+  patchCloudDeviceCategorySection,
+} from './cloudDeviceSection';
 
 export interface SessionListCallbacks {
   onSelect: (sessionId: string, options?: SessionSelectionOptions) => void;
@@ -103,7 +114,8 @@ type SidebarTreeEntry = HierarchicalSessionEntry<SidebarSessionRef>;
 
 type SidebarRootItem =
   | { kind: 'adhoc'; sessions: SidebarSessionRef[] }
-  | { kind: 'peer'; peer: SidebarRemotePeer; sessions: SidebarSessionRef[] };
+  | { kind: 'peer'; peer: SidebarRemotePeer; sessions: SidebarSessionRef[] }
+  | { kind: 'cloud'; device: SidebarCloudDevice };
 
 let callbacks: SessionListCallbacks | null = null;
 let queuedRenderFrameId: number | null = null;
@@ -190,7 +202,14 @@ export function initializeSessionList(): void {
     syncMobileTabActionState();
     renderSessionList();
   });
+  initSidebarCloudDevices(renderSessionList);
   onDesktopStateChange(renderSessionList);
+}
+
+export function applyCloudDevicesSettingChange(): void {
+  if ($currentSettings.get()?.showCloudDevices !== false) {
+    void refreshSidebarCloudDevices(true);
+  }
 }
 
 export function setSessionListCallbacks(nextCallbacks: SessionListCallbacks): void {
@@ -292,11 +311,18 @@ function getSidebarRootItems(): SidebarRootItem[] {
     items.push({ kind: 'peer', peer, sessions: peerSessions });
   }
 
+  if ($currentSettings.get()?.showCloudDevices !== false) {
+    for (const device of getSidebarCloudDevices()) {
+      items.push({ kind: 'cloud', device });
+    }
+  }
+
   return items;
 }
 
 function getSidebarRootItemKey(item: SidebarRootItem): string {
   if (item.kind === 'adhoc') return 'adhoc';
+  if (item.kind === 'cloud') return `cloud:${item.device.id}`;
   return `peer:${item.peer.nodeId}`;
 }
 
@@ -306,7 +332,10 @@ function getSessionKey(entry: SidebarSessionRef): string {
 
 function createSidebarRootNode(item: SidebarRootItem): HTMLElement {
   if (item.kind === 'adhoc') return createAdHocSection();
-  return createRemotePeerCategorySection(item.peer.nodeId);
+  if (item.kind === 'cloud') return createCloudDeviceCategorySection(item.device.id);
+  return createRemotePeerCategorySection(item.peer.nodeId, () => {
+    callbacks?.onCloseSidebar();
+  });
 }
 
 function patchSidebarRootNode(node: HTMLElement, item: SidebarRootItem): void {
@@ -314,125 +343,26 @@ function patchSidebarRootNode(node: HTMLElement, item: SidebarRootItem): void {
     patchAdHocSection(node, item.sessions);
     return;
   }
-  patchRemotePeerCategorySection(node, item.peer, item.sessions);
-}
-
-function createRemotePeerCategorySection(nodeId: string): HTMLElement {
-  const wrapper = document.createElement('section');
-  wrapper.className = 'sidebar-peer-category session-group session-group-flat';
-  wrapper.dataset.peerNodeId = nodeId;
-
-  const header = createServerHeader(wrapper);
-  bindPeerMenu(header, nodeId);
-  header.addEventListener('click', () => {
-    const id = wrapper.dataset.peerNodeId ?? '';
-    if (tryActivatePeerDesktop(id)) {
-      callbacks?.onCloseSidebar();
-      return;
-    }
-    if (id) toggleSidebarRemotePeer(id);
-  });
-
-  const list = document.createElement('div');
-  list.className = 'sidebar-peer-sessions session-group-items';
-  wrapper.appendChild(list);
-
-  const status = document.createElement('div');
-  status.className = 'sidebar-peer-status';
-  status.hidden = true;
-  wrapper.appendChild(status);
-
-  return wrapper;
-}
-
-function patchRemotePeerCategorySection(
-  wrapper: HTMLElement,
-  peer: SidebarRemotePeer,
-  sessions: SidebarSessionRef[],
-): void {
-  wrapper.dataset.peerNodeId = peer.nodeId;
-  const expanded = isSidebarRemotePeerExpanded(peer.nodeId);
-  const regular = patchAutomations(wrapper, peer.nodeId, sessions, expanded && !peer.requiresLogin);
-  const hasVisibleSessions = expanded && !peer.requiresLogin && regular.length > 0;
-  wrapper.classList.toggle('expanded', expanded);
-  wrapper.classList.toggle('offline', !peer.online);
-  wrapper.classList.toggle('is-empty', !hasVisibleSessions);
-
-  patchRemotePeerHeader(wrapper, peer, expanded);
-
-  const list = wrapper.querySelector<HTMLElement>('.sidebar-peer-sessions');
-  if (list) {
-    list.hidden = !hasVisibleSessions;
-    reconcileSidebarSessions(list, hasVisibleSessions ? regular : [], {
-      reorderScope: null,
+  if (item.kind === 'cloud') {
+    patchCloudDeviceCategorySection(node, item.device, getSearchValue(), {
+      onSelectLocalSession: (sessionId) => {
+        callbacks?.onSelect(sessionId, { userInitiated: true });
+      },
+      onCloseSidebar: () => {
+        callbacks?.onCloseSidebar();
+      },
     });
-  }
-
-  patchRemotePeerStatus(wrapper, peer, expanded, sessions.length);
-}
-
-function patchRemotePeerHeader(
-  wrapper: HTMLElement,
-  peer: SidebarRemotePeer,
-  expanded: boolean,
-): void {
-  const header = wrapper.querySelector<HTMLButtonElement>('.sidebar-peer-header');
-  if (header) {
-    header.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    patchPeerMenu(header, peer);
-    patchPeerHeaderDesktopBadge(header, peer.nodeId);
-    const activeDesktop = getActiveDesktopForPeer(peer.nodeId);
-    const osSuffix = peer.os ? ` (${peer.os})` : '';
-    const actionHint =
-      activeDesktop && !activeDesktop.visible
-        ? `Click to focus ${activeDesktop.protocol.toUpperCase()} session`
-        : expanded
-          ? 'Click to collapse'
-          : 'Click to show remote sessions';
-    header.title = peer.online
-      ? `${peer.name}${osSuffix} · ${actionHint}`
-      : `${peer.name} (offline)`;
-  }
-
-  wrapper.querySelector<HTMLElement>('.sidebar-peer-dot')?.classList.toggle('online', peer.online);
-  setElementTextIfChanged(wrapper.querySelector<HTMLElement>('.sidebar-peer-name'), peer.name);
-
-  setElementTextIfChanged(
-    wrapper.querySelector<HTMLElement>('.sidebar-peer-meta'),
-    [peer.os, peer.online ? '' : 'offline'].filter(Boolean).join(' · '),
-  );
-}
-
-function patchRemotePeerStatus(
-  wrapper: HTMLElement,
-  peer: SidebarRemotePeer,
-  expanded: boolean,
-  sessionCount: number,
-): void {
-  const statusEl = wrapper.querySelector<HTMLElement>('.sidebar-peer-status');
-  if (!statusEl) return;
-
-  if (expanded && peer.online && peer.requiresLogin) {
-    statusEl.hidden = false;
-    // Keep an in-progress password across background sidebar refreshes.
-    if (!statusEl.querySelector('form')) statusEl.replaceChildren(createPeerLogin(peer));
     return;
   }
-  if (statusEl.querySelector('form')) statusEl.replaceChildren();
-
-  if (!expanded || sessionCount > 0) {
-    statusEl.hidden = true;
-    return;
-  }
-
-  statusEl.hidden = false;
-  if (!peer.online) {
-    statusEl.textContent = 'Offline';
-  } else if (isSidebarRemotePeerLoading(peer.nodeId) || peer.sessionCount > 0) {
-    statusEl.textContent = 'Connecting…';
-  } else {
-    statusEl.textContent = 'No open sessions';
-  }
+  patchRemotePeerCategorySection(node, item.peer, item.sessions, {
+    onCloseSidebar: () => {
+      callbacks?.onCloseSidebar();
+    },
+    patchAutomations,
+    reconcileSessions: (list, sessions) => {
+      reconcileSidebarSessions(list, sessions, { reorderScope: null });
+    },
+  });
 }
 
 function setElementTextIfChanged(el: HTMLElement | null, text: string): void {

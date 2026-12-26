@@ -144,6 +144,7 @@ public sealed partial class MidTermSettingsPublic
             ShowBookmarks = settings.ShowBookmarks,
             AllowAdHocSessionBookmarks = settings.AllowAdHocSessionBookmarks,
             ShowSidebarSessionFilter = settings.ShowSidebarSessionFilter,
+            ShowCloudDevices = settings.ShowCloudDevices,
             WorktreeRootDirectory = SettingsService.ResolveEffectiveWorktreeRootDirectory(settings, ensureExists: true),
             TmuxCompatibility = settings.TmuxCompatibility,
             ManagerBarEnabled = settings.ManagerBarEnabled,
@@ -281,6 +282,7 @@ public sealed partial class MidTermSettingsPublic
         settings.ShowBookmarks = ShowBookmarks;
         settings.AllowAdHocSessionBookmarks = AllowAdHocSessionBookmarks;
         settings.ShowSidebarSessionFilter = ShowSidebarSessionFilter;
+        settings.ShowCloudDevices = ShowCloudDevices;
         settings.WorktreeRootDirectory = NormalizeOptionalDirectorySetting(WorktreeRootDirectory);
         settings.TmuxCompatibility = TmuxCompatibility;
         settings.ManagerBarEnabled = ManagerBarEnabled;

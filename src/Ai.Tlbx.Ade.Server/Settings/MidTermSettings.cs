@@ -124,6 +124,9 @@ public sealed class MidTermSettings
     // Sidebar session filter - Shows the sidebar filter input for narrowing visible sessions
     public bool ShowSidebarSessionFilter { get; set; } = false;
 
+    // Cloud devices - Shows subscription-authenticated vendor cloud CLI devices in the sidebar
+    public bool ShowCloudDevices { get; set; } = true;
+
     // Linked worktree root - when empty, MidTerm falls back to an OS-specific managed default directory
     public string WorktreeRootDirectory { get; set; } = "";
 

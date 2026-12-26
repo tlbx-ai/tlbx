@@ -31027,6 +31027,259 @@ button.tree-expand {
   line-height: 1.2;
 }
 
+.sidebar-cloud-heading {
+  display: flex;
+  align-items: center;
+}
+
+.sidebar-cloud-heading .sidebar-cloud-header {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+.sidebar-cloud-icon {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  color: var(--accent-blue);
+  filter: var(--sidebar-readable-icon-shadow);
+}
+
+.sidebar-cloud-category[data-cloud-provider='anthropic'] .sidebar-cloud-icon {
+  color: #e09f67;
+}
+
+.sidebar-cloud-category[data-cloud-provider='openai'] .sidebar-cloud-icon {
+  color: #5eead4;
+}
+
+.sidebar-cloud-category[data-cloud-provider='github'] .sidebar-cloud-icon {
+  color: #a78bfa;
+}
+
+.sidebar-cloud-category[data-cloud-provider='google'] .sidebar-cloud-icon {
+  color: #60a5fa;
+}
+
+.sidebar-cloud-category.offline .sidebar-cloud-icon {
+  color: var(--sidebar-readable-muted-text-color);
+}
+
+.sidebar-cloud-badge {
+  flex: 0 0 auto;
+  padding: 1px 4px;
+  border: 1px solid color-mix(in srgb, var(--accent-blue) 38%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
+  color: var(--sidebar-readable-text-color);
+  font-size: 0.59rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+}
+
+.sidebar-cloud-count {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--sidebar-readable-muted-text-color);
+  font-size: 0.65rem;
+  font-weight: 600;
+}
+
+.sidebar-cloud-count[hidden],
+.sidebar-cloud-add-btn[hidden],
+.sidebar-cloud-empty[hidden],
+.sidebar-cloud-session-sub[hidden],
+.sidebar-cloud-action-link[hidden] {
+  display: none;
+}
+
+.sidebar-cloud-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: color-mix(in srgb, var(--bg-sidebar-opaque, var(--bg-sidebar)) 48%, transparent);
+  color: var(--sidebar-readable-muted-text-color);
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sidebar-cloud-add-btn:hover {
+  background: color-mix(
+    in srgb,
+    var(--bg-sidebar-opaque, var(--bg-sidebar)) 64%,
+    var(--sidebar-readable-text-color) 8%
+  );
+  color: var(--sidebar-readable-text-color);
+}
+
+.sidebar-cloud-session {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 16px;
+  color: var(--sidebar-readable-text-color);
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.sidebar-cloud-session:hover {
+  background: color-mix(
+    in srgb,
+    var(--bg-sidebar-opaque, var(--bg-sidebar)) 58%,
+    var(--sidebar-readable-text-color) 8%
+  );
+}
+
+.sidebar-cloud-session-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sidebar-readable-muted-text-color);
+}
+
+.sidebar-cloud-session[data-status='running'] .sidebar-cloud-session-dot,
+.sidebar-cloud-session[data-status='attached'] .sidebar-cloud-session-dot {
+  background: #22c55e;
+}
+
+.sidebar-cloud-session[data-status='queued'] .sidebar-cloud-session-dot {
+  background: #f59e0b;
+}
+
+.sidebar-cloud-session[data-status='failed'] .sidebar-cloud-session-dot {
+  background: #ef4444;
+}
+
+.sidebar-cloud-session-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 1px;
+}
+
+.sidebar-cloud-session-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.sidebar-cloud-session-sub {
+  overflow: hidden;
+  color: var(--sidebar-readable-muted-text-color);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.65rem;
+  line-height: 1.2;
+}
+
+.sidebar-cloud-session-status {
+  flex: 0 0 auto;
+  padding: 1px 4px;
+  border: 1px solid color-mix(in srgb, var(--sidebar-readable-text-color) 16%, transparent);
+  border-radius: 3px;
+  color: var(--sidebar-readable-muted-text-color);
+  font-size: 0.6rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.sidebar-cloud-session.is-attached .sidebar-cloud-session-status {
+  border-color: color-mix(in srgb, #22c55e 45%, transparent);
+  color: #4ade80;
+}
+
+.sidebar-cloud-session-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sidebar-readable-muted-text-color);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.sidebar-cloud-session-menu-btn:hover {
+  background: color-mix(in srgb, var(--sidebar-readable-text-color) 12%, transparent);
+  color: var(--sidebar-readable-text-color);
+}
+
+.sidebar-cloud-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px 6px 20px;
+  color: var(--sidebar-readable-muted-text-color);
+  font-size: 0.67rem;
+}
+
+.sidebar-cloud-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sidebar-cloud-action-link {
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--sidebar-readable-text-color) 20%, transparent);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sidebar-readable-text-color);
+  font-size: 0.65rem;
+  cursor: pointer;
+}
+
+.sidebar-cloud-action-link:hover {
+  background: color-mix(in srgb, var(--sidebar-readable-text-color) 10%, transparent);
+}
+
+.cloud-modal-form .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cloud-modal-subtitle {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.cloud-modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--text-primary);
+}
+
+.cloud-modal-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
 body:has(
   .session-wrapper:not(.hidden)[data-active-tab='desktop'],
   .desktop-workspace:not(.hidden)

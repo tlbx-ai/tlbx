@@ -141,6 +141,7 @@ public static class ServerSetup
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default);
             options.SerializerOptions.TypeInfoResolverChain.Insert(1, EnterprisePolicyJsonContext.Default);
             options.SerializerOptions.TypeInfoResolverChain.Insert(2, AuditJsonContext.Default);
+            options.SerializerOptions.TypeInfoResolverChain.Insert(3, Services.Cloud.CloudJsonContext.Default);
         });
 
         builder.Services.AddSingleton(policyService);
@@ -194,6 +195,7 @@ public static class ServerSetup
         builder.Services.AddSingleton<SessionContextSnapshotService>();
         builder.Services.AddSingleton<Services.Android.IosMacDeviceService>();
         builder.Services.AddSingleton<Services.Android.AndroidDeviceService>();
+        builder.Services.AddSingleton<Services.Cloud.CloudDevicesService>();
         builder.Services.AddSingleton<Services.ComputerUse.ComputerUseService>();
         builder.Services.AddSingleton<Services.Elevated.ElevatedExecutionService>();
         builder.Services.AddSingleton<Services.Android.DeviceStreamWebSocketHandler>();
