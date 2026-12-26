@@ -19,25 +19,16 @@ export interface CloudSessionLaunchEventDetail {
   launch: CloudSessionLaunchResponse;
 }
 
-interface CloudPromptFormConfig {
-  title: string;
-  subtitle: string;
-  primaryLabel: string;
-  primaryPlaceholder: string;
-  primaryRequired: boolean;
-  envLabel: string;
-  envPlaceholder: string;
-  submitLabel: string;
-  allowTeleport?: boolean;
-}
-
-interface CloudPromptFormResult {
+interface CloudAttachFormResult {
   primary: string;
   environment: string;
   teleport: boolean;
 }
 
-function getEnvironmentFieldMeta(providerId: string): { label: string; placeholder: string } {
+export function getCloudEnvironmentFieldMeta(providerId: string): {
+  label: string;
+  placeholder: string;
+} {
   switch (providerId) {
     case 'github':
       return {
@@ -57,15 +48,22 @@ function getEnvironmentFieldMeta(providerId: string): { label: string; placehold
   }
 }
 
-function openCloudFormModal(config: CloudPromptFormConfig): Promise<CloudPromptFormResult | null> {
+function openCloudAttachModal(device: SidebarCloudDevice): Promise<CloudAttachFormResult | null> {
   return new Promise((resolve) => {
     const previousFocus = document.activeElement as HTMLElement | null;
     const id = `cloud-modal-${crypto.randomUUID()}`;
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
     let releaseBackButtonLayer: (() => void) | null = null;
+    const envMeta = getCloudEnvironmentFieldMeta(device.id);
+    const primaryPlaceholder =
+      device.id === 'anthropic'
+        ? 'https://claude.ai/code/session_... or session_...'
+        : device.id === 'github'
+          ? 'PR #123 or session UUID'
+          : t('cloudDevices.sessionIdPlaceholder');
 
-    const teleportMarkup = config.allowTeleport
+    const teleportMarkup = device.supportsTeleport
       ? `
         <label class="cloud-modal-checkbox">
           <input type="checkbox" id="${id}-teleport" />
@@ -78,29 +76,29 @@ function openCloudFormModal(config: CloudPromptFormConfig): Promise<CloudPromptF
       <div class="modal dialog-modal cloud-device-modal">
         <div class="modal-content dialog-content" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
           <div class="modal-header">
-            <h3 id="${id}-title">${escapeHtml(config.title)}</h3>
+            <h3 id="${id}-title">${escapeHtml(t('cloudDevices.attachSessionTitle').replace('{name}', device.name))}</h3>
             <button class="modal-close" type="button" data-role="cancel" aria-label="${escapeHtml(t('dialog.cancel'))}">&times;</button>
           </div>
           <form class="cloud-modal-form">
             <div class="modal-body">
-              <p class="dialog-message cloud-modal-subtitle">${escapeHtml(config.subtitle)}</p>
+              <p class="dialog-message cloud-modal-subtitle">${escapeHtml(t('cloudDevices.attachHint'))}</p>
               <label class="cloud-modal-field">
-                <span>${escapeHtml(config.primaryLabel)}</span>
+                <span>${escapeHtml(t('cloudDevices.sessionIdOrUrlLabel'))}</span>
                 <input
                   type="text"
                   id="${id}-primary"
                   class="text-prompt-input"
-                  placeholder="${escapeHtml(config.primaryPlaceholder)}"
+                  placeholder="${escapeHtml(primaryPlaceholder)}"
                   autocomplete="off"
                 />
               </label>
               <label class="cloud-modal-field">
-                <span>${escapeHtml(config.envLabel)}</span>
+                <span>${escapeHtml(envMeta.label)}</span>
                 <input
                   type="text"
                   id="${id}-env"
                   class="text-prompt-input"
-                  placeholder="${escapeHtml(config.envPlaceholder)}"
+                  placeholder="${escapeHtml(envMeta.placeholder)}"
                   autocomplete="off"
                 />
               </label>
@@ -109,7 +107,7 @@ function openCloudFormModal(config: CloudPromptFormConfig): Promise<CloudPromptF
             </div>
             <div class="modal-footer">
               <button type="button" class="btn-secondary" data-role="cancel">${escapeHtml(t('dialog.cancel'))}</button>
-              <button type="submit" class="btn-primary">${escapeHtml(config.submitLabel)}</button>
+              <button type="submit" class="btn-primary">${escapeHtml(t('cloudDevices.attach'))}</button>
             </div>
           </form>
         </div>
@@ -122,7 +120,7 @@ function openCloudFormModal(config: CloudPromptFormConfig): Promise<CloudPromptF
     const teleportInput = overlay.querySelector<HTMLInputElement>(`#${id}-teleport`);
     const errorEl = overlay.querySelector<HTMLElement>(`#${id}-error`);
 
-    const close = (result: CloudPromptFormResult | null): void => {
+    const close = (result: CloudAttachFormResult | null): void => {
       document.removeEventListener('keydown', onKey);
       releaseBackButtonLayer?.();
       releaseBackButtonLayer = null;
@@ -149,7 +147,7 @@ function openCloudFormModal(config: CloudPromptFormConfig): Promise<CloudPromptF
       event.preventDefault();
       const primary = primaryInput?.value.trim() ?? '';
       const environment = envInput?.value.trim() ?? '';
-      if (config.primaryRequired && !primary) {
+      if (!primary) {
         if (errorEl) {
           errorEl.textContent = t('cloudDevices.fieldRequired');
           errorEl.classList.remove('hidden');
@@ -181,6 +179,7 @@ export async function runCloudSessionLaunch(
     externalId?: string | null;
     environmentId?: string | null;
     title?: string | null;
+    workingDirectory?: string | null;
   } = {},
 ): Promise<void> {
   const settings = $currentSettings.get();
@@ -191,6 +190,7 @@ export async function runCloudSessionLaunch(
       externalId: options.externalId ?? null,
       environmentId: options.environmentId ?? null,
       title: options.title ?? null,
+      workingDirectory: options.workingDirectory ?? null,
       shell: settings?.defaultShell ?? null,
     });
     expandSidebarCloudDevice(device.id);
@@ -206,43 +206,8 @@ export async function runCloudSessionLaunch(
   }
 }
 
-export async function openCloudNewSessionDialog(device: SidebarCloudDevice): Promise<void> {
-  const envMeta = getEnvironmentFieldMeta(device.id);
-  const result = await openCloudFormModal({
-    title: t('cloudDevices.newSessionTitle').replace('{name}', device.name),
-    subtitle: t('cloudDevices.subscriptionNote').replace('{cli}', device.cliName),
-    primaryLabel: t('cloudDevices.promptLabel'),
-    primaryPlaceholder: t('cloudDevices.promptPlaceholder'),
-    primaryRequired: device.id === 'github',
-    envLabel: envMeta.label,
-    envPlaceholder: envMeta.placeholder,
-    submitLabel: t('cloudDevices.launch'),
-  });
-  if (!result) return;
-  await runCloudSessionLaunch(device, 'create', {
-    prompt: result.primary || null,
-    environmentId: result.environment || null,
-  });
-}
-
 export async function openCloudAttachDialog(device: SidebarCloudDevice): Promise<void> {
-  const envMeta = getEnvironmentFieldMeta(device.id);
-  const result = await openCloudFormModal({
-    title: t('cloudDevices.attachSessionTitle').replace('{name}', device.name),
-    subtitle: t('cloudDevices.attachHint'),
-    primaryLabel: t('cloudDevices.sessionIdOrUrlLabel'),
-    primaryPlaceholder:
-      device.id === 'anthropic'
-        ? 'https://claude.ai/code/session_... or session_...'
-        : device.id === 'github'
-          ? 'PR #123 or session UUID'
-          : t('cloudDevices.sessionIdPlaceholder'),
-    primaryRequired: true,
-    envLabel: envMeta.label,
-    envPlaceholder: envMeta.placeholder,
-    submitLabel: t('cloudDevices.attach'),
-    allowTeleport: device.supportsTeleport,
-  });
+  const result = await openCloudAttachModal(device);
   if (!result) return;
   await runCloudSessionLaunch(device, result.teleport ? 'teleport' : 'attach', {
     externalId: result.primary,
@@ -339,9 +304,11 @@ export function bindCloudDeviceMenu(header: HTMLButtonElement, deviceId: string)
     const items: Array<{ label: string; run: () => void }> = [];
     if (device.supportsCreate) {
       items.push({
-        label: t('cloudDevices.newSession'),
+        label: t('sidebar.newTerminal'),
         run: () => {
-          void openCloudNewSessionDialog(device);
+          document.dispatchEvent(
+            new CustomEvent('tlbx-new-session-on-device', { detail: `cloud:${device.id}` }),
+          );
         },
       });
     }

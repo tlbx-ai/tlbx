@@ -209,11 +209,73 @@ public sealed class CloudDevicesServiceTests : IDisposable
             }));
     }
 
+    [Fact]
+    public async Task GetDevicesAsync_LiveDiscoversOpenAiTasksEnvironmentsAndAnthropicSessions()
+    {
+        var codexDir = Path.Combine(_profileDir, ".codex");
+        Directory.CreateDirectory(codexDir);
+        File.WriteAllText(
+            Path.Combine(codexDir, "auth.json"),
+            """{"auth_mode":"chatgpt","tokens":{"access_token":"openai-sub","account_id":"acct-1"}}""");
+
+        var claudeDir = Path.Combine(_profileDir, ".claude");
+        Directory.CreateDirectory(claudeDir);
+        File.WriteAllText(
+            Path.Combine(claudeDir, ".credentials.json"),
+            """{"claudeAiOauth":{"accessToken":"claude-sub","organizationUuid":"org-1"}}""");
+
+        using var service = CreateService(
+            findExecutable: (cli, _) => cli is "codex" or "claude" ? $"/usr/bin/{cli}" : null,
+            httpGetJson: (url, headers, _) =>
+            {
+                if (url.Contains("/wham/tasks/list", StringComparison.Ordinal))
+                {
+                    Assert.Equal("acct-1", headers["ChatGPT-Account-Id"]);
+                    return Task.FromResult(new CloudDevicesService.HttpJsonOutput(
+                        200,
+                        """{"items":[{"id":"task_001","title":"Refactor cloud sidebar","environment_id":"env_1","repo_full_name":"tlbx-ai/tlbx","task_status_display":{"state":"in_progress"},"updated_at":1798200000}]}"""));
+                }
+                if (url.Contains("/wham/environments", StringComparison.Ordinal))
+                {
+                    return Task.FromResult(new CloudDevicesService.HttpJsonOutput(
+                        200,
+                        """[{"id":"env_1","label":"tlbx main","repo_full_name":"tlbx-ai/tlbx"}]"""));
+                }
+                if (url.Contains("/v1/sessions", StringComparison.Ordinal))
+                {
+                    Assert.Equal("org-1", headers["x-organization-uuid"]);
+                    return Task.FromResult(new CloudDevicesService.HttpJsonOutput(
+                        200,
+                        """{"data":[{"id":"session_xyz","title":"Fix mobile layout","session_status":"running","environment_id":"env_claude","session_context":{"sources":[{"url":"https://github.com/tlbx-ai/tlbx.git"}]},"updated_at":"2026-12-26T18:00:00Z"}]}"""));
+                }
+                return Task.FromResult(new CloudDevicesService.HttpJsonOutput(404, string.Empty));
+            });
+
+        var result = await service.GetDevicesAsync(forceRefresh: true, ct: TestContext.Current.CancellationToken);
+
+        var openAi = Assert.Single(result.Devices, d => d.Id == CloudDevicesService.OpenAiProviderId);
+        var openAiTask = Assert.Single(openAi.Sessions);
+        Assert.Equal("Refactor cloud sidebar", openAiTask.Title);
+        Assert.Equal("tlbx-ai/tlbx", openAiTask.Subtitle);
+        Assert.Equal("running", openAiTask.Status);
+        Assert.Equal("https://chatgpt.com/codex/tasks/task_001", openAiTask.WebUrl);
+        var env = Assert.Single(openAi.Environments);
+        Assert.Equal("env_1", env.Id);
+        Assert.Equal("tlbx main", env.Label);
+
+        var anthropic = Assert.Single(result.Devices, d => d.Id == CloudDevicesService.AnthropicProviderId);
+        var claudeSession = Assert.Single(anthropic.Sessions);
+        Assert.Equal("Fix mobile layout", claudeSession.Title);
+        Assert.Equal("tlbx-ai/tlbx", claudeSession.Subtitle);
+        Assert.Equal("https://claude.ai/code/session_xyz", claudeSession.WebUrl);
+    }
+
     private CloudDevicesService CreateService(
         MidTermSettings? settings = null,
         bool isAirGapped = false,
         Func<string, string?, string?>? findExecutable = null,
-        CloudDevicesService.CliCommandRunner? runCommand = null)
+        CloudDevicesService.CliCommandRunner? runCommand = null,
+        CloudDevicesService.HttpJsonGetter? httpGetJson = null)
     {
         var effectiveSettings = settings ?? new MidTermSettings();
         return new CloudDevicesService(
@@ -223,6 +285,7 @@ public sealed class CloudDevicesServiceTests : IDisposable
             resolveConfiguredCodexHome: _ => null,
             findExecutable: findExecutable ?? ((_, _) => null),
             runCommand: runCommand ?? ((_, _, _, _) => Task.FromResult(new CloudDevicesService.CliCommandOutput(0, string.Empty, string.Empty))),
-            storeFilePath: _storePath);
+            storeFilePath: _storePath,
+            httpGetJson: httpGetJson);
     }
 }

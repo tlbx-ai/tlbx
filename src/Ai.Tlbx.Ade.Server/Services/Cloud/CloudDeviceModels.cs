@@ -24,7 +24,15 @@ public sealed record CloudDeviceDto
     public bool SupportsBrowse { get; init; }
     public bool SupportsLiveList { get; init; }
     public string? DiscoveryNote { get; init; }
+    public List<CloudEnvironmentDto> Environments { get; init; } = [];
     public List<CloudSessionDto> Sessions { get; init; } = [];
+}
+
+public sealed record CloudEnvironmentDto
+{
+    public required string Id { get; init; }
+    public required string Label { get; init; }
+    public string? RepoFullName { get; init; }
 }
 
 public sealed record CloudSessionDto
@@ -101,6 +109,8 @@ internal sealed class TrackedCloudSessionRecord
 [JsonSerializable(typeof(CloudDevicesResponse))]
 [JsonSerializable(typeof(CloudDeviceDto))]
 [JsonSerializable(typeof(List<CloudDeviceDto>))]
+[JsonSerializable(typeof(CloudEnvironmentDto))]
+[JsonSerializable(typeof(List<CloudEnvironmentDto>))]
 [JsonSerializable(typeof(CloudSessionDto))]
 [JsonSerializable(typeof(List<CloudSessionDto>))]
 [JsonSerializable(typeof(CloudSessionLaunchRequest))]

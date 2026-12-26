@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -7,6 +8,7 @@ using Ai.Tlbx.Ade.Common.Shells;
 using Ai.Tlbx.Ade.Server.Services.Policy;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Ai.Tlbx.Ade.Server.Settings;
+using Microsoft.Data.Sqlite;
 
 namespace Ai.Tlbx.Ade.Server.Services.Cloud;
 
@@ -18,7 +20,7 @@ public sealed partial class CloudDevicesService : IDisposable
     public const string GoogleProviderId = "google";
 
     private const int MaxTrackedSessions = 100;
-    private const int MaxGitHubTasks = 25;
+    private const int MaxLiveSessionsPerProvider = 25;
     private static readonly TimeSpan LiveDiscoveryCacheDuration = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(6);
 
@@ -40,7 +42,13 @@ public sealed partial class CloudDevicesService : IDisposable
         string workingDirectory,
         CancellationToken ct);
 
+    internal delegate Task<HttpJsonOutput> HttpJsonGetter(
+        string url,
+        IReadOnlyDictionary<string, string> headers,
+        CancellationToken ct);
+
     internal readonly record struct CliCommandOutput(int ExitCode, string StdOut, string StdErr);
+    internal readonly record struct HttpJsonOutput(int StatusCode, string Body);
 
     private sealed record ProviderDefinition(
         string Id,
@@ -52,8 +60,14 @@ public sealed partial class CloudDevicesService : IDisposable
         bool SupportsAttach,
         bool SupportsTeleport,
         bool SupportsBrowse,
-        bool SupportsLiveList,
-        string? DiscoveryNote);
+        bool SupportsLiveList);
+
+    private sealed record OpenAiAuthCredentials(string AccessToken, string? AccountId);
+    private sealed record AnthropicAuthCredentials(string AccessToken, string? OrganizationUuid);
+    private sealed record CachedProviderDiscovery(
+        List<CloudSessionDto> Sessions,
+        List<CloudEnvironmentDto> Environments,
+        DateTimeOffset FetchedAtUtc);
 
     private static readonly ProviderDefinition[] Providers =
     [
@@ -67,8 +81,7 @@ public sealed partial class CloudDevicesService : IDisposable
             SupportsAttach: true,
             SupportsTeleport: false,
             SupportsBrowse: true,
-            SupportsLiveList: false,
-            DiscoveryNote: "codex_cli_no_list"),
+            SupportsLiveList: true),
         new(
             Id: AnthropicProviderId,
             Name: "Anthropic Cloud",
@@ -79,8 +92,7 @@ public sealed partial class CloudDevicesService : IDisposable
             SupportsAttach: true,
             SupportsTeleport: true,
             SupportsBrowse: false,
-            SupportsLiveList: false,
-            DiscoveryNote: "claude_cli_no_list"),
+            SupportsLiveList: true),
         new(
             Id: GitHubProviderId,
             Name: "GitHub Copilot",
@@ -91,8 +103,7 @@ public sealed partial class CloudDevicesService : IDisposable
             SupportsAttach: true,
             SupportsTeleport: false,
             SupportsBrowse: false,
-            SupportsLiveList: true,
-            DiscoveryNote: null),
+            SupportsLiveList: true),
         new(
             Id: GoogleProviderId,
             Name: "Google Cloud",
@@ -103,22 +114,21 @@ public sealed partial class CloudDevicesService : IDisposable
             SupportsAttach: true,
             SupportsTeleport: false,
             SupportsBrowse: true,
-            SupportsLiveList: false,
-            DiscoveryNote: "agy_cli_no_list"),
+            SupportsLiveList: true),
     ];
 
+    private static readonly HttpClient SharedHttpClient = new() { Timeout = CommandTimeout };
     private readonly Func<MidTermSettings> _loadSettings;
     private readonly Func<bool> _isAirGapped;
     private readonly Func<MidTermSettings, string, string?> _resolveProfileDirectory;
     private readonly Func<MidTermSettings, string?> _resolveConfiguredCodexHome;
     private readonly Func<string, string?, string?> _findExecutable;
     private readonly CliCommandRunner _runCommand;
+    private readonly HttpJsonGetter _httpGetJson;
     private readonly string _storeFilePath;
     private readonly object _storeLock = new();
     private readonly SemaphoreSlim _liveDiscoveryLock = new(1, 1);
-
-    private List<CloudSessionDto> _cachedGitHubTasks = [];
-    private DateTimeOffset _cachedGitHubTasksAtUtc = DateTimeOffset.MinValue;
+    private readonly Dictionary<string, CachedProviderDiscovery> _liveCache = new(StringComparer.OrdinalIgnoreCase);
 
     public CloudDevicesService(
         SettingsService settingsService,
@@ -130,7 +140,8 @@ public sealed partial class CloudDevicesService : IDisposable
             resolveConfiguredCodexHome: ProviderResumeCatalogService.ResolveConfiguredCodexHome,
             findExecutable: AiCliCommandLocator.FindExecutableInPath,
             runCommand: (exe, args, workingDir, ct) => RunRedirectedCliCommandAsync(settingsService.Load(), exe, args, workingDir, ct),
-            storeFilePath: Path.Combine(settingsService.SettingsDirectory, "cloud-devices.json"))
+            storeFilePath: Path.Combine(settingsService.SettingsDirectory, "cloud-devices.json"),
+            httpGetJson: (url, headers, ct) => DefaultHttpGetJsonAsync(SharedHttpClient, url, headers, ct))
     {
     }
 
@@ -141,7 +152,8 @@ public sealed partial class CloudDevicesService : IDisposable
         Func<MidTermSettings, string?> resolveConfiguredCodexHome,
         Func<string, string?, string?> findExecutable,
         CliCommandRunner runCommand,
-        string storeFilePath)
+        string storeFilePath,
+        HttpJsonGetter? httpGetJson = null)
     {
         _loadSettings = loadSettings;
         _isAirGapped = isAirGapped;
@@ -149,6 +161,7 @@ public sealed partial class CloudDevicesService : IDisposable
         _resolveConfiguredCodexHome = resolveConfiguredCodexHome;
         _findExecutable = findExecutable;
         _runCommand = runCommand;
+        _httpGetJson = httpGetJson ?? (static (_, _, _) => Task.FromResult(new HttpJsonOutput(0, string.Empty)));
         _storeFilePath = storeFilePath;
     }
 
@@ -188,10 +201,18 @@ public sealed partial class CloudDevicesService : IDisposable
             }
 
             List<CloudSessionDto> sessions;
-            if (provider.Id == GitHubProviderId && online && !string.IsNullOrWhiteSpace(executablePath))
+            List<CloudEnvironmentDto> environments = [];
+            if (online)
             {
-                var liveTasks = await GetGitHubLiveTasksAsync(executablePath, profileDir, forceRefresh, ct).ConfigureAwait(false);
-                sessions = MergeLiveAndTrackedSessions(liveTasks, providerTracked);
+                var discovery = await GetLiveDiscoveryAsync(
+                    provider.Id,
+                    settings,
+                    profileDir,
+                    executablePath,
+                    forceRefresh,
+                    ct).ConfigureAwait(false);
+                environments = discovery.Environments;
+                sessions = MergeLiveAndTrackedSessions(discovery.Sessions, providerTracked);
             }
             else
             {
@@ -214,7 +235,8 @@ public sealed partial class CloudDevicesService : IDisposable
                 SupportsTeleport = provider.SupportsTeleport && online,
                 SupportsBrowse = provider.SupportsBrowse && online,
                 SupportsLiveList = provider.SupportsLiveList,
-                DiscoveryNote = provider.DiscoveryNote,
+                DiscoveryNote = null,
+                Environments = environments,
                 Sessions = sessions
             });
         }
@@ -392,10 +414,16 @@ public sealed partial class CloudDevicesService : IDisposable
                 else if (action == "attach" && !string.IsNullOrWhiteSpace(externalId))
                 {
                     if (externalId.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                        externalId.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                        externalId.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                        externalId.StartsWith("task_", StringComparison.OrdinalIgnoreCase))
                     {
                         args.Add("agents");
                         args.Add("--cloud");
+                        if (!string.IsNullOrWhiteSpace(environmentId))
+                        {
+                            args.Add("--env");
+                            args.Add(environmentId);
+                        }
                     }
                     else
                     {
@@ -540,6 +568,196 @@ public sealed partial class CloudDevicesService : IDisposable
         };
     }
 
+    internal static IReadOnlyList<CloudSessionDto> ParseOpenAiCloudTasks(string json, DateTimeOffset nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("items", out var items) ||
+                items.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var results = new List<CloudSessionDto>();
+            using var enumerator = items.EnumerateArray();
+            while (enumerator.MoveNext())
+            {
+                var item = enumerator.Current;
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var taskId = TryGetStringProperty(item, "id");
+                if (string.IsNullOrWhiteSpace(taskId)) continue;
+
+                var title = TryGetStringProperty(item, "title")
+                    ?? TryGetStringProperty(item, "prompt")
+                    ?? taskId;
+                var statusRaw = TryGetNestedStringProperty(item, "task_status_display", "state")
+                    ?? TryGetStringProperty(item, "status")
+                    ?? TryGetStringProperty(item, "state");
+                var status = NormalizeGenericStatus(statusRaw);
+                var envId = TryGetStringProperty(item, "environment_id");
+                var repo = TryGetStringProperty(item, "repo_full_name")
+                    ?? TryGetNestedStringProperty(item, "environment", "repo_full_name")
+                    ?? envId;
+                var webUrl = TryExtractFirstPullUrl(item)
+                    ?? $"https://chatgpt.com/codex/tasks/{taskId}";
+                var updatedAt = TryGetTimestampProperty(item, "updated_at")
+                    ?? TryGetTimestampProperty(item, "created_at")
+                    ?? nowUtc;
+
+                results.Add(new CloudSessionDto
+                {
+                    Id = $"openai:{taskId}",
+                    ProviderId = OpenAiProviderId,
+                    ExternalId = taskId,
+                    Title = Truncate(title, 120),
+                    Subtitle = repo,
+                    Status = status,
+                    Source = "live",
+                    WebUrl = webUrl,
+                    EnvironmentId = envId,
+                    UpdatedAtUtc = updatedAt
+                });
+            }
+
+            return results;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    internal static IReadOnlyList<CloudEnvironmentDto> ParseOpenAiCloudEnvironments(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            JsonElement arrayEl;
+            if (root.ValueKind == JsonValueKind.Array)
+            {
+                arrayEl = root;
+            }
+            else if (root.ValueKind == JsonValueKind.Object &&
+                     ((root.TryGetProperty("items", out arrayEl) && arrayEl.ValueKind == JsonValueKind.Array) ||
+                      (root.TryGetProperty("environments", out arrayEl) && arrayEl.ValueKind == JsonValueKind.Array)))
+            {
+                // Found array container.
+            }
+            else
+            {
+                return [];
+            }
+
+            var results = new List<CloudEnvironmentDto>();
+            using var enumerator = arrayEl.EnumerateArray();
+            while (enumerator.MoveNext())
+            {
+                var item = enumerator.Current;
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var id = TryGetStringProperty(item, "id");
+                if (string.IsNullOrWhiteSpace(id)) continue;
+                var label = TryGetStringProperty(item, "label")
+                    ?? TryGetStringProperty(item, "name")
+                    ?? TryGetStringProperty(item, "repo_full_name")
+                    ?? id;
+                var repo = TryGetStringProperty(item, "repo_full_name")
+                    ?? TryGetStringProperty(item, "repository");
+                results.Add(new CloudEnvironmentDto
+                {
+                    Id = id,
+                    Label = label,
+                    RepoFullName = repo
+                });
+            }
+
+            return results;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    internal static IReadOnlyList<CloudSessionDto> ParseAnthropicCloudSessions(string json, DateTimeOffset nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("data", out var data) ||
+                data.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var results = new List<CloudSessionDto>();
+            using var enumerator = data.EnumerateArray();
+            while (enumerator.MoveNext())
+            {
+                var item = enumerator.Current;
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var sessionId = TryGetStringProperty(item, "id");
+                if (string.IsNullOrWhiteSpace(sessionId)) continue;
+
+                var statusRaw = TryGetStringProperty(item, "session_status")
+                    ?? TryGetStringProperty(item, "status");
+                if (string.Equals(statusRaw, "archived", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var title = TryGetStringProperty(item, "title")
+                    ?? TryGetStringProperty(item, "summary")
+                    ?? sessionId;
+                var envId = TryGetStringProperty(item, "environment_id");
+                var repo = TryExtractAnthropicSessionRepo(item) ?? envId;
+                var updatedAt = TryGetTimestampProperty(item, "updated_at")
+                    ?? TryGetTimestampProperty(item, "created_at")
+                    ?? nowUtc;
+
+                results.Add(new CloudSessionDto
+                {
+                    Id = $"anthropic:{sessionId}",
+                    ProviderId = AnthropicProviderId,
+                    ExternalId = sessionId,
+                    Title = Truncate(title, 120),
+                    Subtitle = repo,
+                    Status = NormalizeGenericStatus(statusRaw),
+                    Source = "live",
+                    WebUrl = $"https://claude.ai/code/{sessionId}",
+                    EnvironmentId = envId,
+                    UpdatedAtUtc = updatedAt
+                });
+            }
+
+            return results;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
     internal static IReadOnlyList<CloudSessionDto> ParseGitHubAgentTasks(string stdout, DateTimeOffset nowUtc)
     {
         if (string.IsNullOrWhiteSpace(stdout))
@@ -578,7 +796,6 @@ public sealed partial class CloudDevicesService : IDisposable
                 continue;
             }
 
-            // Skip header row if printed in table mode.
             if (string.Equals(columns[0], "SESSION", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(columns[0], "TITLE", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(columns[0], "DESCRIPTION", StringComparison.OrdinalIgnoreCase))
@@ -630,7 +847,7 @@ public sealed partial class CloudDevicesService : IDisposable
                     continue;
                 }
 
-                if (statusRaw is null && TryNormalizeGitHubStatus(col, out var normalized))
+                if (statusRaw is null && TryNormalizeStatus(col, out var normalized))
                 {
                     statusRaw = normalized;
                     continue;
@@ -675,6 +892,287 @@ public sealed partial class CloudDevicesService : IDisposable
         }
 
         return results;
+    }
+
+    private async Task<CachedProviderDiscovery> GetLiveDiscoveryAsync(
+        string providerId,
+        MidTermSettings settings,
+        string? profileDir,
+        string? executablePath,
+        bool forceRefresh,
+        CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        lock (_liveCache)
+        {
+            if (!forceRefresh &&
+                _liveCache.TryGetValue(providerId, out var existing) &&
+                now - existing.FetchedAtUtc < LiveDiscoveryCacheDuration)
+            {
+                return existing;
+            }
+        }
+
+        await _liveDiscoveryLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            now = DateTimeOffset.UtcNow;
+            lock (_liveCache)
+            {
+                if (!forceRefresh &&
+                    _liveCache.TryGetValue(providerId, out var existing) &&
+                    now - existing.FetchedAtUtc < LiveDiscoveryCacheDuration)
+                {
+                    return existing;
+                }
+            }
+
+            CachedProviderDiscovery fresh = providerId switch
+            {
+                OpenAiProviderId => await DiscoverOpenAiAsync(settings, profileDir, ct).ConfigureAwait(false),
+                AnthropicProviderId => await DiscoverAnthropicAsync(profileDir, ct).ConfigureAwait(false),
+                GitHubProviderId => await DiscoverGitHubAsync(executablePath, profileDir, ct).ConfigureAwait(false),
+                GoogleProviderId => DiscoverGoogleRemoteConversations(profileDir),
+                _ => new CachedProviderDiscovery([], [], DateTimeOffset.UtcNow)
+            };
+
+            lock (_liveCache)
+            {
+                _liveCache[providerId] = fresh;
+            }
+
+            return fresh;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Log.Info(() => $"CloudDevices: live discovery failed for {providerId}: {ex.Message}");
+            lock (_liveCache)
+            {
+                if (_liveCache.TryGetValue(providerId, out var stale))
+                {
+                    return stale with { FetchedAtUtc = DateTimeOffset.UtcNow };
+                }
+            }
+            return new CachedProviderDiscovery([], [], DateTimeOffset.UtcNow);
+        }
+        finally
+        {
+            _liveDiscoveryLock.Release();
+        }
+    }
+
+    private async Task<CachedProviderDiscovery> DiscoverOpenAiAsync(
+        MidTermSettings settings,
+        string? profileDir,
+        CancellationToken ct)
+    {
+        var creds = string.IsNullOrWhiteSpace(profileDir)
+            ? null
+            : ReadOpenAiCredentials(settings, profileDir);
+        if (creds is null)
+        {
+            return new CachedProviderDiscovery([], [], DateTimeOffset.UtcNow);
+        }
+
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Authorization"] = $"Bearer {creds.AccessToken}",
+            ["User-Agent"] = "codex-cli",
+            ["Accept"] = "application/json"
+        };
+        if (!string.IsNullOrWhiteSpace(creds.AccountId))
+        {
+            headers["ChatGPT-Account-Id"] = creds.AccountId;
+        }
+
+        var tasksUrl = string.Create(
+            CultureInfo.InvariantCulture,
+            $"https://chatgpt.com/backend-api/wham/tasks/list?limit={MaxLiveSessionsPerProvider}&task_filter=current");
+        var tasksTask = _httpGetJson(tasksUrl, headers, ct);
+        var envsTask = _httpGetJson("https://chatgpt.com/backend-api/wham/environments", headers, ct);
+        await Task.WhenAll(tasksTask, envsTask).ConfigureAwait(false);
+
+        var tasksResp = await tasksTask.ConfigureAwait(false);
+        var envsResp = await envsTask.ConfigureAwait(false);
+
+        var now = DateTimeOffset.UtcNow;
+        var sessions = tasksResp.StatusCode == 200
+            ? ParseOpenAiCloudTasks(tasksResp.Body, now).ToList()
+            : [];
+        var environments = envsResp.StatusCode == 200
+            ? ParseOpenAiCloudEnvironments(envsResp.Body).ToList()
+            : [];
+
+        return new CachedProviderDiscovery(sessions, environments, now);
+    }
+
+    private async Task<CachedProviderDiscovery> DiscoverAnthropicAsync(
+        string? profileDir,
+        CancellationToken ct)
+    {
+        var creds = string.IsNullOrWhiteSpace(profileDir)
+            ? null
+            : ReadAnthropicCredentials(profileDir);
+        if (creds is null)
+        {
+            return new CachedProviderDiscovery([], [], DateTimeOffset.UtcNow);
+        }
+
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Authorization"] = $"Bearer {creds.AccessToken}",
+            ["anthropic-version"] = "2023-06-01",
+            ["anthropic-beta"] = "ccr-byoc-2025-07-29",
+            ["Accept"] = "application/json"
+        };
+        if (!string.IsNullOrWhiteSpace(creds.OrganizationUuid))
+        {
+            headers["x-organization-uuid"] = creds.OrganizationUuid;
+        }
+
+        var url = string.Create(
+            CultureInfo.InvariantCulture,
+            $"https://api.anthropic.com/v1/sessions?limit={MaxLiveSessionsPerProvider}");
+        var resp = await _httpGetJson(url, headers, ct).ConfigureAwait(false);
+        var now = DateTimeOffset.UtcNow;
+        var sessions = resp.StatusCode == 200
+            ? ParseAnthropicCloudSessions(resp.Body, now).ToList()
+            : [];
+        return new CachedProviderDiscovery(sessions, [], now);
+    }
+
+    private async Task<CachedProviderDiscovery> DiscoverGitHubAsync(
+        string? executablePath,
+        string? workingDirectory,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(executablePath))
+        {
+            return new CachedProviderDiscovery([], [], DateTimeOffset.UtcNow);
+        }
+
+        var cwd = !string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory)
+            ? workingDirectory
+            : AppContext.BaseDirectory;
+
+        var output = await _runCommand(
+            executablePath,
+            ["agent-task", "list", "-L", MaxLiveSessionsPerProvider.ToString(CultureInfo.InvariantCulture)],
+            cwd,
+            ct).ConfigureAwait(false);
+
+        var now = DateTimeOffset.UtcNow;
+        if (output.ExitCode == 0)
+        {
+            var tasks = ParseGitHubAgentTasks(output.StdOut, now).ToList();
+            return new CachedProviderDiscovery(tasks, [], now);
+        }
+
+        if (!string.IsNullOrWhiteSpace(output.StdErr))
+        {
+            Log.Info(() => string.Create(
+                CultureInfo.InvariantCulture,
+                $"CloudDevices: gh agent-task list exited {output.ExitCode}: {output.StdErr.Trim()}"));
+        }
+
+        return new CachedProviderDiscovery([], [], now);
+    }
+
+    private static CachedProviderDiscovery DiscoverGoogleRemoteConversations(string? profileDir)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (string.IsNullOrWhiteSpace(profileDir))
+        {
+            return new CachedProviderDiscovery([], [], now);
+        }
+
+        var dbPath = Path.Combine(profileDir, ".gemini", "antigravity-cli", "conversation_summaries.db");
+        if (!File.Exists(dbPath))
+        {
+            return new CachedProviderDiscovery([], [], now);
+        }
+
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = dbPath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Cache = SqliteCacheMode.Shared
+            };
+
+            using var connection = new SqliteConnection(builder.ConnectionString);
+            connection.Open();
+
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT conversation_id, title, project_id, status, last_modified_time
+                FROM conversation_summaries
+                WHERE killed = 0
+                  AND (
+                    (project_id <> '' AND lower(project_id) <> 'default-cli-project')
+                    OR lower(source) LIKE '%remote%'
+                  )
+                ORDER BY last_modified_time DESC
+                LIMIT 25
+                """;
+
+            var sessions = new List<CloudSessionDto>();
+            var envIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var environments = new List<CloudEnvironmentDto>();
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var convId = reader.IsDBNull(0) ? string.Empty : reader.GetString(0).Trim();
+                if (string.IsNullOrWhiteSpace(convId)) continue;
+                var title = reader.IsDBNull(1) ? string.Empty : reader.GetString(1).Trim();
+                var projectId = reader.IsDBNull(2) ? string.Empty : reader.GetString(2).Trim();
+                var statusRaw = reader.IsDBNull(3) ? string.Empty : reader.GetString(3).Trim();
+                var modifiedRaw = reader.IsDBNull(4) ? string.Empty : reader.GetString(4).Trim();
+
+                var updatedAt = DateTimeOffset.TryParse(
+                    modifiedRaw,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal,
+                    out var parsed)
+                    ? parsed.ToUniversalTime()
+                    : now;
+
+                var envId = string.IsNullOrWhiteSpace(projectId) ||
+                            string.Equals(projectId, "default-cli-project", StringComparison.OrdinalIgnoreCase)
+                    ? null
+                    : projectId;
+
+                if (envId is not null && envIds.Add(envId))
+                {
+                    environments.Add(new CloudEnvironmentDto { Id = envId, Label = envId });
+                }
+
+                sessions.Add(new CloudSessionDto
+                {
+                    Id = $"google:{convId}",
+                    ProviderId = GoogleProviderId,
+                    ExternalId = convId,
+                    Title = Truncate(string.IsNullOrWhiteSpace(title) ? convId : title, 120),
+                    Subtitle = envId,
+                    Status = NormalizeGenericStatus(statusRaw),
+                    Source = "live",
+                    EnvironmentId = envId,
+                    UpdatedAtUtc = updatedAt
+                });
+            }
+
+            return new CachedProviderDiscovery(sessions, environments, now);
+        }
+        catch
+        {
+            return new CachedProviderDiscovery([], [], now);
+        }
     }
 
     private string DetectAuthMode(
@@ -722,10 +1220,7 @@ public sealed partial class CloudDevicesService : IDisposable
                 return "signed_out";
             }
 
-            var authMode = root.TryGetProperty("auth_mode", out var modeProp) && modeProp.ValueKind == JsonValueKind.String
-                ? modeProp.GetString()?.Trim()
-                : null;
-
+            var authMode = TryGetStringProperty(root, "auth_mode");
             if (string.Equals(authMode, "api", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(authMode, "apikey", StringComparison.OrdinalIgnoreCase))
             {
@@ -754,6 +1249,103 @@ public sealed partial class CloudDevicesService : IDisposable
         {
             return "signed_out";
         }
+    }
+
+    private OpenAiAuthCredentials? ReadOpenAiCredentials(MidTermSettings settings, string profileDir)
+    {
+        var codexHome = _resolveConfiguredCodexHome(settings) ?? Path.Combine(profileDir, ".codex");
+        var authPath = Path.Combine(codexHome, "auth.json");
+        if (!File.Exists(authPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var stream = File.OpenRead(authPath);
+            using var doc = JsonDocument.Parse(stream);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+
+            var authMode = TryGetStringProperty(root, "auth_mode");
+            if (string.Equals(authMode, "api", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(authMode, "apikey", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            if (!root.TryGetProperty("tokens", out var tokens) || tokens.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var accessToken = TryGetStringProperty(tokens, "access_token");
+            if (string.IsNullOrWhiteSpace(accessToken)) return null;
+            var accountId = TryGetStringProperty(tokens, "account_id");
+            return new OpenAiAuthCredentials(accessToken, accountId);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static AnthropicAuthCredentials? ReadAnthropicCredentials(string profileDir)
+    {
+        var credentialsPath = Path.Combine(profileDir, ".claude", ".credentials.json");
+        if (!File.Exists(credentialsPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var stream = File.OpenRead(credentialsPath);
+            using var doc = JsonDocument.Parse(stream);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("claudeAiOauth", out var oauth) ||
+                oauth.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var accessToken = TryGetStringProperty(oauth, "accessToken");
+            if (string.IsNullOrWhiteSpace(accessToken)) return null;
+
+            var orgUuid = TryGetStringProperty(oauth, "organizationUuid");
+            if (string.IsNullOrWhiteSpace(orgUuid))
+            {
+                orgUuid = TryReadClaudeOrgUuidFromConfig(profileDir);
+            }
+
+            return new AnthropicAuthCredentials(accessToken, orgUuid);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? TryReadClaudeOrgUuidFromConfig(string profileDir)
+    {
+        var configPath = Path.Combine(profileDir, ".claude.json");
+        if (!File.Exists(configPath)) return null;
+        try
+        {
+            using var stream = File.OpenRead(configPath);
+            using var doc = JsonDocument.Parse(stream);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("oauthAccount", out var account) &&
+                account.ValueKind == JsonValueKind.Object)
+            {
+                return TryGetStringProperty(account, "organizationUuid");
+            }
+        }
+        catch
+        {
+            // Ignore malformed config.
+        }
+        return null;
     }
 
     internal static string DetectClaudeSubscriptionAuth(string profileDir)
@@ -855,65 +1447,21 @@ public sealed partial class CloudDevicesService : IDisposable
         return "signed_out";
     }
 
-    private async Task<List<CloudSessionDto>> GetGitHubLiveTasksAsync(
-        string executablePath,
-        string? workingDirectory,
-        bool forceRefresh,
+    private static async Task<HttpJsonOutput> DefaultHttpGetJsonAsync(
+        HttpClient client,
+        string url,
+        IReadOnlyDictionary<string, string> headers,
         CancellationToken ct)
     {
-        var now = DateTimeOffset.UtcNow;
-        if (!forceRefresh && now - _cachedGitHubTasksAtUtc < LiveDiscoveryCacheDuration)
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        foreach (var (key, value) in headers)
         {
-            return _cachedGitHubTasks;
+            request.Headers.TryAddWithoutValidation(key, value);
         }
 
-        await _liveDiscoveryLock.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            now = DateTimeOffset.UtcNow;
-            if (!forceRefresh && now - _cachedGitHubTasksAtUtc < LiveDiscoveryCacheDuration)
-            {
-                return _cachedGitHubTasks;
-            }
-
-            var cwd = !string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory)
-                ? workingDirectory
-                : AppContext.BaseDirectory;
-
-            var output = await _runCommand(
-                executablePath,
-                ["agent-task", "list", "-L", MaxGitHubTasks.ToString(CultureInfo.InvariantCulture)],
-                cwd,
-                ct).ConfigureAwait(false);
-
-            if (output.ExitCode == 0)
-            {
-                _cachedGitHubTasks = ParseGitHubAgentTasks(output.StdOut, DateTimeOffset.UtcNow).ToList();
-            }
-            else if (!string.IsNullOrWhiteSpace(output.StdErr))
-            {
-                Log.Info(() => string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"CloudDevices: gh agent-task list exited {output.ExitCode}: {output.StdErr.Trim()}"));
-            }
-
-            _cachedGitHubTasksAtUtc = DateTimeOffset.UtcNow;
-            return _cachedGitHubTasks;
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            Log.Info(() => $"CloudDevices: gh agent-task list probe failed: {ex.Message}");
-            _cachedGitHubTasksAtUtc = DateTimeOffset.UtcNow;
-            return _cachedGitHubTasks;
-        }
-        finally
-        {
-            _liveDiscoveryLock.Release();
-        }
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        return new HttpJsonOutput((int)response.StatusCode, body);
     }
 
     private static async Task<CliCommandOutput> RunRedirectedCliCommandAsync(
@@ -1182,6 +1730,11 @@ public sealed partial class CloudDevicesService : IDisposable
             return $"https://claude.ai/code/{externalId}";
         }
 
+        if (providerId == OpenAiProviderId && externalId.StartsWith("task_", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"https://chatgpt.com/codex/tasks/{externalId}";
+        }
+
         if (providerId == GitHubProviderId &&
             !string.IsNullOrWhiteSpace(environmentId) &&
             GitHubRepoSlugRegex().IsMatch(environmentId) &&
@@ -1256,7 +1809,13 @@ public sealed partial class CloudDevicesService : IDisposable
         return null;
     }
 
-    private static bool TryNormalizeGitHubStatus(string value, out string normalized)
+    private static string NormalizeGenericStatus(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "running";
+        return TryNormalizeStatus(value, out var normalized) ? normalized : "running";
+    }
+
+    private static bool TryNormalizeStatus(string value, out string normalized)
     {
         switch (value.Trim().ToLowerInvariant())
         {
@@ -1266,11 +1825,13 @@ public sealed partial class CloudDevicesService : IDisposable
             case "open":
             case "active":
             case "working":
+            case "idle":
                 normalized = "running";
                 return true;
             case "queued":
             case "pending":
             case "starting":
+            case "initializing":
                 normalized = "queued";
                 return true;
             case "completed":
@@ -1294,6 +1855,100 @@ public sealed partial class CloudDevicesService : IDisposable
                 normalized = string.Empty;
                 return false;
         }
+    }
+
+    private static string? TryGetStringProperty(JsonElement element, string propertyName)
+    {
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty(propertyName, out var prop) &&
+            prop.ValueKind == JsonValueKind.String)
+        {
+            var value = prop.GetString()?.Trim();
+            return string.IsNullOrEmpty(value) ? null : value;
+        }
+        return null;
+    }
+
+    private static string? TryGetNestedStringProperty(JsonElement element, string outer, string inner)
+    {
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty(outer, out var nested) &&
+            nested.ValueKind == JsonValueKind.Object)
+        {
+            return TryGetStringProperty(nested, inner);
+        }
+        return null;
+    }
+
+    private static DateTimeOffset? TryGetTimestampProperty(JsonElement element, string propertyName)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(propertyName, out var prop))
+        {
+            return null;
+        }
+
+        if (prop.ValueKind == JsonValueKind.Number && prop.TryGetDouble(out var seconds))
+        {
+            if (seconds > 10_000_000_000)
+            {
+                return DateTimeOffset.FromUnixTimeMilliseconds((long)seconds);
+            }
+            if (seconds > 0)
+            {
+                return DateTimeOffset.FromUnixTimeSeconds((long)seconds);
+            }
+        }
+        else if (prop.ValueKind == JsonValueKind.String &&
+                 DateTimeOffset.TryParse(prop.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            return parsed.ToUniversalTime();
+        }
+
+        return null;
+    }
+
+    private static string? TryExtractFirstPullUrl(JsonElement item)
+    {
+        if (item.TryGetProperty("pull_requests", out var prs) && prs.ValueKind == JsonValueKind.Array)
+        {
+            using var enumerator = prs.EnumerateArray();
+            while (enumerator.MoveNext())
+            {
+                var pr = enumerator.Current;
+                var url = TryGetStringProperty(pr, "url") ?? TryGetStringProperty(pr, "html_url");
+                if (!string.IsNullOrWhiteSpace(url)) return url;
+            }
+        }
+        return null;
+    }
+
+    private static string? TryExtractAnthropicSessionRepo(JsonElement item)
+    {
+        if (item.TryGetProperty("session_context", out var ctx) &&
+            ctx.ValueKind == JsonValueKind.Object &&
+            ctx.TryGetProperty("sources", out var sources) &&
+            sources.ValueKind == JsonValueKind.Array)
+        {
+            using var enumerator = sources.EnumerateArray();
+            while (enumerator.MoveNext())
+            {
+                var src = enumerator.Current;
+                var url = TryGetStringProperty(src, "url");
+                if (string.IsNullOrWhiteSpace(url)) continue;
+                var trimmed = url.TrimEnd('/');
+                if (trimmed.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
+                {
+                    trimmed = trimmed[..^4];
+                }
+                var parts = trimmed.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2)
+                {
+                    return $"{parts[^2]}/{parts[^1]}";
+                }
+                return trimmed;
+            }
+        }
+        return null;
     }
 
     private static bool HasNonEmptyStringProperty(JsonElement element, string propertyName) =>

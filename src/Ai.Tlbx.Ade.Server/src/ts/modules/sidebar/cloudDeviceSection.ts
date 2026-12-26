@@ -4,10 +4,7 @@ import { t } from '../i18n';
 import {
   activateCloudSession,
   bindCloudDeviceMenu,
-  openCloudAttachDialog,
-  openCloudNewSessionDialog,
   openCloudSessionMenu,
-  runCloudSessionLaunch,
 } from './cloudDeviceActions';
 import {
   getSidebarCloudDevice,
@@ -188,48 +185,6 @@ function patchCloudSessionRow(row: HTMLElement, session: SidebarCloudSession): v
     : `${session.title} (${statusText})`;
 }
 
-function createCloudEmptyActions(deviceId: string): HTMLElement {
-  const container = document.createElement('div');
-  container.className = 'sidebar-cloud-empty';
-
-  const label = document.createElement('span');
-  label.className = 'sidebar-cloud-empty-text';
-
-  const actions = document.createElement('div');
-  actions.className = 'sidebar-cloud-empty-actions';
-
-  const newBtn = document.createElement('button');
-  newBtn.type = 'button';
-  newBtn.className = 'sidebar-cloud-action-link';
-  newBtn.dataset.role = 'new';
-  newBtn.addEventListener('click', () => {
-    const device = getSidebarCloudDevice(deviceId);
-    if (device) void openCloudNewSessionDialog(device);
-  });
-
-  const attachBtn = document.createElement('button');
-  attachBtn.type = 'button';
-  attachBtn.className = 'sidebar-cloud-action-link';
-  attachBtn.dataset.role = 'attach';
-  attachBtn.addEventListener('click', () => {
-    const device = getSidebarCloudDevice(deviceId);
-    if (device) void openCloudAttachDialog(device);
-  });
-
-  const browseBtn = document.createElement('button');
-  browseBtn.type = 'button';
-  browseBtn.className = 'sidebar-cloud-action-link';
-  browseBtn.dataset.role = 'browse';
-  browseBtn.addEventListener('click', () => {
-    const device = getSidebarCloudDevice(deviceId);
-    if (device) void runCloudSessionLaunch(device, 'browse');
-  });
-
-  actions.append(newBtn, attachBtn, browseBtn);
-  container.append(label, actions);
-  return container;
-}
-
 export function createCloudDeviceCategorySection(deviceId: string): HTMLElement {
   const wrapper = document.createElement('section');
   wrapper.className =
@@ -237,7 +192,7 @@ export function createCloudDeviceCategorySection(deviceId: string): HTMLElement 
   wrapper.dataset.cloudDeviceId = deviceId;
 
   const heading = document.createElement('div');
-  heading.className = 'sidebar-server-heading sidebar-cloud-heading';
+  heading.className = 'sidebar-server-heading';
 
   const header = document.createElement('button');
   header.type = 'button';
@@ -246,8 +201,7 @@ export function createCloudDeviceCategorySection(deviceId: string): HTMLElement 
   header.innerHTML =
     CLOUD_ICON_SVG +
     '<span class="sidebar-peer-name"></span>' +
-    '<span class="sidebar-cloud-badge"></span>' +
-    '<span class="sidebar-cloud-count" hidden></span>';
+    '<span class="sidebar-cloud-badge"></span>';
 
   bindCloudDeviceMenu(header, deviceId);
   header.addEventListener('click', () => {
@@ -255,60 +209,19 @@ export function createCloudDeviceCategorySection(deviceId: string): HTMLElement 
     if (id) toggleSidebarCloudDevice(id);
   });
 
-  const addBtn = document.createElement('button');
-  addBtn.type = 'button';
-  addBtn.className = 'sidebar-cloud-add-btn';
-  addBtn.textContent = '+';
-  addBtn.addEventListener('click', (event) => {
-    event.stopPropagation();
-    const device = getSidebarCloudDevice(deviceId);
-    if (device) void openCloudNewSessionDialog(device);
-  });
-
-  heading.append(header, addBtn);
+  heading.append(header);
   wrapper.append(heading);
 
   const list = document.createElement('div');
   list.className = 'sidebar-peer-sessions sidebar-cloud-sessions session-group-items';
   wrapper.append(list);
 
-  const empty = createCloudEmptyActions(deviceId);
-  empty.hidden = true;
-  wrapper.append(empty);
+  const status = document.createElement('div');
+  status.className = 'sidebar-peer-status';
+  status.hidden = true;
+  wrapper.append(status);
 
   return wrapper;
-}
-
-function patchCloudEmptyState(
-  wrapper: HTMLElement,
-  device: SidebarCloudDevice,
-  searchQuery: string,
-  visible: boolean,
-): void {
-  const emptyEl = wrapper.querySelector<HTMLElement>('.sidebar-cloud-empty');
-  if (!emptyEl) return;
-  emptyEl.hidden = !visible;
-  if (!visible) return;
-
-  const emptyText = searchQuery
-    ? t('cloudDevices.noMatchingSessions')
-    : device.supportsLiveList
-      ? t('cloudDevices.noLiveSessions')
-      : t('cloudDevices.noTrackedSessions');
-  setTextIfChanged(emptyEl.querySelector<HTMLElement>('.sidebar-cloud-empty-text'), emptyText);
-
-  const buttons: Array<[string, boolean, string]> = [
-    ['new', device.supportsCreate, t('cloudDevices.newAction')],
-    ['attach', device.supportsAttach, t('cloudDevices.attach')],
-    ['browse', device.supportsBrowse, t('cloudDevices.browse')],
-  ];
-  for (const [role, enabled, label] of buttons) {
-    const btn = emptyEl.querySelector<HTMLButtonElement>(`[data-role="${role}"]`);
-    if (btn) {
-      btn.hidden = !enabled;
-      setTextIfChanged(btn, label);
-    }
-  }
 }
 
 export function patchCloudDeviceCategorySection(
@@ -333,25 +246,14 @@ export function patchCloudDeviceCategorySection(
   const header = wrapper.querySelector<HTMLButtonElement>('.sidebar-cloud-header');
   if (header) {
     header.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    header.title = `${device.name} · ${device.badge} (${device.cliName})`;
+    const actionHint = expanded ? 'Click to collapse' : 'Click to show cloud sessions';
+    header.title = device.online
+      ? `${device.name} (${device.badge}) · ${actionHint}`
+      : `${device.name} (offline)`;
   }
 
   setTextIfChanged(wrapper.querySelector<HTMLElement>('.sidebar-peer-name'), device.name);
   setTextIfChanged(wrapper.querySelector<HTMLElement>('.sidebar-cloud-badge'), device.badge);
-
-  const countEl = wrapper.querySelector<HTMLElement>('.sidebar-cloud-count');
-  if (countEl) {
-    countEl.hidden = device.sessions.length === 0;
-    setTextIfChanged(countEl, String(device.sessions.length));
-  }
-
-  const addBtn = wrapper.querySelector<HTMLButtonElement>('.sidebar-cloud-add-btn');
-  if (addBtn) {
-    addBtn.hidden = !device.supportsCreate;
-    const addLabel = t('cloudDevices.newSessionTitle').replace('{name}', device.name);
-    addBtn.title = addLabel;
-    addBtn.setAttribute('aria-label', addLabel);
-  }
 
   const list = wrapper.querySelector<HTMLElement>('.sidebar-cloud-sessions');
   if (list) {
@@ -363,5 +265,20 @@ export function patchCloudDeviceCategorySection(
     });
   }
 
-  patchCloudEmptyState(wrapper, device, searchQuery, expanded && !hasVisibleSessions);
+  const statusEl = wrapper.querySelector<HTMLElement>('.sidebar-peer-status');
+  if (statusEl) {
+    if (!expanded || hasVisibleSessions) {
+      statusEl.hidden = true;
+    } else {
+      statusEl.hidden = false;
+      setTextIfChanged(
+        statusEl,
+        !device.online
+          ? 'Offline'
+          : searchQuery
+            ? t('cloudDevices.noMatchingSessions')
+            : 'No open sessions',
+      );
+    }
+  }
 }
