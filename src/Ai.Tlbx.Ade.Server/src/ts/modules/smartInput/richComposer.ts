@@ -824,9 +824,11 @@ export class RichComposer {
     const tr = closeHistory(view.state.tr).replaceSelectionWith(table);
     const positions: number[] = [];
     tr.doc.descendants((node, offset) => {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- ProseMirror NodeType.create returns a genuine Node instance via factory
       if (node.eq(table) && offset >= from - 1) positions.push(offset + 4);
     });
     const position = positions[0];
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- ProseMirror Transaction.doc is a genuine Node instance
     if (position !== undefined) tr.setSelection(TextSelection.create(tr.doc, position));
     view.dispatch(tr.scrollIntoView());
     view.focus();

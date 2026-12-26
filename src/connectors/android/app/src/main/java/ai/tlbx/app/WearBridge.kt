@@ -164,8 +164,7 @@ internal object WearBridge {
             .getString(KEY_LAST_JSON, null)
 
     fun postToMain(block: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) block()
-        else mainHandler.post(block)
+        mainHandler.post(block)
     }
 
     fun currentReadyHost(): MainActivity? {

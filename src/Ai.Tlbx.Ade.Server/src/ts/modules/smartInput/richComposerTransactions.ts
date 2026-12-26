@@ -33,6 +33,7 @@ export function richComposerTrailingParagraph(): Plugin {
     appendTransaction: (transactions, _previous, state) => {
       if (!transactions.some((tr) => tr.docChanged) || state.doc.lastChild?.type.name !== 'table')
         return null;
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- ProseMirror NodeType.create returns a genuine Node instance via factory
       return state.tr.insert(state.doc.content.size, richNode('paragraph').create());
     },
   });
@@ -76,10 +77,13 @@ export function appendRichAttachment(state: EditorState, referenceId: string): T
   const end = state.doc.content.size;
   const tr = closeHistory(state.tr);
   if (last?.isTextblock && last.canReplaceWith(last.childCount, last.childCount, attachment.type)) {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- ProseMirror NodeType.create returns a genuine Node instance via factory
     tr.insert(end - 1, attachment);
   } else {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- ProseMirror NodeType.create returns a genuine Node instance via factory
     tr.insert(end, richNode('paragraph').create(null, attachment));
   }
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- ProseMirror Transaction.doc is a genuine Node instance
   return tr.setSelection(Selection.atEnd(tr.doc)).scrollIntoView();
 }
 
@@ -92,6 +96,7 @@ export function pasteRichSlice(
   dispatch(closeHistory(getState().tr).setSelection(selection));
   // prosemirror-tables' paste handler uses only state/dispatch, including CellSelection.
   // Reuse it for a saved session without mounting or retargeting a DOM EditorView.
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- prosemirror-tables handlePaste only reads state and dispatch
   const target = {
     get state() {
       return getState();

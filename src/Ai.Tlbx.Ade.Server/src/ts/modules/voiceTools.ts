@@ -2922,13 +2922,11 @@ const voiceToolHandlers = new Map<string, VoiceToolHandler>(
     state_of_things: () => Promise.resolve(handleStateOfThings()),
     session_overview: (args) => handleSessionOverview(args),
     conversation_continuity: (args) => handleConversationContinuity(args),
-    focus_context: (args) =>
-      Promise.resolve(handleFocusContext(args as unknown as FocusContextArgs)),
-    campaign_goal: (args) =>
-      Promise.resolve(handleCampaignGoal(args as unknown as CampaignGoalArgs)),
+    focus_context: (args) => Promise.resolve(handleFocusContext(args)),
+    campaign_goal: (args) => Promise.resolve(handleCampaignGoal(args)),
     campaign_status: (args) => handleCampaignStatus(args),
     campaign_report: (args) => handleCampaignReport(args),
-    app_shell: (args) => Promise.resolve(handleAppShell(args as unknown as AppShellArgs)),
+    app_shell: (args) => Promise.resolve(handleAppShell(args)),
     make_input: (args) => handleMakeInput(args as unknown as MakeInputArgs),
     read_scrollback: (args) =>
       Promise.resolve(handleReadScrollback(args as unknown as ReadScrollbackArgs)),
