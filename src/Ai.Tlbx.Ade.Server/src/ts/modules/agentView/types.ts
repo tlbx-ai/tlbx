@@ -60,6 +60,7 @@ export interface SessionAppServerControlViewState {
   historyRenderScheduled: number | null;
   historyViewportRenderScheduled?: number | null;
   historyPendingViewportSnapshot?: AppServerControlHistorySnapshot | null;
+  historyViewportCommitPending?: boolean;
   historyWindowOnlyRenderPending?: boolean;
   historyLastRenderedSequence?: number;
   historyLastRenderedStreamConnected?: boolean;

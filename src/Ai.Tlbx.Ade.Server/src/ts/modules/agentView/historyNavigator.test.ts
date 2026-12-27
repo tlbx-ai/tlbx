@@ -1066,4 +1066,115 @@ describe('navigator rendering across passive layout and hydration', () => {
 
     vi.unstubAllGlobals();
   });
+
+  it('clears orphaned pending layout anchors when a window swap drops the anchored entry', () => {
+    const { state } = fixture();
+    const viewport = state.historyViewport!;
+    state.historyAutoScrollPinned = false;
+    state.historyScrollMode = 'restore-anchor';
+    state.historyEntries = [
+      { id: 'entry-500', order: 501 },
+    ] as unknown as SessionAppServerControlViewState['historyEntries'];
+    state.historyRenderedNodes = new Map();
+    state.pendingHistoryLayoutAnchor = {
+      entryId: 'entry-100',
+      topOffsetPx: 24,
+      absoluteIndex: 100,
+    };
+
+    expect(restorePendingHistoryAnchor(viewport, state, 'pendingHistoryLayoutAnchor')).toBe(false);
+    expect(state.pendingHistoryLayoutAnchor).toBeNull();
+    expect(state.historyScrollMode).toBe('browse');
+  });
+
+  it('ignores carried wheel motion when a pending viewport snapshot was not committed', () => {
+    const { state } = fixture();
+    const viewport = state.historyViewport!;
+    const canvas = {
+      style: { height: '0px' },
+      className: 'agent-history-canvas',
+      isConnected: true,
+      clientWidth: 800,
+      firstChild: null,
+      childNodes: [],
+      parentElement: viewport,
+      insertBefore: (node: HTMLElement) => node,
+      removeChild: (node: HTMLElement) => node,
+    } as unknown as HTMLDivElement;
+    state.historyCanvas = canvas;
+    state.panel = {
+      querySelector: (selector: string) =>
+        selector === '[data-agent-field="history"]' ? viewport : null,
+    } as unknown as HTMLDivElement;
+    state.historyEntries = [
+      {
+        id: 'row',
+        order: 101,
+        kind: 'assistant',
+        tone: 'neutral',
+        title: '',
+        body: 'hello',
+        meta: '',
+        estimatedHeightPx: 100,
+      },
+    ] as unknown as SessionAppServerControlViewState['historyEntries'];
+    state.snapshot = {
+      ...state.snapshot!,
+      session: { state: 'running', stateLabel: 'Running' },
+      currentTurn: { turnId: null, state: 'completed', stateLabel: 'Completed' },
+      quickSettings: { planMode: 'off', permissionMode: 'full-access' },
+      requests: [],
+    } as SessionAppServerControlViewState['snapshot'];
+    state.historyAutoScrollPinned = false;
+    state.historyScrollMode = 'browse';
+    state.historyPendingJumpTargetIndex = null;
+    state.historyPendingWheelDeltaPx = -240;
+    state.historyPendingViewportSnapshot = state.snapshot;
+    state.historyViewportCommitPending = false;
+    state.pendingHistoryLayoutAnchor = {
+      entryId: 'row',
+      topOffsetPx: 12,
+      absoluteIndex: 100,
+    };
+    state.historyRenderedNodes = new Map();
+    state.historyLeadingPlaceholders = [];
+    state.historyTrailingPlaceholders = [];
+    state.historyObservedHeights = new Map();
+    state.historyMeasuredHeights = new Map();
+    state.historyMeasuredHeightsByBucket = new Map();
+    state.historyObservedHeightsByBucket = new Map();
+    state.historyObservedHeightSamplesByBucket = new Map();
+    state.historyMeasuredWidthBucket = 0;
+    state.requestBusyIds = new Set();
+    state.requestQuestionIndexById = {};
+    state.requestDraftAnswersById = {};
+
+    vi.stubGlobal('window', { getSelection: () => null });
+    vi.stubGlobal('getComputedStyle', () => ({ paddingTop: '0px', paddingBottom: '0px' }));
+
+    const render = createAgentHistoryRender({
+      getState: () => state,
+      scheduleHistoryRender: vi.fn(),
+      syncAgentViewPresentation: vi.fn(),
+      createHistoryEntry: () =>
+        ({
+          style: {},
+          dataset: {},
+          isConnected: true,
+          getBoundingClientRect: () => ({ top: 0, bottom: 100, height: 100 }),
+        }) as unknown as HTMLElement,
+      createRequestActionBlock: vi.fn(),
+      pruneHistoryMarkdownCache: vi.fn(),
+      renderRuntimeStats: vi.fn(),
+    });
+
+    try {
+      render.renderHistory(state.panel, state.historyEntries, 'session', false);
+
+      // Wheel motion must remain unconsumed because the pending snapshot was not committed.
+      expect(state.historyPendingWheelDeltaPx).toBe(-240);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

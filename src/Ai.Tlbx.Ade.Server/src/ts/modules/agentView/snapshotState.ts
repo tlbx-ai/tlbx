@@ -311,6 +311,70 @@ function sameHistoryVersion(
   );
 }
 
+function canMergeStreamingPrependSlice(
+  current: AppServerControlHistorySnapshot,
+  incoming: AppServerControlHistorySnapshot,
+  target: HistoryRange,
+): boolean {
+  if (target.startIndex >= current.historyWindowStart) return false;
+  if (
+    incoming.sessionId !== current.sessionId ||
+    incoming.thread.threadId !== current.thread.threadId
+  )
+    return false;
+  // When streaming appends to the live tail, strictly older slices still share
+  // immutable prefix indices; the boundary entryId check below verifies alignment.
+  return (
+    incoming.historyWindowEnd <= current.historyCount &&
+    incoming.historyCount <= current.historyCount
+  );
+}
+
+/**
+ * Preserves newer live-tail metadata when a historical browse window arrives
+ * after streaming deltas incremented latestSequence on the live edge.
+ */
+export function mergeLiveTailMetadataIntoHistoricalWindow(
+  historical: AppServerControlHistorySnapshot,
+  live: AppServerControlHistorySnapshot,
+): AppServerControlHistorySnapshot {
+  const historyCount = Math.max(historical.historyCount, live.historyCount);
+  const merged: AppServerControlHistorySnapshot = {
+    ...historical,
+    generatedAt: live.generatedAt,
+    latestSequence: Math.max(historical.latestSequence, live.latestSequence),
+    historyCount,
+    hasNewerHistory: historical.historyWindowEnd < historyCount,
+    session: cloneSnapshotSessionSummary(live.session, historical.session),
+    thread: cloneSnapshotThreadSummary(live.thread),
+    currentTurn: cloneSnapshotTurnSummary(live.currentTurn),
+    quickSettings: cloneSnapshotQuickSettingsSummary(live.quickSettings, historical.quickSettings),
+    streams: cloneSnapshotStreamsSummary(live.streams, historical.streams),
+    requests: upsertSnapshotRequests(historical.requests, live.requests, []),
+    notices: upsertSnapshotNotices(historical.notices, live.notices),
+  };
+  retainWindowSummaries(merged);
+  return merged;
+}
+
+function matchesExpectedSliceShape(
+  current: AppServerControlHistorySnapshot,
+  incoming: AppServerControlHistorySnapshot,
+  target: HistoryRange,
+  slice: HistoryRange | null,
+): slice is HistoryRange {
+  if (!slice) return false;
+  const versionMatches =
+    sameHistoryVersion(current, incoming) ||
+    canMergeStreamingPrependSlice(current, incoming, target);
+  return (
+    versionMatches &&
+    incoming.historyWindowStart === slice.startIndex &&
+    incoming.historyWindowEnd === slice.startIndex + slice.count &&
+    incoming.history.length === slice.count
+  );
+}
+
 export function mergeHistorySlice(
   current: AppServerControlHistorySnapshot,
   incoming: AppServerControlHistorySnapshot,
@@ -318,14 +382,7 @@ export function mergeHistorySlice(
   cacheWidth: number | null,
 ): AppServerControlHistorySnapshot | null {
   const slice = missingHistorySlice(current, target);
-  if (
-    !slice ||
-    !sameHistoryVersion(current, incoming) ||
-    incoming.historyWindowStart !== slice.startIndex ||
-    incoming.historyWindowEnd !== slice.startIndex + slice.count ||
-    incoming.history.length !== slice.count
-  )
-    return null;
+  if (!matchesExpectedSliceShape(current, incoming, target, slice)) return null;
   const from = target.startIndex,
     to = from + target.count;
   const prepend = from < current.historyWindowStart;
@@ -340,16 +397,20 @@ export function mergeHistorySlice(
     new Set(history.map((row) => row.entryId)).size !== history.length
   )
     return null;
-  const merged = {
+  const baseMerged: AppServerControlHistorySnapshot = {
     ...incoming,
     history,
     historyWindowStart: from,
     historyWindowEnd: to,
     hasOlderHistory: from > 0,
-    hasNewerHistory: to < incoming.historyCount,
+    hasNewerHistory: to < Math.max(incoming.historyCount, current.historyCount),
     items: upsertSnapshotItems(current.items, incoming.items, []),
     requests: upsertSnapshotRequests(current.requests, incoming.requests, []),
   };
+  const merged =
+    current.latestSequence > incoming.latestSequence
+      ? mergeLiveTailMetadataIntoHistoricalWindow(baseMerged, current)
+      : baseMerged;
   retainWindowSummaries(merged);
   if (cacheWidth !== null) rememberHistoryEdge(current, merged, cacheWidth);
   return merged;
