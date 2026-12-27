@@ -1,3 +1,4 @@
+import { LauncherRequests } from './launcherRequests';
 import { bindPickerActions, collectPickerPlaces, renderPickerPlaces } from '../filePicker';
 import { renderPickerFolders } from '../filePickerRows';
 import { bindAddressBar } from '../fileAddress';
@@ -230,6 +231,7 @@ async function openSessionLauncherInternal(
       cloudEnvDraft: '',
     };
 
+    const requests = new LauncherRequests(state);
     function requireEl(selector: string): HTMLElement {
       const el = overlay.querySelector<HTMLElement>(selector);
       if (!el) throw new Error(`Session launcher element missing: ${selector}`);
@@ -334,7 +336,10 @@ async function openSessionLauncherInternal(
         cloudDevices,
       );
       if (!state.targets.some((target) => target.id === state.selectedTargetId)) {
+        invalidateTargetRequests();
         state.selectedTargetId = LOCAL_TARGET_ID;
+        loadInstallationsForTarget(getSelectedTarget());
+        void loadSelectedTargetBrowser(getSelectedTarget());
       }
       const show = state.targets.length > 1;
       targetsEl.hidden = !show;
@@ -358,6 +363,12 @@ async function openSessionLauncherInternal(
     function renderProvidersAndFooter(): void {
       const target = getSelectedTarget();
       if (target.kind === 'cloud') {
+        agyAgentPicker.sync({
+          provider: '',
+          surfaceMode: '',
+          workingDirectory: null,
+          peerNodeId: null,
+        });
         const currentCloudBar = providersEl.querySelector<HTMLElement>('[data-cloud-bar-provider]');
         if (currentCloudBar?.dataset.cloudBarProvider !== target.cloudDevice.id) {
           providersEl.innerHTML = buildCloudLaunchBarHtml({
@@ -594,10 +605,11 @@ async function openSessionLauncherInternal(
 
     async function loadRoots(target: SessionLauncherTarget): Promise<void> {
       rootsController?.abort();
-      rootsController = new AbortController();
+      const controller = new AbortController();
+      rootsController = controller;
       try {
-        const entries = await fetchTargetRoots(target, rootsController.signal);
-        if (rootsController.signal.aborted || state.selectedTargetId !== target.id) return;
+        const entries = await fetchTargetRoots(target, controller.signal);
+        if (controller.signal.aborted || state.selectedTargetId !== target.id) return;
         state.roots = entries;
         setCachedTargetRoots(target.id, entries);
         renderPlaces();
@@ -610,6 +622,7 @@ async function openSessionLauncherInternal(
       target: SessionLauncherTarget,
       presetPath?: string | null,
     ): Promise<void> {
+      const revision = requests.targetRevision;
       void loadRoots(target);
       const cached = getCachedHomeDefaults(target.id);
       if (cached) {
@@ -621,7 +634,7 @@ async function openSessionLauncherInternal(
 
       try {
         const defaults = await fetchHomePath(target);
-        if (state.selectedTargetId !== target.id) return;
+        if (revision !== requests.targetRevision || state.selectedTargetId !== target.id) return;
         setCachedHomeDefaults(target.id, defaults);
         if (!cached) {
           const pathToLoad = applyLauncherBrowserDefaults(state, defaults, presetPath);
@@ -633,7 +646,7 @@ async function openSessionLauncherInternal(
           renderPlaces();
         }
       } catch (error) {
-        if (state.selectedTargetId !== target.id) return;
+        if (revision !== requests.targetRevision || state.selectedTargetId !== target.id) return;
         if (!state.currentPath) {
           state.error = error instanceof Error ? error.message : String(error);
           renderStatus();
@@ -641,8 +654,13 @@ async function openSessionLauncherInternal(
       }
     }
 
-    function close(result: SessionLauncherSelection | null): void {
+    function invalidateTargetRequests(): void {
+      requests.invalidate();
       rootsController?.abort();
+    }
+
+    function close(result: SessionLauncherSelection | null): void {
+      invalidateTargetRequests();
       clearPendingPathFollow();
       document.removeEventListener('keydown', onKeyDown);
       releaseHubStateSubscription();
@@ -778,38 +796,40 @@ async function openSessionLauncherInternal(
     }
 
     async function runCloneRepo(): Promise<void> {
+      const revision = requests.targetRevision;
       const parentPath = await commitCurrentPath();
-      if (!parentPath) return;
+      if (!parentPath || revision !== requests.targetRevision) return;
       const target = getSelectedTarget();
-      try {
-        const access = await fetchWritableDirectory(target, parentPath);
-        if (!access.canWrite) {
-          state.error = t('sessionLauncher.directoryNotWritable');
+      await requests.clone(
+        async (current) => {
+          const access = await fetchWritableDirectory(target, parentPath);
+          if (!current()) return;
+          if (!access.canWrite) {
+            state.error = t('sessionLauncher.directoryNotWritable');
+            renderStatus();
+            return;
+          }
+          const repositoryUrl = await showTextPrompt({
+            title: t('sessionLauncher.cloneRepoTitle'),
+            message: t('sessionLauncher.cloneRepoPrompt'),
+            placeholder: t('sessionLauncher.cloneRepoPlaceholder'),
+            confirmLabel: t('sessionLauncher.cloneRepoAction'),
+            validate: (value) => (value.trim() ? null : t('sessionLauncher.repoUrlRequired')),
+          });
+          if (!repositoryUrl || !current()) return;
+          state.loading = true;
+          state.loadingMessage = t('sessionLauncher.cloningRepo');
           renderStatus();
-          return;
-        }
-        const repositoryUrl = await showTextPrompt({
-          title: t('sessionLauncher.cloneRepoTitle'),
-          message: t('sessionLauncher.cloneRepoPrompt'),
-          placeholder: t('sessionLauncher.cloneRepoPlaceholder'),
-          confirmLabel: t('sessionLauncher.cloneRepoAction'),
-          validate: (value) => (value.trim() ? null : t('sessionLauncher.repoUrlRequired')),
-        });
-        if (!repositoryUrl) return;
-        state.loading = true;
-        state.loadingMessage = t('sessionLauncher.cloningRepo');
-        renderStatus();
-        renderProvidersAndFooter();
-        const cloned = await cloneLauncherRepository(target, access.path, repositoryUrl);
-        invalidateCachedDirectoryListing(target.id, access.path);
-        await launch({ overridePath: cloned.path });
-      } catch (error) {
-        state.loading = false;
-        state.loadingMessage = null;
-        state.error = error instanceof Error ? error.message : String(error);
-        renderStatus();
-        renderProvidersAndFooter();
-      }
+          renderProvidersAndFooter();
+          const cloned = await cloneLauncherRepository(target, access.path, repositoryUrl);
+          invalidateCachedDirectoryListing(target.id, access.path);
+          if (current()) await launch({ overridePath: cloned.path });
+        },
+        () => {
+          renderStatus();
+          renderProvidersAndFooter();
+        },
+      );
     }
 
     async function navigateBack(): Promise<boolean> {
@@ -953,12 +973,13 @@ async function openSessionLauncherInternal(
     });
 
     function loadInstallationsForTarget(target: SessionLauncherTarget): void {
+      const current = requests.beginInstallations();
       const targetId = target.id;
       state.providersLoaded = false;
       renderProvidersAndFooter();
       void fetchAgentControllerInstallations(target)
         .then((installations) => {
-          if (state.selectedTargetId !== targetId) return;
+          if (!current() || state.selectedTargetId !== targetId) return;
           if (target.kind === 'local') {
             setCachedInstallations(installations);
           }
@@ -974,7 +995,7 @@ async function openSessionLauncherInternal(
           renderProvidersAndFooter();
         })
         .catch(() => {
-          if (state.selectedTargetId !== targetId) return;
+          if (!current() || state.selectedTargetId !== targetId) return;
           state.providersLoaded = true;
           renderProvidersAndFooter();
         });
@@ -987,6 +1008,7 @@ async function openSessionLauncherInternal(
       if (!targetId || state.selectedTargetId === targetId) return;
       const previousKind = getSelectedTarget().kind;
       clearPendingPathFollow();
+      invalidateTargetRequests();
       state.selectedTargetId = targetId;
       const nextTarget = getSelectedTarget();
       const sameLocalFs = previousKind !== 'hub' && nextTarget.kind !== 'hub';

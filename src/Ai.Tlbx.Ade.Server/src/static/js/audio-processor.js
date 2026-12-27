@@ -270,63 +270,34 @@ class PlaybackProcessor extends AudioWorkletProcessor {
     const output = outputs[0];
     const channel = output[0];
 
-    if (!channel || this._isStopping) {
-      if (channel) channel.fill(0);
+    if (!channel) return !this._isStopping;
+    if (!this._isPlaying && !this._isStopping && this._bufferFill < MIN_START_BUFFER) {
+      channel.fill(0);
       return true;
     }
 
+    const count = Math.min(channel.length, this._bufferFill);
+    for (let i = 0; i < count; i++) {
+      let sample = this._buffer[this._readIndex];
+      if (this._isCrossfadingIn && this._crossfadeIndex < CROSSFADE_SAMPLES) {
+        sample = this._applyCrossfade(sample, this._crossfadeIndex, CROSSFADE_SAMPLES, true, this._crossfadeBuffer);
+        this._crossfadeIndex++;
+      } else {
+        this._isCrossfadingIn = false;
+      }
+      channel[i] = this._enhancementEnabled ? this._enhanceAudio(sample) : sample;
+      this._readIndex = (this._readIndex + 1) % BUFFER_SIZE;
+    }
+    this._bufferFill -= count;
+    this._isPlaying = count === channel.length;
     if (!this._isPlaying) {
-      if (this._bufferFill >= MIN_START_BUFFER) {
-        this._isPlaying = true;
-      } else {
-        if (channel) channel.fill(0);
-        return true;
+      channel.fill(0, count);
+      this._crossfadeBuffer.fill(0);
+      const tail = Math.min(count, CROSSFADE_SAMPLES);
+      const start = (this._readIndex - tail + BUFFER_SIZE) % BUFFER_SIZE;
+      for (let j = 0; j < tail; j++) {
+        this._crossfadeBuffer[j] = this._buffer[(start + j) % BUFFER_SIZE];
       }
-    }
-
-    if (channel === undefined) {
-      return true;
-    }
-
-    let generatedSamples = 0;
-    for (let i = 0; i < channel.length; i++) {
-      if (this._bufferFill > 0) {
-        let sample = this._buffer[this._readIndex];
-
-        if (this._isCrossfadingIn && this._crossfadeIndex < CROSSFADE_SAMPLES) {
-          sample = this._applyCrossfade(sample, this._crossfadeIndex, CROSSFADE_SAMPLES, true, this._crossfadeBuffer);
-          this._crossfadeIndex++;
-        } else {
-          this._isCrossfadingIn = false;
-        }
-
-        if (this._enhancementEnabled) {
-          sample = this._enhanceAudio(sample);
-        }
-
-        channel[i] = sample;
-        this._readIndex = (this._readIndex + 1) % BUFFER_SIZE;
-        this._bufferFill--;
-        generatedSamples++;
-      } else {
-        channel[i] = 0.0;
-        if (this._bufferFill < MIN_START_BUFFER) {
-          this._isPlaying = false;
-        }
-        if (generatedSamples > 0) {
-          const start = (this._readIndex - Math.min(generatedSamples, CROSSFADE_SAMPLES) + BUFFER_SIZE) % BUFFER_SIZE;
-          for (let j = 0; j < CROSSFADE_SAMPLES; j++) {
-            this._crossfadeBuffer[j] = this._buffer[(start + j) % BUFFER_SIZE] ?? 0.0;
-          }
-        } else {
-          this._crossfadeBuffer.fill(0);
-        }
-        continue;
-      }
-    }
-
-    for (let i = generatedSamples; i < channel.length; i++) {
-      channel[i] = 0.0;
     }
 
     if (this._isStopping && this._bufferFill === 0) {

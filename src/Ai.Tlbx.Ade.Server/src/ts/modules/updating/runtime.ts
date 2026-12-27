@@ -38,7 +38,7 @@ interface RestartLifecycleState {
   httpReady: boolean;
   restartObserved: boolean;
   versionReady: boolean;
-  reloadScheduled: boolean;
+  phase: 'waiting' | 'reloading' | 'failed' | 'complete';
   completionTimer: number | null;
   rollbackChecked: boolean;
 }
@@ -212,6 +212,11 @@ export function beginUpdateProgressOverlay(targetVersion?: string | null): void 
       const response = await fetch('/api/update/progress', { cache: 'no-store' });
       if (!response.ok || progressOverlay !== activeOverlay) return;
       const snapshot = (await response.json()) as UpdateProgressSnapshot;
+      if (progressOverlay !== activeOverlay) return;
+      if (snapshot.phase === 'failed') {
+        clearUpdateProgressOverlay();
+        return;
+      }
       renderProgressSnapshot(activeOverlay, snapshot);
     } catch {
       // Server may have just entered restart; lifecycle handoff handles reconnection.
@@ -224,20 +229,20 @@ export function beginUpdateProgressOverlay(targetVersion?: string | null): void 
   void poll();
 }
 
+function stopLifecycle(phase: RestartLifecycleState['phase']): void {
+  if (!lifecycle) return;
+  lifecycle.phase = phase;
+  if (lifecycle.pollTimer !== null) clearInterval(lifecycle.pollTimer);
+  if (lifecycle.timeoutTimer !== null) clearTimeout(lifecycle.timeoutTimer);
+  if (lifecycle.completionTimer !== null) clearTimeout(lifecycle.completionTimer);
+  lifecycle.pollTimer = lifecycle.timeoutTimer = lifecycle.completionTimer = null;
+}
 function clearLifecycle(): void {
   if (!lifecycle) {
     return;
   }
 
-  if (lifecycle.pollTimer !== null) {
-    clearInterval(lifecycle.pollTimer);
-  }
-  if (lifecycle.timeoutTimer !== null) {
-    clearTimeout(lifecycle.timeoutTimer);
-  }
-  if (lifecycle.completionTimer !== null) {
-    clearTimeout(lifecycle.completionTimer);
-  }
+  stopLifecycle('complete');
 
   lifecycle.overlay.remove();
   lifecycle = null;
@@ -269,13 +274,13 @@ function canAutoReload(): boolean {
 }
 
 function scheduleReload(): void {
-  if (!lifecycle || lifecycle.reloadScheduled) {
+  if (lifecycle?.phase !== 'waiting') {
     return;
   }
 
-  lifecycle.reloadScheduled = true;
+  stopLifecycle('reloading');
   setOverlayMessage(translate('update.refreshingUi', 'Refreshing UI...'));
-  window.setTimeout(() => {
+  lifecycle.completionTimer = window.setTimeout(() => {
     reloadAppShell();
   }, 150);
 }
@@ -285,10 +290,7 @@ function showFailureState(): void {
     return;
   }
 
-  if (lifecycle.pollTimer !== null) {
-    clearInterval(lifecycle.pollTimer);
-    lifecycle.pollTimer = null;
-  }
+  stopLifecycle('failed');
 
   const buttonLabel = translate('update.refreshUi', 'Refresh UI');
   const message = lifecycle.httpReady
@@ -310,7 +312,7 @@ function showFailureState(): void {
 }
 
 function finishIfRecovered(): void {
-  if (!lifecycle) {
+  if (lifecycle?.phase !== 'waiting') {
     return;
   }
 
@@ -344,9 +346,7 @@ function finishIfRecovered(): void {
     false,
   );
 
-  if (lifecycle.completionTimer !== null) {
-    clearTimeout(lifecycle.completionTimer);
-  }
+  stopLifecycle('complete');
 
   lifecycle.completionTimer = window.setTimeout(() => {
     clearLifecycle();
@@ -358,14 +358,7 @@ function showRollbackState(result: UpdateResultSnapshot, runningVersion: string 
     return;
   }
 
-  if (lifecycle.pollTimer !== null) {
-    clearInterval(lifecycle.pollTimer);
-    lifecycle.pollTimer = null;
-  }
-  if (lifecycle.timeoutTimer !== null) {
-    clearTimeout(lifecycle.timeoutTimer);
-    lifecycle.timeoutTimer = null;
-  }
+  stopLifecycle('failed');
 
   const title =
     result.rollbackAttempted && runningVersion
@@ -418,6 +411,8 @@ async function handlePendingVersionMismatch(
   if (state.restartObserved && !state.rollbackChecked) {
     state.rollbackChecked = true;
     const result = await fetchUpdateResultSnapshot();
+    if (lifecycle !== state || state.phase !== 'waiting') return;
+    if (!result?.found) state.rollbackChecked = false;
     if (result?.found && result.success === false) {
       showRollbackState(result, serverVersion);
       return;
@@ -432,15 +427,17 @@ async function handlePendingVersionMismatch(
 }
 
 async function pollServerHealth(): Promise<void> {
-  if (!lifecycle || lifecycle.reloadScheduled) {
+  if (lifecycle?.phase !== 'waiting') {
     return;
   }
 
+  const state = lifecycle;
   try {
     const [healthResponse, serverVersion] = await Promise.all([
       fetch('/api/health', { cache: 'no-store' }),
       lifecycle.expectedServerVersion ? fetchServerVersion() : Promise.resolve<string | null>(null),
     ]);
+    if (lifecycle !== state || state.phase !== 'waiting') return;
     if (!healthResponse.ok) {
       lifecycle.restartObserved = true;
       lifecycle.httpReady = false;
@@ -467,6 +464,7 @@ async function pollServerHealth(): Promise<void> {
 
     finishIfRecovered();
   } catch {
+    if (lifecycle !== state || state.phase !== 'waiting') return;
     lifecycle.restartObserved = true;
     lifecycle.httpReady = false;
     setOverlayMessage(
@@ -479,7 +477,7 @@ async function pollServerHealth(): Promise<void> {
 }
 
 function syncLifecycleFromConnections(): void {
-  if (!lifecycle || lifecycle.reloadScheduled) {
+  if (lifecycle?.phase !== 'waiting') {
     return;
   }
 
@@ -541,7 +539,7 @@ export function beginServerRestartLifecycle(
     httpReady: false,
     restartObserved: false,
     versionReady: expectedServerVersion === null,
-    reloadScheduled: false,
+    phase: 'waiting',
     completionTimer: null,
     rollbackChecked: false,
   };

@@ -291,14 +291,7 @@ export class RichComposer {
     const saved = this.editors.get(sessionId);
     const document = this.withLegacyAttachments(sessionId, draft, doc);
     const state = this.restoreState(saved, document, draft);
-    if (saved && !state.doc.eq(saved.state.doc)) {
-      this.submitting.delete(sessionId);
-      for (const pending of this.bookmarks)
-        if (pending.sessionId === sessionId) {
-          this.bookmarks.delete(pending);
-          this.failures.delete(pending);
-        }
-    }
+    if (saved && !state.doc.eq(saved.state.doc)) this.clearBookmarks(sessionId);
     const canonicalDraft = draftFromRichDocument(
       draft,
       state.doc,
@@ -709,6 +702,15 @@ export class RichComposer {
     }
   }
 
+  private clearBookmarks(sessionId: string): void {
+    if (this.fileTarget?.sessionId === sessionId) this.clearFileTarget();
+    for (const pending of this.bookmarks) {
+      if (pending.sessionId !== sessionId) continue;
+      this.bookmarks.delete(pending);
+      this.failures.delete(pending);
+    }
+  }
+
   private clearFileTarget(): void {
     if (this.fileTarget) this.bookmarks.delete(this.fileTarget);
     this.fileTarget = null;
@@ -736,7 +738,14 @@ export class RichComposer {
     const generation = this.editors.get(sessionId)?.generation;
     return () => generation !== undefined && this.editors.get(sessionId)?.generation === generation;
   }
-  setSubmitting(sessionId: string, value: boolean): void {
+  beginSubmission(sessionId: string): () => void {
+    const lifetime = this.lifetimes.get(sessionId);
+    this.setSubmitting(sessionId, true);
+    return () => {
+      if (this.lifetimes.get(sessionId) === lifetime) this.setSubmitting(sessionId, false);
+    };
+  }
+  private setSubmitting(sessionId: string, value: boolean): void {
     if (value) this.submitting.add(sessionId);
     else this.submitting.delete(sessionId);
     if (this.sessionId === sessionId) {
@@ -745,7 +754,9 @@ export class RichComposer {
       this.refreshSuggestion();
       this.host.setAttribute('aria-busy', value ? 'true' : 'false');
       if (this.view?.editable === value) {
-        this.view.setProps({ editable: () => !this.submitting.has(sessionId) });
+        this.view.setProps({
+          editable: () => !this.sessionId || !this.submitting.has(this.sessionId),
+        });
       }
     }
     this.callbacks.submissionChanged();
@@ -755,15 +766,11 @@ export class RichComposer {
   }
   forget(sessionId: string): void {
     if (this.sessionId === sessionId) this.closePopups();
-    if (this.fileTarget?.sessionId === sessionId) this.clearFileTarget();
+    this.clearBookmarks(sessionId);
     this.lifetimes.get(sessionId)?.abort();
     this.lifetimes.delete(sessionId);
     this.editors.delete(sessionId);
     this.submitting.delete(sessionId);
-    for (const pending of this.failures.keys())
-      if (pending.sessionId === sessionId) this.failures.delete(pending);
-    for (const pending of this.bookmarks)
-      if (pending.sessionId === sessionId) this.bookmarks.delete(pending);
     if (this.sessionId === sessionId) {
       this.view?.destroy();
       this.view = null;
@@ -1093,8 +1100,11 @@ export class RichComposer {
         this.bookmarks.delete(pending);
         this.renderError();
       } catch (error) {
-        if (signal.aborted || this.editors.get(sessionId)?.generation !== pending.generation)
+        if (signal.aborted || this.editors.get(sessionId)?.generation !== pending.generation) {
+          this.bookmarks.delete(pending);
+          this.failures.delete(pending);
           return;
+        }
         this.failures.set(pending, {
           message: error instanceof Error ? error.message : t('smartInput.attachmentUploadFailed'),
           retry: () => {

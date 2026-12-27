@@ -13,6 +13,7 @@ import { setAppServerControlGoal } from '../../api/client';
 import {
   controlAppServerControlGoal,
   goalControlLabel,
+  clearGoalSession,
   goalControlTitle,
   goalGuard,
   openAppServerControlGoalEditor,
@@ -64,6 +65,26 @@ describe('native Goal state', () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('ignores a stale applied receipt and tears down pending goal mutations', async () => {
+    seed('stale');
+    const draft = { objective: 'Delayed', status: 'active', budget: '' };
+    writeGoalDraft('stale', 'own', draft);
+    const pending = Promise.withResolvers<AppServerControlGoalResponse>();
+    api.mockReturnValueOnce(pending.promise);
+    const command = controlAppServerControlGoal('stale', {
+      operation: 'set',
+      objective: draft.objective,
+    });
+    seed('stale', state('newer'));
+    pending.resolve({ ...receipt('stale', state('Delayed')), status: 'applied' });
+    await command;
+    expect(goalControlTitle('stale')).toContain('newer');
+    seed('stale', state('Delayed'));
+    expect(readGoalDraft('stale', 'own')).toMatchObject(draft);
+    clearGoalSession('stale');
+    expect(goalControlLabel('stale')).toBe('goal.label');
   });
 
   it('guards the exact canonical turn including idle and refuses disconnected targets', () => {

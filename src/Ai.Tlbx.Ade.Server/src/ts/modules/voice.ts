@@ -7,6 +7,7 @@ import { setVoiceStatus, setToggleRecording } from './sidebar/voiceSection';
 import {
   addChatMessage,
   showChatPanel,
+  resetVoiceApprovals,
   toggleChatPanel,
   showToolConfirmation,
   finalizeToolGroup,
@@ -402,17 +403,14 @@ async function beginCapture(socket: WebSocket): Promise<void> {
       microphone,
       24000,
     );
-    if (socket !== ws) {
-      await window.stopRecording?.();
-      return;
-    }
+    if (socket !== ws) return;
     if (!success) throw new Error('Microphone could not be started');
     starting = false;
     setToggleRecording(true);
     setVoiceStatus(`Listening · ${activeVoiceModelLabel}`);
     await populateMicDropdownPassive();
   } catch {
-    await stopVoiceSession('Microphone could not be started');
+    if (socket === ws) await stopVoiceSession('Microphone could not be started');
   }
 }
 
@@ -446,14 +444,33 @@ function resolveSelectedVoice(overrideVoice?: string): string {
   );
 }
 
+let transition: { phase: 'starting' | 'stopping' } | null = null;
+
 export async function startVoiceSession(
   external?: ExternalVoiceSink,
   overrideVoice?: string,
 ): Promise<boolean> {
-  if (ws || starting) {
-    if (external) await stopVoiceSession('Switching to Watch');
-    else return false;
+  if (transition || starting) return false;
+  const attempt = { phase: 'starting' } as const;
+  transition = attempt;
+  try {
+    return await connectVoiceSession(attempt, external, overrideVoice);
+  } finally {
+    if (transition === attempt) transition = null;
   }
+}
+
+async function connectVoiceSession(
+  attempt: { phase: 'starting' },
+  external?: ExternalVoiceSink,
+  overrideVoice?: string,
+): Promise<boolean> {
+  if (ws) {
+    if (!external) return false;
+    await disconnectVoiceSession('Switching to Watch');
+    if (transition !== attempt) return false;
+  }
+  resetVoiceApprovals();
   starting = true;
   externalSink = external ?? null;
   const current = ++generation;
@@ -511,6 +528,17 @@ export async function startVoiceSession(
 }
 
 export async function stopVoiceSession(status = 'Ready'): Promise<void> {
+  if (transition?.phase === 'stopping') return;
+  transition = { phase: 'stopping' };
+  try {
+    await disconnectVoiceSession(status);
+  } finally {
+    transition = null;
+  }
+}
+
+async function disconnectVoiceSession(status: string): Promise<void> {
+  resetVoiceApprovals();
   generation++;
   starting = false;
   const sink = externalSink;

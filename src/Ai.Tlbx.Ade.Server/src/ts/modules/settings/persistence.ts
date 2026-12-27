@@ -85,6 +85,7 @@ const log = createLogger('settings');
 // AbortController for settings event listeners cleanup
 let settingsAbortController: AbortController | null = null;
 let settingsSaveVersion = 0;
+const pendingFontInputs = new Map<HTMLInputElement, string>();
 let terminalFontSettingsSaveTimer: number | null = null;
 let settingsFormHydrated = false;
 let settingsSaveArmed = false;
@@ -442,6 +443,7 @@ function flushPendingSettingsChanges(): void {
   if (terminalFontSettingsSaveTimer !== null) {
     window.clearTimeout(terminalFontSettingsSaveTimer);
     terminalFontSettingsSaveTimer = null;
+    pendingFontInputs.clear();
   }
 
   if (hasPendingSettingsChanges()) {
@@ -748,9 +750,14 @@ export function applySettingsToTerminals(settingsOverride?: MidTermSettingsPubli
  * Updates the form if settings panel is open, applies to terminals, and updates theme.
  */
 export function applyReceivedSettings(settings: MidTermSettingsPublic): void {
+  settingsSaveVersion++;
   $currentSettings.set(settings);
   if ($settingsOpen.get()) {
     populateSettingsForm(settings);
+    for (const [input, value] of pendingFontInputs) {
+      input.value = value;
+      settingsSaveArmed = true;
+    }
   }
 
   applyCssTheme(settings.theme);
@@ -779,6 +786,11 @@ export function applyReceivedSettings(settings: MidTermSettingsPublic): void {
  * Save all settings to the server
  */
 export function saveAllSettings(): void {
+  if (terminalFontSettingsSaveTimer !== null) {
+    window.clearTimeout(terminalFontSettingsSaveTimer);
+    terminalFontSettingsSaveTimer = null;
+    pendingFontInputs.clear();
+  }
   if (!settingsFormHydrated || !settingsSaveArmed) {
     return;
   }
@@ -811,6 +823,7 @@ function persistSettingsSnapshot(
 
   updateSettings(payload)
     .then(({ response, error }) => {
+      if (saveVersion !== settingsSaveVersion) return;
       if (response.ok) {
         if (!nextSettings && prevSettings) {
           applySettingsLocally({ ...prevSettings, ...payload });
@@ -1188,6 +1201,7 @@ function scheduleTerminalFontSettingsSave(): void {
 
   terminalFontSettingsSaveTimer = window.setTimeout(() => {
     terminalFontSettingsSaveTimer = null;
+    pendingFontInputs.clear();
     saveAllSettings();
   }, 150);
 }
@@ -1216,6 +1230,8 @@ function bindTerminalFontPreview(
       }
 
       applySettingsToTerminals(applyPatch(current, nextValue));
+      settingsSaveVersion++;
+      pendingFontInputs.set(input, input.value);
       scheduleTerminalFontSettingsSave();
     },
     { signal },

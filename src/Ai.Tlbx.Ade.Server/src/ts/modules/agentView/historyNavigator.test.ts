@@ -1,3 +1,8 @@
+import {
+  anchorDisclosureToggleInViewport,
+  setHistoryScrollMode,
+  resolveHistoryScrollMode,
+} from './historyViewport';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   measureHistoryNavigatorRange,
@@ -95,6 +100,50 @@ describe('confirmed reader anchors across post-reflow viewport notifications', (
       },
     };
   }
+
+  it('disclosure browsing survives passive reflow at the live edge', () => {
+    const { state } = readerFixture();
+    setHistoryScrollMode(state, 'follow');
+    const details = { closest: () => null } as unknown as HTMLDetailsElement;
+    anchorDisclosureToggleInViewport(details, {} as HTMLElement, state, () => {
+      expect(state.historyScrollMode).toBe('browse');
+    });
+    expect(state.historyAutoScrollPinned).toBe(false);
+    expect(state.historyNavigatorMode).toBe('browse');
+    expect(
+      resolveHistoryScrollMode({
+        previousMode: state.historyScrollMode,
+        previous: null,
+        current: { scrollTop: 90, scrollHeight: 100, clientHeight: 10 },
+        userInitiated: false,
+        pendingAnchorRestore: false,
+      }),
+    ).toBe('browse');
+  });
+
+  it('ends a placeholder-only measurement without confirming placeholder geometry', () => {
+    const { state, reflow } = readerFixture();
+    reflow(1000);
+    prepareHistoryViewportResize(state);
+    const previous = state.historyReaderAnchor;
+    expect(state.historyReaderResizeMeasurementPending).toBe(true);
+    completeHistoryReaderMeasurements(state, false);
+    expect(state.historyReaderResizeMeasurementPending).toBe(false);
+    expect(state.historyReaderAnchor).toBe(previous);
+  });
+
+  it('releases pending paging and measurements at zero height and retries at the same size', () => {
+    const { state, viewport } = readerFixture();
+    state.historyPendingViewportSnapshot = state.snapshot;
+    state.historyReaderResizeMeasurementPending = true;
+    viewport.clientHeight = 0;
+    expect(prepareHistoryViewportResize(state)).toBe(false);
+    expect(state.historyPendingViewportSnapshot).toBeNull();
+    expect(state.historyViewportSyncPending).toBe(true);
+    expect(state.historyReaderResizeMeasurementPending).toBe(false);
+    viewport.clientHeight = 671;
+    expect(prepareHistoryViewportResize(state)).toBe(true);
+  });
 
   it('uses the confirmed partial row when the actual viewport RO planner sees shifted DOM', () => {
     const { state, viewport, reflow, restore, offset } = readerFixture();

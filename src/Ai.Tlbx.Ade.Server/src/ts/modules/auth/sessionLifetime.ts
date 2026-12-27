@@ -78,6 +78,7 @@ async function refreshSession(): Promise<boolean> {
         method: 'POST',
         cache: 'no-store',
         credentials: 'same-origin',
+        signal: AbortSignal.timeout(15000),
       });
       if (response.ok) {
         lastRefreshAt = Date.now();
@@ -100,25 +101,21 @@ async function recoverFromAuthenticationClose(): Promise<void> {
   // Logout/password-change responses may still be updating the cookie when the
   // server closes sockets. Give that response a moment to settle before probing.
   await new Promise((resolve) => window.setTimeout(resolve, 250));
+  window.removeEventListener('online', scheduleAuthenticationRecovery);
   const refreshed = await refreshSession();
   if (refreshed && !redirectPending) {
     window.location.reload();
   } else if (!redirectPending) {
-    window.addEventListener(
-      'online',
-      () => {
-        authenticationRecoveryPending = false;
-        scheduleAuthenticationRecovery();
-      },
-      { once: true },
-    );
+    window.addEventListener('online', scheduleAuthenticationRecovery, { once: true });
   }
 }
 
 function scheduleAuthenticationRecovery(): void {
   if (authenticationRecoveryPending) return;
   authenticationRecoveryPending = true;
-  void recoverFromAuthenticationClose();
+  void recoverFromAuthenticationClose().finally(() => {
+    authenticationRecoveryPending = false;
+  });
 }
 
 function redirectToLogin(): void {

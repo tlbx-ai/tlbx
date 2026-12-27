@@ -1,3 +1,5 @@
+import { syncRequestInteractionState } from './historyRequestDom';
+import { dismissBtwCard } from './btwOverlay';
 import { requireNativeAgentConsent } from '../appServerControl/nativeAiConsent';
 import { isRemoteSessionUnavailable } from '../sidebar/remotePeersState';
 import { retainHistoryWheelOverflow } from './historyWheel';
@@ -9,6 +11,10 @@ import {
   type AppServerControlDebugScenarioName,
 } from './debugScenario';
 import {
+  currentStreamReader,
+  failLiveActivation,
+  planActivation,
+  runActivationFlight,
   appendActivationTrace,
   classifyAppServerControlActivationIssue,
   describeError,
@@ -61,6 +67,7 @@ import { filterReadingHistory, showAgentTechnicalDetails } from './historyVisibi
 import {
   createAgentHistoryRender,
   prepareHistoryViewportResize,
+  suspendHistoryViewport,
   recordHistoryReaderScroll,
   readHistoryNavigatorMapping,
   resolveHistoryNavigatorTarget,
@@ -72,6 +79,7 @@ import {
 import { HISTORY_FETCH_AHEAD_SCREENS } from './historyWindowSizing';
 import { resolveAppServerControlHistoryWindowTargetCount } from './historyVirtualizer';
 import {
+  beginHiddenHistoryRefresh,
   applyFetchedAppServerControlHistoryWindow,
   applyLiveAppServerControlHistoryDelta,
   hasRenderableAppServerControlHistory,
@@ -123,7 +131,16 @@ import {
 import { showDevErrorDialog } from '../../utils/devErrorDialog';
 import { captureViewportAnchor } from '../../utils/virtualizer';
 import { failPendingAcpLaunch, markAcpSessionReady } from '../appServerControl/optimisticLaunch';
-import { clearHistoryJumpTarget, setHistoryJumpTarget } from './historyJump';
+import {
+  cancelHistoryNavigation,
+  clearHistoryNavigatorHydrateTimer,
+  clearHistoryNavigatorPreviewTimer,
+  clearQueuedHistoryNavigatorRequest,
+  historyDragReleaseTarget,
+  settleHistoryNavigation,
+  isHistoryNavigationActive,
+  setHistoryJumpTarget,
+} from './historyJump';
 import {
   attachSessionAppServerControl,
   detachSessionAppServerControl,
@@ -625,8 +642,8 @@ export function initAgentView(): void {
  * Tears down per-session AppServerControl state when a session closes or loses the AppServerControl
  * surface so stale streams, timers, and attach state do not leak across turns.
  */
-/* eslint-disable complexity -- teardown has to coordinate stream/timer/render cleanup in one place. */
 export function destroyAgentView(sessionId: string, detachRuntime = true): void {
+  dismissBtwCard(sessionId);
   closeAppServerControlStream(sessionId);
   if (detachRuntime)
     void detachSessionAppServerControl(sessionId).catch((error: unknown) => {
@@ -635,30 +652,20 @@ export function destroyAgentView(sessionId: string, detachRuntime = true): void 
   const state = viewStates.get(sessionId);
   if (state) {
     state.activationRunId += 1;
+    cancelHistoryNavigation(state);
     state.historyWindowRevision = null;
-  }
-  clearPendingHistoryRenderBatch(state);
-  clearPendingHistoryViewportRender(state);
-  if (state && state.historyRenderScheduled !== null) {
-    window.cancelAnimationFrame(state.historyRenderScheduled);
-  }
-  if (state && state.busyIndicatorTickHandle !== null) {
-    window.clearTimeout(state.busyIndicatorTickHandle);
-  }
-  if (state && state.historyNavigatorPreviewHandle !== null) {
-    window.clearTimeout(state.historyNavigatorPreviewHandle);
-  }
-  if (state && state.historyNavigatorHydrateHandle !== null) {
-    window.clearTimeout(state.historyNavigatorHydrateHandle);
-  }
-  state?.historyMeasurementObserver?.disconnect();
-  state?.historyObservedNodes?.clear();
-  state?.historyViewportResizeObserver?.disconnect();
-  state?.historyRenderedNodes.clear();
-  state?.historyRetainedNodes?.clear();
-  if (state) state.historyCanvas = null;
-  state?.historyObservedHeights.clear();
-  if (state) {
+    clearPendingHistoryRenderBatch(state);
+    clearPendingHistoryViewportRender(state);
+    if (state.historyRenderScheduled !== null)
+      window.cancelAnimationFrame(state.historyRenderScheduled);
+    if (state.busyIndicatorTickHandle !== null) window.clearTimeout(state.busyIndicatorTickHandle);
+    state.historyMeasurementObserver?.disconnect();
+    state.historyObservedNodes?.clear();
+    state.historyViewportResizeObserver?.disconnect();
+    state.historyRenderedNodes.clear();
+    state.historyRetainedNodes?.clear();
+    state.historyCanvas = null;
+    state.historyObservedHeights.clear();
     state.historyLeadingPlaceholders = [];
     state.historyTrailingPlaceholders = [];
     state.historyLastVoidSyncScrollTop = null;
@@ -674,7 +681,6 @@ export function destroyAgentView(sessionId: string, detachRuntime = true): void 
   clearAppServerControlTurnSessionState(sessionId);
   removeAppServerControlQuickSettingsSessionState(sessionId);
 }
-/* eslint-enable complexity */
 
 const resumingSessions = new Set<string>();
 
@@ -855,6 +861,7 @@ export function resetAgentViewRuntimeForTests(): void {
     if (state.historyNavigatorHydrateHandle !== null) {
       window.clearTimeout(state.historyNavigatorHydrateHandle);
     }
+    dismissBtwCard(sessionId);
     state.disconnectStream?.();
     state.historyMeasurementObserver?.disconnect();
     state.historyObservedNodes?.clear();
@@ -869,7 +876,7 @@ export function resetAgentViewRuntimeForTests(): void {
   activationFlights.clear();
   resetAppServerControlHistoryTrace();
   appServerControlTurnLifecycleBound = false;
-  document.removeEventListener('visibilitychange', clearHistoryWheelWhenHidden);
+  document.removeEventListener('visibilitychange', handleAgentVisibilityChange);
   appServerControlActiveSessionBound = false;
   appServerControlSelectionGuardBound = false;
   appServerControlVisualViewportRecoveryBound = false;
@@ -962,8 +969,7 @@ export function showAppServerControlDebugScenario(sessionId: string, scenario = 
   state.historyWindowTargetCount = state.historyWindowCount;
   state.historyNavigatorAnchorIndex = debugScenario.snapshot.historyWindowStart;
   state.historyNavigatorVisibleCount = null;
-  clearHistoryJumpTarget(state);
-  state.historyNavigatorDragMapping = null;
+  cancelHistoryNavigation(state);
   state.pendingHistoryPrependAnchor = null;
   state.pendingHistoryLayoutAnchor = null;
   state.historyReaderAnchor = null;
@@ -991,20 +997,13 @@ export function showAppServerControlDebugScenario(sessionId: string, scenario = 
 }
 
 async function activateAgentView(sessionId: string, alreadyAttached = false): Promise<void> {
-  // Background suspension is a lifecycle state. Foreground recovery starts attach.
-  if (document.visibilityState === 'hidden' || sessionId.startsWith('pending-')) return;
-  const existing = activationFlights.get(sessionId);
-  if (existing) {
-    return existing;
-  }
-
-  const flight = activateAgentViewCore(sessionId, alreadyAttached).finally(() => {
-    if (activationFlights.get(sessionId) === flight) {
-      activationFlights.delete(sessionId);
-    }
-  });
-  activationFlights.set(sessionId, flight);
-  return flight;
+  const state = viewStates.get(sessionId);
+  if (!state || sessionId.startsWith('pending-')) return;
+  const plan = planActivation(state, document.visibilityState === 'hidden', alreadyAttached);
+  if (plan === 'defer') return;
+  await runActivationFlight(activationFlights, sessionId, () =>
+    activateAgentViewCore(sessionId, plan === 'already-attached'),
+  );
 }
 
 function tryRestoreExistingAppServerControlHistory(
@@ -1076,8 +1075,6 @@ async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean
   state.activationTrace = [];
   state.activationError = null;
   state.activationIssue = null;
-  state.activationActionBusy = false;
-
   setActivationState(
     state,
     'opening',
@@ -1165,23 +1162,6 @@ async function connectAppServerControlHistory(
     );
     ensureAppServerControlActivationIsCurrent(state, activationRunId);
 
-    setActivationState(
-      state,
-      'connecting-stream',
-      appServerControlText(
-        'appServerControl.activation.connectingStream.detail',
-        'AppServerControl history window is ready. Connecting the live stream.',
-      ),
-      appServerControlText(
-        'appServerControl.activation.connectingStream.summary',
-        'AppServerControl history window ready.',
-      ),
-      appServerControlText(
-        'appServerControl.activation.connectingStream.body',
-        'Opening the live AppServerControl stream so the history updates in real time.',
-      ),
-    );
-    renderCurrentAgentView(sessionId);
     state.snapshot = snapshot;
     syncAppServerControlTurnExecutionState(sessionId, snapshot.currentTurn);
     state.streamConnected = false;
@@ -1191,10 +1171,13 @@ async function connectAppServerControlHistory(
     renderCurrentAgentView(sessionId, { immediate: true });
     openLiveAppServerControlStream(sessionId, snapshot.latestSequence);
   } catch (error) {
-    failPendingAcpLaunch(sessionId, error);
-    if (document.hidden || isStaleAppServerControlActivationError(error)) {
+    if (state.activationRunId !== activationRunId || isStaleAppServerControlActivationError(error))
+      return;
+    if (document.hidden) {
+      planActivation(state, true, alreadyAttached);
       return;
     }
+    failPendingAcpLaunch(sessionId, error);
     log.warn(() => `Failed to activate AppServerControl for ${sessionId}: ${String(error)}`);
     const restoredFallbackHistory = await tryLoadReadonlyAppServerControlHistory(
       sessionId,
@@ -1261,8 +1244,16 @@ async function resumeAppServerControlFromHistory(
   activationRunId: number,
 ): Promise<void> {
   ensureAppServerControlActivationIsCurrent(state, activationRunId);
-  state.streamConnected = false;
-  disconnectAppServerControlQuickSettingsRuntime(sessionId);
+  closeAppServerControlStream(sessionId);
+  state.activationIssue = null;
+  state.activationError = null;
+  setActivationState(
+    state,
+    'attaching',
+    'Reconnecting live history.',
+    'Reconnecting live history.',
+    '',
+  );
   renderCurrentAgentView(sessionId);
 
   try {
@@ -1278,10 +1269,13 @@ async function resumeAppServerControlFromHistory(
       return;
     }
 
-    if (state.disconnectStream && isRemoteSessionUnavailable(getSession(sessionId))) return;
+    if (state.activationRunId !== activationRunId) return;
+    if (document.hidden) {
+      planActivation(state, true, false);
+      return;
+    }
     log.warn(() => `Failed to resume AppServerControl for ${sessionId}: ${String(error)}`);
-    state.activationError = describeError(error);
-    state.activationIssue = classifyAppServerControlActivationIssue(error, true);
+    failLiveActivation(state, error);
     setAppServerControlStartupFailed(sessionId, true);
     renderCurrentAgentView(sessionId);
   }
@@ -1312,7 +1306,7 @@ async function tryLoadReadonlyAppServerControlHistory(
       return false;
     }
 
-    applyFetchedAppServerControlHistoryWindow(sessionId, state, snapshot);
+    if (!applyFetchedAppServerControlHistoryWindow(sessionId, state, snapshot)) return false;
     state.streamConnected = false;
     disconnectAppServerControlQuickSettingsRuntime(sessionId);
     state.activationTrace = [];
@@ -1344,6 +1338,7 @@ function getOrCreateViewState(
     snapshot: null,
     debugScenarioActive: false,
     activationRunId: 0,
+    streamGeneration: 0,
     historyViewport: null,
     historyProgressNav: null,
     historyProgressThumb: null,
@@ -1371,6 +1366,7 @@ function getOrCreateViewState(
     historyWindowRevision: null,
     historyWindowViewportWidth: null,
     historyNavigatorMode: 'follow-live',
+    historyNavigatorGeneration: 0,
     historyNavigatorAnchorIndex: null,
     historyNavigatorVisibleCount: null,
     historyNavigatorDragTargetIndex: null,
@@ -1442,29 +1438,6 @@ function resolveHistoryWheelDeltaYPx(event: WheelEvent, viewport: HTMLDivElement
   return event.deltaY;
 }
 
-function clearHistoryNavigatorPreviewTimer(state: SessionAppServerControlViewState): void {
-  if (state.historyNavigatorPreviewHandle === null) {
-    return;
-  }
-
-  window.clearTimeout(state.historyNavigatorPreviewHandle);
-  state.historyNavigatorPreviewHandle = null;
-}
-
-function clearHistoryNavigatorHydrateTimer(state: SessionAppServerControlViewState): void {
-  if (state.historyNavigatorHydrateHandle === null) {
-    return;
-  }
-
-  window.clearTimeout(state.historyNavigatorHydrateHandle);
-  state.historyNavigatorHydrateHandle = null;
-}
-
-function clearQueuedHistoryNavigatorRequest(state: SessionAppServerControlViewState): void {
-  state.historyNavigatorQueuedTargetIndex = null;
-  state.historyNavigatorQueuedRequestKind = null;
-}
-
 function resolveHistoryJumpAlign(
   state: SessionAppServerControlViewState,
   absoluteIndex: number,
@@ -1521,23 +1494,18 @@ function resolveCenteredHistoryWindowStart(
   );
 }
 
-/* eslint-disable complexity -- jump preview/hydration intentionally shares one queued request path. */
 async function requestHistoryNavigatorWindow(
   sessionId: string,
   state: SessionAppServerControlViewState,
   targetIndex: number,
   kind: 'preview' | 'hydrate',
 ): Promise<void> {
-  const snapshot = state.snapshot;
-  if (!snapshot) {
+  const historyCount = resolveCanonicalHistoryCount(state.snapshot);
+  if (!state.snapshot || historyCount <= 0) {
+    cancelHistoryNavigation(state);
     return;
   }
-
-  const historyCount = resolveCanonicalHistoryCount(snapshot);
-  if (historyCount <= 0) {
-    return;
-  }
-
+  const generation = state.historyNavigatorGeneration;
   const clampedTargetIndex = Math.max(0, Math.min(historyCount - 1, targetIndex));
   const desiredCount =
     kind === 'preview'
@@ -1568,19 +1536,40 @@ async function requestHistoryNavigatorWindow(
   }
 
   if (alreadyMaterialized) {
+    clearQueuedHistoryNavigatorRequest(state);
     if (kind === 'hydrate') {
-      state.historyNavigatorMode = 'browse';
-      state.historyNavigatorDragTargetIndex = null;
+      settleHistoryNavigation(state, generation, clampedTargetIndex, true);
     }
     renderHistoryViewportNow(sessionId, state);
     return;
   }
 
-  if (state.refreshInFlight) {
+  if (state.refreshInFlight || state.historyPendingViewportSnapshot) {
     queueHistoryNavigatorRequest(state, clampedTargetIndex, kind);
     return;
   }
 
+  await fetchNavigatorWindow(
+    sessionId,
+    state,
+    generation,
+    clampedTargetIndex,
+    kind,
+    requestStart,
+    requestCount,
+  );
+}
+
+async function fetchNavigatorWindow(
+  sessionId: string,
+  state: SessionAppServerControlViewState,
+  generation: number,
+  clampedTargetIndex: number,
+  kind: 'preview' | 'hydrate',
+  requestStart: number,
+  requestCount: number,
+): Promise<void> {
+  let applied = false;
   if (kind === 'preview') {
     state.historyNavigatorLastPreviewRequestAt = Date.now();
   }
@@ -1600,38 +1589,45 @@ async function requestHistoryNavigatorWindow(
       kind === 'preview' ? 'drag-preview' : 'jump',
     );
     if (
-      state.historyPendingJumpTargetIndex === clampedTargetIndex &&
-      applyFetchedAppServerControlHistoryWindow(sessionId, state, nextSnapshot)
-    ) {
-      if (kind === 'hydrate') {
-        state.historyNavigatorMode = 'browse';
-        state.historyNavigatorDragTargetIndex = null;
-      }
-      renderCurrentAgentView(sessionId, { immediate: kind === 'preview' });
-    }
+      viewStates.get(sessionId) !== state ||
+      generation !== state.historyNavigatorGeneration ||
+      state.historyPendingJumpTargetIndex !== clampedTargetIndex
+    )
+      return;
+    applied = applyFetchedAppServerControlHistoryWindow(sessionId, state, nextSnapshot);
   } catch (error) {
     log.warn(
       () =>
         `Failed to ${kind === 'preview' ? 'preview' : 'jump'} AppServerControl history for ${sessionId}: ${String(error)}`,
     );
-    if (
-      kind === 'hydrate' &&
-      !state.historyAutoScrollPinned &&
-      state.historyPendingJumpTargetIndex === clampedTargetIndex
-    ) {
-      state.historyNavigatorMode = 'browse';
-      state.historyNavigatorDragTargetIndex = null;
-    }
   } finally {
-    state.refreshInFlight = false;
-    if (!flushQueuedHistoryNavigatorRequest(sessionId, state)) {
-      if (!flushQueuedRefreshViewportSync(sessionId, state)) {
-        flushPendingHistoryWindowViewportSync(sessionId, state);
-      }
-    }
+    if (kind === 'hydrate') settleHistoryNavigation(state, generation, clampedTargetIndex, applied);
+    finishHistoryRefresh(sessionId, state);
+  }
+  if (applied) renderCurrentAgentView(sessionId, { immediate: kind === 'preview' });
+}
+
+function finishHistoryRefresh(sessionId: string, state: SessionAppServerControlViewState): void {
+  state.refreshInFlight = false;
+  if (viewStates.get(sessionId) !== state || state.historyPendingViewportSnapshot) return;
+  flushHistoryRequests(sessionId, state);
+}
+
+function flushHistoryRequests(sessionId: string, state: SessionAppServerControlViewState): void {
+  if (
+    state.refreshInFlight ||
+    document.hidden ||
+    !isAppServerControlViewVisible(sessionId) ||
+    state.historyViewport?.clientHeight === 0
+  )
+    return;
+  if (
+    !flushQueuedHistoryNavigatorRequest(sessionId, state) &&
+    !flushQueuedRefreshViewportSync(sessionId, state)
+  ) {
+    flushPendingHistoryWindowViewportSync(sessionId, state);
   }
 }
-/* eslint-enable complexity */
 
 function flushQueuedHistoryNavigatorRequest(
   sessionId: string,
@@ -1700,10 +1696,7 @@ function scheduleHistoryNavigatorHydration(
   clearHistoryNavigatorHydrateTimer(state);
   state.historyNavigatorHydrateHandle = window.setTimeout(() => {
     const current = viewStates.get(sessionId);
-    if (!current || current.historyAutoScrollPinned) {
-      return;
-    }
-
+    if (current !== state || current.historyNavigatorMode !== 'settling') return;
     current.historyNavigatorHydrateHandle = null;
     void requestHistoryNavigatorWindow(sessionId, current, targetIndex, 'hydrate');
   }, HISTORY_NAVIGATOR_HYDRATE_IDLE_MS);
@@ -1711,11 +1704,7 @@ function scheduleHistoryNavigatorHydration(
 
 function enterHistoryFollowLive(sessionId: string, state: SessionAppServerControlViewState): void {
   state.historyPendingWheelDeltaPx = 0;
-  clearHistoryNavigatorPreviewTimer(state);
-  clearHistoryNavigatorHydrateTimer(state);
-  clearQueuedHistoryNavigatorRequest(state);
-  clearHistoryJumpTarget(state);
-  state.historyNavigatorDragMapping = null;
+  cancelHistoryNavigation(state);
   state.historyViewportSyncPending = false;
   state.historyViewportSyncForcePending = false;
   state.historyViewportSyncQueuedDuringRefresh = false;
@@ -1764,7 +1753,7 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
     state.historyViewportResizeObserver ??= new ResizeObserver(() => {
       const current = viewStates.get(sessionId);
       const currentViewport = current?.historyViewport;
-      if (!current || !currentViewport || currentViewport.clientHeight === 0) {
+      if (!current || !currentViewport) {
         return;
       }
 
@@ -1819,15 +1808,7 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
     )
       current.historyPendingWheelDeltaPx = 0;
     current.historyLastUserScrollIntentAt = now;
-    if (releaseJump) {
-      clearHistoryJumpTarget(current);
-      current.historyNavigatorDragMapping = null;
-      if (current.historyNavigatorMode === 'drag-preview') current.historyNavigatorMode = 'browse';
-      current.historyNavigatorDragTargetIndex = null;
-      clearHistoryNavigatorPreviewTimer(current);
-      clearHistoryNavigatorHydrateTimer(current);
-      clearQueuedHistoryNavigatorRequest(current);
-    }
+    if (releaseJump) cancelHistoryNavigation(current);
     if (direction !== 0) {
       current.historyLastUserScrollDirection = direction;
       current.pendingHistoryPrependAnchor = null;
@@ -2018,16 +1999,12 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
     }
   });
   /* eslint-enable complexity */
-  /* eslint-disable complexity -- scroll/fetch coordination stays consolidated here while the progress navigator replaces the older host-scroller path. */
   let activeHistoryNavigatorPointerId: number | null = null;
   let activeHistoryNavigatorThumbOffsetPx: number | null = null;
-  const handleViewportScroll = () => {
-    const current = viewStates.get(sessionId);
-    const currentViewport = current?.historyViewport;
-    if (!current || !currentViewport) {
-      return;
-    }
-
+  const recordScrollMode = (
+    current: SessionAppServerControlViewState,
+    currentViewport: HTMLDivElement,
+  ) => {
     const scrollMetrics = historyRender.readHistoryScrollMetrics(currentViewport, current);
     const userInitiated =
       current.historyPendingJumpTargetIndex == null &&
@@ -2060,21 +2037,20 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
       current.historyNavigatorDragTargetIndex = null;
     } else if (
       userInitiated &&
-      (current.historyNavigatorMode !== 'drag-preview' || activeHistoryNavigatorPointerId === null)
+      (!isHistoryNavigationActive(current) || activeHistoryNavigatorPointerId === null)
     ) {
       current.historyNavigatorMode = 'browse';
       current.historyNavigatorDragTargetIndex = null;
     }
     current.historyLastScrollMetrics = scrollMetrics;
-    if (recordHistoryReaderScroll(current, userInitiated)) scheduleHistoryRender(sessionId);
-    historyRender.syncViewportOffset(sessionId, { refreshAnchorFromViewport: userInitiated });
-    historyRender.renderScrollToBottomControl(current.panel, current);
-    if (current.historyNavigatorMode === 'drag-preview') {
-      if (historyRender.shouldRenderForViewportScroll(current)) {
-        renderHistoryViewportNow(sessionId, current);
-      }
-      return;
-    }
+    return { userInitiated, viewportSyncSuppressed };
+  };
+
+  const pageNearViewportEdge = (
+    current: SessionAppServerControlViewState,
+    currentViewport: HTMLDivElement,
+    viewportSyncSuppressed: boolean,
+  ) => {
     if (current.refreshInFlight && !current.historyAutoScrollPinned && !viewportSyncSuppressed) {
       current.historyViewportSyncPending = true;
       current.historyViewportSyncQueuedDuringRefresh = true;
@@ -2102,12 +2078,26 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
     ) {
       queueHistoryWindowViewportSync(sessionId, current);
     }
+  };
 
+  const handleViewportScroll = () => {
+    const current = viewStates.get(sessionId);
+    const currentViewport = current?.historyViewport;
+    if (!current || !currentViewport) {
+      return;
+    }
+
+    const { userInitiated, viewportSyncSuppressed } = recordScrollMode(current, currentViewport);
+    if (recordHistoryReaderScroll(current, userInitiated)) scheduleHistoryRender(sessionId);
+    historyRender.syncViewportOffset(sessionId, { refreshAnchorFromViewport: userInitiated });
+    historyRender.renderScrollToBottomControl(current.panel, current);
+    if (!isHistoryNavigationActive(current))
+      pageNearViewportEdge(current, currentViewport, viewportSyncSuppressed);
     if (historyRender.shouldRenderForViewportScroll(current)) {
       renderHistoryViewportNow(sessionId, current);
     }
   };
-  /* eslint-enable complexity */
+
   viewport.addEventListener('scroll', queueViewportFrame, { passive: true });
 
   const progressNav = state.historyProgressNav;
@@ -2133,6 +2123,7 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
         thumbDragOffsetPx: activeHistoryNavigatorThumbOffsetPx,
       });
       if (!target) {
+        if (finalize) cancelHistoryNavigation(current);
         return;
       }
 
@@ -2142,7 +2133,7 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
       }
 
       setHistoryScrollMode(current, 'browse');
-      current.historyNavigatorMode = 'drag-preview';
+      current.historyNavigatorMode = finalize ? 'settling' : 'drag-preview';
       current.historyNavigatorDragTargetIndex = target.targetIndex;
       syncHistoryProgressNavigator(sessionId);
       primeHistoryNavigatorPreview(sessionId, current, target.targetIndex, finalize);
@@ -2159,8 +2150,8 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
       activeHistoryNavigatorPointerId = event.pointerId;
       const current = viewStates.get(sessionId);
       if (current) {
+        cancelHistoryNavigation(current);
         current.historyNavigatorDragMapping = readHistoryNavigatorMapping(current);
-        clearHistoryJumpTarget(current);
       }
       const thumbRect = current?.historyProgressThumb?.getBoundingClientRect();
       activeHistoryNavigatorThumbOffsetPx =
@@ -2199,16 +2190,23 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
         return;
       }
 
-      const finalY = event.type === 'pointerup' ? event.clientY : navigatorClientY;
+      const finalY = historyDragReleaseTarget(event);
       activeHistoryNavigatorPointerId = null;
       clearNavigatorFrame();
       Reflect.deleteProperty(progressNav.dataset, 'dragging');
       if (progressNav.hasPointerCapture(event.pointerId))
         progressNav.releasePointerCapture(event.pointerId);
-      if (finalY !== null) updateNavigatorTarget(finalY, true);
       const current = viewStates.get(sessionId);
-      if (current) current.historyNavigatorDragMapping = null;
-      activeHistoryNavigatorThumbOffsetPx = null;
+      try {
+        if (finalY !== null) updateNavigatorTarget(finalY, true);
+        else if (current) {
+          cancelHistoryNavigation(current);
+          syncHistoryProgressNavigator(sessionId, { refreshVisibleRange: true });
+        }
+      } finally {
+        if (current) current.historyNavigatorDragMapping = null;
+        activeHistoryNavigatorThumbOffsetPx = null;
+      }
     };
 
     progressNav.addEventListener('pointerup', finishNavigatorDrag);
@@ -2267,7 +2265,8 @@ export function recoverAppServerControlAfterBrowserResume(): void {
       log.warn(() => `Failed to recover AppServerControl after browser resume: ${String(error)}`);
       if (!isCurrent()) return;
 
-      state.streamConnected = false;
+      failLiveActivation(state, error);
+      setAppServerControlStartupFailed(sessionId, true);
       disconnectAppServerControlQuickSettingsRuntime(sessionId);
       renderCurrentAgentView(sessionId);
     });
@@ -2349,8 +2348,12 @@ function renderHistoryViewportNow(
   state: SessionAppServerControlViewState,
 ): void {
   clearPendingHistoryViewportRender(state);
-  if (!isAppServerControlViewVisible(sessionId)) {
-    state.renderDirty = true;
+  if (
+    document.hidden ||
+    !isAppServerControlViewVisible(sessionId) ||
+    state.historyViewport?.clientHeight === 0
+  ) {
+    suspendHistoryViewport(state);
     return;
   }
   if (hasActiveAppServerControlSelectionInPanel(state.panel)) {
@@ -2431,9 +2434,27 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
   }
 
   closeAppServerControlStream(sessionId);
+  setActivationState(
+    state,
+    'connecting-stream',
+    appServerControlText(
+      'appServerControl.activation.connectingStream.detail',
+      'AppServerControl history window is ready. Connecting the live stream.',
+    ),
+    appServerControlText(
+      'appServerControl.activation.connectingStream.summary',
+      'AppServerControl history window ready.',
+    ),
+    appServerControlText(
+      'appServerControl.activation.connectingStream.body',
+      'Opening the live AppServerControl stream so the history updates in real time.',
+    ),
+  );
+
+  const readStream = currentStreamReader(state, () => viewStates.get(sessionId));
   state.disconnectStream = connectAppServerControlHistoryStream(sessionId, state, afterSequence, {
     onResubscribe: () => {
-      if (!getSession(sessionId)?.originPeerNodeId) return;
+      if (!readStream() || !getSession(sessionId)?.originPeerNodeId) return;
       // A pinned viewport follows the newest turns, including those received
       // while offline. A reader looking back keeps their original window.
       const pinned = state.historyAutoScrollPinned;
@@ -2448,7 +2469,7 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
       );
     },
     onOpen: () => {
-      const current = viewStates.get(sessionId);
+      const current = readStream();
       if (!current) {
         return;
       }
@@ -2478,7 +2499,7 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
       renderCurrentAgentView(sessionId);
     },
     onHistoryWindow: (snapshot) => {
-      const current = viewStates.get(sessionId);
+      const current = readStream();
       if (!current) {
         return false;
       }
@@ -2497,7 +2518,7 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
       return applied;
     },
     onPatch: (delta) => {
-      const current = viewStates.get(sessionId);
+      const current = readStream();
       if (!current || !current.snapshot) {
         return;
       }
@@ -2506,7 +2527,7 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
       traceAppServerControlHistoryPush(sessionId, delta, current.snapshot);
       const requiresWindowRefresh = applyLiveAppServerControlHistoryDelta(current, delta);
       if (requiresWindowRefresh) {
-        if (!current.historyAutoScrollPinned && current.historyNavigatorMode !== 'drag-preview') {
+        if (!current.historyAutoScrollPinned && !isHistoryNavigationActive(current)) {
           queueUrgentHistoryWindowViewportSync(sessionId, current);
         } else {
           void refreshAppServerControlSnapshot(sessionId);
@@ -2519,12 +2540,16 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
       }
     },
     onError: () => {
-      const current = viewStates.get(sessionId);
+      const current = readStream();
       if (!current) {
         return;
       }
 
       current.streamConnected = false;
+      if (current.activationState === 'connecting-stream' && !document.hidden) {
+        failLiveActivation(current, new Error('AppServerControl WebSocket disconnected'));
+        setAppServerControlStartupFailed(sessionId, true);
+      }
       disconnectAppServerControlQuickSettingsRuntime(sessionId);
       renderCurrentAgentView(sessionId);
     },
@@ -2537,6 +2562,7 @@ function closeAppServerControlStream(sessionId: string): void {
     return;
   }
 
+  state.streamGeneration++;
   state.disconnectStream?.();
   state.disconnectStream = null;
   state.streamConnected = false;
@@ -2551,7 +2577,11 @@ function suspendHiddenAppServerControlRenderState(
   sessionId: string,
   state: SessionAppServerControlViewState,
 ): void {
-  if (!state.historyCanvas || hiddenRenderedSessions.has(sessionId)) return;
+  if (!state.historyCanvas) {
+    pauseAppServerControlRendering(state);
+    return;
+  }
+  if (hiddenRenderedSessions.has(sessionId)) return;
   hiddenRenderedSessions.add(sessionId);
   pauseAppServerControlRendering(state);
   while (hiddenRenderedSessions.size > MAX_HIDDEN_RENDERED_SESSIONS) {
@@ -2567,11 +2597,8 @@ function pauseAppServerControlRendering(state: SessionAppServerControlViewState)
   state.historyPendingWheelDeltaPx = 0;
   clearPendingHistoryRenderBatch(state);
   clearPendingHistoryViewportRender(state);
-  clearHistoryNavigatorPreviewTimer(state);
-  clearHistoryNavigatorHydrateTimer(state);
-  clearQueuedHistoryNavigatorRequest(state);
-  state.historyPendingViewportSnapshot = null;
-  state.historyViewportCommitPending = false;
+  cancelHistoryNavigation(state);
+  suspendHistoryViewport(state);
   state.historyWindowOnlyRenderPending = false;
   // A hidden panel reports zero-height rows. The next render observes them again.
   state.historyMeasurementObserver?.disconnect();
@@ -2597,7 +2624,6 @@ function releaseHiddenAppServerControlRenderState(state: SessionAppServerControl
   state.pendingHistoryLayoutAnchor = null;
   state.historyReaderAnchor = null;
   state.historyReaderResizeMeasurementPending = false;
-  // The identity-only seek survives dropping hidden DOM and measurements.
   state.historyNavigatorDragMapping = null;
   state.historyNavigatorDragTargetIndex = null;
   state.historyNavigatorMode = state.historyAutoScrollPinned ? 'follow-live' : 'browse';
@@ -2614,19 +2640,20 @@ async function compactHiddenAppServerControlSessionHistory(
   sessionId: string,
   state: SessionAppServerControlViewState,
 ): Promise<void> {
-  if (state.debugScenarioActive || state.refreshInFlight) {
-    return;
-  }
-
   const snapshot = state.snapshot;
-  if (!snapshot) {
-    return;
+  if (!snapshot || !beginHiddenHistoryRefresh(state)) return;
+  try {
+    await compactOwnedHistoryWindow(sessionId, state, snapshot);
+  } finally {
+    finishHistoryRefresh(sessionId, state);
   }
+}
 
-  if (!state.historyAutoScrollPinned) {
-    return;
-  }
-
+async function compactOwnedHistoryWindow(
+  sessionId: string,
+  state: SessionAppServerControlViewState,
+  snapshot: AppServerControlHistorySnapshot,
+): Promise<void> {
   const shouldRefreshLatestWindow =
     snapshot.hasNewerHistory ||
     snapshot.historyWindowStart > 0 ||
@@ -2647,9 +2674,7 @@ async function compactHiddenAppServerControlSessionHistory(
       );
       traceAppServerControlHistoryFetch(sessionId, latestSnapshot, 'latest');
       const current = viewStates.get(sessionId);
-      if (!current || current !== state) {
-        return;
-      }
+      if (current !== state || !current.historyAutoScrollPinned) return;
 
       if (applyFetchedAppServerControlHistoryWindow(sessionId, current, latestSnapshot)) {
         if (isAppServerControlViewVisible(sessionId)) {
@@ -2665,6 +2690,12 @@ async function compactHiddenAppServerControlSessionHistory(
     }
   }
 
+  if (
+    viewStates.get(sessionId) !== state ||
+    state.snapshot !== snapshot ||
+    !state.historyAutoScrollPinned
+  )
+    return;
   const previousStart = snapshot.historyWindowStart;
   const previousEnd = snapshot.historyWindowEnd;
   const historyCount = snapshot.historyCount;
@@ -2761,16 +2792,6 @@ async function refreshAppServerControlSnapshot(
     if (applyFetchedAppServerControlHistoryWindow(sessionId, state, nextSnapshot)) {
       state.lastLiveUpdateAtMs = Date.now();
       state.needsForegroundRefresh = false;
-      if (state.activationState !== 'ready') {
-        setActivationState(
-          state,
-          'ready',
-          'AppServerControl history window refreshed.',
-          'AppServerControl history window refreshed.',
-          'The AppServerControl read model is available and the history is rendering live data.',
-          'positive',
-        );
-      }
       renderCurrentAgentView(sessionId);
     }
   } catch (error) {
@@ -2804,12 +2825,7 @@ async function refreshAppServerControlSnapshot(
     });
     renderCurrentAgentView(sessionId);
   } finally {
-    state.refreshInFlight = false;
-    if (!flushQueuedHistoryNavigatorRequest(sessionId, state)) {
-      if (!flushQueuedRefreshViewportSync(sessionId, state)) {
-        flushPendingHistoryWindowViewportSync(sessionId, state);
-      }
-    }
+    finishHistoryRefresh(sessionId, state);
   }
 }
 
@@ -2852,12 +2868,7 @@ async function loadLatestAppServerControlHistoryWindow(
       () => `Failed to load latest AppServerControl history for ${sessionId}: ${String(error)}`,
     );
   } finally {
-    state.refreshInFlight = false;
-    if (!flushQueuedHistoryNavigatorRequest(sessionId, state)) {
-      if (!flushQueuedRefreshViewportSync(sessionId, state)) {
-        flushPendingHistoryWindowViewportSync(sessionId, state);
-      }
-    }
+    finishHistoryRefresh(sessionId, state);
   }
 }
 
@@ -2880,7 +2891,7 @@ function queueHistoryWindowViewportSyncInternal(
   state: SessionAppServerControlViewState,
   forceRequest: boolean,
 ): void {
-  if (state.historyNavigatorMode === 'drag-preview') {
+  if (isHistoryNavigationActive(state)) {
     return;
   }
 
@@ -2908,7 +2919,7 @@ function flushQueuedRefreshViewportSync(
   if (
     state.historyViewportSyncQueuedDuringRefresh &&
     !state.historyAutoScrollPinned &&
-    state.historyNavigatorMode !== 'drag-preview'
+    !isHistoryNavigationActive(state)
   ) {
     state.historyViewportSyncQueuedDuringRefresh = false;
     const forceRequest = state.historyViewportSyncForcePending;
@@ -2927,7 +2938,7 @@ function flushPendingHistoryWindowViewportSync(
   if (
     !state.historyViewportSyncPending ||
     state.refreshInFlight ||
-    state.historyNavigatorMode === 'drag-preview'
+    isHistoryNavigationActive(state)
   ) {
     return;
   }
@@ -2953,13 +2964,21 @@ function blockedHistoryWheelDirection(state: SessionAppServerControlViewState): 
   return 0;
 }
 
-/* eslint-disable complexity -- viewport/window synchronization keeps both forced and anchored browse paths in one place while the index-scroll model settles. */
+function recentHistoryDirection(
+  state: SessionAppServerControlViewState,
+): 'earlier' | 'later' | null {
+  if (Date.now() - state.historyLastUserScrollIntentAt > USER_HISTORY_SCROLL_INTENT_WINDOW_MS)
+    return null;
+  if (state.historyLastUserScrollDirection < 0) return 'earlier';
+  return state.historyLastUserScrollDirection > 0 ? 'later' : null;
+}
+
 async function syncHistoryWindowToViewport(
   sessionId: string,
   state: SessionAppServerControlViewState,
   forceRequest = false,
 ): Promise<void> {
-  if (state.refreshInFlight || state.historyViewportCommitPending || !state.snapshot) {
+  if (state.refreshInFlight || state.historyPendingViewportSnapshot || !state.snapshot) {
     state.historyViewportSyncPending = true;
     state.historyViewportSyncForcePending ||= forceRequest;
     return;
@@ -2969,14 +2988,7 @@ async function syncHistoryWindowToViewport(
   const anchorAbsoluteIndex = blockedHistoryWheelDirection(state)
     ? null
     : (historyRender.readHistoryReaderAnchor(state)?.absoluteIndex ?? null);
-  const navigationDirection =
-    Date.now() - state.historyLastUserScrollIntentAt <= USER_HISTORY_SCROLL_INTENT_WINDOW_MS
-      ? state.historyLastUserScrollDirection < 0
-        ? 'earlier'
-        : state.historyLastUserScrollDirection > 0
-          ? 'later'
-          : null
-      : null;
+  const navigationDirection = recentHistoryDirection(state);
   const requestedWindow = historyRender.getViewportCenteredHistoryWindowRequest(state, {
     anchorAbsoluteIndex,
     navigationDirection,
@@ -3004,12 +3016,7 @@ async function syncHistoryWindowToViewport(
             `Failed to force-refresh viewport-centered AppServerControl history for ${sessionId}: ${String(error)}`,
         );
       } finally {
-        state.refreshInFlight = false;
-        if (!flushQueuedHistoryNavigatorRequest(sessionId, state)) {
-          if (!flushQueuedRefreshViewportSync(sessionId, state)) {
-            flushPendingHistoryWindowViewportSync(sessionId, state);
-          }
-        }
+        finishHistoryRefresh(sessionId, state);
       }
       return;
     }
@@ -3020,7 +3027,6 @@ async function syncHistoryWindowToViewport(
 
   await loadAdjacentHistoryWindow(sessionId, state, requestedWindow, forceRequest);
 }
-/* eslint-enable complexity */
 
 async function fillHistoryViewportIfNeeded(
   sessionId: string,
@@ -3029,7 +3035,7 @@ async function fillHistoryViewportIfNeeded(
   if (
     viewStates.get(sessionId) !== state ||
     state.refreshInFlight ||
-    state.historyViewportCommitPending ||
+    state.historyPendingViewportSnapshot ||
     state.debugScenarioActive ||
     !isAppServerControlViewVisible(sessionId)
   ) {
@@ -3064,21 +3070,13 @@ async function loadAdjacentHistoryWindow(
     // The user can scroll while a background fill or an edge read is in
     // flight. Capture their latest anchor at the same frame as the swap.
     state.historyPendingViewportSnapshot = snapshot;
-    state.historyViewportCommitPending = true;
     renderCurrentAgentView(sessionId, { historyWindowOnly: true });
   } catch (error) {
     log.warn(
       () => `Failed to load adjacent AppServerControl history for ${sessionId}: ${String(error)}`,
     );
   } finally {
-    state.refreshInFlight = false;
-    if (
-      !state.historyViewportCommitPending &&
-      !flushQueuedHistoryNavigatorRequest(sessionId, state) &&
-      !flushQueuedRefreshViewportSync(sessionId, state)
-    ) {
-      flushPendingHistoryWindowViewportSync(sessionId, state);
-    }
+    finishHistoryRefresh(sessionId, state);
   }
 }
 
@@ -3099,7 +3097,8 @@ function renderCurrentAgentView(
   clearPendingHistoryViewportRender(state);
   state.renderDirty = true;
 
-  if (!options.force && !isAppServerControlViewVisible(sessionId)) {
+  if (!options.force && (document.hidden || !isAppServerControlViewVisible(sessionId))) {
+    suspendHistoryViewport(state);
     return;
   }
 
@@ -3110,9 +3109,7 @@ function renderCurrentAgentView(
 
     state.historyRenderScheduled = window.requestAnimationFrame(() => {
       const current = viewStates.get(sessionId);
-      if (!current) {
-        return;
-      }
+      if (current !== state) return;
 
       current.historyRenderScheduled = null;
       commitAgentViewRender(sessionId, options.force === true);
@@ -3132,31 +3129,35 @@ function renderCurrentAgentView(
  * A session switch renders before the panel is laid out. Without a height every retained row
  * would be swapped for placeholders, so keep them; the resize observer renders before paint.
  */
-function keepRowsUntilPanelHasLayout(state: SessionAppServerControlViewState): boolean {
-  if (!state.historyCanvas?.isConnected || state.historyViewport?.clientHeight !== 0) return false;
-  state.renderDirty = true;
-  state.historyViewportSize = null;
-  return true;
-}
-
 function commitAgentViewRender(sessionId: string, force = false): void {
   const state = viewStates.get(sessionId);
-  if (!state) {
+  if (!state) return;
+  if (
+    !force &&
+    (document.hidden ||
+      !isAppServerControlViewVisible(sessionId) ||
+      state.historyViewport?.clientHeight === 0)
+  ) {
+    suspendHistoryViewport(state);
     return;
   }
-
-  if (!force && !isAppServerControlViewVisible(sessionId)) {
-    return;
+  try {
+    renderVisibleAgentView(sessionId, state, force);
+  } finally {
+    completePendingHistoryViewportCommit(sessionId, state);
   }
+}
 
-  if (!force && keepRowsUntilPanelHasLayout(state)) return;
-
+function renderVisibleAgentView(
+  sessionId: string,
+  state: SessionAppServerControlViewState,
+  force: boolean,
+): void {
   if (!force && hasActiveAppServerControlSelectionInPanel(state.panel)) {
     state.renderDirty = true;
     if (state.snapshot) {
       acceptPendingHistoryViewportSnapshot(sessionId, state);
       renderAgentView(state.panel, state.snapshot, state.streamConnected, state, true);
-      completePendingHistoryViewportCommit(sessionId, state);
     }
     return;
   }
@@ -3191,7 +3192,6 @@ function commitAgentViewRender(sessionId: string, force = false): void {
   renderAgentView(state.panel, state.snapshot, state.streamConnected, state, historyOnly);
   state.historyLastRenderedSequence = state.snapshot.latestSequence;
   state.historyLastRenderedStreamConnected = state.streamConnected;
-  completePendingHistoryViewportCommit(sessionId, state);
 }
 
 function windowKeepsReader(
@@ -3211,7 +3211,6 @@ function acceptPendingHistoryViewportSnapshot(
 ): void {
   const pendingWindow = state.historyPendingViewportSnapshot;
   if (!pendingWindow) return;
-  state.historyPendingViewportSnapshot = null;
   // A previous browse request can finish after the reader reached live.
   if (state.historyAutoScrollPinned && pendingWindow.hasNewerHistory) return;
   if (Date.now() - state.historyLastUserScrollIntentAt > USER_HISTORY_SCROLL_INTENT_WINDOW_MS)
@@ -3239,19 +3238,33 @@ function completePendingHistoryViewportCommit(
   sessionId: string,
   state: SessionAppServerControlViewState,
 ): void {
-  if (state.historyViewportCommitPending) {
-    state.historyViewportCommitPending = false;
-    if (
-      !flushQueuedHistoryNavigatorRequest(sessionId, state) &&
-      !flushQueuedRefreshViewportSync(sessionId, state)
-    )
-      flushPendingHistoryWindowViewportSync(sessionId, state);
+  if (
+    state.historyPendingViewportSnapshot ||
+    state.historyViewportSyncPending ||
+    state.historyNavigatorQueuedRequestKind ||
+    state.historyViewportSyncQueuedDuringRefresh
+  ) {
+    state.historyPendingViewportSnapshot = null;
+    flushHistoryRequests(sessionId, state);
   }
 }
 
-function clearHistoryWheelWhenHidden(): void {
+function handleAgentVisibilityChange(): void {
   if (document.hidden) {
-    for (const state of viewStates.values()) state.historyPendingWheelDeltaPx = 0;
+    for (const state of viewStates.values()) {
+      state.historyPendingWheelDeltaPx = 0;
+      cancelHistoryNavigation(state);
+      suspendHistoryViewport(state);
+    }
+    return;
+  }
+  for (const [id, state] of viewStates) {
+    if (!isAppServerControlViewVisible(id)) continue;
+    if (state.deferredActivation)
+      void activateAgentView(id).catch((error: unknown) => {
+        if (!isStaleAppServerControlActivationError(error)) log.warn(() => describeError(error));
+      });
+    else if (state.renderDirty) renderCurrentAgentView(id);
   }
 }
 
@@ -3310,7 +3323,9 @@ function bindActiveAppServerControlSessionRendering(): void {
       return;
     }
 
-    if (doesAgentViewLookBusy(state)) {
+    if (state.deferredActivation && !document.hidden) {
+      void activateAgentView(sessionId);
+    } else if (doesAgentViewLookBusy(state)) {
       void refreshAppServerControlSnapshot(sessionId, { latestWindow: true });
     }
 
@@ -3409,7 +3424,7 @@ function bindActiveAppServerControlSessionRendering(): void {
     window.addEventListener('midterm:layout-rendered', activateAllTiledAgentPanels);
   }
 
-  document.addEventListener('visibilitychange', clearHistoryWheelWhenHidden);
+  document.addEventListener('visibilitychange', handleAgentVisibilityChange);
   appServerControlActiveSessionBound = true;
 }
 
@@ -3488,8 +3503,8 @@ function renderAgentView(
     syncAgentViewPresentation(panel, snapshot.provider);
     syncAgentSessionTools(snapshot, streamConnected);
     panel.dataset.agentTurnId = snapshot.currentTurn.turnId || '';
-    historyRender.syncRequestInteractionState(state, snapshot.requests);
   }
+  syncRequestInteractionState(state, snapshot.requests);
   const historyEntries = preservePersistentCommandEntries(
     buildAppServerControlHistoryEntries(snapshot),
     state.historyEntries,
@@ -3799,15 +3814,10 @@ async function retryAppServerControlActivation(sessionId: string): Promise<void>
   renderCurrentAgentView(sessionId);
 
   try {
-    if (state.snapshot) {
-      state.activationRunId += 1;
-      await resumeAppServerControlFromHistory(sessionId, state, state.activationRunId);
-    } else {
-      await activateAgentView(sessionId);
-    }
+    await activateAgentView(sessionId);
   } finally {
     const current = viewStates.get(sessionId);
-    if (current) {
+    if (current === state) {
       current.activationActionBusy = false;
       renderCurrentAgentView(sessionId);
     }

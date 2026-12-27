@@ -18,7 +18,13 @@ const MAX_CHAT_MESSAGES = 200;
 
 const chatMessages: ChatMessage[] = [];
 let autoAcceptEnabled = false;
-let historyHydrated = false;
+const pendingApprovals = new Set<() => void>();
+export function resetVoiceApprovals(): void {
+  autoAcceptEnabled = false;
+  for (const decline of pendingApprovals) decline();
+}
+
+let hydration: 'idle' | 'loading' | 'ready' = 'idle';
 
 interface ToolEntry {
   toolName: string;
@@ -109,19 +115,20 @@ function appendPersistedVoiceEntry(entry: PersistedVoiceHistoryEntry): void {
 }
 
 async function hydrateLatestVoiceHistoryOnce(): Promise<void> {
-  if (historyHydrated || chatMessages.length > 0) return;
-  historyHydrated = true;
+  if (hydration !== 'idle' || chatMessages.length > 0) return;
+  hydration = 'loading';
   try {
     const response = await fetch('/api/ai/voice/history/latest?limit=100');
-    if (!response.ok) return;
+    if (!response.ok) throw new Error(String(response.status));
     const data = (await response.json()) as PersistedVoiceHistoryDetail;
+    hydration = 'ready';
     if (!data.entries?.length || chatMessages.length > 0) return;
     for (const entry of data.entries) {
       appendPersistedVoiceEntry(entry);
     }
     finalizeToolGroup();
   } catch {
-    // Non-critical: panel remains usable even without history
+    hydration = 'idle';
   }
 }
 
@@ -687,7 +694,8 @@ export function showToolConfirmation(
     const autoAcceptCheck = msgEl.querySelector('.tool-auto-accept-check') as HTMLInputElement;
 
     const handleResponse = (approved: boolean): void => {
-      if (autoAcceptCheck.checked) {
+      if (!pendingApprovals.delete(decline)) return;
+      if (approved && autoAcceptCheck.checked) {
         autoAcceptEnabled = true;
         log.info(() => 'Auto-accept enabled for this session');
       }
@@ -704,6 +712,10 @@ export function showToolConfirmation(
       resolve(approved);
     };
 
+    const decline = (): void => {
+      handleResponse(false);
+    };
+    pendingApprovals.add(decline);
     acceptBtn.addEventListener('click', () => {
       handleResponse(true);
     });

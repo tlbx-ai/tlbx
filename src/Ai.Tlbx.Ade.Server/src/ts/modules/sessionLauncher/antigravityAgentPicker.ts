@@ -78,6 +78,9 @@ export function createAntigravityAgentPicker(
   return {
     sync({ provider, surfaceMode, workingDirectory, peerNodeId }): void {
       if (provider !== 'antigravity' || surfaceMode !== 'acp') {
+        fetchSeq++;
+        lastFetchKey = '';
+        select.replaceChildren();
         wrap.hidden = true;
         selectedAgent = null;
         return;

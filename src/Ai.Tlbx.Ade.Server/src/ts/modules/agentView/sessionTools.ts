@@ -62,10 +62,39 @@ let opened: {
   dialog: HTMLDialogElement;
   release: () => void;
 } | null = null;
-let historyDays = 30;
-let historyData: UsageHistoryResponse | null = null;
-let historyLoading = false;
-let historyError = '';
+type UsageHistoryState =
+  | { days: number; phase: 'loading' }
+  | { days: number; phase: 'ready'; data: UsageHistoryResponse }
+  | { days: number; phase: 'failed'; error: string };
+
+export function createUsageHistoryLoader(render: () => void) {
+  let current: UsageHistoryState = { days: 30, phase: 'loading' };
+  return {
+    get state(): UsageHistoryState {
+      return current;
+    },
+    async load(days = current.days): Promise<void> {
+      const request = { days, phase: 'loading' } as const;
+      current = request;
+      render();
+      try {
+        const data = await getUsageHistory(days);
+        if (current !== request) return;
+        current = { days, phase: 'ready', data };
+      } catch (error) {
+        if (current !== request) return;
+        current = {
+          days,
+          phase: 'failed',
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+      render();
+    },
+  };
+}
+
+const usageHistory = createUsageHistoryLoader(renderDetails);
 
 export function sessionToolText(key: string): string {
   return t(`agentSession.${key}`);
@@ -345,7 +374,7 @@ export function openAgentSessionDetails(
     opened.section = section;
     renderDetails();
     if (section === 'usage') void refreshUsage(sessionId);
-    else if (section === 'history') void refreshUsageHistory();
+    else if (section === 'history') void usageHistory.load();
     return;
   }
   closeAgentSessionDetails();
@@ -416,7 +445,7 @@ export function openAgentSessionDetails(
   refresh.dataset.action = 'refresh';
   refresh.innerHTML = `<svg class="agent-session-refresh-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.67"/><path d="M13.5 2.5v3h-3"/></svg><span>${sessionToolText('refresh')}</span>`;
   refresh.addEventListener('click', () => {
-    if (opened?.section === 'history') void refreshUsageHistory();
+    if (opened?.section === 'history') void usageHistory.load();
     else void refreshUsage(sessionId);
   });
   footer.append(footerMeta, refresh);
@@ -448,22 +477,7 @@ export function openAgentSessionDetails(
   updateTrigger(sessionId);
   tabs.querySelector<HTMLButtonElement>(`[data-section="${section}"]`)?.focus();
   if (section === 'usage') void refreshUsage(sessionId);
-  else if (section === 'history') void refreshUsageHistory();
-}
-
-async function refreshUsageHistory(): Promise<void> {
-  if (historyLoading) return;
-  historyLoading = true;
-  historyError = '';
-  renderDetails();
-  try {
-    historyData = await getUsageHistory(historyDays);
-  } catch (error) {
-    historyError = error instanceof Error ? error.message : String(error);
-  } finally {
-    historyLoading = false;
-    renderDetails();
-  }
+  else if (section === 'history') void usageHistory.load();
 }
 
 async function refreshUsage(sessionId: string): Promise<void> {
@@ -582,17 +596,15 @@ function renderUsageOrHistory(
     return;
   }
   if (section === 'history') {
+    const history = usageHistory.state;
     renderUsageHistoryView(
       usageHost,
-      historyData,
-      historyLoading,
-      historyError,
-      historyDays,
+      history.phase === 'ready' ? history.data : null,
+      history.phase === 'loading',
+      history.phase === 'failed' ? history.error : '',
+      history.days,
       (nextDays) => {
-        if (historyDays !== nextDays) {
-          historyDays = nextDays;
-          void refreshUsageHistory();
-        }
+        if (usageHistory.state.days !== nextDays) void usageHistory.load(nextDays);
       },
       sessionToolText,
     );

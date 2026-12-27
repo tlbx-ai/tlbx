@@ -3,8 +3,10 @@ export const KEYBOARD_REPLACEMENT_CHANGED = 'midterm:keyboard-replacement-change
 let shellHeight: number | null = null;
 let openingWidth = 0;
 let returningToNative = false;
+let nativeDeadline: number | undefined;
 
 export function openKeyboardReplacement(): void {
+  window.clearTimeout(nativeDeadline);
   const viewport = window.visualViewport;
   const height = viewport?.height ?? window.innerHeight;
   const nativeKeyboardVisible = document.body.classList.contains('keyboard-visible');
@@ -18,6 +20,7 @@ export function openKeyboardReplacement(): void {
 
 export function closeKeyboardReplacement(): void {
   if (shellHeight === null) return;
+  window.clearTimeout(nativeDeadline);
   shellHeight = null;
   returningToNative = false;
   document.body.classList.remove('keyboard-replacement');
@@ -25,7 +28,10 @@ export function closeKeyboardReplacement(): void {
 }
 
 export function returnToNativeKeyboard(): void {
+  if (shellHeight === null) return;
   returningToNative = true;
+  window.clearTimeout(nativeDeadline);
+  nativeDeadline = window.setTimeout(closeKeyboardReplacement, 1000);
 }
 
 export function getKeyboardReplacementHeight(

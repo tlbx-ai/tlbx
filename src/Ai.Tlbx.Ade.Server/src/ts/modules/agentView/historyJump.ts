@@ -71,6 +71,17 @@ export function alignHistoryJumpTarget(
   return syncViewportScrollPosition(viewport, targetTop);
 }
 
+/** Only a committed frame can end a seek. Observer callbacks can still precede hydration. */
+export function landHistoryJump(
+  viewport: HTMLDivElement,
+  state: SessionAppServerControlViewState,
+): boolean | null {
+  if (viewport.clientHeight <= 0) return null;
+  const adjusted = alignHistoryJumpTarget(viewport, state);
+  if (state.historyNavigatorMode === 'browse' && adjusted !== null) clearHistoryJumpTarget(state);
+  return adjusted;
+}
+
 /** Canonical indexes remain meaningful after the visual projection filters rows. */
 export function resolveHistoryJumpEntryIndex(
   entries: readonly { order: number; id?: string }[],
@@ -133,4 +144,65 @@ export function buildHistoryJumpVirtualWindow<T>(
     if (entry !== undefined) bottomSpacerPx += resolveEntryHeight(entry);
   }
   return { start, end, topSpacerPx, bottomSpacerPx };
+}
+
+export function clearHistoryNavigatorPreviewTimer(state: SessionAppServerControlViewState): void {
+  if (state.historyNavigatorPreviewHandle === null) {
+    return;
+  }
+
+  window.clearTimeout(state.historyNavigatorPreviewHandle);
+  state.historyNavigatorPreviewHandle = null;
+}
+
+export function clearHistoryNavigatorHydrateTimer(state: SessionAppServerControlViewState): void {
+  if (state.historyNavigatorHydrateHandle === null) {
+    return;
+  }
+
+  window.clearTimeout(state.historyNavigatorHydrateHandle);
+  state.historyNavigatorHydrateHandle = null;
+}
+
+export function clearQueuedHistoryNavigatorRequest(state: SessionAppServerControlViewState): void {
+  state.historyNavigatorQueuedTargetIndex = null;
+  state.historyNavigatorQueuedRequestKind = null;
+}
+
+export function cancelHistoryNavigation(state: SessionAppServerControlViewState): void {
+  state.historyNavigatorGeneration++;
+  clearHistoryNavigatorPreviewTimer(state);
+  clearHistoryNavigatorHydrateTimer(state);
+  clearQueuedHistoryNavigatorRequest(state);
+  clearHistoryJumpTarget(state);
+  state.historyNavigatorDragMapping = null;
+  state.historyNavigatorDragTargetIndex = null;
+  state.historyNavigatorMode = state.historyAutoScrollPinned ? 'follow-live' : 'browse';
+}
+
+export function settleHistoryNavigation(
+  state: SessionAppServerControlViewState,
+  generation: number,
+  target: number,
+  applied: boolean,
+): void {
+  if (
+    state.historyNavigatorGeneration !== generation ||
+    state.historyPendingJumpTargetIndex !== target
+  )
+    return;
+  if (!applied) {
+    cancelHistoryNavigation(state);
+    return;
+  }
+  state.historyNavigatorMode = 'browse';
+  state.historyNavigatorDragTargetIndex = null;
+}
+
+export function historyDragReleaseTarget(event: PointerEvent): number | null {
+  return event.type === 'pointerup' ? event.clientY : null;
+}
+
+export function isHistoryNavigationActive(state: SessionAppServerControlViewState): boolean {
+  return state.historyNavigatorMode === 'drag-preview' || state.historyNavigatorMode === 'settling';
 }

@@ -44,6 +44,7 @@ export interface SessionAppServerControlViewState {
   historyWindowRevision: string | null;
   historyWindowViewportWidth: number | null;
   historyNavigatorMode: HistoryNavigatorMode;
+  historyNavigatorGeneration: number;
   historyNavigatorAnchorIndex: number | null;
   historyNavigatorVisibleCount: number | null;
   historyNavigatorDragTargetIndex: number | null;
@@ -58,13 +59,15 @@ export interface SessionAppServerControlViewState {
   historyJumpTargetEntryId: string | null;
   historyRenderScheduled: number | null;
   historyViewportRenderScheduled?: number | null;
-  historyViewportCommitPending?: boolean;
   historyPendingViewportSnapshot?: AppServerControlHistorySnapshot | null;
   historyWindowOnlyRenderPending?: boolean;
   historyLastRenderedSequence?: number;
   historyLastRenderedStreamConnected?: boolean;
   historyRenderBatchHandle: number | null;
+  streamGeneration: number;
+  deferredActivation?: 'attach' | 'already-attached';
   activationState:
+    | 'suspended'
     | 'idle'
     | 'opening'
     | 'attaching'
@@ -119,7 +122,7 @@ export interface AppServerControlRuntimeStatsSummary {
 }
 
 export type HistoryScrollMode = 'follow' | 'browse' | 'restore-anchor';
-export type HistoryNavigatorMode = 'follow-live' | 'browse' | 'drag-preview';
+export type HistoryNavigatorMode = 'follow-live' | 'browse' | 'drag-preview' | 'settling';
 export type HistoryNavigatorRequestKind = 'preview' | 'hydrate';
 export type HistoryJumpAlign = 'top' | 'center' | 'bottom';
 

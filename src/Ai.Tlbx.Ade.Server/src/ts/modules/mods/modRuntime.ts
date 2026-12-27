@@ -26,6 +26,7 @@ interface MountedModState {
   cleanups: Array<() => void>;
   settingsListeners: Set<(settings: Readonly<Record<string, unknown>>) => void>;
   slotContainers: Map<string, HTMLElement | ShadowRoot>;
+  scriptsEnabled: boolean;
   status: 'loaded' | 'faulted';
   error?: string | undefined;
   stack?: string | undefined;
@@ -199,11 +200,14 @@ function queueApplySnapshot(snapshot: ModRuntimeSnapshot): void {
     });
 }
 
+let bootStarted = false;
 async function applySnapshotInternal(snapshot: ModRuntimeSnapshot): Promise<void> {
+  const boot = !bootStarted;
+  bootStarted = true;
   const deviceMode = getModDeviceMode();
 
   try {
-    window.sessionStorage.setItem(BOOT_WATCHDOG_KEY, String(snapshot.revision));
+    if (boot) window.sessionStorage.setItem(BOOT_WATCHDOG_KEY, String(snapshot.revision));
   } catch {
     // Ignore
   }
@@ -245,7 +249,7 @@ async function applySnapshotInternal(snapshot: ModRuntimeSnapshot): Promise<void
     notifyRuntimeChange();
   } finally {
     try {
-      window.sessionStorage.removeItem(BOOT_WATCHDOG_KEY);
+      if (boot) window.sessionStorage.removeItem(BOOT_WATCHDOG_KEY);
     } catch {
       // Ignore
     }
@@ -254,13 +258,8 @@ async function applySnapshotInternal(snapshot: ModRuntimeSnapshot): Promise<void
 
 async function reconcileActiveMod(item: ModRuntimeItem, allowScripts: boolean): Promise<void> {
   const existing = mountedMods.get(item.id);
-  const effectiveScripts = allowScripts ? item.scripts : [];
-  const effectiveSlots = allowScripts ? item.slots : [];
-
-  if (existing && existing.item.revision === item.revision) {
-    const hadScripts = existing.item.scripts.length > 0 || existing.item.slots.length > 0;
-    const wantsScripts = effectiveScripts.length > 0 || effectiveSlots.length > 0;
-    if (hadScripts === wantsScripts) {
+  if (existing?.status === 'loaded' && existing.item.revision === item.revision) {
+    if (existing.scriptsEnabled === allowScripts) {
       existing.item = item;
       for (const listener of existing.settingsListeners) {
         try {
@@ -470,6 +469,7 @@ async function mountMod(item: ModRuntimeItem, allowScripts: boolean): Promise<vo
   const abortController = new AbortController();
   const state: MountedModState = {
     item,
+    scriptsEnabled: allowScripts,
     abortController,
     cleanups: [],
     settingsListeners: new Set(),

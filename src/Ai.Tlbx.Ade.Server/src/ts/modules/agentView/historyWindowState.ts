@@ -95,3 +95,17 @@ export function applyFetchedAppServerControlHistoryWindow(
 
   return true;
 }
+
+/** Hidden compaction shares ownership of window revisions with foreground reads. */
+export function beginHiddenHistoryRefresh(state: SessionAppServerControlViewState): boolean {
+  if (
+    state.refreshInFlight ||
+    state.historyPendingViewportSnapshot ||
+    !state.historyAutoScrollPinned ||
+    state.debugScenarioActive ||
+    !state.snapshot
+  )
+    return false;
+  state.refreshInFlight = true;
+  return true;
+}

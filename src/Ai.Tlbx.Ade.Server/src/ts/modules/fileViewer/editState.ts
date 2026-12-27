@@ -50,7 +50,9 @@ export class FileEditState {
   }
 
   public discard(): void {
-    this.content = this.savedContent;
+    this.currentContent = this.savedContent;
+    this.lastError = null;
+    this.notify();
   }
 
   public replaceFromDisk(content: string): void {

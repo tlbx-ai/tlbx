@@ -99,7 +99,7 @@ function bindDrag(header: HTMLElement, root: HTMLElement, sessionId: string): vo
   let dragStart: { pointerId: number; offsetX: number; offsetY: number } | null = null;
 
   header.addEventListener('pointerdown', (event: PointerEvent) => {
-    if (event.button !== 0) return;
+    if (dragStart || event.button !== 0) return;
     if (event.target instanceof Element && event.target.closest('button')) return;
     const rect = root.getBoundingClientRect();
     dragStart = {
@@ -134,6 +134,7 @@ function bindDrag(header: HTMLElement, root: HTMLElement, sessionId: string): vo
   };
   header.addEventListener('pointerup', endDrag);
   header.addEventListener('pointercancel', endDrag);
+  header.addEventListener('lostpointercapture', endDrag);
 }
 
 function buildFollowUpPrompt(turns: readonly BtwTurn[], question: string): string {
@@ -413,6 +414,11 @@ export async function submitBtwQuestion(sessionId: string, question: string): Pr
   state.open = true;
   state.minimized = false;
 
+  if (isAnyTurnLoading(state)) {
+    state.draft = trimmed;
+    renderBtwPanel(sessionId);
+    return;
+  }
   const promptPayload = buildFollowUpPrompt(state.turns, trimmed);
   const turn: BtwTurn = { id: nextTurnId++, question: trimmed, loading: true };
   state.turns.push(turn);
@@ -427,7 +433,7 @@ export async function submitBtwQuestion(sessionId: string, question: string): Pr
     turn.error = error instanceof Error ? error.message : String(error);
   }
 
-  if (stateBySession.get(sessionId) === state) {
+  if (stateBySession.get(sessionId) === state && state.turns.includes(turn)) {
     renderBtwPanel(sessionId);
     domBySession.get(sessionId)?.input.focus();
   }
@@ -450,6 +456,7 @@ export function showBtwLoading(sessionId: string, question: string): void {
   const state = getOrCreateState(sessionId);
   state.open = true;
   state.minimized = false;
+  if (isAnyTurnLoading(state)) return;
   state.turns.push({ id: nextTurnId++, question, loading: true });
   renderBtwPanel(sessionId);
 }
@@ -459,26 +466,22 @@ export function showBtwAnswer(
   question: string,
   response: AgentSideQuestionResponse,
 ): void {
-  const state = getOrCreateState(sessionId);
-  const pending = [...state.turns].reverse().find((t) => t.loading && t.question === question);
-  if (pending) {
-    pending.loading = false;
-    pending.response = response;
-  } else {
-    state.turns.push({ id: nextTurnId++, question, loading: false, response });
-  }
+  const pending = stateBySession
+    .get(sessionId)
+    ?.turns.find((turn) => turn.loading && turn.question === question);
+  if (!pending) return;
+  pending.loading = false;
+  pending.response = response;
   renderBtwPanel(sessionId);
 }
 
 export function showBtwError(sessionId: string, question: string, error: string): void {
-  const state = getOrCreateState(sessionId);
-  const pending = [...state.turns].reverse().find((t) => t.loading && t.question === question);
-  if (pending) {
-    pending.loading = false;
-    pending.error = error;
-  } else {
-    state.turns.push({ id: nextTurnId++, question, loading: false, error });
-  }
+  const pending = stateBySession
+    .get(sessionId)
+    ?.turns.find((turn) => turn.loading && turn.question === question);
+  if (!pending) return;
+  pending.loading = false;
+  pending.error = error;
   renderBtwPanel(sessionId);
 }
 

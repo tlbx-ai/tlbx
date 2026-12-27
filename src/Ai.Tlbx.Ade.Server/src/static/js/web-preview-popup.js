@@ -1189,21 +1189,21 @@
     }
   }
 
+  var selectionGeneration = 0;
   async function selectPreview(previewName) {
-    activePreviewName = previewName || 'default';
-    var selectedPreview = getPreviewSession(activePreviewName);
+    var generation = ++selectionGeneration;
+    var name = previewName || 'default';
+    var selectedPreview = getPreviewSession(name);
     if (!selectedPreview) {
       await listPreviewSessions();
-      selectedPreview = getPreviewSession(activePreviewName);
+      if (generation !== selectionGeneration) return;
+      selectedPreview = getPreviewSession(name);
     }
-
+    var client = await ensurePreviewClient(name);
+    if (!client || generation !== selectionGeneration) return;
+    activePreviewName = name;
     currentTargetRevision =
       selectedPreview && selectedPreview.targetRevision ? selectedPreview.targetRevision : 0;
-    var client = await ensurePreviewClient(activePreviewName);
-    if (!client) {
-      return;
-    }
-
     setPreviewContext(client);
     loadFrame(selectedPreview && selectedPreview.url ? selectedPreview.url : null);
     renderTabs();
@@ -1374,7 +1374,7 @@
     channel.postMessage({
       type: 'dock-back',
       sessionId: sessionId,
-      previewName: activePreviewName,
+      previewName: initialPreviewName,
     });
     window.close();
   }
@@ -1482,7 +1482,7 @@
     channel.postMessage({
       type: 'popup-closed',
       sessionId: sessionId,
-      previewName: activePreviewName,
+      previewName: initialPreviewName,
     });
   });
 
@@ -1511,6 +1511,7 @@
   async function initialize() {
     syncThemeFromOpener();
     bindEvents();
+    var openingGeneration = selectionGeneration;
     await loadOwningSession();
 
     await listPreviewSessions();
@@ -1523,6 +1524,7 @@
 
     if (!previewContext) {
       var client = await ensurePreviewClient(activePreviewName);
+      if (openingGeneration !== selectionGeneration) return;
       if (client) {
         setPreviewContext(client);
       }

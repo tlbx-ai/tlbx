@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRequestActionBlock } from './historyRequestDom';
+import { createRequestActionBlock, syncRequestInteractionState } from './historyRequestDom';
 import type { AppServerControlHistoryRequestSummary } from '../../api/client';
 import type { SessionAppServerControlViewState } from './types';
 
@@ -82,6 +82,16 @@ describe('historyRequestDom interview form', () => {
     vi.unstubAllGlobals();
   });
 
+  it('releases closed and removed requests while preserving open actions', () => {
+    const state = createState();
+    state.requestBusyIds = new Set(['open', 'closed', 'gone']);
+    syncRequestInteractionState(state, [
+      { requestId: 'open', state: 'open' },
+      { requestId: 'closed', state: 'resolved' },
+    ] as AppServerControlHistoryRequestSummary[]);
+    expect([...state.requestBusyIds]).toEqual(['open']);
+  });
+
   it('allows advancing past optional questions without an answer while gating required ones', () => {
     vi.stubGlobal('document', {
       createElement: (tag: string) => createFakeElement(tag),
@@ -143,9 +153,9 @@ describe('historyRequestDom interview form', () => {
     }) as unknown as FakeNode;
     const firstSubmit = firstStep.querySelector('button[type="submit"]');
     expect(firstSubmit?.disabled).toBe(true);
-    expect(firstStep.querySelectorAll('.agent-request-field-label').map((n) => n.textContent)).toContain(
-      '1 / 2',
-    );
+    expect(
+      firstStep.querySelectorAll('.agent-request-field-label').map((n) => n.textContent),
+    ).toContain('1 / 2');
 
     state.requestQuestionIndexById[request.requestId] = 1;
     const secondStep = createRequestActionBlock({
@@ -160,8 +170,8 @@ describe('historyRequestDom interview form', () => {
     }) as unknown as FakeNode;
     const secondSubmit = secondStep.querySelector('button[type="submit"]');
     expect(secondSubmit?.disabled).toBe(false);
-    expect(secondStep.querySelectorAll('.agent-request-field-label').map((n) => n.textContent)).toContain(
-      '2 / 2',
-    );
+    expect(
+      secondStep.querySelectorAll('.agent-request-field-label').map((n) => n.textContent),
+    ).toContain('2 / 2');
   });
 });

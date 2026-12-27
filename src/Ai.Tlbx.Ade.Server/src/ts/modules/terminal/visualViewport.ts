@@ -185,12 +185,27 @@ export function setupVisualViewport(): void {
   let lastTop = -1;
   let lastWidth = 0;
   let baselineHeight = Math.max(window.innerHeight, vv.height);
+  let lastConstrained: boolean | undefined;
   let lastKeyboardVisible = false;
   const appEl = document.querySelector<HTMLElement>('.terminal-page');
 
+  const sameGeometry = (vh: number, top: number, width: number, keyboard: boolean): boolean => {
+    const stable =
+      Math.abs(vh - lastHeight) <= KEYBOARD_VIEWPORT_JITTER_TOLERANCE_PX &&
+      Math.abs(width - lastWidth) < 1;
+    // Ignore subpixel keyboard jitter and browser panning while typing.
+    if (keyboard && hasEditableElementFocus() && stable) return true;
+    return (
+      Math.abs(vh - lastHeight) < 1 &&
+      Math.abs(top - lastTop) < 1 &&
+      Math.abs(width - lastWidth) < 1
+    );
+  };
   const update = () => {
     const rawViewportHeight = vv.height;
-    if (rawViewportHeight > baselineHeight) {
+    if (lastWidth > 0 && Math.abs(lastWidth - vv.width) > 1) {
+      baselineHeight = Math.max(window.innerHeight, rawViewportHeight);
+    } else if (rawViewportHeight > baselineHeight) {
       baselineHeight = rawViewportHeight;
     }
     const constrainShell = shouldConstrainShellToVisualViewport(vv);
@@ -201,22 +216,13 @@ export function setupVisualViewport(): void {
       replacementHeight !== null ||
       isConstrainedSoftKeyboardVisible(constrainShell, rawViewportHeight, baselineHeight);
     const keyboardVisibilityChanged = keyboardVisible !== lastKeyboardVisible;
-    const keyboardGeometryStable =
-      Math.abs(vh - lastHeight) <= KEYBOARD_VIEWPORT_JITTER_TOLERANCE_PX &&
-      Math.abs(viewportWidth - lastWidth) < 1;
-    if (keyboardVisible && hasEditableElementFocus() && keyboardGeometryStable) {
-      // Mobile browsers can pan the focused xterm/prompt textarea on every
-      // character and jitter the reported height by a few subpixels. Neither
-      // changes the usable terminal boundary, so following them would move the
-      // whole shell and repeat terminal synchronization on every keystroke.
-      return;
-    }
     if (
-      Math.abs(vh - lastHeight) < 1 &&
-      Math.abs(viewportTop - lastTop) < 1 &&
-      Math.abs(viewportWidth - lastWidth) < 1
+      !keyboardVisibilityChanged &&
+      lastConstrained === constrainShell &&
+      sameGeometry(vh, viewportTop, viewportWidth, keyboardVisible)
     )
       return;
+    lastConstrained = constrainShell;
     lastHeight = vh;
     lastTop = viewportTop;
     lastWidth = viewportWidth;

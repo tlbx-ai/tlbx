@@ -1,14 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AppServerControlHttpError } from '../../api/errors';
 import { withActivationIssueNotice } from './historyProcessing';
-import type { AppServerControlHistoryEntry } from './types';
+import type { AppServerControlHistoryEntry, SessionAppServerControlViewState } from './types';
 import {
+  currentStreamReader,
+  failLiveActivation,
+  planActivation,
+  runActivationFlight,
   resumeAppServerControlActivationAfterTransport,
   classifyAppServerControlActivationIssue,
   shouldShowAppServerControlDevErrorDialog,
 } from './activationHelpers';
 
-vi.mock('../i18n', () => ({ t: () => '' }));
+vi.mock('../i18n', () => ({ t: () => '', getCurrentLocale: () => 'en' }));
 
 function deferred() {
   let resolve!: () => void;
@@ -132,14 +136,17 @@ describe('Agent Controller attach failures', () => {
     'AppServerControl WebSocket disconnected.',
     'Verbindung wird wiederhergestellt.',
     'Verbindung getrennt',
-  ])('suppresses the blocking dev error dialog for transient transport disconnect: %s', (detail) => {
-    const issue = classifyAppServerControlActivationIssue(
-      new AppServerControlHttpError(400, detail),
-      false,
-    );
-    expect(issue.kind).toBe('transport-disconnected');
-    expect(shouldShowAppServerControlDevErrorDialog(issue)).toBe(false);
-  });
+  ])(
+    'suppresses the blocking dev error dialog for transient transport disconnect: %s',
+    (detail) => {
+      const issue = classifyAppServerControlActivationIssue(
+        new AppServerControlHttpError(400, detail),
+        false,
+      );
+      expect(issue.kind).toBe('transport-disconnected');
+      expect(shouldShowAppServerControlDevErrorDialog(issue)).toBe(false);
+    },
+  );
   it('retains diagnostic reporting for an unknown startup failure', () => {
     const issue = classifyAppServerControlActivationIssue(
       new Error('Unexpected protocol invariant'),
@@ -147,5 +154,75 @@ describe('Agent Controller attach failures', () => {
     );
     expect(issue.body).toBe('Unexpected protocol invariant');
     expect(shouldShowAppServerControlDevErrorDialog(issue)).toBe(true);
+  });
+});
+
+describe('activation ownership', () => {
+  function view() {
+    return {
+      activationTrace: [],
+      activationRunId: 1,
+      streamGeneration: 1,
+      snapshot: {},
+      streamConnected: false,
+    } as unknown as SessionAppServerControlViewState;
+  }
+
+  it.each(['ready', 'attaching', 'connecting-stream'] as const)(
+    'makes a failure in %s retryable with retained history',
+    (phase) => {
+      const state = view();
+      state.activationState = phase;
+      failLiveActivation(state, new Error('AppServerControl WebSocket disconnected'));
+      expect(state.activationState).toBe('failed');
+      expect(state.activationIssue).toBeTruthy();
+      expect(state.snapshot).toBeTruthy();
+      expect(state.streamConnected).toBe(false);
+    },
+  );
+
+  it('ignores callbacks after close, a new run or a replacement session', () => {
+    const state = view();
+    let current = state;
+    const stream = () => currentStreamReader(state, () => current);
+    const first = stream();
+    expect(first()).toBe(state);
+    state.streamGeneration++;
+    expect(first()).toBeUndefined();
+    const second = stream();
+    state.activationRunId++;
+    expect(second()).toBeUndefined();
+    const third = stream();
+    current = view();
+    expect(third()).toBeUndefined();
+  });
+
+  it('preserves a hidden resume across another hidden tick and consumes it once', () => {
+    const state = view();
+    state.snapshot = null;
+    expect(planActivation(state, true, true)).toBe('defer');
+    expect(state.activationState).toBe('suspended');
+    planActivation(state, true, false);
+    expect(planActivation(state, false, false)).toBe('already-attached');
+    expect(planActivation(state, false, false)).toBe('attach');
+  });
+
+  it('shares retry with foreground attach and never clears a newer flight', async () => {
+    const flights = new Map<string, Promise<void>>();
+    const old = deferred();
+    const start = vi.fn(() => old.promise);
+    const first = runActivationFlight(flights, 'id', start);
+    expect(runActivationFlight(flights, 'id', start)).toBe(first);
+    await Promise.resolve();
+    expect(start).toHaveBeenCalledTimes(1);
+    flights.delete('id');
+    const next = deferred();
+    const second = runActivationFlight(flights, 'id', () => next.promise);
+    old.resolve();
+    await first;
+    expect(flights.get('id')).toBe(second);
+    next.resolve();
+    await second;
+    expect(flights.size).toBe(0);
   });
 });

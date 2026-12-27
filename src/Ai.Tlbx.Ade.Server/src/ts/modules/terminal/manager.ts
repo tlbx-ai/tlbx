@@ -957,8 +957,15 @@ function recordWebglContextLoss(sessionId: string): number {
   return recent.length;
 }
 
+const webglReattachTimers = new WeakMap<TerminalState, number>();
+function cancelWebglReattach(state: TerminalState): void {
+  window.clearTimeout(webglReattachTimers.get(state));
+  webglReattachTimers.delete(state);
+}
 function scheduleWebglReattach(sessionId: string, state: TerminalState, delayMs: number): void {
-  window.setTimeout(() => {
+  cancelWebglReattach(state);
+  const timer = window.setTimeout(() => {
+    webglReattachTimers.delete(state);
     if (sessionTerminals.get(sessionId) !== state || !state.opened || state.hasWebgl) {
       return;
     }
@@ -979,9 +986,11 @@ function scheduleWebglReattach(sessionId: string, state: TerminalState, delayMs:
       scheduleWebglReattach(sessionId, state, Math.min(delayMs * 2, WEBGL_REATTACH_MAX_DELAY_MS));
     }
   }, delayMs);
+  webglReattachTimers.set(state, timer);
 }
 
 function detachWebglAddon(sessionId: string, state: TerminalState): void {
+  cancelWebglReattach(state);
   detachTerminalLigatureState(state);
   const addon = state.webglAddon;
   state.webglAddon = null;
@@ -1001,6 +1010,7 @@ function detachWebglAddon(sessionId: string, state: TerminalState): void {
 }
 
 function attachWebglAddon(sessionId: string, state: TerminalState): boolean {
+  cancelWebglReattach(state);
   if (!state.opened) {
     return false;
   }
@@ -1381,7 +1391,7 @@ export function createTerminalForSession(
   // Wait for fonts to be ready before opening terminal
   // This ensures xterm.js measures the correct font for canvas rendering
   void (fontsReadyPromise ?? Promise.resolve()).then(() => {
-    if (!sessionTerminals.has(sessionId)) return; // Session was deleted
+    if (sessionTerminals.get(sessionId) !== state) return;
 
     try {
       terminal.open(container);
@@ -1546,7 +1556,7 @@ export function createTerminalForSession(
 
     window.setTimeout(() => {
       const currentState = sessionTerminals.get(sessionId);
-      if (!currentState?.opened) return;
+      if (currentState !== state || !currentState.opened) return;
 
       const renderedSequence = getBrowserTransportSnapshot(sessionId)?.renderedSeq ?? null;
       if (shouldRequestInitialTerminalReplay(renderedSequence)) {
@@ -1557,7 +1567,7 @@ export function createTerminalForSession(
 
     // Defer resize to next frame - xterm.js needs a frame to fully initialize after open()
     requestAnimationFrame(() => {
-      if (!sessionTerminals.has(sessionId)) return; // Session was deleted
+      if (sessionTerminals.get(sessionId) !== state || !state.opened) return;
 
       // Sync xterm to server dimensions (local only, no server notification)
       // This ensures the terminal matches what the server has without triggering resize race conditions
@@ -1571,6 +1581,7 @@ export function createTerminalForSession(
 
       // Double-rAF: let the resize paint before measuring for scaling
       requestAnimationFrame(() => {
+        if (sessionTerminals.get(sessionId) !== state || !state.opened) return;
         if (hasTerminalSizeControl(sessionId)) {
           const layoutPane = container.closest<HTMLElement>('.layout-leaf');
           if (layoutPane) {

@@ -180,6 +180,9 @@ class GlobalHistoryWorkspace {
   }
 
   close(): void {
+    this.loadSeq++;
+    if (this.searchTimer !== null) clearTimeout(this.searchTimer);
+    this.searchTimer = null;
     if (!$globalHistoryOpen.get() && this.root.hidden) {
       return;
     }

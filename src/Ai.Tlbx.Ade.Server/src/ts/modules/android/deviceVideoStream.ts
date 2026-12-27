@@ -198,8 +198,7 @@ export class DeviceVideoStream {
     if (
       this.activeSerial === serial &&
       this.sessionId === sessionId &&
-      this.ws &&
-      this.ws.readyState <= WebSocket.OPEN
+      (this.reconnectTimer !== null || (this.ws && this.ws.readyState <= WebSocket.OPEN))
     )
       return;
     this.stop();
@@ -538,12 +537,12 @@ export class DeviceVideoStream {
   }
 
   private waitForFirstFrame(): void {
-    if (!isPhysicalIphone(this.activeSerial)) return;
+    if (!isPhysicalIphone(this.activeSerial) && (this.forceFrames || !supportsWebCodecs())) return;
     this.clearFrameDeadline();
     const socket = this.ws;
     this.firstFrameTimer = globalThis.setTimeout(() => {
       if (this.ws !== socket || this.hasRenderedFrame) return;
-      if (this.mode === 'h264' && !this.forceFrames) this.fallbackToFramesMode();
+      if (!this.forceFrames && supportsWebCodecs()) this.fallbackToFramesMode();
       else this.scheduleReconnect();
     }, 12_000);
   }

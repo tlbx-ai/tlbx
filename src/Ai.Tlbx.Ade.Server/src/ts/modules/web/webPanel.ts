@@ -462,9 +462,11 @@ function restoreCurrentUrlToInput(): void {
 async function ensureDockedPreviewClient(
   sessionId: string,
   previewName: string,
+  generation?: number,
 ): Promise<BrowserPreviewClientResponse | null> {
   const existing = getSessionDockedClient(sessionId, previewName);
   const status = existing ? await getBrowserPreviewStatus(sessionId, previewName) : null;
+  if (generation !== undefined && generation !== loadGeneration) return null;
   if (
     existing?.previewId &&
     existing.previewToken &&
@@ -475,6 +477,7 @@ async function ensureDockedPreviewClient(
   }
 
   const created = await createBrowserPreviewClient(sessionId, previewName);
+  if (generation !== undefined && generation !== loadGeneration) return null;
   if (!created) {
     return null;
   }
@@ -750,7 +753,8 @@ function isStillActivePreviewSession(sessionId: string, previewName: string): bo
   return $activeSessionId.get() === sessionId && getActivePreviewName() === previewName;
 }
 
-async function resolvePreviewLoadContext(): Promise<PreviewLoadContext | null> {
+let loadGeneration = 0;
+async function resolvePreviewLoadContext(generation: number): Promise<PreviewLoadContext | null> {
   const sessionId = $activeSessionId.get();
   const previewName = getActivePreviewName();
   const currentPreview = getActivePreview();
@@ -762,8 +766,8 @@ async function resolvePreviewLoadContext(): Promise<PreviewLoadContext | null> {
     return null;
   }
 
-  const previewClient = await ensureDockedPreviewClient(sessionId, previewName);
-  if (!isStillActivePreviewSession(sessionId, previewName)) {
+  const previewClient = await ensureDockedPreviewClient(sessionId, previewName, generation);
+  if (generation !== loadGeneration || !isStillActivePreviewSession(sessionId, previewName)) {
     return null;
   }
   if (!previewClient) {
@@ -806,8 +810,9 @@ export async function loadPreview(reloadToken?: string): Promise<void> {
     return;
   }
 
-  const context = await resolvePreviewLoadContext();
-  if (!context) {
+  const generation = ++loadGeneration;
+  const context = await resolvePreviewLoadContext(generation);
+  if (!context || generation !== loadGeneration) {
     return;
   }
 
@@ -1008,6 +1013,8 @@ export function hideIframe(): void {
 
 /** Unload the iframe by navigating to about:blank and hiding it. */
 export function unloadIframe(sessionId?: string | null, previewName?: string | null): void {
+  if (!sessionId || !previewName || isStillActivePreviewSession(sessionId, previewName))
+    loadGeneration++;
   const frameKey =
     sessionId && previewName
       ? getPreviewFrameKey(sessionId, previewName)

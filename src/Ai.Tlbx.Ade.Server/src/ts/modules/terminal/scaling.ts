@@ -1171,10 +1171,20 @@ function finishForegroundResizeRecovery(generation: number): void {
     globalThis.clearTimeout(foregroundResizeRecoveryTimeout);
     foregroundResizeRecoveryTimeout = null;
   }
-  runForegroundResizeRecoveryPass();
+  const hidden = document.hidden;
   const complete = finishForegroundResizeRecoveryPromise;
   finishForegroundResizeRecoveryPromise = null;
   foregroundResizeRecoveryPromise = null;
+  if (hidden) {
+    complete?.();
+    return;
+  }
+  try {
+    runForegroundResizeRecoveryPass();
+  } catch (error) {
+    complete?.();
+    throw error;
+  }
   // The recovery pass may have replaced the renderer. Give its paint a frame.
   requestAnimationFrame(() => requestAnimationFrame(() => complete?.()));
 }
@@ -1192,6 +1202,10 @@ function retryForegroundResizeRecovery(generation: number): void {
     return;
   }
 
+  if (document.hidden) {
+    finishForegroundResizeRecovery(generation);
+    return;
+  }
   if (foregroundResizeRecoveryRetryCount === 0) {
     // A busy foreground tab can easily miss the initial 250 ms window while
     // Chromium wakes the compositor. Run the deterministic recovery pass even
@@ -1217,6 +1231,7 @@ function retryForegroundResizeRecovery(generation: number): void {
 }
 
 export function scheduleForegroundResizeRecovery(): Promise<void> {
+  if (document.hidden) return Promise.resolve();
   if (foregroundResizeRecoveryPromise) return foregroundResizeRecoveryPromise;
   foregroundResizeRecoveryPromise = new Promise<void>((resolve) => {
     finishForegroundResizeRecoveryPromise = resolve;
@@ -1371,6 +1386,9 @@ export function setupResizeObserver(): void {
     scheduleFooterReserveResize();
   });
 
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) finishForegroundResizeRecovery(foregroundResizeRecoveryGeneration);
+  });
   setupTerminalForegroundRecovery(() => {
     void scheduleForegroundResizeRecovery();
     claimEligibleVisibleTerminalSizes(true);

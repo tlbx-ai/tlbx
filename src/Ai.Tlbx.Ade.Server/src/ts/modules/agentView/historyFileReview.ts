@@ -95,9 +95,9 @@ class HistoryFileReview {
     return AbortSignal.any([this.signal, this.selection.signal]);
   }
 
-  private async showFile(): Promise<void> {
+  private async showFile(page = this.page): Promise<void> {
     const signal = this.begin(t('appServerControl.files.currentFile'), this.fileButton);
-    const offset = this.offsets[this.page] ?? 0;
+    const offset = this.offsets[page] ?? 0;
     try {
       const document =
         this.filePages.get(offset) ??
@@ -112,9 +112,10 @@ class HistoryFileReview {
         document.content,
         [],
         undefined,
-        this.lineNumbers[this.page] ?? 1,
+        this.lineNumbers[page] ?? 1,
       );
       this.content.replaceChildren(view.root);
+      this.page = page;
       this.renderFilePages(document);
     } catch {
       if (this.isActive(signal))
@@ -127,15 +128,15 @@ class HistoryFileReview {
     const controls = window.document.createElement('div');
     controls.className = 'agent-file-review-toolbar';
     const previous = button('fileViewer.previousPage', () => {
-      this.page--;
-      void this.showFile();
+      void this.showFile(this.page - 1);
     });
     previous.disabled = this.page === 0;
     const next = button('fileViewer.nextPage', () => {
-      this.offsets[++this.page] = document.nextOffset;
-      this.lineNumbers[this.page] =
-        (this.lineNumbers[this.page - 1] ?? 1) + (document.content.match(/\n/g)?.length ?? 0);
-      void this.showFile();
+      const nextPage = this.page + 1;
+      this.offsets[nextPage] = document.nextOffset;
+      this.lineNumbers[nextPage] =
+        (this.lineNumbers[this.page] ?? 1) + (document.content.match(/\n/g)?.length ?? 0);
+      void this.showFile(nextPage);
     });
     next.disabled = document.nextOffset >= document.size;
     controls.append(previous, next);

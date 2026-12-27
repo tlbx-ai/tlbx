@@ -209,17 +209,29 @@ async function printDocument(): Promise<void> {
   status.hidden = false;
   status.textContent = german ? 'Druckansicht wird vorbereitet…' : 'Preparing print…';
   printContainer.replaceChildren();
+  let deadline: number | undefined;
+  let finished = false;
+  const expired = (): boolean => finished;
   const cleanup = (): void => {
+    if (finished) return;
+    finished = true;
+    window.clearTimeout(deadline);
+    window.removeEventListener('afterprint', cleanup);
     printContainer.replaceChildren();
     printing = false;
     printBtn.disabled = false;
     status.textContent = previousStatus;
     status.hidden = statusWasHidden;
   };
+  deadline = window.setTimeout(cleanup, 120000);
   try {
     const rotation = viewer.pagesRotation;
     for (let num = 1; num <= activePdf.numPages; num++) {
       const pdfPage = await activePdf.getPage(num);
+      if (expired()) {
+        pdfPage.cleanup();
+        return;
+      }
       const viewport = pdfPage.getViewport({
         scale: 2,
         rotation: (pdfPage.rotate + rotation) % 360,
@@ -233,11 +245,17 @@ async function printDocument(): Promise<void> {
       if (context) {
         await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
       }
+      if (expired()) {
+        pdfPage.cleanup();
+        return;
+      }
       wrapper.appendChild(canvas);
       printContainer.appendChild(wrapper);
       pdfPage.cleanup();
     }
     status.hidden = true;
+    window.clearTimeout(deadline);
+    deadline = window.setTimeout(cleanup, 60000);
     window.addEventListener('afterprint', cleanup, { once: true });
     window.print();
   } catch (error: unknown) {

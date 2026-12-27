@@ -29,6 +29,7 @@ import { getConnectPreviewIntegration, wrapConnectWorkspaceUrl } from './connect
 
 const log = createLogger('webDetach');
 
+const pendingDetaches = new Map<Window, Promise<DetachPreviewResult>>();
 const popups = new Map<string, Window>();
 const channels = new Map<string, BroadcastChannel>();
 const POPUP_FEATURES = 'popup,width=1280,height=900,menubar=no,toolbar=no,location=no,status=no';
@@ -205,9 +206,10 @@ export async function detachPreview(
   const existing = popups.get(key);
   if (existing && !existing.closed) {
     activateExistingPopup(key, existing, mobileMode, options?.suppressFocus === true);
-    return { success: true };
+    return pendingDetaches.get(existing) ?? { success: true };
   }
 
+  closePopupForPreview(targetSessionId, targetPreviewName);
   const popup = openDetachedBootstrapPopup(targetSessionId, targetPreviewName);
   if (!popup) {
     return {
@@ -217,9 +219,30 @@ export async function detachPreview(
     };
   }
 
+  popups.set(key, popup);
+  const pending = finishDetach(targetSessionId, targetPreviewName, key, popup, mobileMode, options);
+  pendingDetaches.set(popup, pending);
+  try {
+    return await pending;
+  } finally {
+    pendingDetaches.delete(popup);
+  }
+}
+async function finishDetach(
+  targetSessionId: string,
+  targetPreviewName: string,
+  key: string,
+  popup: Window,
+  mobileMode: boolean,
+  options?: DetachPreviewOptions,
+): Promise<DetachPreviewResult> {
   const url = getPreviewUrlForDetach(targetSessionId, targetPreviewName);
-
-  const previewClient = await createBrowserPreviewClient(targetSessionId, targetPreviewName);
+  const previewClient = await createBrowserPreviewClient(targetSessionId, targetPreviewName).catch(
+    () => null,
+  );
+  if (popups.get(key) !== popup) return { success: false, error: 'Detached preview was replaced.' };
+  if (popup.closed || !previewClient) popups.delete(key);
+  if (popup.closed) return { success: false, error: 'Detached preview was closed.' };
   if (!previewClient) {
     popup.close();
     log.warn(
@@ -244,12 +267,10 @@ export async function detachPreview(
   try {
     popup.location.replace(wrapConnectWorkspaceUrl(popupUrl));
   } catch {
+    popups.delete(key);
     popup.close();
     return { success: false, error: 'tlbx could not navigate the detached preview window.' };
   }
-
-  closePopupForPreview(targetSessionId, targetPreviewName);
-  popups.set(key, popup);
 
   const ch = new BroadcastChannel(channelName(targetSessionId, targetPreviewName));
   ch.onmessage = (
