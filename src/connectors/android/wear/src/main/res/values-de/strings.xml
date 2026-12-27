@@ -76,4 +76,11 @@
     <string name="session_you_label">Du</string>
     <string name="session_agent_label">Agent</string>
     <string name="session_terminal_label">Terminal</string>
+    <string name="comp_instant_session_label">Instant-Session</string>
+    <string name="instant_session_btn">Neu</string>
+    <string name="instant_session_speak_prompt">Prompt für neue Session</string>
+    <string name="instant_session_starting">Starte Session…</string>
+    <string name="instant_session_started">Session gestartet</string>
+    <string name="instant_session_dispatched">An tlbx gesendet</string>
+    <string name="instant_session_failed">Session konnte nicht gestartet werden</string>
 </resources>

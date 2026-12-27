@@ -22,6 +22,7 @@ public sealed class MidTermSettings
     public int DefaultCols { get; set; } = 120;
     public int DefaultRows { get; set; } = 30;
     public string DefaultWorkingDirectory { get; set; } = "";
+    public string DefaultAgentStartDir { get; set; } = "";
     public string TerminalEnvironmentVariables { get; set; } = "";
     public bool CodexYoloDefault { get; set; } = false;
     public Dictionary<string, Dictionary<string, string?>> AppServerControlProviderPreferences { get; set; } = new(StringComparer.Ordinal);

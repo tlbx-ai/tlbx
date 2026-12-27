@@ -3,6 +3,7 @@
 
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -51,9 +52,27 @@
             android:taskAffinity="" />
 
         <activity
+            android:name=".WearRecorderToggleActivity"
+            android:exported="false"
+            android:theme="@style/WearTransparentTheme"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="" />
+
+        <receiver
+            android:name=".WearRecorderToggleReceiver"
+            android:exported="false" />
+
+        <activity
             android:name=".WearApprovalsActivity"
             android:exported="false"
             android:launchMode="singleTop"
+            android:taskAffinity="" />
+
+        <activity
+            android:name=".WearInstantSessionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
             android:taskAffinity="" />
 
         <service
@@ -160,6 +179,23 @@
             <meta-data
                 android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
                 android:value="1800" />
+        </service>
+
+        <service
+            android:name=".TlbxInstantSessionComplicationService"
+            android:label="@string/comp_instant_session_label"
+            android:icon="@drawable/ic_magic_star"
+            android:exported="true"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="SHORT_TEXT" />
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="3600" />
         </service>
 
         <service

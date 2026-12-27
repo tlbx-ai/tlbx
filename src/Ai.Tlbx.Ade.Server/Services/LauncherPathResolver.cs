@@ -38,6 +38,14 @@ internal static class LauncherPathResolver
         return TryResolveConfiguredStartPath(settings.DefaultWorkingDirectory, homePath) ?? homePath;
     }
 
+    public static string ResolveAgentStartPath(MidTermSettings settings)
+    {
+        var homePath = ResolveHomePath(settings);
+        return TryResolveConfiguredStartPath(settings.DefaultAgentStartDir, homePath)
+            ?? TryResolveConfiguredStartPath(settings.DefaultWorkingDirectory, homePath)
+            ?? homePath;
+    }
+
     internal static string? TryResolveConfiguredStartPath(string? configuredPath, string homePath)
     {
         var expandedPath = ExpandLauncherPath(configuredPath, homePath);

@@ -74,6 +74,9 @@ internal class LinkBridge(private val web: WebView, private val origin: String, 
                     "sessionHistory" -> if (reply === workspace) {
                         WearBridge.sendWatchMessage(host, WearBridge.PATH_RES_SESSION_HISTORY, data.toString())
                     }
+                    "instantSessionResult" -> if (reply === workspace) {
+                        WearBridge.sendWatchMessage(host, WearBridge.PATH_RES_INSTANT_SESSION, data.toString())
+                    }
                     "watchVoiceAudio" -> if (reply === workspace) {
                         WearVoiceRelay.onDownstreamAudio(data.optString("audio"))
                     }
@@ -187,6 +190,12 @@ internal class LinkBridge(private val web: WebView, private val origin: String, 
         if (text.isBlank()) return
         workspace?.send(JSONObject().put("type", "sendPrompt")
             .put("sessionId", sessionId).put("text", text).toString())
+    }
+
+    fun createInstantSession(text: String) {
+        if (text.isBlank()) return
+        workspace?.send(JSONObject().put("type", "instantSession")
+            .put("text", text).toString())
     }
 
     fun sendCtrlC(sessionId: String) {

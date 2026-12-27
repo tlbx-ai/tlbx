@@ -46,6 +46,12 @@ internal data class SessionHistorySnapshot(
     val updatedAt: Long,
 )
 
+internal data class InstantSessionResult(
+    val ok: Boolean,
+    val sessionId: String,
+    val error: String,
+)
+
 internal data class WearState(
     val connected: Boolean = false,
     val hostName: String = "tlbx",
@@ -141,6 +147,7 @@ internal object WearStateStore {
     private val listeners = CopyOnWriteArraySet<(WearState) -> Unit>()
     private val historyCache = ConcurrentHashMap<String, SessionHistorySnapshot>()
     private val historyListeners = CopyOnWriteArraySet<(SessionHistorySnapshot) -> Unit>()
+    private val instantSessionListeners = CopyOnWriteArraySet<(InstantSessionResult) -> Unit>()
 
     fun load(context: Context): WearState {
         val raw = context.applicationContext
@@ -197,6 +204,28 @@ internal object WearStateStore {
         historyListeners.remove(listener)
     }
 
+    fun addInstantSessionListener(listener: (InstantSessionResult) -> Unit) {
+        instantSessionListeners.add(listener)
+    }
+
+    fun removeInstantSessionListener(listener: (InstantSessionResult) -> Unit) {
+        instantSessionListeners.remove(listener)
+    }
+
+    fun notifyInstantSessionResult(json: String) {
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return
+        val res = InstantSessionResult(
+            ok = obj.optBoolean("ok", false),
+            sessionId = obj.optString("sessionId"),
+            error = obj.optString("error"),
+        )
+        mainHandler.post {
+            for (listener in instantSessionListeners) {
+                listener(res)
+            }
+        }
+    }
+
     fun addListener(listener: (WearState) -> Unit) {
         listeners.add(listener)
     }
@@ -246,6 +275,7 @@ internal object WearStateStore {
             TlbxVoiceComplicationService::class.java,
             TlbxRecorderComplicationService::class.java,
             TlbxAppLauncherComplicationService::class.java,
+            TlbxInstantSessionComplicationService::class.java,
             TlbxSleepComplicationService::class.java,
         )
         for (provider in providers) {

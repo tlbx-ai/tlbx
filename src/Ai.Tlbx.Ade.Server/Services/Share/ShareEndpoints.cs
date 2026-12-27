@@ -134,6 +134,7 @@ public static class ShareEndpoints
     {
         var shared = MidTermSettingsPublic.FromSettings(settings);
         shared.DefaultWorkingDirectory = "";
+        shared.DefaultAgentStartDir = "";
         shared.TerminalEnvironmentVariables = "";
         shared.CodexEnvironmentVariables = "";
         shared.RunAsUser = null;

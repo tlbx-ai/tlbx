@@ -22,10 +22,12 @@ internal object WearBridge {
     const val PATH_VOICE_CHANNEL = "/tlbx/voice/audio"
     const val PATH_RECORDING_PREFIX = "/tlbx/recording/"
     const val PATH_RES_SESSION_HISTORY = "/tlbx/res/session_history"
+    const val PATH_RES_INSTANT_SESSION = "/tlbx/res/instant_session"
     const val PATH_ACK_RECORDING = "/tlbx/ack/recording"
     const val PATH_CMD_REFRESH = "/tlbx/cmd/refresh"
     const val PATH_CMD_APPROVAL = "/tlbx/cmd/approval"
     const val PATH_CMD_SEND_PROMPT = "/tlbx/cmd/send_prompt"
+    const val PATH_CMD_INSTANT_SESSION = "/tlbx/cmd/instant_session"
     const val PATH_CMD_CTRL_C = "/tlbx/cmd/ctrl_c"
     const val PATH_CMD_INTERRUPT = "/tlbx/cmd/interrupt"
     const val PATH_CMD_SESSION_HISTORY = "/tlbx/cmd/session_history"
@@ -266,7 +268,7 @@ internal object WearBridge {
                 executeOnHost(host, path, payload)
             } else {
                 pendingCommand = path to payload
-                if (path == PATH_CMD_APPROVAL || path == PATH_CMD_SEND_PROMPT || path == PATH_CMD_INTERRUPT) {
+                if (path == PATH_CMD_APPROVAL || path == PATH_CMD_SEND_PROMPT || path == PATH_CMD_INSTANT_SESSION || path == PATH_CMD_INTERRUPT) {
                     launchHost(context, path, payload)
                 } else if (host != null) {
                     host.ensureWebViewRunningForWatch()
@@ -321,6 +323,10 @@ internal object WearBridge {
             PATH_CMD_SEND_PROMPT -> {
                 val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
                 host.bridge.sendPrompt(json.optString("sessionId"), json.optString("text"))
+            }
+            PATH_CMD_INSTANT_SESSION -> {
+                val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
+                host.bridge.createInstantSession(json.optString("text"))
             }
             PATH_CMD_CTRL_C -> {
                 val json = runCatching { JSONObject(payload) }.getOrNull() ?: return

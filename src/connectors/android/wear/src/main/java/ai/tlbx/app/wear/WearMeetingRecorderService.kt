@@ -49,7 +49,7 @@ internal class WearMeetingRecorderService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> startRecording()
+            ACTION_START -> startRecording(intent.getBooleanExtra(EXTRA_FROM_TOGGLE, false))
             ACTION_PAUSE -> pauseRecording()
             ACTION_RESUME -> resumeRecording()
             ACTION_STOP_SAVE -> stopRecording(save = true)
@@ -65,7 +65,7 @@ internal class WearMeetingRecorderService : Service() {
         super.onDestroy()
     }
 
-    private fun startForegroundCompat() {
+    private fun startForegroundCompat(): Boolean {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(NOTIF_CHANNEL) == null) {
             nm.createNotificationChannel(
@@ -79,16 +79,21 @@ internal class WearMeetingRecorderService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notif = Notification.Builder(this, NOTIF_CHANNEL)
-            .setSmallIcon(R.drawable.ic_tlbx_mono)
+            .setSmallIcon(R.drawable.ic_note_lines)
             .setContentTitle(getString(R.string.rec_notif_title))
             .setContentText(getString(R.string.rec_notif_text))
             .setContentIntent(tapIntent)
             .setOngoing(true)
             .build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } else {
-            startForeground(NOTIF_ID, notif)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -106,9 +111,15 @@ internal class WearMeetingRecorderService : Service() {
         wakeLock = null
     }
 
-    private fun startRecording() {
+    private fun startRecording(fromWatchFaceToggle: Boolean = false) {
         if (recorder != null) return
-        startForegroundCompat()
+        if (!startForegroundCompat()) {
+            stopSelf()
+            if (fromWatchFaceToggle) {
+                WearRecorderToggleActivity.launchStart(applicationContext)
+            }
+            return
+        }
         acquireWakeLock()
         if (!beginMediaRecorderSegment()) {
             releaseWakeLock()
@@ -130,7 +141,7 @@ internal class WearMeetingRecorderService : Service() {
     @Suppress("DEPRECATION")
     private fun beginMediaRecorderSegment(): Boolean {
         val nowMs = System.currentTimeMillis()
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(nowMs))
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date(nowMs))
         val id = "watch_$stamp"
         val outFile = File(WearRecordingStore.dir(this), "$id.m4a")
 
@@ -263,6 +274,7 @@ internal class WearMeetingRecorderService : Service() {
         const val ACTION_RESUME = "ai.tlbx.wear.REC_RESUME"
         const val ACTION_STOP_SAVE = "ai.tlbx.wear.REC_STOP_SAVE"
         const val ACTION_DISCARD = "ai.tlbx.wear.REC_DISCARD"
+        const val EXTRA_FROM_TOGGLE = "from_watch_face_toggle"
 
         private const val NOTIF_CHANNEL = "tlbx_wear_recorder"
         private const val NOTIF_ID = 702
@@ -308,8 +320,11 @@ internal class WearMeetingRecorderService : Service() {
             }
         }
 
-        fun start(context: Context) {
-            context.startForegroundService(Intent(context, WearMeetingRecorderService::class.java).setAction(ACTION_START))
+        fun start(context: Context, fromWatchFaceToggle: Boolean = false) {
+            val intent = Intent(context, WearMeetingRecorderService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_FROM_TOGGLE, fromWatchFaceToggle)
+            context.startForegroundService(intent)
         }
 
         fun pause(context: Context) {

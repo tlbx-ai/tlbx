@@ -5348,6 +5348,7 @@ export interface components {
       /** Format: int32 */
       defaultRows: number;
       defaultWorkingDirectory: string;
+      defaultAgentStartDir: string;
       terminalEnvironmentVariables: string;
       codexYoloDefault: boolean;
       codexDefaultAppServerControlModel: string;

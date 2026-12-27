@@ -7531,6 +7531,7 @@
           "defaultCols",
           "defaultRows",
           "defaultWorkingDirectory",
+          "defaultAgentStartDir",
           "terminalEnvironmentVariables",
           "codexYoloDefault",
           "codexDefaultAppServerControlModel",
@@ -7648,6 +7649,9 @@
             "format": "int32"
           },
           "defaultWorkingDirectory": {
+            "type": "string"
+          },
+          "defaultAgentStartDir": {
             "type": "string"
           },
           "terminalEnvironmentVariables": {

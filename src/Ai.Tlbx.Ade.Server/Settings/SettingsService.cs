@@ -600,6 +600,7 @@ public sealed class SettingsService
         current.DefaultCols = old.DefaultCols;
         current.DefaultRows = old.DefaultRows;
         current.DefaultWorkingDirectory = old.DefaultWorkingDirectory;
+        current.DefaultAgentStartDir = old.DefaultAgentStartDir;
         current.TerminalEnvironmentVariables = old.TerminalEnvironmentVariables;
         current.CodexYoloDefault = old.CodexYoloDefault;
         current.CodexDefaultAppServerControlModel = old.CodexDefaultAppServerControlModel;

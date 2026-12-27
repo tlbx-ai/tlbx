@@ -769,6 +769,16 @@ public sealed class EffectivePolicyService
             }
         }
 
+        if (!string.IsNullOrWhiteSpace(incoming.DefaultAgentStartDir) &&
+            !string.Equals(incoming.DefaultAgentStartDir, current.DefaultAgentStartDir, StringComparison.OrdinalIgnoreCase))
+        {
+            var agentCwdDecision = EvaluateWorkingDirectory(incoming.DefaultAgentStartDir);
+            if (!agentCwdDecision.Allowed)
+            {
+                return agentCwdDecision;
+            }
+        }
+
         return PolicyDecision.Allow;
     }
 

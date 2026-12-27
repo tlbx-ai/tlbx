@@ -47,9 +47,10 @@ internal class TlbxSessionsComplicationService : SuspendingComplicationDataSourc
                 val offlineEmpty = state.totalSessions == 0 && !state.connected
                 val totalLabel = if (offlineEmpty) "--" else "${state.totalSessions}"
                 val activeLabel = if (offlineEmpty) "-" else "${state.activeSessions}"
-                val idleValue = if (offlineEmpty) 0f else state.inactiveSessions.toFloat().coerceIn(0f, 1000f)
+                val maxVal = if (state.totalSessions > 0) state.totalSessions.toFloat() else 1000f
+                val idleValue = if (offlineEmpty) 0f else state.inactiveSessions.toFloat().coerceIn(0f, maxVal)
                 val desc = "${state.totalSessions} / ${state.activeSessions} / ${state.inactiveSessions}"
-                RangedValueComplicationData.Builder(idleValue, 0f, 1000f, plainText(desc))
+                RangedValueComplicationData.Builder(idleValue, 0f, maxVal, plainText(desc))
                     .setTitle(plainText(totalLabel))
                     .setText(plainText(activeLabel))
                     .setTapAction(tap)
@@ -98,7 +99,7 @@ internal class TlbxSessionsComplicationService : SuspendingComplicationDataSourc
             ComplicationType.RANGED_VALUE -> RangedValueComplicationData.Builder(
                 2f,
                 0f,
-                1000f,
+                5f,
                 plainText("5 / 3 / 2"),
             ).setTitle(plainText("5")).setText(plainText("3")).build()
             ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(
@@ -126,8 +127,10 @@ internal class TlbxVoiceComplicationService : SuspendingComplicationDataSourceSe
             if (!active) putExtra(WearVoiceSessionActivity.EXTRA_AUTO_START, true)
         }
         val tap = activityTapIntent(this, intent, 102)
+        val icon = MonochromaticImage.Builder(Icon.createWithResource(this, R.drawable.ic_voice_chat)).build()
         val label = if (active) getString(R.string.voice_btn_live) else getString(R.string.voice_btn_idle)
         val builder = ShortTextComplicationData.Builder(plainText(label), plainText(getString(R.string.comp_voice_label)))
+            .setMonochromaticImage(icon)
             .setTapAction(tap)
         if (active) {
             builder.setTitle(plainText("LIVE"))
@@ -137,48 +140,70 @@ internal class TlbxVoiceComplicationService : SuspendingComplicationDataSourceSe
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? {
         if (type != ComplicationType.SHORT_TEXT) return null
+        val icon = MonochromaticImage.Builder(Icon.createWithResource(this, R.drawable.ic_voice_chat)).build()
         return ShortTextComplicationData.Builder(
             plainText(getString(R.string.voice_btn_idle)),
             plainText(getString(R.string.comp_voice_label)),
-        ).build()
+        ).setMonochromaticImage(icon).build()
     }
 }
 
 /**
- * Slot 3: Meeting Audio Recorder launcher button.
- * Non-empty TITLE signals active red REC styling in watchface.xml.
+ * Slot 3: Direct 1-tap background recording toggle with neutral notepad icon.
+ * - Idle: blank notepad icon (ic_note_blank), empty TITLE.
+ * - Recording: notepad icon with text lines (ic_note_lines), non-empty TITLE.
+ * Tapping toggles recording directly on the watch face without opening an Activity.
  */
 internal class TlbxRecorderComplicationService : SuspendingComplicationDataSourceService() {
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         if (request.complicationType != ComplicationType.SHORT_TEXT) return null
         val recording = WearMeetingRecorderService.isRecording
-        val pendingCount = WearRecordingStore.pendingCount(this)
-        val intent = Intent(this, WearRecorderActivity::class.java).apply {
-            if (!recording) putExtra(WearRecorderActivity.EXTRA_AUTO_START, true)
-        }
-        val tap = activityTapIntent(this, intent, 103)
-        val text = when {
-            recording -> {
-                val started = WearMeetingRecorderService.startedAtMs
-                if (started > 0L) "REC ${formatSyncTime(started)}" else "REC"
+        // Starting a microphone FGS on Wear OS requires a foreground Activity PendingIntent;
+        // WearRecorderToggleActivity is translucent with zero animation and finishes immediately.
+        // Stopping an active recording uses a direct BroadcastReceiver with zero Activity launch.
+        val tap = if (recording) {
+            val stopIntent = Intent(this, WearRecorderToggleReceiver::class.java)
+                .setAction(WearRecorderToggleReceiver.ACTION_TOGGLE)
+            PendingIntent.getBroadcast(
+                this,
+                103,
+                stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        } else {
+            val startIntent = Intent(this, WearRecorderToggleActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                )
             }
-            pendingCount > 0 -> "${getString(R.string.rec_btn_idle)} ↑$pendingCount"
-            else -> getString(R.string.rec_btn_idle)
+            PendingIntent.getActivity(
+                this,
+                103,
+                startIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
         }
-        val builder = ShortTextComplicationData.Builder(plainText(text), plainText(getString(R.string.comp_recorder_label)))
+        val iconRes = if (recording) R.drawable.ic_note_lines else R.drawable.ic_note_blank
+        val icon = MonochromaticImage.Builder(Icon.createWithResource(this, iconRes)).build()
+        val label = getString(R.string.comp_recorder_label)
+        val builder = ShortTextComplicationData.Builder(plainText(" "), plainText(label))
+            .setMonochromaticImage(icon)
             .setTapAction(tap)
         if (recording) {
-            builder.setTitle(plainText("REC"))
+            builder.setTitle(plainText("1"))
         }
         return builder.build()
     }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? {
         if (type != ComplicationType.SHORT_TEXT) return null
+        val icon = MonochromaticImage.Builder(Icon.createWithResource(this, R.drawable.ic_note_blank)).build()
         return ShortTextComplicationData.Builder(
-            plainText(getString(R.string.rec_btn_idle)),
+            plainText(" "),
             plainText(getString(R.string.comp_recorder_label)),
-        ).build()
+        ).setMonochromaticImage(icon).build()
     }
 }
 
@@ -208,6 +233,34 @@ internal class TlbxAppLauncherComplicationService : SuspendingComplicationDataSo
         return ShortTextComplicationData.Builder(
             plainText("tlbx"),
             plainText(getString(R.string.comp_app_label)),
+        ).setMonochromaticImage(icon).build()
+    }
+}
+
+/**
+ * Slot 7: Instant Session button (Magic Star icon) -> dictate a prompt to start a new tlbx session
+ * in the host's configured Default Agent Start Directory.
+ */
+internal class TlbxInstantSessionComplicationService : SuspendingComplicationDataSourceService() {
+    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
+        if (request.complicationType != ComplicationType.SHORT_TEXT) return null
+        val tap = activityTapIntent(this, Intent(this, WearInstantSessionActivity::class.java), 107)
+        val icon = MonochromaticImage.Builder(Icon.createWithResource(this, R.drawable.ic_magic_star)).build()
+        return ShortTextComplicationData.Builder(
+            plainText(getString(R.string.instant_session_btn)),
+            plainText(getString(R.string.comp_instant_session_label)),
+        )
+            .setMonochromaticImage(icon)
+            .setTapAction(tap)
+            .build()
+    }
+
+    override fun getPreviewData(type: ComplicationType): ComplicationData? {
+        if (type != ComplicationType.SHORT_TEXT) return null
+        val icon = MonochromaticImage.Builder(Icon.createWithResource(this, R.drawable.ic_magic_star)).build()
+        return ShortTextComplicationData.Builder(
+            plainText(getString(R.string.instant_session_btn)),
+            plainText(getString(R.string.comp_instant_session_label)),
         ).setMonochromaticImage(icon).build()
     }
 }

@@ -1531,6 +1531,27 @@
                   <div class="settings-section">
                     <h3 data-i18n="settings.aiVoice.voiceAndAgents">Voice &amp; Agents</h3>
                     <div class="setting-row">
+                      <label
+                        for="setting-default-agent-start-dir"
+                        data-i18n="settings.aiVoice.defaultAgentStartDir"
+                        >Default Agent Start Directory</label
+                      >
+                      <div class="text-input-wrapper" data-setting="defaultAgentStartDir">
+                        <input
+                          type="text"
+                          id="setting-default-agent-start-dir"
+                          data-i18n-placeholder="settings.aiVoice.defaultAgentStartDirHint"
+                          placeholder="Leave empty to fall back to the default working directory"
+                        />
+                        <button type="button" class="inline-save-btn" title="Save">
+                          <span class="icon">&#xe90f;</span>
+                        </button>
+                      </div>
+                    </div>
+                    <p class="setting-hint" data-i18n="settings.aiVoice.defaultAgentStartDirDesc">
+                      Starting directory for new agent sessions (including instant watch sessions) when no explicit workspace is given.
+                    </p>
+                    <div class="setting-row">
                       <div class="setting-label">
                         <label for="setting-voice-autosend" data-i18n="settings.aiVoice.voiceAutoSend"
                           >Auto-send voice dictation</label
