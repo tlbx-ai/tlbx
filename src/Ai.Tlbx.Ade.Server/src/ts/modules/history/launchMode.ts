@@ -111,6 +111,7 @@ export function getHistoryModeBadgeText(entry: HistoryModeEntry): string {
 export function getAgentDisplayName(profile: HistoryAppServerControlProfile | null): string {
   if (profile === 'codex') return t('sessionLauncher.codexTitle');
   if (profile === 'claude') return t('sessionLauncher.claudeTitle');
+  if (profile === 'claude-cloud') return 'Claude Cloud';
   if (profile === 'antigravity' || profile === 'agy') return 'Antigravity';
   if (profile === 'grok') return 'Grok Build';
   if (profile === 'opencode') return 'OpenCode';
@@ -121,7 +122,7 @@ export function getAgentDisplayName(profile: HistoryAppServerControlProfile | nu
 
 export function getAgentBadge(profile: HistoryAppServerControlProfile | null): string {
   if (profile === 'codex') return 'CDX';
-  if (profile === 'claude') return 'CLD';
+  if (profile === 'claude' || profile === 'claude-cloud') return 'CLD';
   if (profile === 'antigravity' || profile === 'agy') return 'AGY';
   if (profile === 'grok') return 'GRK';
   if (profile === 'opencode') return 'OPC';

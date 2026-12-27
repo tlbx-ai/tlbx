@@ -33,6 +33,7 @@ export interface SidebarCloudDevice {
   supportsTeleport: boolean;
   supportsBrowse: boolean;
   supportsLiveList: boolean;
+  agentChatProfile?: string | null;
   discoveryNote?: string | null;
   environments?: SidebarCloudEnvironment[];
   sessions: SidebarCloudSession[];

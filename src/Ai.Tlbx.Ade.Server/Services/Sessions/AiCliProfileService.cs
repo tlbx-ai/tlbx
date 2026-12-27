@@ -9,6 +9,7 @@ public sealed class AiCliProfileService
     public const string UnknownProfile = "unknown";
     public const string CodexProfile = "codex";
     public const string ClaudeProfile = "claude";
+    public const string ClaudeCloudProfile = "claude-cloud";
     public const string GrokProfile = "grok";
     public const string OpenCodeProfile = "opencode";
     public const string GenericAiProfile = "generic-ai";
@@ -87,6 +88,7 @@ public sealed class AiCliProfileService
             "" => UnknownProfile,
             "codex" => CodexProfile,
             "claude" => ClaudeProfile,
+            "claude-cloud" or "claude_cloud" => ClaudeCloudProfile,
             "grok" or "grok-build" => GrokProfile,
             "open-code" or "opencode" => OpenCodeProfile,
             "generic-ai" or "generic" or "ai" => GenericAiProfile,
@@ -98,7 +100,7 @@ public sealed class AiCliProfileService
     public bool IsInteractiveAi(string? profile)
     {
         var normalized = NormalizeProfile(profile);
-        return normalized is CodexProfile or ClaudeProfile or GrokProfile or OpenCodeProfile or GenericAiProfile;
+        return normalized is CodexProfile or ClaudeProfile or ClaudeCloudProfile or GrokProfile or OpenCodeProfile or GenericAiProfile;
     }
 
     public string? GetDefaultLaunchCommand(string? profile)

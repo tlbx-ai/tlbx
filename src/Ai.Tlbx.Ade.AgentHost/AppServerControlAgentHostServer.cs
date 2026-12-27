@@ -488,7 +488,7 @@ internal sealed class AppServerControlAgentHostServer : IAsyncDisposable
                 HostVersion = Program.GetClientVersion(),
                 McpScopeIdentity = _mcpScope.Identity,
                 Providers = _syntheticProvider is null
-                    ? ["codex", "claude-agent-sdk", "opencode-http", "acp-v1"]
+                    ? ["codex", "claude-agent-sdk", "claude-cloud", "opencode-http", "acp-v1"]
                     : [_syntheticProvider],
                 Capabilities =
                 [
@@ -620,6 +620,13 @@ internal sealed class AppServerControlAgentHostServer : IAsyncDisposable
         {
             _runtime = new ClaudeAppServerControlAgentRuntime(EmitRuntimeEvent,
                 sessionId => _history.GetSnapshot(sessionId)?.History.Any(entry => entry.Kind is "user" or "assistant" or "tool") == true);
+            return _runtime;
+        }
+
+        if (string.Equals(provider, ClaudeCloudAppServerControlAgentRuntime.ProviderName, StringComparison.Ordinal) &&
+            string.Equals(command.AttachRuntime?.RuntimeKind, ClaudeCloudAppServerControlAgentRuntime.RuntimeKindName, StringComparison.Ordinal))
+        {
+            _runtime = new ClaudeCloudAppServerControlAgentRuntime(EmitRuntimeEvent);
             return _runtime;
         }
 

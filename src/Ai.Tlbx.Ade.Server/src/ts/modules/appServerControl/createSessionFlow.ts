@@ -136,7 +136,6 @@ export async function runCreateSessionFlow<TShell>(
   if (selection.cloudLaunch) {
     closeSidebar();
     void runCloudSessionLaunch(selection.cloudLaunch.device, 'create', {
-      prompt: selection.cloudLaunch.prompt,
       environmentId: selection.cloudLaunch.environmentId,
       workingDirectory: selection.workingDirectory,
     });

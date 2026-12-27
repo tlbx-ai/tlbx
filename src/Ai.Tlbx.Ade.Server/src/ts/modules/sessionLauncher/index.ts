@@ -127,7 +127,6 @@ interface LauncherState {
   selectedProvider: LauncherProvider;
   surfaceMode: LauncherSurfaceMode;
   agentControllerInstallations: AgentControllerInstallation[];
-  cloudPromptDraft: string;
   cloudEnvDraft: string;
 }
 
@@ -228,7 +227,6 @@ async function openSessionLauncherInternal(
       selectedProvider: rememberedProvider,
       surfaceMode: getRememberedSurfaceMode(rememberedProvider),
       agentControllerInstallations: cachedInstallations ?? [],
-      cloudPromptDraft: '',
       cloudEnvDraft: '',
     };
 
@@ -364,15 +362,14 @@ async function openSessionLauncherInternal(
         if (currentCloudBar?.dataset.cloudBarProvider !== target.cloudDevice.id) {
           providersEl.innerHTML = buildCloudLaunchBarHtml({
             device: target.cloudDevice,
-            promptValue: state.cloudPromptDraft,
             environmentValue: state.cloudEnvDraft,
           });
         }
         providerHintEl.hidden = false;
-        providerHintEl.textContent = t('cloudDevices.subscriptionNote').replace(
-          '{cli}',
-          target.cloudDevice.cliName,
-        );
+        const hintKey = target.cloudDevice.agentChatProfile
+          ? 'cloudDevices.chatThreadNote'
+          : 'cloudDevices.subscriptionNote';
+        providerHintEl.textContent = t(hintKey).replace('{cli}', target.cloudDevice.cliName);
         launchBtn.disabled = state.loading;
         launchBtn.textContent = target.cloudDevice.name;
         resumeBtn.hidden = true;
@@ -679,14 +676,7 @@ async function openSessionLauncherInternal(
     }): Promise<void> {
       const target = getSelectedTarget();
       if (target.kind === 'cloud') {
-        const prompt = state.cloudPromptDraft.trim();
         const environmentId = state.cloudEnvDraft.trim();
-        if (target.cloudDevice.id === 'github' && !prompt) {
-          state.error = t('cloudDevices.fieldRequired');
-          renderStatus();
-          providersEl.querySelector<HTMLInputElement>('[data-cloud-input="prompt"]')?.focus();
-          return;
-        }
         const workingDirectory =
           options?.overridePath?.trim() ||
           state.currentPath.trim() ||
@@ -694,6 +684,17 @@ async function openSessionLauncherInternal(
           null;
         if (workingDirectory) {
           rememberLauncherRecentPath(workingDirectory);
+        }
+        if (target.cloudDevice.agentChatProfile) {
+          close({
+            provider: target.cloudDevice.agentChatProfile,
+            launchMode: 'new',
+            surfaceMode: 'acp',
+            workingDirectory,
+            agent: environmentId || null,
+            target: { id: LOCAL_TARGET_ID, kind: 'local' },
+          });
+          return;
         }
         close({
           provider: 'terminal',
@@ -703,7 +704,6 @@ async function openSessionLauncherInternal(
           target,
           cloudLaunch: {
             device: target.cloudDevice,
-            prompt: prompt || null,
             environmentId: environmentId || null,
           },
         });
@@ -917,13 +917,7 @@ async function openSessionLauncherInternal(
     providersEl.addEventListener('input', (event) => {
       const input = event.target as HTMLInputElement | null;
       if (!input) return;
-      if (input.dataset.cloudInput === 'prompt') {
-        state.cloudPromptDraft = input.value;
-        if (state.error) {
-          state.error = null;
-          renderStatus();
-        }
-      } else if (input.dataset.cloudInput === 'environment') {
+      if (input.dataset.cloudInput === 'environment') {
         state.cloudEnvDraft = input.value;
       }
     });
@@ -1010,9 +1004,7 @@ async function openSessionLauncherInternal(
       if (!sameLocalFs) {
         void loadSelectedTargetBrowser(nextTarget);
       }
-      if (nextTarget.kind === 'cloud') {
-        providersEl.querySelector<HTMLInputElement>('[data-cloud-input="prompt"]')?.focus();
-      } else {
+      if (nextTarget.kind !== 'cloud') {
         loadInstallationsForTarget(nextTarget);
       }
     });
@@ -1223,8 +1215,6 @@ async function openSessionLauncherInternal(
     });
     if (getSelectedTarget().kind !== 'cloud') {
       loadInstallationsForTarget(getSelectedTarget());
-    } else {
-      providersEl.querySelector<HTMLInputElement>('[data-cloud-input="prompt"]')?.focus();
     }
 
     void fetchLauncherHistoryEntries().then((entries) => {

@@ -60,10 +60,15 @@ public sealed partial class CloudDevicesService : IDisposable
         bool SupportsAttach,
         bool SupportsTeleport,
         bool SupportsBrowse,
-        bool SupportsLiveList);
+        bool SupportsLiveList,
+        string? AgentChatProfile = null);
 
     private sealed record OpenAiAuthCredentials(string AccessToken, string? AccountId);
-    private sealed record AnthropicAuthCredentials(string AccessToken, string? OrganizationUuid);
+    private sealed record AnthropicAuthCredentials(
+        string AccessToken,
+        string? OrganizationUuid,
+        string? RefreshToken = null,
+        long? ExpiresAtMs = null);
     private sealed record CachedProviderDiscovery(
         List<CloudSessionDto> Sessions,
         List<CloudEnvironmentDto> Environments,
@@ -92,7 +97,8 @@ public sealed partial class CloudDevicesService : IDisposable
             SupportsAttach: true,
             SupportsTeleport: true,
             SupportsBrowse: false,
-            SupportsLiveList: true),
+            SupportsLiveList: true,
+            AgentChatProfile: AiCliProfileService.ClaudeCloudProfile),
         new(
             Id: GitHubProviderId,
             Name: "GitHub Copilot",
@@ -125,6 +131,7 @@ public sealed partial class CloudDevicesService : IDisposable
     private readonly Func<string, string?, string?> _findExecutable;
     private readonly CliCommandRunner _runCommand;
     private readonly HttpJsonGetter _httpGetJson;
+    private readonly bool _allowOAuthRefresh;
     private readonly string _storeFilePath;
     private readonly object _storeLock = new();
     private readonly SemaphoreSlim _liveDiscoveryLock = new(1, 1);
@@ -141,7 +148,8 @@ public sealed partial class CloudDevicesService : IDisposable
             findExecutable: AiCliCommandLocator.FindExecutableInPath,
             runCommand: (exe, args, workingDir, ct) => RunRedirectedCliCommandAsync(settingsService.Load(), exe, args, workingDir, ct),
             storeFilePath: Path.Combine(settingsService.SettingsDirectory, "cloud-devices.json"),
-            httpGetJson: (url, headers, ct) => DefaultHttpGetJsonAsync(SharedHttpClient, url, headers, ct))
+            httpGetJson: (url, headers, ct) => DefaultHttpGetJsonAsync(SharedHttpClient, url, headers, ct),
+            allowOAuthRefresh: true)
     {
     }
 
@@ -153,7 +161,8 @@ public sealed partial class CloudDevicesService : IDisposable
         Func<string, string?, string?> findExecutable,
         CliCommandRunner runCommand,
         string storeFilePath,
-        HttpJsonGetter? httpGetJson = null)
+        HttpJsonGetter? httpGetJson = null,
+        bool allowOAuthRefresh = false)
     {
         _loadSettings = loadSettings;
         _isAirGapped = isAirGapped;
@@ -162,6 +171,7 @@ public sealed partial class CloudDevicesService : IDisposable
         _findExecutable = findExecutable;
         _runCommand = runCommand;
         _httpGetJson = httpGetJson ?? (static (_, _, _) => Task.FromResult(new HttpJsonOutput(0, string.Empty)));
+        _allowOAuthRefresh = allowOAuthRefresh;
         _storeFilePath = storeFilePath;
     }
 
@@ -235,6 +245,7 @@ public sealed partial class CloudDevicesService : IDisposable
                 SupportsTeleport = provider.SupportsTeleport && online,
                 SupportsBrowse = provider.SupportsBrowse && online,
                 SupportsLiveList = provider.SupportsLiveList,
+                AgentChatProfile = provider.AgentChatProfile,
                 DiscoveryNote = null,
                 Environments = environments,
                 Sessions = sessions
@@ -692,6 +703,63 @@ public sealed partial class CloudDevicesService : IDisposable
         }
     }
 
+    internal static IReadOnlyList<CloudEnvironmentDto> ParseAnthropicCloudEnvironments(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("environments", out var environments) ||
+                environments.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var results = new List<CloudEnvironmentDto>();
+            using var enumerator = environments.EnumerateArray();
+            while (enumerator.MoveNext())
+            {
+                var item = enumerator.Current;
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var kind = TryGetStringProperty(item, "kind");
+                if (!string.IsNullOrWhiteSpace(kind) &&
+                    !string.Equals(kind, "anthropic_cloud", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var state = TryGetStringProperty(item, "state");
+                if (!string.IsNullOrWhiteSpace(state) &&
+                    !string.Equals(state, "active", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var id = TryGetStringProperty(item, "environment_id")
+                    ?? TryGetStringProperty(item, "id");
+                if (string.IsNullOrWhiteSpace(id)) continue;
+                var label = TryGetStringProperty(item, "name") ?? id;
+                results.Add(new CloudEnvironmentDto
+                {
+                    Id = id,
+                    Label = label
+                });
+            }
+
+            return results;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
     internal static IReadOnlyList<CloudSessionDto> ParseAnthropicCloudSessions(string json, DateTimeOffset nowUtc)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -1022,6 +1090,14 @@ public sealed partial class CloudDevicesService : IDisposable
             return new CachedProviderDiscovery([], [], DateTimeOffset.UtcNow);
         }
 
+        if (_allowOAuthRefresh &&
+            !string.IsNullOrWhiteSpace(creds.RefreshToken) &&
+            creds.ExpiresAtMs is > 0 &&
+            creds.ExpiresAtMs.Value <= DateTimeOffset.UtcNow.AddMinutes(2).ToUnixTimeMilliseconds())
+        {
+            creds = await TryRefreshAnthropicOAuthAsync(creds, ct).ConfigureAwait(false) ?? creds;
+        }
+
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["Authorization"] = $"Bearer {creds.AccessToken}",
@@ -1037,12 +1113,78 @@ public sealed partial class CloudDevicesService : IDisposable
         var url = string.Create(
             CultureInfo.InvariantCulture,
             $"https://api.anthropic.com/v1/sessions?limit={MaxLiveSessionsPerProvider}");
-        var resp = await _httpGetJson(url, headers, ct).ConfigureAwait(false);
+        var sessionsTask = _httpGetJson(url, headers, ct);
+        var envsTask = _httpGetJson("https://api.anthropic.com/v1/environment_providers", headers, ct);
+        await Task.WhenAll(sessionsTask, envsTask).ConfigureAwait(false);
+
+        var resp = await sessionsTask.ConfigureAwait(false);
+        var envsResp = await envsTask.ConfigureAwait(false);
         var now = DateTimeOffset.UtcNow;
         var sessions = resp.StatusCode == 200
             ? ParseAnthropicCloudSessions(resp.Body, now).ToList()
             : [];
-        return new CachedProviderDiscovery(sessions, [], now);
+        var environments = envsResp.StatusCode == 200
+            ? ParseAnthropicCloudEnvironments(envsResp.Body).ToList()
+            : [];
+        return new CachedProviderDiscovery(sessions, environments, now);
+    }
+
+    private static async Task<AnthropicAuthCredentials?> TryRefreshAnthropicOAuthAsync(
+        AnthropicAuthCredentials current,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(current.RefreshToken))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var buffer = new MemoryStream();
+            await using (var writer = new Utf8JsonWriter(buffer))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("grant_type", "refresh_token");
+                writer.WriteString("refresh_token", current.RefreshToken);
+                writer.WriteString("client_id", "9d1c250a-e61b-44d9-88ed-5944d1962f5e");
+                writer.WriteEndObject();
+            }
+
+            var payload = Encoding.UTF8.GetString(buffer.ToArray());
+            using var req = new HttpRequestMessage(HttpMethod.Post, "https://platform.claude.com/v1/oauth/token")
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+            using var resp = await SharedHttpClient.SendAsync(req, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var newAccess = TryGetStringProperty(doc.RootElement, "access_token");
+            if (string.IsNullOrWhiteSpace(newAccess))
+            {
+                return null;
+            }
+
+            var newRefresh = TryGetStringProperty(doc.RootElement, "refresh_token") ?? current.RefreshToken;
+            var expiresIn = doc.RootElement.TryGetProperty("expires_in", out var expEl) && expEl.TryGetInt64(out var sec)
+                ? sec
+                : 28800;
+            var newExpiresAtMs = DateTimeOffset.UtcNow.AddSeconds(expiresIn).ToUnixTimeMilliseconds();
+            return new AnthropicAuthCredentials(newAccess, current.OrganizationUuid, newRefresh, newExpiresAtMs);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private async Task<CachedProviderDiscovery> DiscoverGitHubAsync(
@@ -1312,13 +1454,17 @@ public sealed partial class CloudDevicesService : IDisposable
             var accessToken = TryGetStringProperty(oauth, "accessToken");
             if (string.IsNullOrWhiteSpace(accessToken)) return null;
 
+            var refreshToken = TryGetStringProperty(oauth, "refreshToken");
+            long? expiresAtMs = oauth.TryGetProperty("expiresAt", out var expEl) && expEl.TryGetInt64(out var expVal)
+                ? expVal
+                : null;
             var orgUuid = TryGetStringProperty(oauth, "organizationUuid");
             if (string.IsNullOrWhiteSpace(orgUuid))
             {
                 orgUuid = TryReadClaudeOrgUuidFromConfig(profileDir);
             }
 
-            return new AnthropicAuthCredentials(accessToken, orgUuid);
+            return new AnthropicAuthCredentials(accessToken, orgUuid, refreshToken, expiresAtMs);
         }
         catch
         {

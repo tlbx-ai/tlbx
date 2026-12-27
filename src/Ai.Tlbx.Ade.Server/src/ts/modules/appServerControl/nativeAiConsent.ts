@@ -56,6 +56,7 @@ if (typeof window !== 'undefined') {
 const agents: Readonly<Record<string, string>> = {
   codex: 'OpenAI Codex',
   claude: 'Anthropic Claude',
+  'claude-cloud': 'Anthropic Claude Cloud',
   grok: 'xAI Grok',
   gemini: 'Google Gemini',
   antigravity: 'Google Antigravity',

@@ -2,7 +2,15 @@ import { t } from './i18n';
 
 export type SessionSurfaceMode = 'terminal' | 'agent';
 export type SessionAgentProfile =
-  'codex' | 'claude' | 'grok' | 'antigravity' | 'copilot' | 'gemini' | 'opencode' | null;
+  | 'codex'
+  | 'claude'
+  | 'claude-cloud'
+  | 'grok'
+  | 'antigravity'
+  | 'copilot'
+  | 'gemini'
+  | 'opencode'
+  | null;
 
 export interface SessionSurfaceLike {
   appServerControlOnly?: boolean | null;
@@ -17,6 +25,7 @@ export function normalizeAgentProfile(profile: string | null | undefined): Sessi
   if (
     normalized === 'codex' ||
     normalized === 'claude' ||
+    normalized === 'claude-cloud' ||
     normalized === 'grok' ||
     normalized === 'antigravity' ||
     normalized === 'copilot' ||
@@ -52,6 +61,10 @@ export function getAgentSurfaceLabel(session: SessionSurfaceLike | null | undefi
 
   if (profile === 'claude') {
     return t('sessionLauncher.claudeTitle');
+  }
+
+  if (profile === 'claude-cloud') {
+    return 'Claude Cloud';
   }
 
   if (profile === 'grok') {
@@ -95,6 +108,8 @@ export function getSessionHarnessChipLabel(session: SessionSurfaceLike | null | 
       return 'CODEX';
     case 'claude':
       return 'CLAUDE';
+    case 'claude-cloud':
+      return 'CLAUDE CLOUD';
     case 'grok':
       return 'GROK';
     case 'copilot':
