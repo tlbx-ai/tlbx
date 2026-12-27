@@ -15,11 +15,24 @@ public static class VoiceEndpoints
     public static void MapVoiceEndpoints(WebApplication app, SettingsService settingsService)
     {
         var settings = app.Services.GetService<AiProviderSettings>() ?? new AiProviderSettings(settingsService);
+        var history = app.Services.GetService<VoiceHistoryStore>() ?? new VoiceHistoryStore(settingsService);
         var recordings = new RecordingStore(settingsService);
         var group = app.MapGroup("/api/ai");
         group.AddEndpointFilter(async (context, next) => RequestAccessContext.HasFullUserAccess(context.HttpContext)
             ? await next(context) : Results.StatusCode(StatusCodes.Status403Forbidden));
         group.MapGet("/settings", () => Json(settings.Status()));
+
+        // ---- Voice Chat History (active & recent Gemini 4 Live / OpenAI GPT-Live sessions) ----
+        group.MapGet("/voice/history", (int? limit) =>
+            Results.Json(history.ListSessions(limit ?? 20), AppJsonContext.Default.VoiceHistoryListResponse));
+
+        group.MapGet("/voice/history/{id}", (string id, int? limit, int? afterSeq) =>
+        {
+            var detail = history.GetSession(id, limit ?? 150, afterSeq ?? 0);
+            return detail is null
+                ? Results.NotFound()
+                : Results.Json(detail, AppJsonContext.Default.VoiceHistoryDetailResponse);
+        });
         group.MapPut("/providers/{provider}", async (string provider, HttpContext context) => {
             try {
                 var body = await ReadJsonAsync(context);
@@ -218,6 +231,7 @@ public static class VoiceEndpoints
     internal static async Task HandleVoiceAsync(HttpContext context, SettingsService settingsService)
     {
             var settings = context.RequestServices.GetService<AiProviderSettings>() ?? new AiProviderSettings(settingsService);
+            var history = context.RequestServices.GetService<VoiceHistoryStore>() ?? new VoiceHistoryStore(settingsService);
             if (!RequestAccessContext.HasFullUserAccess(context)) { context.Response.StatusCode = 403; return; }
             if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = 400; return; }
 
@@ -231,6 +245,11 @@ public static class VoiceEndpoints
                 var acpRuntime = context.RequestServices.GetService<SessionAppServerControlRuntimeService>();
                 var profileService = context.RequestServices.GetService<AiCliProfileService>();
                 var elevated = context.RequestServices.GetService<ElevatedExecutionService>();
+                var connectV3 = context.RequestServices.GetService<Connect.ConnectV3Service>();
+                var historyService = context.RequestServices.GetService<HistoryService>();
+                var conversationIndex = context.RequestServices.GetService<ConversationIndexService>();
+                var installations = context.RequestServices.GetService<AgentControllerInstallationService>();
+                var queueService = context.RequestServices.GetService<ManagerBarQueueService>();
                 if (sessionManager is not null && supervisor is not null && acpRuntime is not null && profileService is not null)
                 {
                     toolContext = new DirectVoiceToolContext(
@@ -241,9 +260,15 @@ public static class VoiceEndpoints
                         elevated,
                         NotifySelectSession: _ => { },
                         RequestConfirmationAsync: (_, _, _, _) => Task.FromResult(false),
-                        Cancellation: context.RequestAborted);
+                        Cancellation: context.RequestAborted,
+                        ConnectV3: connectV3,
+                        HistoryService: historyService,
+                        ConversationIndex: conversationIndex,
+                        Installations: installations,
+                        SettingsService: settingsService,
+                        QueueService: queueService);
                 }
-                using var googleSession = new GoogleVoiceSession(socket, settings, toolContext);
+                using var googleSession = new GoogleVoiceSession(socket, settings, toolContext, history);
                 await googleSession.RunAsync(context.RequestAborted);
                 return;
             }
@@ -252,7 +277,7 @@ public static class VoiceEndpoints
                 context.Response.StatusCode = 409; return;
             }
             using var openAiSocket = await context.WebSockets.AcceptWebSocketAsync();
-            using var session = new VoiceOrchestrationSession(openAiSocket, settings);
+            using var session = new VoiceOrchestrationSession(openAiSocket, settings, history);
             await session.RunAsync(context.RequestAborted);
     }
 

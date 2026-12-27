@@ -1,0 +1,17 @@
+<linker>
+  <assembly fullname="tlbx-server">
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceListPeersArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceListBookmarksArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceListHarnessesArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceListSessionsArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceReadSessionArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceSendPromptArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceInterruptSessionArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceConfigureSessionArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceCreateAcpSessionArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceCreateTerminalSessionArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceResolveApprovalArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceSelectSessionArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceCloseSessionArgs" preserve="all" />
+  </assembly>
+</linker>

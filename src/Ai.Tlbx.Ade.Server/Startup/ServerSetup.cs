@@ -213,6 +213,7 @@ public static class ServerSetup
         builder.Services.AddSingleton<SystemHealthService>();
         builder.Services.AddSingleton<UsageHistoryService>();
         builder.Services.AddSingleton<Services.Voice.AiProviderSettings>();
+        builder.Services.AddSingleton<Services.Voice.VoiceHistoryStore>();
         builder.Services.AddSingleton<AgentSideQuestionService>();
         builder.Services.AddSingleton<ConversationIndexService>();
         builder.Services.AddSingleton<SessionForegroundProcessService>();

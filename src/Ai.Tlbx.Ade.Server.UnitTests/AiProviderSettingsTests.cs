@@ -155,7 +155,7 @@ public sealed class AiProviderSettingsTests : IDisposable
             Cancellation: CancellationToken.None);
 
         var tools = DirectTlbxVoiceTools.CreateTools(ctx);
-        Assert.Equal(9, tools.Count);
+        Assert.Equal(13, tools.Count);
         foreach (var tool in tools)
         {
             var schema = Ai.Tlbx.VoiceAssistant.Reflection.ToolSchemaInferrer.InferSchema(tool.ArgsType);

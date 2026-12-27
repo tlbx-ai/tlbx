@@ -18,6 +18,7 @@ const MAX_CHAT_MESSAGES = 200;
 
 const chatMessages: ChatMessage[] = [];
 let autoAcceptEnabled = false;
+let historyHydrated = false;
 
 interface ToolEntry {
   toolName: string;
@@ -63,6 +64,67 @@ export function initChatPanel(): void {
   log.info(() => 'Chat panel initialized');
 }
 
+interface PersistedVoiceHistoryEntry {
+  timestampUtc: string;
+  role: string;
+  kind: string;
+  content: string;
+  toolName?: string | null;
+  toolCallId?: string | null;
+  toolArgsJson?: string | null;
+}
+
+interface PersistedVoiceHistoryDetail {
+  entries?: PersistedVoiceHistoryEntry[];
+}
+
+function appendPersistedVoiceEntry(entry: PersistedVoiceHistoryEntry): void {
+  if (entry.kind === 'tool_call') {
+    const argsSuffix = entry.toolArgsJson ? `\n${entry.toolArgsJson}` : '';
+    addChatMessage({
+      role: 'assistant',
+      content: `Calling tool: ${entry.toolName ?? 'tool'}${argsSuffix}`,
+      ...(entry.toolCallId ? { toolRequestId: entry.toolCallId } : {}),
+      timestamp: entry.timestampUtc,
+    });
+    return;
+  }
+  if (entry.kind === 'tool_result') {
+    addChatMessage({
+      role: 'tool',
+      content: entry.content,
+      ...(entry.toolName ? { toolName: entry.toolName } : {}),
+      ...(entry.toolCallId ? { toolRequestId: entry.toolCallId } : {}),
+      timestamp: entry.timestampUtc,
+    });
+    return;
+  }
+  if (entry.role === 'user' || entry.role === 'assistant') {
+    addChatMessage({
+      role: entry.role,
+      content: entry.content,
+      timestamp: entry.timestampUtc,
+    });
+  }
+}
+
+async function hydrateLatestVoiceHistoryOnce(): Promise<void> {
+  if (historyHydrated || chatMessages.length > 0) return;
+  historyHydrated = true;
+  try {
+    const response = await fetch('/api/ai/voice/history/latest?limit=100');
+    if (!response.ok) return;
+    const data = (await response.json()) as PersistedVoiceHistoryDetail;
+    if (!data.entries?.length || chatMessages.length > 0) return;
+    for (const entry of data.entries) {
+      appendPersistedVoiceEntry(entry);
+    }
+    finalizeToolGroup();
+  } catch {
+    // Non-critical: panel remains usable even without history
+  }
+}
+
 /**
  * Show the chat panel
  */
@@ -70,6 +132,7 @@ export function showChatPanel(): void {
   const panel = document.getElementById('chat-panel');
   if (panel) {
     panel.classList.remove('hidden');
+    void hydrateLatestVoiceHistoryOnce();
     log.info(() => 'Chat panel shown');
   }
 }

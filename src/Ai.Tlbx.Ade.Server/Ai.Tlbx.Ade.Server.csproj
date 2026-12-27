@@ -66,6 +66,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <TrimmerRootDescriptor Include="Services\Voice\VoiceToolRoots.xml" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Ai.Tlbx.Ade.Common\Ai.Tlbx.Ade.Common.csproj" />
   </ItemGroup>
 
