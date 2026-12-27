@@ -63,7 +63,7 @@ import {
   resolveSessionLaunchOrigin,
 } from './modules/sidebar/spacesTreeSidebarLogic';
 import { resolveSessionHistoryMode } from './modules/history/launchMode';
-import { getForegroundInfo } from './modules/process';
+import { getForegroundInfo, removeProcessMonitorState } from './modules/process';
 import { removeSessionDockState } from './modules/dockState';
 import { removeSmartInputSessionState } from './modules/smartInput';
 import { destroyAgentView } from './modules/agentView';
@@ -80,6 +80,7 @@ import {
   markSessionClosing,
   cancelSessionClosing,
   getSession,
+  removeProcessState,
   removeSession,
   hasTerminalSizeControl,
   setPendingRename,
@@ -448,16 +449,16 @@ export function createSessionActionHandlers({
       return false;
     }
 
+    const sessionInfo = getSession(sessionId);
+    if (!isAppServerControlOnlySession(sessionInfo)) {
+      createTerminalForSession(sessionId, sessionInfo);
+    }
     if (focusTerminal) {
       focusLayoutSession(sessionId);
     } else {
       $activeSessionId.set(sessionId);
     }
     sendActiveSessionHint(sessionId);
-    const sessionInfo = getSession(sessionId);
-    if (!isAppServerControlOnlySession(sessionInfo)) {
-      createTerminalForSession(sessionId, sessionInfo);
-    }
     getLayoutRoot()?.classList.remove('hidden');
     hideStandaloneTerminalContainers();
     return true;
@@ -466,12 +467,12 @@ export function createSessionActionHandlers({
   function selectStandaloneSession(sessionId: string, focusTerminal: boolean): void {
     if (focusAlreadyVisibleSession(sessionId, focusTerminal)) return;
     hideStandaloneTerminalContainers();
-    $activeSessionId.set(sessionId);
-    sendActiveSessionHint(sessionId);
 
     const sessionInfo = getSession(sessionId);
     const appServerControlOnly = isAppServerControlOnlySession(sessionInfo);
     const state = appServerControlOnly ? null : createTerminalForSession(sessionId, sessionInfo);
+    $activeSessionId.set(sessionId);
+    sendActiveSessionHint(sessionId);
     const isNewlyCreated = newlyCreatedSessions.has(sessionId);
     const activeTab = getActiveTab(sessionId);
 
@@ -594,6 +595,17 @@ export function createSessionActionHandlers({
 
   const closingSessions = new Set<string>();
 
+  function cleanupClosedSessionResources(sessionId: string): void {
+    removeSessionDockState(sessionId);
+    removeSmartInputSessionState(sessionId);
+    destroyAgentView(sessionId);
+    destroyFileBrowser(sessionId);
+    destroyGitSession(sessionId);
+    destroyCommandsSession(sessionId);
+    removeProcessMonitorState(sessionId);
+    removeProcessState(sessionId);
+  }
+
   function deleteSession(sessionId: string): void {
     if (hasDirtySessionFiles(sessionId)) {
       void confirmSessionFileNavigation(sessionId).then((accepted) => {
@@ -629,12 +641,7 @@ export function createSessionActionHandlers({
     const closedSession = getSession(sessionId);
     markSessionClosing(sessionId);
     handleSessionClosed(sessionId);
-    removeSessionDockState(sessionId);
-    removeSmartInputSessionState(sessionId);
-    destroyAgentView(sessionId);
-    destroyFileBrowser(sessionId);
-    destroyGitSession(sessionId);
-    destroyCommandsSession(sessionId);
+    cleanupClosedSessionResources(sessionId);
     destroySessionWrapper(sessionId);
     destroyTerminalForSession(sessionId);
     removeSession(sessionId);
@@ -990,6 +997,7 @@ export function createSessionActionHandlers({
   }
 
   return {
+    cleanupClosedSessionResources,
     deleteSession,
     enableMidtermFeatures,
     pinSessionToHistory,

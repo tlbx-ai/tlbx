@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getActiveCloudSessions,
   getSidebarCloudDevices,
+  initSidebarCloudDevices,
   isCloudSessionActive,
   isSidebarCloudDeviceExpanded,
   prepareCloudSessionLaunch,
@@ -29,9 +30,9 @@ describe('cloudDevicesState', () => {
   });
 
   afterEach(() => {
+    resetSidebarCloudDevicesForTests();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    resetSidebarCloudDevicesForTests();
   });
 
   it('loads cloud devices from API and auto-expands devices that have sessions', async () => {
@@ -112,6 +113,25 @@ describe('cloudDevicesState', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 403 }));
     await refreshSidebarCloudDevices(true);
     expect(getSidebarCloudDevices()).toEqual([]);
+  });
+
+  it('skips redundant onChange notifications when polled payload is unchanged', async () => {
+    vi.stubGlobal('window', {
+      setInterval: vi.fn(() => 1),
+      clearInterval: vi.fn(),
+    });
+    const payload = JSON.stringify({ enabled: true, refreshedAtUtc: 't1', devices: [] });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
+      Promise.resolve(
+        new Response(payload, { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      ),
+    );
+    const onChange = vi.fn();
+    initSidebarCloudDevices(onChange);
+    await Promise.resolve();
+    await refreshSidebarCloudDevices(true);
+    await refreshSidebarCloudDevices(true);
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
 
   it('surfaces backend error detail from prepareCloudSessionLaunch', async () => {

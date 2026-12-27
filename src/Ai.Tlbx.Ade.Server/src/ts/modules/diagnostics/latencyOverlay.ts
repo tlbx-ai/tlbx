@@ -183,6 +183,7 @@ function stopPingLoop(): void {
 
 async function runPingAndScrollback(): Promise<void> {
   if (!enabled || !metricEls) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
   const sessionId = $activeSessionId.get();
   if (!sessionId) return;
 

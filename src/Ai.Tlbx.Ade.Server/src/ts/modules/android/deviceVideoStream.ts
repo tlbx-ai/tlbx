@@ -510,15 +510,25 @@ export class DeviceVideoStream {
 
   private startFpsTicker(): void {
     let previous = performance.now();
+    let lastBadge = '';
     this.fpsTimer = globalThis.setInterval(() => {
       if (this.stopped) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        this.framesThisSecond = 0;
+        previous = performance.now();
+        return;
+      }
       const now = performance.now();
       const fps = Math.round((1000 * this.framesThisSecond) / Math.max(1, now - previous));
       previous = now;
       this.framesThisSecond = 0;
       if (this.hasRenderedFrame && this.isActive()) {
         const prefix = this.mode === 'h264' ? 'H.264' : 'Live';
-        this.callbacks.onBadge(fps > 0 ? `${prefix} · ${fps} fps` : prefix);
+        const nextBadge = fps > 0 ? `${prefix} · ${fps} fps` : prefix;
+        if (nextBadge !== lastBadge) {
+          lastBadge = nextBadge;
+          this.callbacks.onBadge(nextBadge);
+        }
       }
     }, 1000);
   }

@@ -194,20 +194,17 @@ export function initWebPanel(): void {
     setMessage: setActionMessage,
   });
   document.getElementById('web-preview-agent-hint')?.addEventListener('click', handleAgentHint);
-  document.addEventListener('visibilitychange', () => {
+  const handleStatusActivityChange = (): void => {
+    syncStatusRefreshTimer();
     void refreshBrowserPreviewStatus();
+  };
+  document.addEventListener('visibilitychange', handleStatusActivityChange);
+  window.addEventListener('focus', handleStatusActivityChange);
+  window.addEventListener('blur', handleStatusActivityChange);
+  $webPreviewUrl.subscribe(() => {
+    syncStatusRefreshTimer();
   });
-  window.addEventListener('focus', () => {
-    void refreshBrowserPreviewStatus();
-  });
-  window.addEventListener('blur', () => {
-    void refreshBrowserPreviewStatus();
-  });
-  if (statusRefreshTimer === null) {
-    statusRefreshTimer = window.setInterval(() => {
-      void refreshBrowserPreviewStatus();
-    }, STATUS_REFRESH_INTERVAL_MS);
-  }
+  syncStatusRefreshTimer();
 
   window.addEventListener('message', (e: MessageEvent<unknown>) => {
     const frame = findPreviewIframeByWindow(e.source);
@@ -1290,8 +1287,30 @@ async function clearWebPreviewBrowserStateAsync(): Promise<void> {
   }
 }
 
+function isWebPreviewDockVisible(): boolean {
+  if (document.visibilityState !== 'visible') return false;
+  const dock = document.getElementById('web-preview-dock');
+  return Boolean(dock && !dock.classList.contains('hidden'));
+}
+
+function syncStatusRefreshTimer(): void {
+  const shouldRun = isWebPreviewDockVisible() && Boolean($webPreviewUrl.get());
+  if (!shouldRun) {
+    if (statusRefreshTimer !== null) {
+      window.clearInterval(statusRefreshTimer);
+      statusRefreshTimer = null;
+    }
+    return;
+  }
+  if (statusRefreshTimer === null) {
+    statusRefreshTimer = window.setInterval(() => {
+      void refreshBrowserPreviewStatus();
+    }, STATUS_REFRESH_INTERVAL_MS);
+  }
+}
+
 function hideStatusIndicator(): void {
-  if (!statusIndicator) {
+  if (!statusIndicator || statusIndicator.classList.contains('hidden')) {
     return;
   }
 
@@ -1307,6 +1326,13 @@ function setStatusIndicatorMessage(severity: 'info' | 'warn' | 'error', message:
   if (!statusIndicator) {
     return;
   }
+  if (
+    !statusIndicator.classList.contains('hidden') &&
+    statusIndicator.dataset.severity === severity &&
+    statusIndicator.title === message
+  ) {
+    return;
+  }
 
   statusIndicator.textContent = '!';
   statusIndicator.title = message;
@@ -1317,9 +1343,8 @@ function setStatusIndicatorMessage(severity: 'info' | 'warn' | 'error', message:
 }
 
 async function refreshBrowserPreviewStatus(): Promise<void> {
-  if (document.visibilityState !== 'visible') return;
-  const dock = document.getElementById('web-preview-dock');
-  if (dock?.classList.contains('hidden')) {
+  if (!isWebPreviewDockVisible()) {
+    syncStatusRefreshTimer();
     return;
   }
 

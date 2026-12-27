@@ -499,6 +499,13 @@ async function mountMod(item: ModRuntimeItem, allowScripts: boolean): Promise<vo
 
 function createModContext(state: MountedModState): ModContext {
   const { item, abortController, cleanups, settingsListeners, slotContainers } = state;
+  const activeRafs = new Set<number>();
+  cleanups.push(() => {
+    activeRafs.forEach((id) => {
+      window.cancelAnimationFrame(id);
+    });
+    activeRafs.clear();
+  });
 
   const listen = (
     target: EventTarget,
@@ -537,11 +544,10 @@ function createModContext(state: MountedModState): ModContext {
     },
     raf: (fn: FrameRequestCallback) => {
       const id = window.requestAnimationFrame((ts) => {
+        activeRafs.delete(id);
         if (!abortController.signal.aborted) fn(ts);
       });
-      cleanups.push(() => {
-        window.cancelAnimationFrame(id);
-      });
+      activeRafs.add(id);
       return id;
     },
     slot: (name: string) => slotContainers.get(name) ?? null,

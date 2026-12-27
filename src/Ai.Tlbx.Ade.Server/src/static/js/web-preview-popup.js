@@ -1540,6 +1540,7 @@
 
     if (!boardEmbedded && statusRefreshTimer === null) {
       statusRefreshTimer = window.setInterval(function () {
+        if (document.hidden) return;
         void refreshStatusIndicator();
       }, 4000);
     }

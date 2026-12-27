@@ -2084,7 +2084,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     }
     // Detached rows preserve parsed Markdown, interactive state and measured
     // layout for a nearby reversal without growing the live DOM or archive RAM.
-    while (retained.size > 64) {
+    while (retained.size > 16) {
       const oldest = retained.keys().next().value;
       if (oldest === undefined) break;
       retained.delete(oldest);

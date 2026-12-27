@@ -1095,7 +1095,9 @@ function syncSessionNotesPane(pane: HTMLDivElement, entry: SidebarSessionRef): v
   if (document.activeElement !== textarea && textarea.value !== (notes ?? '')) {
     textarea.value = notes ?? '';
   }
-  resizeSessionNotesInput(textarea);
+  if (expanded) {
+    resizeSessionNotesInput(textarea);
+  }
 }
 
 function isSessionNotesExpanded(sessionId: string): boolean {

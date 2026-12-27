@@ -72,10 +72,12 @@ const FAILURE_BACKOFF_MS = 60_000;
 
 let cachedEnabled = true;
 let cachedDevices: SidebarCloudDevice[] = [];
+let lastDevicesSignature = '';
 const expandedDevices = new Set<string>(loadExpandedDevices());
 const autoExpandedDevices = new Set<string>();
 let failureBackoffUntil = 0;
 let pollTimer: number | null = null;
+let visibilityHandler: (() => void) | null = null;
 let initialized = false;
 let refreshRevision = 0;
 let onChangeCallback: (() => void) | null = null;
@@ -151,9 +153,9 @@ export function toggleSidebarCloudDevice(deviceId: string): void {
 }
 
 function applyFetchedCloudDevices(data: CloudDevicesApiResponse): void {
-  cachedEnabled = data.enabled;
-  cachedDevices = Array.isArray(data.devices) ? data.devices : [];
-  for (const device of cachedDevices) {
+  const nextDevices = Array.isArray(data.devices) ? data.devices : [];
+  let expandedChanged = false;
+  for (const device of nextDevices) {
     const hasActive = getActiveCloudSessions(device).length > 0;
     if (hasActive) {
       if (!autoExpandedDevices.has(device.id)) {
@@ -161,13 +163,28 @@ function applyFetchedCloudDevices(data: CloudDevicesApiResponse): void {
         if (!expandedDevices.has(device.id)) {
           expandedDevices.add(device.id);
           saveExpandedDevices();
+          expandedChanged = true;
         }
       }
     } else {
       autoExpandedDevices.delete(device.id);
     }
   }
-  onChangeCallback?.();
+  const nextSignature = JSON.stringify({ enabled: data.enabled, devices: nextDevices });
+  cachedEnabled = data.enabled;
+  cachedDevices = nextDevices;
+  if (expandedChanged || nextSignature !== lastDevicesSignature) {
+    lastDevicesSignature = nextSignature;
+    onChangeCallback?.();
+  }
+}
+
+function handleForbiddenCloudDevices(): void {
+  const changed = cachedEnabled || cachedDevices.length > 0;
+  cachedEnabled = false;
+  cachedDevices = [];
+  lastDevicesSignature = '';
+  if (changed) onChangeCallback?.();
 }
 
 export async function refreshSidebarCloudDevices(force = false): Promise<void> {
@@ -188,11 +205,7 @@ export async function refreshSidebarCloudDevices(force = false): Promise<void> {
     });
     if (revision !== refreshRevision) return;
     if (!response.ok) {
-      if (response.status === 403) {
-        cachedEnabled = false;
-        cachedDevices = [];
-        onChangeCallback?.();
-      }
+      if (response.status === 403) handleForbiddenCloudDevices();
       failureBackoffUntil = Date.now() + FAILURE_BACKOFF_MS;
       return;
     }
@@ -218,11 +231,32 @@ export function initSidebarCloudDevices(onChange: () => void): void {
     return;
   }
   initialized = true;
+  const syncPollTimer = (): void => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      return;
+    }
+    if (pollTimer === null) {
+      pollTimer = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        void refreshSidebarCloudDevices();
+      }, POLL_MS);
+    }
+  };
+  if (typeof document !== 'undefined') {
+    visibilityHandler = () => {
+      syncPollTimer();
+      if (document.visibilityState === 'visible') {
+        void refreshSidebarCloudDevices();
+      }
+    };
+    document.addEventListener('visibilitychange', visibilityHandler);
+  }
   void refreshSidebarCloudDevices();
-  pollTimer = window.setInterval(() => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    void refreshSidebarCloudDevices();
-  }, POLL_MS);
+  syncPollTimer();
 }
 
 export function resetSidebarCloudDevicesForTests(): void {
@@ -230,9 +264,14 @@ export function resetSidebarCloudDevicesForTests(): void {
     window.clearInterval(pollTimer);
     pollTimer = null;
   }
+  if (visibilityHandler && typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', visibilityHandler);
+    visibilityHandler = null;
+  }
   initialized = false;
   cachedEnabled = true;
   cachedDevices = [];
+  lastDevicesSignature = '';
   expandedDevices.clear();
   autoExpandedDevices.clear();
   failureBackoffUntil = 0;

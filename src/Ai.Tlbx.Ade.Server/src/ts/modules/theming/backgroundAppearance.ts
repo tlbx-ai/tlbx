@@ -393,7 +393,12 @@ function syncBackgroundKenBurnsEffect(
   pushVar('--app-background-ken-burns-pan-x', `${panXPercent.toFixed(3)}%`);
   pushVar('--app-background-ken-burns-pan-y', `${panYPercent.toFixed(3)}%`);
 
-  if (!enabled || speedPxPerSecond <= 0) {
+  const kenBurnsActive = enabled && speedPxPerSecond > 0;
+  if (typeof document !== 'undefined') {
+    document.body.classList.toggle('app-bg-ken-burns-active', kenBurnsActive);
+  }
+
+  if (!kenBurnsActive) {
     pushVar('--app-background-animation', 'none');
     return;
   }

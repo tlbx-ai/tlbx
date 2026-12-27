@@ -244,7 +244,6 @@ export function initManagerBar(): void {
     positionManagerOverflowMenu();
   });
   managerBarResizeObserver.observe(barEl);
-  managerBarResizeObserver.observe(buttonsEl);
 
   if (mobileDropdown) {
     mobileDropdown.addEventListener('click', (event) => {

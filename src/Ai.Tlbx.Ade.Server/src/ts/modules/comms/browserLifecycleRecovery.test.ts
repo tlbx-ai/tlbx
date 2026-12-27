@@ -312,4 +312,17 @@ describe('browser transport lifecycle protocol', () => {
     expect(present).toHaveBeenCalledTimes(2);
     expect($browserResuming.get()).toBe(false);
   });
+  it('pauses the foreground heartbeat timer while hidden and restarts it on visibility return', async () => {
+    dispose = start();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    page.visibilityState = 'hidden';
+    page.dispatchEvent(new Event('visibilitychange'));
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(probeStateWebSocket).not.toHaveBeenCalled();
+    page.visibilityState = 'visible';
+    page.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(probeStateWebSocket).toHaveBeenCalled();
+  });
 });

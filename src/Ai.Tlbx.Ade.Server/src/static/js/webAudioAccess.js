@@ -11,6 +11,26 @@ let audioInitialized = false;
 let audioContextSampleRate = 48000;
 let recordingGeneration = 0;
 let playbackGeneration = 0;
+let idleSuspendTimer = null;
+
+function cancelIdleAudioSuspend() {
+  if (idleSuspendTimer !== null) {
+    clearTimeout(idleSuspendTimer);
+    idleSuspendTimer = null;
+  }
+}
+
+function scheduleIdleAudioSuspend(delayMs) {
+  cancelIdleAudioSuspend();
+  if (!audioContext || isRecording) return;
+  idleSuspendTimer = setTimeout(() => {
+    idleSuspendTimer = null;
+    if (!audioContext || isRecording || audioContext.state !== 'running') return;
+    try {
+      Promise.resolve(audioContext.suspend?.()).catch(() => {});
+    } catch { }
+  }, delayMs);
+}
 let onRecordingStateCallback = null;
 let onErrorCallback = null;
 
@@ -298,6 +318,7 @@ async function startRecording(callback, intervalMs = 500, deviceId = null, targe
     compressorNode.connect(audioWorkletNode);
 
     isRecording = true;
+    cancelIdleAudioSuspend();
     console.log('Recording started successfully');
     onRecordingStateCallback?.(true);
     return true;
@@ -345,6 +366,7 @@ async function stopRecording() {
   } finally {
     recorder.port.onmessage = null;
     recorder.disconnect();
+    scheduleIdleAudioSuspend(500);
   }
 }
 
@@ -370,6 +392,7 @@ function pcm16Base64ToFloat32(base64Audio) {
 
 async function playAudio(base64Audio, sampleRate = 24000) {
   const generation = playbackGeneration;
+  cancelIdleAudioSuspend();
   if (!(await ensureAudioContextResumed())) {
     console.error('Cannot play audio: AudioContext not running');
     return false;
@@ -389,6 +412,7 @@ async function playAudio(base64Audio, sampleRate = 24000) {
 
   try {
     playbackWorkletNode.port.postMessage({ audioData: float32Audio.buffer }, [float32Audio.buffer]);
+    scheduleIdleAudioSuspend(5000);
     return true;
   } catch (error) {
     console.error('Error sending audio data to PlaybackProcessor:', error);
@@ -408,6 +432,8 @@ async function stopAudioPlayback() {
     playbackWorkletNode.port.postMessage({ command: 'clear' });
   } catch (error) {
     console.error('Error stopping playback:', error);
+  } finally {
+    scheduleIdleAudioSuspend(200);
   }
 }
 
