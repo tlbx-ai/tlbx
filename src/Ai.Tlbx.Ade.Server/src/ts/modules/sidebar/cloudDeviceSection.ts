@@ -227,12 +227,13 @@ export function createCloudDeviceCategorySection(deviceId: string): HTMLElement 
 export function patchCloudDeviceCategorySection(
   wrapper: HTMLElement,
   device: SidebarCloudDevice,
+  sessions: readonly SidebarCloudSession[],
   searchQuery: string,
   callbacks: CloudSectionCallbacks,
 ): void {
   wrapper.dataset.cloudDeviceId = device.id;
   wrapper.dataset.cloudProvider = device.id;
-  const filteredSessions = device.sessions.filter((session) =>
+  const filteredSessions = sessions.filter((session) =>
     matchesCloudSessionFilter(device, session, searchQuery),
   );
   const expanded =

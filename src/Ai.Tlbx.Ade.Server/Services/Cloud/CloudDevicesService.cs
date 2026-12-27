@@ -1971,8 +1971,12 @@ public sealed partial class CloudDevicesService : IDisposable
             case "open":
             case "active":
             case "working":
-            case "idle":
+            case "requires_action":
+            case "waiting_for_input":
                 normalized = "running";
+                return true;
+            case "idle":
+                normalized = "idle";
                 return true;
             case "queued":
             case "pending":
