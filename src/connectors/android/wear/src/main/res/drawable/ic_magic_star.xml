@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Primary 4-point magic star / sparkle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.5,2.2L12.55,8.45L18.8,10.5L12.55,12.55L10.5,18.8L8.45,12.55L2.2,10.5L8.45,8.45Z" />
+    <!-- Secondary upper-right sparkle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M18.5,3.2L19.35,5.65L21.8,6.5L19.35,7.35L18.5,9.8L17.65,7.35L15.2,6.5L17.65,5.65Z" />
+    <!-- Subtle lower-right sparkle dot -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M17.8,14.8L18.5,16.8L20.5,17.5L18.5,18.2L17.8,20.2L17.1,18.2L15.1,17.5L17.1,16.8Z" />
+</vector>

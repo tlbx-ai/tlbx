@@ -1,10 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="watchface_name">tlbx Cockpit</string>
+    <string name="cfg_dial_style">Dial Style</string>
+    <string name="style_flightmaster">Seiko Flightmaster</string>
+    <string name="style_bauhaus">Swiss Bauhaus</string>
+    <string name="style_casio">Casio Full-Metal</string>
+    <string name="style_seiko80s">Seiko 80s Titanium</string>
+    <string name="style_daytona">Rolex Daytona Luxe</string>
     <string name="slot_sessions">tlbx Sessions</string>
     <string name="slot_voice">tlbx Voice Session</string>
     <string name="slot_recorder">Meeting Audio Recorder</string>
     <string name="slot_app">tlbx Watch App</string>
     <string name="slot_calories">Calories Burned Today</string>
     <string name="slot_sleep">Last Night Sleep</string>
+    <string name="slot_instant_session">Instant Session</string>
+    <string name="slot_bezel_status">Agent Status Rim</string>
 </resources>

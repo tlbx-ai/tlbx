@@ -457,11 +457,17 @@ public static partial class SessionApiEndpoints
                 request.ResumeThreadId = null;
             }
 
+            var effectiveWorkingDirectory = !string.IsNullOrWhiteSpace(request.WorkingDirectory)
+                ? request.WorkingDirectory
+                : (request.AppServerControlOnly || request.AgentControlled)
+                    ? LauncherPathResolver.ResolveAgentStartPath(app.Services.GetRequiredService<Ai.Tlbx.Ade.Server.Settings.SettingsService>().Load())
+                    : null;
+
             var creation = await sessionManager.CreateSessionDetailedAsync(
                 request.Shell,
                 request.Cols,
                 request.Rows,
-                request.WorkingDirectory,
+                effectiveWorkingDirectory,
                 applyTerminalEnvironmentVariables: false,
                 initialCommand: null,
                 ct);

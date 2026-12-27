@@ -1452,11 +1452,17 @@ internal static class DirectTlbxVoiceTools
                 return ErrorJson($"Working directory '{cwd}' does not exist.");
             }
 
+            var effectiveCwd = !string.IsNullOrWhiteSpace(cwd)
+                ? cwd
+                : ctx.SettingsService is not null
+                    ? LauncherPathResolver.ResolveAgentStartPath(ctx.SettingsService.Load())
+                    : null;
+
             var created = await ctx.SessionManager.CreateSessionAsync(
                 shellType: null,
                 cols: 120,
                 rows: 36,
-                workingDirectory: string.IsNullOrWhiteSpace(cwd) ? null : cwd,
+                workingDirectory: string.IsNullOrWhiteSpace(effectiveCwd) ? null : effectiveCwd,
                 ct: ctx.Cancellation).ConfigureAwait(false);
 
             if (created is null) return ErrorJson("Failed to create session.");

@@ -526,6 +526,71 @@
       setTimeout(() => void emitWatchState(true), 400);
     }
 
+    async function handleInstantSession(data) {
+      const text = String(data.text || '').trim();
+      if (!text) {
+        send('instantSessionResult', { ok: false, error: 'Empty prompt' });
+        return;
+      }
+      try {
+        const [settings, installations] = await Promise.all([
+          fetchJsonSafe('/api/settings'),
+          fetchJsonSafe('/api/agent-controller/installations'),
+        ]);
+        const startDir = String(
+          settings?.defaultAgentStartDir || settings?.defaultWorkingDirectory || '',
+        ).trim();
+        const installedList = Array.isArray(installations) ? installations : [];
+        const preferred =
+          installedList.find(i => /codex/i.test(String(i?.profile || ''))) ||
+          installedList.find(i => /antigravity|claude|gemini/i.test(String(i?.profile || ''))) ||
+          installedList[0];
+        const profile = String(preferred?.profile || 'codex');
+
+        const bootBody = {
+          appServerControlOnly: true,
+          agentControlled: true,
+          injectGuidance: true,
+          profile,
+        };
+        if (startDir) bootBody.workingDirectory = startDir;
+
+        const bootRes = await fetch('/api/workers/bootstrap', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bootBody),
+        });
+        if (!bootRes.ok) {
+          send('instantSessionResult', { ok: false, error: `Bootstrap HTTP ${bootRes.status}` });
+          return;
+        }
+        const bootJson = await bootRes.json().catch(() => null);
+        const sessionId = String(
+          bootJson?.session?.id || bootJson?.sessionId || bootJson?.id || '',
+        ).trim();
+        if (!sessionId) {
+          send('instantSessionResult', { ok: false, error: 'Missing session ID' });
+          return;
+        }
+
+        const turnRes = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/agent-control/turn`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        send('instantSessionResult', {
+          ok: turnRes.ok,
+          sessionId,
+          error: turnRes.ok ? '' : `Turn HTTP ${turnRes.status}`,
+        });
+        setTimeout(() => void emitWatchState(true), 400);
+      } catch (err) {
+        send('instantSessionResult', { ok: false, error: String(err) });
+      }
+    }
+
     async function handleSendCtrlC(data) {
       const sessionId = String(data.sessionId || '').trim();
       if (!sessionId) return;
@@ -735,6 +800,8 @@
         void handleApprovalDecision(data);
       } else if (data.type === 'sendPrompt') {
         void handleSendPrompt(data);
+      } else if (data.type === 'instantSession') {
+        void handleInstantSession(data);
       } else if (data.type === 'sendCtrlC') {
         void handleSendCtrlC(data);
       } else if (data.type === 'interruptSession') {

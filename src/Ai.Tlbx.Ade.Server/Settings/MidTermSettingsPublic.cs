@@ -14,6 +14,7 @@ public sealed partial class MidTermSettingsPublic
     public int DefaultCols { get; set; } = 120;
     public int DefaultRows { get; set; } = 30;
     public string DefaultWorkingDirectory { get; set; } = "";
+    public string DefaultAgentStartDir { get; set; } = "";
     public string TerminalEnvironmentVariables { get; set; } = "";
     public bool CodexYoloDefault { get; set; } = false;
     public string CodexDefaultAppServerControlModel { get; set; } = "";

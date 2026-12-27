@@ -15,11 +15,13 @@ internal object WearPhoneClient {
     const val PATH_VOICE_CHANNEL = "/tlbx/voice/audio"
     const val PATH_RECORDING_PREFIX = "/tlbx/recording/"
     const val PATH_RES_SESSION_HISTORY = "/tlbx/res/session_history"
+    const val PATH_RES_INSTANT_SESSION = "/tlbx/res/instant_session"
     const val PATH_ACK_RECORDING = "/tlbx/ack/recording"
 
     private const val PATH_CMD_REFRESH = "/tlbx/cmd/refresh"
     private const val PATH_CMD_APPROVAL = "/tlbx/cmd/approval"
     private const val PATH_CMD_SEND_PROMPT = "/tlbx/cmd/send_prompt"
+    private const val PATH_CMD_INSTANT_SESSION = "/tlbx/cmd/instant_session"
     private const val PATH_CMD_CTRL_C = "/tlbx/cmd/ctrl_c"
     private const val PATH_CMD_INTERRUPT = "/tlbx/cmd/interrupt"
     private const val PATH_CMD_SESSION_HISTORY = "/tlbx/cmd/session_history"
@@ -84,6 +86,17 @@ internal object WearPhoneClient {
             .put("text", text)
             .toString()
         sendCommand(context, PATH_CMD_SEND_PROMPT, payload, onResult)
+    }
+
+    fun createInstantSession(
+        context: Context,
+        text: String,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
+        val payload = JSONObject()
+            .put("text", text)
+            .toString()
+        sendCommand(context, PATH_CMD_INSTANT_SESSION, payload, onResult)
     }
 
     fun sendInterrupt(
@@ -155,6 +168,9 @@ internal class WearDataListenerService : WearableListenerService() {
                     if (!json.isNullOrBlank()) {
                         WearStateStore.saveAndBroadcast(applicationContext, json)
                     }
+                    if (WearRecordingStore.pendingCount(applicationContext) > 0) {
+                        WearRecordingStore.uploadPendingAsync(applicationContext)
+                    }
                 }
             }
         } finally {
@@ -167,6 +183,10 @@ internal class WearDataListenerService : WearableListenerService() {
             WearPhoneClient.PATH_RES_SESSION_HISTORY -> {
                 val json = messageEvent.data.toString(Charsets.UTF_8)
                 WearStateStore.updateSessionHistory(json)
+            }
+            WearPhoneClient.PATH_RES_INSTANT_SESSION -> {
+                val json = messageEvent.data.toString(Charsets.UTF_8)
+                WearStateStore.notifyInstantSessionResult(json)
             }
             WearPhoneClient.PATH_ACK_RECORDING -> {
                 val id = messageEvent.data.toString(Charsets.UTF_8).trim()

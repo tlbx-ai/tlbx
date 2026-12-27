@@ -69,6 +69,7 @@ public sealed partial class MidTermSettingsPublic
             DefaultCols = settings.DefaultCols,
             DefaultRows = settings.DefaultRows,
             DefaultWorkingDirectory = settings.DefaultWorkingDirectory,
+            DefaultAgentStartDir = settings.DefaultAgentStartDir,
             TerminalEnvironmentVariables = settings.TerminalEnvironmentVariables,
             CodexYoloDefault = settings.CodexYoloDefault,
             CodexDefaultAppServerControlModel = settings.CodexDefaultAppServerControlModel,
@@ -175,6 +176,7 @@ public sealed partial class MidTermSettingsPublic
         settings.DefaultCols = DefaultCols;
         settings.DefaultRows = DefaultRows;
         settings.DefaultWorkingDirectory = DefaultWorkingDirectory;
+        settings.DefaultAgentStartDir = DefaultAgentStartDir?.Trim() ?? string.Empty;
         settings.TerminalEnvironmentVariables = TerminalEnvironmentVariables ?? string.Empty;
         settings.CodexYoloDefault = CodexYoloDefault;
         settings.CodexDefaultAppServerControlModel = CodexDefaultAppServerControlModel?.Trim() ?? string.Empty;

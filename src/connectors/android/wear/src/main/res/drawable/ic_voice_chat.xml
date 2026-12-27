@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Primary left/upper speech bubble (outgoing) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,4.5C4,3.4 4.9,2.5 6,2.5H14.5C15.6,2.5 16.5,3.4 16.5,4.5V10.5C16.5,11.6 15.6,12.5 14.5,12.5H8.6L5.1,15.3C4.6,15.7 4,15.3 4,14.7V4.5Z" />
+    <!-- Secondary right/lower speech bubble (incoming reply) -->
+    <path
+        android:fillColor="#FF000000"
+        android:fillAlpha="0"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M18.2,9.2H18.5C19.6,9.2 20.5,10.1 20.5,11.2V19.6C20.5,20.2 19.9,20.5 19.4,20.1L16.3,17.7H10.5C9.4,17.7 8.5,16.8 8.5,15.7V14.4" />
+</vector>
