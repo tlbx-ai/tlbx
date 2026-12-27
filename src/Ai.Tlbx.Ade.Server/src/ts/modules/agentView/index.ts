@@ -1578,7 +1578,11 @@ async function requestHistoryNavigatorWindow(
     return;
   }
 
-  if (state.refreshInFlight || state.historyPendingViewportSnapshot) {
+  if (
+    state.refreshInFlight ||
+    state.historyPendingViewportSnapshot ||
+    state.historyViewportCommitPending
+  ) {
     queueHistoryNavigatorRequest(state, clampedTargetIndex, kind);
     return;
   }
@@ -1636,14 +1640,23 @@ async function fetchNavigatorWindow(
     );
   } finally {
     if (kind === 'hydrate') settleHistoryNavigation(state, generation, clampedTargetIndex, applied);
+    if (applied) {
+      state.historyViewportSyncPending = false;
+      state.historyViewportSyncQueuedDuringRefresh = false;
+      renderCurrentAgentView(sessionId, { immediate: kind === 'preview' });
+    }
     finishHistoryRefresh(sessionId, state);
   }
-  if (applied) renderCurrentAgentView(sessionId, { immediate: kind === 'preview' });
 }
 
 function finishHistoryRefresh(sessionId: string, state: SessionAppServerControlViewState): void {
   state.refreshInFlight = false;
-  if (viewStates.get(sessionId) !== state || state.historyPendingViewportSnapshot) return;
+  if (
+    viewStates.get(sessionId) !== state ||
+    state.historyPendingViewportSnapshot ||
+    state.historyViewportCommitPending
+  )
+    return;
   flushHistoryRequests(sessionId, state);
 }
 
@@ -2545,15 +2558,28 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
       }
 
       current.lastLiveUpdateAtMs = Date.now();
+      const shouldPreserveBrowseAnchor =
+        !current.historyAutoScrollPinned &&
+        current.historyPendingJumpTargetIndex === null &&
+        isAppServerControlViewVisible(sessionId);
+      if (shouldPreserveBrowseAnchor) {
+        historyRender.captureHistoryViewportAnchor(current);
+      }
       const isNewerSequence = snapshot.latestSequence > (current.snapshot?.latestSequence ?? -1);
       const applied = applyFetchedAppServerControlHistoryWindow(sessionId, current, snapshot, {
         requireRevisionMatch: !isNewerSequence,
       });
       if (applied) {
         current.needsForegroundRefresh = false;
+        if (shouldPreserveBrowseAnchor && current.pendingHistoryPrependAnchor) {
+          setHistoryScrollMode(current, 'restore-anchor');
+          current.historyNavigatorMode = 'browse';
+        }
         syncAppServerControlTurnExecutionState(sessionId, snapshot.currentTurn);
         traceAppServerControlHistoryFetch(sessionId, snapshot, 'stream-window');
         renderCurrentAgentView(sessionId);
+      } else if (shouldPreserveBrowseAnchor) {
+        current.pendingHistoryPrependAnchor = null;
       }
       return applied;
     },
@@ -2662,6 +2688,17 @@ function pauseAppServerControlRendering(state: SessionAppServerControlViewState)
 }
 
 function releaseHiddenAppServerControlRenderState(state: SessionAppServerControlViewState): void {
+  const preservedAnchor = !state.historyAutoScrollPinned
+    ? (state.pendingHistoryLayoutAnchor ??
+      state.pendingHistoryPrependAnchor ??
+      (state.historyReaderAnchor
+        ? {
+            entryId: state.historyReaderAnchor.entryId,
+            topOffsetPx: state.historyReaderAnchor.topOffsetPx,
+            absoluteIndex: state.historyReaderAnchor.absoluteIndex,
+          }
+        : historyRender.readHistoryReaderAnchor(state)))
+    : null;
   pauseAppServerControlRendering(state);
   delete state.historyLastRenderedSequence;
   state.historyViewportSize = null;
@@ -2681,7 +2718,7 @@ function releaseHiddenAppServerControlRenderState(state: SessionAppServerControl
   state.historyTrailingPlaceholders = [];
   state.historyLastVoidSyncScrollTop = null;
   state.pendingHistoryPrependAnchor = null;
-  state.pendingHistoryLayoutAnchor = null;
+  state.pendingHistoryLayoutAnchor = preservedAnchor;
   state.historyReaderAnchor = null;
   state.historyReaderResizeMeasurementPending = false;
   state.historyNavigatorDragMapping = null;
@@ -2808,6 +2845,36 @@ function handleBusyStreamStale(sessionId: string): void {
     });
 }
 
+function applyRefreshedAppServerControlSnapshot(
+  sessionId: string,
+  state: SessionAppServerControlViewState,
+  nextSnapshot: AppServerControlHistorySnapshot,
+  fetchLatestWindow: boolean,
+): void {
+  if (!state.historyAutoScrollPinned) {
+    if (state.historyPendingJumpTargetIndex === null) {
+      historyRender.captureHistoryViewportAnchor(state);
+    }
+    const anchorIndex = state.pendingHistoryPrependAnchor?.absoluteIndex;
+    if (fetchLatestWindow && !windowKeepsReader(state, nextSnapshot, anchorIndex)) {
+      state.pendingHistoryPrependAnchor = null;
+      state.historyViewportSyncPending = true;
+      return;
+    }
+  }
+  if (applyFetchedAppServerControlHistoryWindow(sessionId, state, nextSnapshot)) {
+    state.lastLiveUpdateAtMs = Date.now();
+    state.needsForegroundRefresh = false;
+    if (!state.historyAutoScrollPinned && state.pendingHistoryPrependAnchor) {
+      setHistoryScrollMode(state, 'restore-anchor');
+      state.historyNavigatorMode = 'browse';
+    }
+    renderCurrentAgentView(sessionId);
+  } else if (!state.historyAutoScrollPinned) {
+    state.pendingHistoryPrependAnchor = null;
+  }
+}
+
 async function refreshAppServerControlSnapshot(
   sessionId: string,
   options: { latestWindow?: boolean } = {},
@@ -2820,16 +2887,17 @@ async function refreshAppServerControlSnapshot(
 
   state.refreshInFlight = true;
   const windowRevision = issueHistoryWindowRevision(sessionId, state);
+  const fetchLatestWindow = options.latestWindow === true && state.historyAutoScrollPinned;
   try {
     const desiredLatestWindowCount = resolveAppServerControlHistoryWindowTargetCount(
       state.historyViewport,
       Math.max(APP_SERVER_CONTROL_HISTORY_WINDOW_SIZE, state.historyWindowCount),
       state.historyObservedHeights.values(),
     );
-    if (options.latestWindow) {
+    if (fetchLatestWindow) {
       state.historyWindowTargetCount = desiredLatestWindowCount;
     }
-    const nextSnapshot = options.latestWindow
+    const nextSnapshot = fetchLatestWindow
       ? await requestAppServerControlHistoryWindow(
           sessionId,
           state,
@@ -2847,13 +2915,10 @@ async function refreshAppServerControlSnapshot(
     traceAppServerControlHistoryFetch(
       sessionId,
       nextSnapshot,
-      options.latestWindow ? 'latest' : 'refresh',
+      fetchLatestWindow ? 'latest' : 'refresh',
     );
-    if (applyFetchedAppServerControlHistoryWindow(sessionId, state, nextSnapshot)) {
-      state.lastLiveUpdateAtMs = Date.now();
-      state.needsForegroundRefresh = false;
-      renderCurrentAgentView(sessionId);
-    }
+    if (viewStates.get(sessionId) !== state) return;
+    applyRefreshedAppServerControlSnapshot(sessionId, state, nextSnapshot, fetchLatestWindow);
   } catch (error) {
     if (state.historyWindowRevision !== windowRevision) return;
     log.warn(
@@ -3038,7 +3103,12 @@ async function syncHistoryWindowToViewport(
   state: SessionAppServerControlViewState,
   forceRequest = false,
 ): Promise<void> {
-  if (state.refreshInFlight || state.historyPendingViewportSnapshot || !state.snapshot) {
+  if (
+    state.refreshInFlight ||
+    state.historyPendingViewportSnapshot ||
+    state.historyViewportCommitPending ||
+    !state.snapshot
+  ) {
     state.historyViewportSyncPending = true;
     state.historyViewportSyncForcePending ||= forceRequest;
     return;
@@ -3096,6 +3166,7 @@ async function fillHistoryViewportIfNeeded(
     viewStates.get(sessionId) !== state ||
     state.refreshInFlight ||
     state.historyPendingViewportSnapshot ||
+    state.historyViewportCommitPending ||
     state.debugScenarioActive ||
     !isAppServerControlViewVisible(sessionId)
   ) {
@@ -3201,10 +3272,13 @@ function commitAgentViewRender(sessionId: string, force = false): void {
     suspendHistoryViewport(state);
     return;
   }
+  const hadPendingViewportSnapshot = Boolean(
+    state.historyPendingViewportSnapshot || state.historyViewportCommitPending,
+  );
   try {
     renderVisibleAgentView(sessionId, state, force);
   } finally {
-    completePendingHistoryViewportCommit(sessionId, state);
+    completePendingHistoryViewportCommit(sessionId, state, hadPendingViewportSnapshot);
   }
 }
 
@@ -3271,6 +3345,8 @@ function acceptPendingHistoryViewportSnapshot(
 ): void {
   const pendingWindow = state.historyPendingViewportSnapshot;
   if (!pendingWindow) return;
+  state.historyPendingViewportSnapshot = null;
+  state.historyViewportCommitPending = false;
   // A previous browse request can finish after the reader reached live.
   if (state.historyAutoScrollPinned && pendingWindow.hasNewerHistory) return;
   if (Date.now() - state.historyLastUserScrollIntentAt > USER_HISTORY_SCROLL_INTENT_WINDOW_MS)
@@ -3288,6 +3364,7 @@ function acceptPendingHistoryViewportSnapshot(
     state.pendingHistoryPrependAnchor = null;
     return;
   }
+  state.historyViewportCommitPending = true;
   if (anchorIndex != null && !state.historyAutoScrollPinned) {
     setHistoryScrollMode(state, 'restore-anchor');
     state.historyNavigatorMode = 'browse';
@@ -3297,13 +3374,11 @@ function acceptPendingHistoryViewportSnapshot(
 function completePendingHistoryViewportCommit(
   sessionId: string,
   state: SessionAppServerControlViewState,
+  hadPendingViewportSnapshot: boolean,
 ): void {
-  if (
-    state.historyPendingViewportSnapshot ||
-    state.historyViewportSyncPending ||
-    state.historyNavigatorQueuedRequestKind ||
-    state.historyViewportSyncQueuedDuringRefresh
-  ) {
+  const committed = state.historyViewportCommitPending === true;
+  state.historyViewportCommitPending = false;
+  if (hadPendingViewportSnapshot || committed) {
     state.historyPendingViewportSnapshot = null;
     flushHistoryRequests(sessionId, state);
   }

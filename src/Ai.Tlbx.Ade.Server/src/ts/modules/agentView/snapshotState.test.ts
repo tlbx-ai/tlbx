@@ -7,6 +7,8 @@ import type {
 import {
   applyCanonicalAppServerControlDelta,
   filterHiddenBackgroundDelta,
+  mergeHistorySlice,
+  mergeLiveTailMetadataIntoHistoricalWindow,
   stripHeavyToolPayloadsFromSnapshot,
 } from './snapshotState';
 import type { SessionAppServerControlViewState } from './types';
@@ -526,5 +528,69 @@ describe('canonical history patch summary arrays', () => {
     );
     expect(snapshot.history.find((e) => e.entryId === 'tool-1')?.body).toBe('');
     expect(snapshot.streams.commandOutput).toBe('');
+  });
+
+  it('merges an older prepended slice while live streaming advances latestSequence on the tail', () => {
+    const state = createState();
+    const current = state.snapshot!;
+    current.latestSequence = 52;
+    current.historyCount = 200;
+    current.historyWindowStart = 100;
+    current.historyWindowEnd = 120;
+    current.hasOlderHistory = true;
+    current.hasNewerHistory = true;
+    current.currentTurn = { turnId: 'turn-live', state: 'running', stateLabel: 'Running' };
+    current.streams.assistantText = 'live streaming tail';
+    current.history = Array.from({ length: 20 }, (_, i) => ({
+      ...historyEntry(`row-${100 + i}`),
+      entryId: `entry-${100 + i}`,
+      order: 101 + i,
+      streaming: false,
+    }));
+
+    const incoming: AppServerControlHistorySnapshot = {
+      ...current,
+      latestSequence: 50,
+      historyCount: 199,
+      historyWindowStart: 80,
+      historyWindowEnd: 101,
+      hasOlderHistory: true,
+      hasNewerHistory: true,
+      currentTurn: { turnId: 'turn-live', state: 'starting', stateLabel: 'Starting' },
+      streams: { ...current.streams, assistantText: 'older tail' },
+      history: Array.from({ length: 21 }, (_, i) => ({
+        ...historyEntry(`row-${80 + i}`),
+        entryId: `entry-${80 + i}`,
+        order: 81 + i,
+        streaming: false,
+      })),
+    };
+
+    const merged = mergeHistorySlice(current, incoming, { startIndex: 80, count: 30 }, 800);
+    expect(merged).not.toBeNull();
+    expect(merged!.historyWindowStart).toBe(80);
+    expect(merged!.historyWindowEnd).toBe(110);
+    expect(merged!.latestSequence).toBe(52);
+    expect(merged!.historyCount).toBe(200);
+    expect(merged!.hasNewerHistory).toBe(true);
+    expect(merged!.currentTurn.state).toBe('running');
+    expect(merged!.streams.assistantText).toBe('live streaming tail');
+    expect(merged!.history[0]?.entryId).toBe('entry-80');
+    expect(merged!.history[29]?.entryId).toBe('entry-109');
+
+    // Boundary mismatch still rejects the merge so shifted indices force a full window read.
+    const mismatched = {
+      ...incoming,
+      history: incoming.history.map((row, idx) =>
+        idx === incoming.history.length - 1 ? { ...row, entryId: 'different-boundary' } : row,
+      ),
+    };
+    expect(mergeHistorySlice(current, mismatched, { startIndex: 80, count: 30 }, 800)).toBeNull();
+
+    const preserved = mergeLiveTailMetadataIntoHistoricalWindow(incoming, current);
+    expect(preserved.latestSequence).toBe(52);
+    expect(preserved.historyCount).toBe(200);
+    expect(preserved.hasNewerHistory).toBe(true);
+    expect(preserved.currentTurn.state).toBe('running');
   });
 });

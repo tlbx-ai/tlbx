@@ -314,6 +314,7 @@ export function suspendHistoryViewport(state: SessionAppServerControlViewState):
     state.historyViewportSyncPending = true;
     state.historyWindowOnlyRenderPending = false;
   }
+  state.historyViewportCommitPending = false;
   state.historyReaderResizeMeasurementPending = false;
 }
 
@@ -423,7 +424,19 @@ export function restorePendingHistoryAnchor(
     return false;
   }
   const node = state.historyRenderedNodes.get(anchor.entryId)?.node;
-  if (!node || !node.isConnected || typeof node.getBoundingClientRect !== 'function') return false;
+  if (!node || !node.isConnected || typeof node.getBoundingClientRect !== 'function') {
+    if (!state.historyEntries.some((entry) => entry.id === anchor.entryId)) {
+      state[key] = null;
+      if (
+        !state.pendingHistoryPrependAnchor &&
+        !state.pendingHistoryLayoutAnchor &&
+        !state.historyAutoScrollPinned
+      ) {
+        setHistoryScrollMode(state, 'browse');
+      }
+    }
+    return false;
+  }
 
   state[key] = null;
   if (key === 'pendingHistoryPrependAnchor') state.pendingHistoryLayoutAnchor = null;
@@ -1638,7 +1651,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     paddingTop: number,
   ) {
     if (
-      state?.historyPendingViewportSnapshot &&
+      state?.historyViewportCommitPending &&
       !state.historyAutoScrollPinned &&
       state.historyPendingJumpTargetIndex === null &&
       state.historyPendingWheelDeltaPx !== 0

@@ -3,7 +3,10 @@ import { createUsageHistoryLoader } from './sessionTools';
 import { openSessionAutomation } from './sessionAutomation';
 import { dismissBtwCard, submitBtwQuestion, showBtwError } from './btwOverlay';
 import { createHistoryFileReview } from './historyFileReview';
-import { beginHiddenHistoryRefresh } from './historyWindowState';
+import {
+  applyFetchedAppServerControlHistoryWindow,
+  beginHiddenHistoryRefresh,
+} from './historyWindowState';
 import type { SessionAppServerControlViewState } from './types';
 
 const api = vi.hoisted(() => ({
@@ -29,9 +32,15 @@ vi.mock('../fileViewer/documentApi', () => ({ readFileDocument: api.readFileDocu
 vi.mock('../fileViewer/rendering', () => ({ createLineNumberedViewer: api.viewer }));
 vi.mock('../git/gitApi', () => ({ fetchGitRepoRoots: async () => [] }));
 vi.mock('../git/gitDiffView', () => ({}));
-vi.mock('../appServerControl/input', () => ({}));
-vi.mock('../appServerControl/goals', () => ({}));
-vi.mock('../appServerControl/quickSettings', () => ({}));
+vi.mock('../appServerControl/input', () => ({
+  syncAppServerControlTurnExecutionState: vi.fn(),
+}));
+vi.mock('../appServerControl/goals', () => ({
+  syncAppServerControlGoal: vi.fn(),
+}));
+vi.mock('../appServerControl/quickSettings', () => ({
+  syncAppServerControlQuickSettingsFromHistory: vi.fn(),
+}));
 vi.mock('./historyProcessing', () => ({}));
 
 class Control extends EventTarget {
@@ -218,5 +227,83 @@ describe('session interactions', () => {
     expect(beginHiddenHistoryRefresh(state)).toBe(true);
     expect(state.refreshInFlight).toBe(true);
     expect(beginHiddenHistoryRefresh(state)).toBe(false);
+  });
+
+  it('accepts a matching-revision older browse window during streaming while rejecting stale revisions', () => {
+    const baseSnapshot = {
+      sessionId: 's',
+      provider: 'codex',
+      generatedAt: '2026-12-27T18:00:00Z',
+      latestSequence: 105,
+      historyCount: 500,
+      historyWindowStart: 420,
+      historyWindowEnd: 500,
+      hasOlderHistory: true,
+      hasNewerHistory: false,
+      session: { state: 'running', stateLabel: 'Running' },
+      thread: { threadId: 't1', state: 'ready', stateLabel: 'Ready' },
+      currentTurn: { turnId: 'turn-live', state: 'running', stateLabel: 'Running' },
+      quickSettings: { planMode: 'off', permissionMode: 'full-access' },
+      streams: {
+        assistantText: 'streaming tail',
+        reasoningText: '',
+        reasoningSummaryText: '',
+        planText: '',
+        commandOutput: '',
+        fileChangeOutput: '',
+        unifiedDiff: '',
+      },
+      history: [],
+      items: [],
+      requests: [],
+      notices: [],
+    };
+    const state = {
+      snapshot: structuredClone(baseSnapshot),
+      historyAutoScrollPinned: false,
+      historyWindowRevision: 'rev-1',
+      historyWindowStart: 420,
+      historyWindowCount: 80,
+      historyWindowTargetCount: 80,
+      streamConnected: true,
+      disconnectStream: null,
+    } as unknown as SessionAppServerControlViewState;
+
+    const olderWindow = {
+      ...structuredClone(baseSnapshot),
+      windowRevision: 'rev-1',
+      latestSequence: 103,
+      historyCount: 499,
+      historyWindowStart: 300,
+      historyWindowEnd: 420,
+      hasOlderHistory: true,
+      hasNewerHistory: true,
+      currentTurn: { turnId: 'turn-live', state: 'starting', stateLabel: 'Starting' },
+      streams: { ...baseSnapshot.streams, assistantText: 'older tail' },
+    };
+
+    expect(applyFetchedAppServerControlHistoryWindow('s', state, olderWindow)).toBe(true);
+    expect(state.snapshot?.historyWindowStart).toBe(300);
+    expect(state.snapshot?.historyWindowEnd).toBe(420);
+    expect(state.snapshot?.latestSequence).toBe(105);
+    expect(state.snapshot?.historyCount).toBe(500);
+    expect(state.snapshot?.hasNewerHistory).toBe(true);
+    expect(state.snapshot?.streams.assistantText).toBe('streaming tail');
+
+    // A stale revision or stale pinned live-edge window must still be rejected.
+    expect(
+      applyFetchedAppServerControlHistoryWindow('s', state, {
+        ...olderWindow,
+        windowRevision: 'rev-stale',
+      }),
+    ).toBe(false);
+    state.historyAutoScrollPinned = true;
+    expect(
+      applyFetchedAppServerControlHistoryWindow('s', state, {
+        ...olderWindow,
+        windowRevision: 'rev-1',
+        latestSequence: 102,
+      }),
+    ).toBe(false);
   });
 });
