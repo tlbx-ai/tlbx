@@ -58,6 +58,134 @@ export function collapseSnapshotToLatestWindow(
   retainWindowSummaries(snapshot);
 }
 
+const HEAVY_BACKGROUND_HISTORY_KINDS = new Set(['tool', 'diff', 'reasoning']);
+
+function isHeavyBackgroundKind(kind: string | null | undefined): boolean {
+  return HEAVY_BACKGROUND_HISTORY_KINDS.has((kind ?? '').toLowerCase());
+}
+
+function stripHeavyHistoryItem(item: AppServerControlHistoryItem): {
+  item: AppServerControlHistoryItem;
+  stripped: boolean;
+} {
+  if (!isHeavyBackgroundKind(item.kind)) return { item, stripped: false };
+  const hasBody = item.body.length > 0;
+  const hasEvidence = Boolean(
+    item.toolPresentation?.evidence || item.toolPresentation?.mcp?.parameters,
+  );
+  if (!hasBody && !hasEvidence) return { item, stripped: false };
+  return {
+    stripped: true,
+    item: {
+      ...item,
+      body: '',
+      toolPresentation: item.toolPresentation
+        ? {
+            ...item.toolPresentation,
+            evidence: null,
+            mcp: item.toolPresentation.mcp
+              ? { ...item.toolPresentation.mcp, parameters: null }
+              : null,
+            paths: [...item.toolPresentation.paths],
+          }
+        : null,
+    },
+  };
+}
+
+/**
+ * Strips bulky tool/diff/reasoning bodies from a hidden session's snapshot while
+ * preserving user & assistant conversation messages for instant tab switches.
+ */
+export function stripHeavyToolPayloadsFromSnapshot(
+  snapshot: AppServerControlHistorySnapshot,
+): boolean {
+  let stripped = false;
+  snapshot.history = snapshot.history.map((entry) => {
+    const res = stripHeavyHistoryItem(entry);
+    if (res.stripped) stripped = true;
+    return res.item;
+  });
+  snapshot.items = snapshot.items.map((item) => {
+    if (!item.detail) return item;
+    stripped = true;
+    return { ...item, detail: null };
+  });
+  if (
+    snapshot.streams.commandOutput ||
+    snapshot.streams.fileChangeOutput ||
+    snapshot.streams.unifiedDiff ||
+    snapshot.streams.reasoningText ||
+    snapshot.streams.reasoningSummaryText
+  ) {
+    stripped = true;
+    snapshot.streams = {
+      ...snapshot.streams,
+      commandOutput: '',
+      fileChangeOutput: '',
+      unifiedDiff: '',
+      reasoningText: '',
+      reasoningSummaryText: '',
+    };
+  }
+  return stripped;
+}
+
+/**
+ * Filters a live delta for a hidden session so user/assistant messages and requests
+ * continue updating in real time while heavy tool outputs/diffs are deferred until focus.
+ */
+export function filterHiddenBackgroundDelta(delta: AppServerControlHistoryDelta): {
+  delta: AppServerControlHistoryDelta;
+  strippedToolData: boolean;
+} {
+  let strippedToolData = false;
+  const historyUpserts = delta.historyUpserts.map((entry) => {
+    const res = stripHeavyHistoryItem(entry);
+    if (res.stripped) strippedToolData = true;
+    return res.item;
+  });
+  const historyTextDeltas = (delta.historyTextDeltas ?? []).filter((chunk) => {
+    if (isHeavyBackgroundKind(chunk.kind)) {
+      strippedToolData = true;
+      return false;
+    }
+    return true;
+  });
+  const itemUpserts = delta.itemUpserts.map((item) => {
+    if (!item.detail) return item;
+    strippedToolData = true;
+    return { ...item, detail: null };
+  });
+  const hasHeavyStreams = Boolean(
+    delta.streams.commandOutput ||
+    delta.streams.fileChangeOutput ||
+    delta.streams.unifiedDiff ||
+    delta.streams.reasoningText ||
+    delta.streams.reasoningSummaryText,
+  );
+  if (hasHeavyStreams) strippedToolData = true;
+  return {
+    strippedToolData,
+    delta: {
+      ...delta,
+      historyUpserts,
+      historyTextDeltas,
+      itemUpserts,
+      streams: hasHeavyStreams
+        ? {
+            ...delta.streams,
+            commandOutput: '',
+            fileChangeOutput: '',
+            unifiedDiff: '',
+            reasoningText: '',
+            reasoningSummaryText: '',
+          }
+        : delta.streams,
+    },
+  };
+}
+
 export function applyCanonicalAppServerControlDelta(
   state: SessionAppServerControlViewState,
   delta: AppServerControlHistoryDelta,

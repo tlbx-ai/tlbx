@@ -1,16 +1,37 @@
 import { decodeNativeHistory } from './nativeHistory';
 
+const WORKER_IDLE_TERMINATE_MS = 30_000;
+
 /** One worker per ordered history socket; binary buffers transfer without copying. */
 export class NativeHistoryDecoder {
   private worker: Worker | null = null;
+  private idleTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
   private nextId = 0;
   private readonly pending = new Map<
     number,
     { resolve(value: unknown): void; reject(error: Error): void }
   >();
 
-  constructor() {
-    if (typeof Worker === 'undefined') return;
+  private clearIdleTimer(): void {
+    if (this.idleTimer !== null) {
+      globalThis.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  private scheduleIdleTerminate(): void {
+    this.clearIdleTimer();
+    if (!this.worker || this.pending.size > 0) return;
+    this.idleTimer = globalThis.setTimeout(() => {
+      this.idleTimer = null;
+      if (this.pending.size > 0) return;
+      this.worker?.terminate();
+      this.worker = null;
+    }, WORKER_IDLE_TERMINATE_MS);
+  }
+
+  private ensureWorker(): Worker | null {
+    if (this.worker || typeof Worker === 'undefined') return this.worker;
     const source = `const decode = ${decodeNativeHistory.toString()};
       self.onmessage = ({data}) => {
         try { self.postMessage({id:data.id, value:decode(data.packet)}); }
@@ -26,6 +47,7 @@ export class NativeHistoryDecoder {
         this.pending.delete(event.data.id);
         if (event.data.error) result?.reject(new Error(event.data.error));
         else result?.resolve(event.data.value);
+        this.scheduleIdleTerminate();
       };
       this.worker.onerror = () => {
         this.dispose();
@@ -33,10 +55,12 @@ export class NativeHistoryDecoder {
     } finally {
       URL.revokeObjectURL(url);
     }
+    return this.worker;
   }
 
   decode(packet: ArrayBuffer): Promise<unknown> {
-    const worker = this.worker;
+    this.clearIdleTimer();
+    const worker = this.ensureWorker();
     if (!worker) return Promise.resolve(decodeNativeHistory(packet));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
@@ -46,6 +70,7 @@ export class NativeHistoryDecoder {
   }
 
   dispose(): void {
+    this.clearIdleTimer();
     this.worker?.terminate();
     this.worker = null;
     for (const request of this.pending.values())

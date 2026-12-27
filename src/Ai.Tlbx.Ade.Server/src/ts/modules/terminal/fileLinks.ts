@@ -153,8 +153,24 @@ const pendingResolves = new Map<string, PendingResolve>();
 let registerFilePathsFn: RegisterFilePathsFn | null = null;
 let registerFilePathsPromise: Promise<RegisterFilePathsFn> | null = null;
 let pathScanWorker: Worker | null | undefined;
+let pathScanWorkerIdleTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+const PATH_SCAN_WORKER_IDLE_MS = 30_000;
 let pathScanWorkerRequestId = 0;
 const pendingPathScanWorkerSessions = new Map<number, string>();
+
+function schedulePathScanWorkerIdleTerminate(): void {
+  if (pathScanWorkerIdleTimer !== null) {
+    globalThis.clearTimeout(pathScanWorkerIdleTimer);
+    pathScanWorkerIdleTimer = null;
+  }
+  if (!pathScanWorker || pendingPathScanWorkerSessions.size > 0) return;
+  pathScanWorkerIdleTimer = globalThis.setTimeout(() => {
+    pathScanWorkerIdleTimer = null;
+    if (pendingPathScanWorkerSessions.size > 0) return;
+    pathScanWorker?.terminate();
+    pathScanWorker = undefined;
+  }, PATH_SCAN_WORKER_IDLE_MS);
+}
 
 // ===========================================================================
 // Toast Notification
@@ -305,6 +321,7 @@ function getOrCreatePathScanWorker(): Worker | null {
       const { id, candidates } = event.data;
       const sessionId = pendingPathScanWorkerSessions.get(id);
       pendingPathScanWorkerSessions.delete(id);
+      schedulePathScanWorkerIdleTerminate();
       if (!sessionId) {
         return;
       }

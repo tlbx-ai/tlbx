@@ -91,6 +91,8 @@ let previewTabSelectHandler: ((previewName: string) => void) | null = null;
 let previewTabCloseHandler: ((previewName: string) => void) | null = null;
 let activeFrameKey: string | null = null;
 const previewFrames = new Map<string, HTMLIFrameElement>();
+const hiddenPreviewUnloadTimers = new Map<string, number>();
+const HIDDEN_PREVIEW_IDLE_UNLOAD_MS = 180_000;
 const visibilityRefreshRevision = new WeakMap<HTMLIFrameElement, number>();
 const responsiveFrameByFrame = new Map<string, boolean>();
 let statusRefreshTimer: number | null = null;
@@ -209,6 +211,10 @@ export function initWebPanel(): void {
   window.addEventListener('message', (e: MessageEvent<unknown>) => {
     const frame = findPreviewIframeByWindow(e.source);
     if (!frame) return;
+    const frameKey = frame.dataset.previewFrameKey;
+    if (frameKey && frame.classList.contains('hidden')) {
+      scheduleHiddenPreviewUnload(frameKey);
+    }
 
     const data = e.data as { type?: string } | null;
     if (!data || typeof data.type !== 'string') {
@@ -542,13 +548,33 @@ function ensurePreviewIframe(sessionId: string, previewName: string): HTMLIFrame
   return previewFrames.get(frameKey) ?? createPreviewIframe(frameKey);
 }
 
+function cancelHiddenPreviewUnload(frameKey: string): void {
+  const timer = hiddenPreviewUnloadTimers.get(frameKey);
+  if (timer === undefined) return;
+  window.clearTimeout(timer);
+  hiddenPreviewUnloadTimers.delete(frameKey);
+}
+
+function scheduleHiddenPreviewUnload(frameKey: string): void {
+  cancelHiddenPreviewUnload(frameKey);
+  hiddenPreviewUnloadTimers.set(
+    frameKey,
+    window.setTimeout(() => {
+      hiddenPreviewUnloadTimers.delete(frameKey);
+      const frame = previewFrames.get(frameKey);
+      if (frame && activeFrameKey !== frameKey && frame.classList.contains('hidden')) {
+        destroyPreviewFrameByKey(frameKey, frame);
+      }
+    }, HIDDEN_PREVIEW_IDLE_UNLOAD_MS),
+  );
+}
+
 function destroyPreviewFrameByKey(
   frameKey: string,
   frame: HTMLIFrameElement | null = previewFrames.get(frameKey) ?? null,
 ): void {
-  if (!frame) {
-    return;
-  }
+  cancelHiddenPreviewUnload(frameKey);
+  if (!frame) return;
 
   frame.name = '';
   frame.src = 'about:blank';
@@ -628,7 +654,10 @@ function setVisiblePreviewFrame(frameKey: string | null): void {
     frame.setAttribute('aria-hidden', isActive ? 'false' : 'true');
     frame.tabIndex = isActive ? 0 : -1;
     if (isActive) {
+      cancelHiddenPreviewUnload(key);
       applyStoredViewportToFrame(frame);
+    } else {
+      scheduleHiddenPreviewUnload(key);
     }
     refreshPreviewBridgeVisibility(frame, isActive);
   }
@@ -1022,13 +1051,7 @@ export function unloadIframe(sessionId?: string | null, previewName?: string | n
   }
 
   const frame = previewFrames.get(frameKey);
-  if (frame) {
-    frame.name = '';
-    frame.src = 'about:blank';
-    frame.classList.add('hidden');
-    frame.removeAttribute(PREVIEW_LOAD_TOKEN_ATTRIBUTE);
-  }
-
+  if (frame) destroyPreviewFrameByKey(frameKey, frame);
   if (activeFrameKey === frameKey) {
     activeFrameKey = null;
     loadedUrl = null;
@@ -1294,19 +1317,15 @@ function isWebPreviewDockVisible(): boolean {
 }
 
 function syncStatusRefreshTimer(): void {
-  const shouldRun = isWebPreviewDockVisible() && Boolean($webPreviewUrl.get());
-  if (!shouldRun) {
-    if (statusRefreshTimer !== null) {
-      window.clearInterval(statusRefreshTimer);
-      statusRefreshTimer = null;
-    }
+  if (!isWebPreviewDockVisible() || !$webPreviewUrl.get()) {
+    if (statusRefreshTimer !== null) window.clearInterval(statusRefreshTimer);
+    statusRefreshTimer = null;
     return;
   }
-  if (statusRefreshTimer === null) {
-    statusRefreshTimer = window.setInterval(() => {
-      void refreshBrowserPreviewStatus();
-    }, STATUS_REFRESH_INTERVAL_MS);
-  }
+  statusRefreshTimer ??= window.setInterval(
+    () => void refreshBrowserPreviewStatus(),
+    STATUS_REFRESH_INTERVAL_MS,
+  );
 }
 
 function hideStatusIndicator(): void {
