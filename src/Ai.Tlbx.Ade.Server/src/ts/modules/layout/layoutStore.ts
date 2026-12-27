@@ -407,6 +407,7 @@ const LAYOUT_SYNC_ENDPOINT = '/api/layout';
 const EMPTY_LAYOUT_SNAPSHOT_KEY = JSON.stringify({ root: null, focusedSessionId: null });
 let lastServerSnapshotKey = EMPTY_LAYOUT_SNAPSHOT_KEY;
 let lastServerRevision = 0;
+let syncRetryDelay = 500;
 let pendingSnapshotKey: string | null = null;
 let persistenceReady = false;
 let syncInFlight = false;
@@ -676,6 +677,7 @@ function syncLayoutToServer(): void {
         pendingSnapshotKey = null;
       }
       applyServerLayoutState(serverSnapshot);
+      if (pendingSnapshotKey === null) syncRetryDelay = 500;
 
       shouldResyncImmediately =
         pendingSnapshotKey !== null &&
@@ -683,14 +685,14 @@ function syncLayoutToServer(): void {
         (lastServerRevision > (snapshot.revision ?? 0) || pendingSnapshotKey !== snapshotKey);
     })
     .catch(() => {
-      // Keep the pending snapshot marker so a later local change can retry it.
-      pendingSnapshotKey = serializeLayoutSnapshot(getCurrentLayoutSnapshot());
+      if (pendingSnapshotKey !== null) shouldResyncImmediately = pendingSnapshotKey !== snapshotKey;
     })
     .finally(() => {
       syncInFlight = false;
 
-      if (shouldResyncImmediately) {
-        scheduleLayoutSync(0);
+      if (pendingSnapshotKey !== null) {
+        scheduleLayoutSync(shouldResyncImmediately ? 0 : syncRetryDelay);
+        if (!shouldResyncImmediately) syncRetryDelay = Math.min(syncRetryDelay * 2, 30000);
       }
     });
 }

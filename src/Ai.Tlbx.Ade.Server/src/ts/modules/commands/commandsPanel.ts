@@ -23,13 +23,16 @@ import {
 import { createCommandForm, type ScriptFormData } from './commandForm';
 import { showOutputOverlay, closeOverlay } from './outputPanel';
 
+interface CommandFormState {
+  filename: string | null;
+  slot: HTMLElement | null;
+}
 interface CommandsPanelState {
   sessionId: string;
   container: HTMLElement;
   scripts: ScriptDefinition[];
-  showForm: boolean;
-  editingFilename: string | null;
-  eventsBound: boolean;
+  form: CommandFormState | null;
+  events: AbortController | null;
 }
 
 const panelStates = new Map<string, CommandsPanelState>();
@@ -39,9 +42,8 @@ export function createCommandsPanel(container: HTMLElement, sessionId: string): 
     sessionId,
     container,
     scripts: [],
-    showForm: false,
-    editingFilename: null,
-    eventsBound: false,
+    form: null,
+    events: null,
   };
   panelStates.set(sessionId, state);
   renderPanel(state);
@@ -59,6 +61,7 @@ export async function refreshCommandsPanel(sessionId: string): Promise<void> {
 }
 
 export function destroyCommandsPanel(sessionId: string): void {
+  panelStates.get(sessionId)?.events?.abort();
   panelStates.delete(sessionId);
 }
 
@@ -75,7 +78,9 @@ export function handleHiddenSessionClosed(hiddenSessionId: string): void {
 }
 
 function renderPanel(state: CommandsPanelState): void {
-  const { container, scripts, showForm, editingFilename } = state;
+  const { container, scripts, form } = state;
+  const showForm = form?.filename === null;
+  const editingFilename = form?.filename;
 
   let html = '<div class="commands-panel">';
 
@@ -122,6 +127,13 @@ function renderPanel(state: CommandsPanelState): void {
 
   html += '</div>';
   container.innerHTML = html;
+  if (form?.slot) {
+    const placeholder = container.querySelector(
+      showForm ? '.command-create-slot' : '.command-edit-slot',
+    );
+    if (placeholder) placeholder.replaceWith(form.slot);
+    else state.form = null;
+  }
   ensureEventsBound(state);
 }
 
@@ -135,12 +147,15 @@ export async function renderCommandsPanelInto(
       sessionId,
       container,
       scripts: [],
-      showForm: false,
-      editingFilename: null,
-      eventsBound: false,
+      form: null,
+      events: null,
     };
     panelStates.set(sessionId, state);
   } else {
+    if (state.container !== container) {
+      state.events?.abort();
+      state.events = null;
+    }
     state.container = container;
   }
 
@@ -152,42 +167,46 @@ export async function renderCommandsPanelInto(
 }
 
 function ensureEventsBound(state: CommandsPanelState): void {
-  if (state.eventsBound) return;
-  state.eventsBound = true;
+  if (state.events) return;
+  state.events = new AbortController();
 
-  state.container.addEventListener('click', (event) => {
-    const target = event.target as HTMLElement | null;
-    if (!target) return;
+  state.container.addEventListener(
+    'click',
+    (event) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
 
-    const button = target.closest<HTMLButtonElement>('button');
-    if (!button) return;
+      const button = target.closest<HTMLButtonElement>('button');
+      if (!button) return;
 
-    const filename = button.dataset.filename;
+      const filename = button.dataset.filename;
 
-    if (button.classList.contains('command-run-btn') && filename) {
-      void handleRunClick(state, filename);
-      return;
-    }
+      if (button.classList.contains('command-run-btn') && filename) {
+        void handleRunClick(state, filename);
+        return;
+      }
 
-    if (button.classList.contains('command-stop-btn') && filename) {
-      void handleStopClick(state, filename);
-      return;
-    }
+      if (button.classList.contains('command-stop-btn') && filename) {
+        void handleStopClick(state, filename);
+        return;
+      }
 
-    if (button.classList.contains('command-edit-btn') && filename) {
-      handleEditClick(state, filename);
-      return;
-    }
+      if (button.classList.contains('command-edit-btn') && filename) {
+        handleEditClick(state, filename);
+        return;
+      }
 
-    if (button.classList.contains('command-delete-btn') && filename) {
-      void handleDeleteClick(state, filename);
-      return;
-    }
+      if (button.classList.contains('command-delete-btn') && filename) {
+        void handleDeleteClick(state, filename);
+        return;
+      }
 
-    if (button.classList.contains('command-add-btn')) {
-      handleAddClick(state);
-    }
-  });
+      if (button.classList.contains('command-add-btn')) {
+        handleAddClick(state);
+      }
+    },
+    { signal: state.events.signal },
+  );
 }
 
 function getScriptByFilename(
@@ -218,14 +237,18 @@ async function handleStopClick(state: CommandsPanelState, filename: string): Pro
 }
 
 function handleEditClick(state: CommandsPanelState, filename: string): void {
-  state.editingFilename = filename;
+  if (state.form?.filename === filename) return;
+  const form: CommandFormState = { filename, slot: null };
+  state.form = form;
   renderPanel(state);
 
-  const slot = state.container.querySelector<HTMLElement>(
-    `.command-edit-slot[data-filename="${filename}"]`,
-  );
+  const slot = state.container.querySelector<HTMLElement>('.command-edit-slot');
   const script = getScriptByFilename(state, filename);
-  if (!slot || !script) return;
+  if (!slot || !script) {
+    state.form = null;
+    return;
+  }
+  form.slot = slot;
 
   createCommandForm(
     slot,
@@ -233,12 +256,12 @@ function handleEditClick(state: CommandsPanelState, filename: string): void {
     (data: ScriptFormData) => {
       void (async () => {
         await updateScript(filename, state.sessionId, data.content);
-        state.editingFilename = null;
+        if (state.form === form) state.form = null;
         await refreshCommandsPanel(state.sessionId);
       })();
     },
     () => {
-      state.editingFilename = null;
+      if (state.form === form) state.form = null;
       renderPanel(state);
     },
   );
@@ -253,11 +276,17 @@ async function handleDeleteClick(state: CommandsPanelState, filename: string): P
 }
 
 function handleAddClick(state: CommandsPanelState): void {
-  state.showForm = true;
+  if (state.form?.filename === null) return;
+  const form: CommandFormState = { filename: null, slot: null };
+  state.form = form;
   renderPanel(state);
 
   const slot = state.container.querySelector<HTMLElement>('.command-create-slot');
-  if (!slot) return;
+  if (!slot) {
+    state.form = null;
+    return;
+  }
+  form.slot = slot;
 
   createCommandForm(
     slot,
@@ -265,12 +294,12 @@ function handleAddClick(state: CommandsPanelState): void {
     (data: ScriptFormData) => {
       void (async () => {
         await createScript(state.sessionId, data.name, data.extension, data.content);
-        state.showForm = false;
+        if (state.form === form) state.form = null;
         await refreshCommandsPanel(state.sessionId);
       })();
     },
     () => {
-      state.showForm = false;
+      if (state.form === form) state.form = null;
       renderPanel(state);
     },
   );

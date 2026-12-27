@@ -90,7 +90,17 @@ let posePopoverOpen = false;
 let displayedPose: SimulatorPose | undefined;
 let selectedSerial: string | null = null;
 let devices: AndroidDeviceInfo[] = [];
-let busy = false;
+let busy: AbortSignal | null = null;
+async function runDeviceOperation(operation: () => Promise<unknown>): Promise<void> {
+  if (busy) return;
+  const { signal } = requests;
+  busy = signal;
+  try {
+    await operation();
+  } finally {
+    if (busy === signal) busy = null;
+  }
+}
 let initialized = false;
 let videoStream: DeviceVideoStream | null = null;
 let iphoneControl: DeviceControlState | undefined;
@@ -298,7 +308,7 @@ function formatDeviceLabel(device: AndroidDeviceInfo, allDevices: AndroidDeviceI
   return parts.join(' ');
 }
 
-function renderDeviceSelect(): void {
+function renderDeviceSelect(restoring = false): void {
   const select = getSelectEl('android-device-select');
   if (!select) return;
 
@@ -308,12 +318,12 @@ function renderDeviceSelect(): void {
     opt.textContent = t('androidDevice.noDevices');
     select.replaceChildren(opt);
     select.title = '';
-    selectedSerial = null;
+    if (!restoring) selectedSerial = null;
     updateControls(getSelectedDevice());
     return;
   }
 
-  if (!selectedSerial || !devices.some((d) => d.serial === selectedSerial)) {
+  if (!restoring && (!selectedSerial || !devices.some((d) => d.serial === selectedSerial))) {
     const firstOnline = devices.find((d) => d.state === 'device') ?? devices[0];
     selectedSerial = firstOnline?.serial ?? null;
   }
@@ -786,11 +796,10 @@ async function changeSimulatorPower(
   dev: AndroidDeviceInfo,
   action: 'boot' | 'shutdown',
 ): Promise<void> {
-  if (busy || dev.platform !== 'ios' || !dev.isEmulator) return;
+  if (dev.platform !== 'ios' || !dev.isEmulator) return;
   setSimulatorPending(true);
   setControlsPopoverOpen(false);
   listRevision++;
-  busy = true;
   setStatusMessage(`${t(action === 'boot' ? 'androidDevice.boot' : 'androidDevice.shutdown')}…`);
   if (action === 'shutdown') {
     videoStream?.stop();
@@ -810,7 +819,6 @@ async function changeSimulatorPower(
     if (action === 'shutdown') syncLiveStream();
   } finally {
     if (!signal.aborted) {
-      busy = false;
       setSimulatorPending(false);
     }
   }
@@ -856,8 +864,7 @@ function updateScreenImage(serial: string, revision: number, width: number, heig
 
 async function captureFreshScreenshot(): Promise<void> {
   const dev = getSelectedDevice();
-  if (!dev || dev.state !== 'device' || busy) return;
-  busy = true;
+  if (!dev || dev.state !== 'device') return;
   const { signal } = requests;
   try {
     const info = await deviceRequest<AndroidScreenshotInfo>(
@@ -873,8 +880,6 @@ async function captureFreshScreenshot(): Promise<void> {
   } catch (error) {
     if (signal.aborted) return;
     setStatusMessage(String(error), true);
-  } finally {
-    if (!signal.aborted) busy = false;
   }
 }
 
@@ -920,8 +925,7 @@ async function recordClip(): Promise<void> {
   const dev = getSelectedDevice();
   const btn = getButtonEl('android-device-record-btn');
   const link = getAnchorEl('android-device-recording-link');
-  if (!dev || dev.state !== 'device' || busy) return;
-  busy = true;
+  if (!dev || dev.state !== 'device') return;
   if (btn) {
     btn.disabled = true;
     btn.textContent = t('androidDevice.recording');
@@ -949,7 +953,6 @@ async function recordClip(): Promise<void> {
     if (signal.aborted) return;
     setStatusMessage(String(error), true);
   } finally {
-    if (!signal.aborted) busy = false;
     if (!signal.aborted && btn) {
       btn.disabled = false;
       btn.textContent = t('androidDevice.record');
@@ -1021,7 +1024,7 @@ function resetDeviceTarget(): void {
   requests.abort();
   setSimulatorPending(false);
   requests = new AbortController();
-  busy = false;
+  busy = null;
   surface.cancel();
   videoStream?.stop();
   clearDevicePreview();
@@ -1059,8 +1062,8 @@ function switchDeviceSession(sessionId: string | null): void {
   owner = sessionId;
   const saved = sessionId ? sessionDocks.get(sessionId) : undefined;
   devices = saved?.phone ? [saved.phone] : [];
-  renderDeviceSelect();
   selectedSerial = saved?.serial ?? null;
+  renderDeviceSelect(true);
   if (dock) dock.style.width = saved?.width || `${DOCK_DEFAULT_WIDTH}px`;
   isOpen = false;
   setControlsPopoverOpen(false);
@@ -1114,11 +1117,13 @@ export function toggleAndroidDeviceDock(): void {
 function bindNavigationControls(): void {
   getButtonEl('android-device-boot-btn')?.addEventListener('click', () => {
     const dev = getSelectedDevice();
-    if (dev && isShutdownIosSimulator(dev)) void changeSimulatorPower(dev, 'boot');
+    if (dev && isShutdownIosSimulator(dev))
+      void runDeviceOperation(() => changeSimulatorPower(dev, 'boot'));
   });
   getButtonEl('android-device-shutdown-btn')?.addEventListener('click', () => {
     const dev = getSelectedDevice();
-    if (dev?.state === 'device') void changeSimulatorPower(dev, 'shutdown');
+    if (dev?.state === 'device')
+      void runDeviceOperation(() => changeSimulatorPower(dev, 'shutdown'));
   });
   getButtonEl('android-device-back-btn')?.addEventListener('click', () => {
     sendControlOrBatch('key', { key: 'BACK' });
@@ -1142,10 +1147,10 @@ function bindNavigationControls(): void {
     sendControlOrBatch('key', { key: 'SLEEP' });
   });
   getButtonEl('android-device-shot-btn')?.addEventListener('click', () => {
-    void captureFreshScreenshot();
+    void runDeviceOperation(captureFreshScreenshot);
   });
   getButtonEl('android-device-record-btn')?.addEventListener('click', () => {
-    void recordClip();
+    void runDeviceOperation(recordClip);
   });
 }
 
@@ -1259,12 +1264,8 @@ export function initAndroidDeviceDock(selectSession: (id: string) => void): void
   for (const action of ['portrait', 'landscape']) {
     getButtonEl(`android-device-${action}`)?.addEventListener('click', () => {
       const dev = getSelectedDevice();
-      if (dev?.platform !== 'ios' || !dev.isEmulator || busy) return;
-      const { signal } = requests;
-      busy = true;
-      void sendBatchSteps([{ action }]).finally(() => {
-        if (!signal.aborted) busy = false;
-      });
+      if (dev?.platform !== 'ios' || !dev.isEmulator) return;
+      void runDeviceOperation(() => sendBatchSteps([{ action }]));
     });
   }
   getButtonEl('android-device-controls-toggle')?.addEventListener('click', (event) => {

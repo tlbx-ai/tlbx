@@ -60,6 +60,35 @@ describe('appServerControlWebSocket', () => {
     vi.resetModules();
   });
 
+  it('disposes the decoder on suspension and opens each connecting listener once', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    FakeWebSocket.autoOpen = false;
+    const { NativeHistoryDecoder } = await import('./nativeHistoryDecoder');
+    const dispose = vi.spyOn(NativeHistoryDecoder.prototype, 'dispose');
+    const api = await import('./appServerControlWebSocket');
+    const onOpen = vi.fn();
+    api.openAppServerControlHistorySocket('a', 0, 0, 10, 'rev', { onPatch: vi.fn(), onOpen });
+    api.openAppServerControlHistorySocket('b', 0, 0, 10, 'rev', { onPatch: vi.fn(), onOpen });
+    FakeWebSocket.instances[0]!.open();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onOpen).toHaveBeenCalledTimes(2);
+    expect(FakeWebSocket.instances[0]!.sent).toHaveLength(2);
+    api.suspendAppServerControlWebSocketForBrowserBackground();
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('subscribes two sessions independently when they share callback identity', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const api = await import('./appServerControlWebSocket');
+    const shared = { onPatch: vi.fn(), onOpen: vi.fn() };
+    api.openAppServerControlHistorySocket('first', 0, 0, 10, 'rev', shared);
+    await vi.waitFor(() => expect(shared.onOpen).toHaveBeenCalledOnce());
+    api.openAppServerControlHistorySocket('second', 0, 0, 10, 'rev', shared);
+    api.openAppServerControlHistorySocket('third', 0, 0, 10, 'rev', shared);
+    await vi.waitFor(() => expect(shared.onOpen).toHaveBeenCalledTimes(3));
+    expect(FakeWebSocket.instances[0]!.sent).toHaveLength(3);
+  });
+
   it('keeps one patch subscription when the retained history window changes', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
 

@@ -177,16 +177,6 @@ export function hideBurstCursor(state: TerminalState): void {
 }
 
 export function showBurstCursor(state: TerminalState): void {
-  if (shouldPreserveTerminalCursorControl()) {
-    state.burstCursorHidden = false;
-    clearBurstCursorRestoreSchedule(state);
-    return;
-  }
-
-  if (state.remoteCursorVisible === false || state.syncOutputCursorHidden === true) {
-    return;
-  }
-
   clearBurstCursorRestoreSchedule(state);
 
   state.burstCursorHidden = false;
@@ -196,10 +186,6 @@ export function scheduleBurstCursorShow(state: TerminalState): void {
   if (shouldPreserveTerminalCursorControl()) {
     state.burstCursorHidden = false;
     clearBurstCursorRestoreSchedule(state);
-    return;
-  }
-
-  if (state.remoteCursorVisible === false || state.syncOutputCursorHidden === true) {
     return;
   }
 

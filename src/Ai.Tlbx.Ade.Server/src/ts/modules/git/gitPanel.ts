@@ -281,6 +281,7 @@ function ensureShell(state: GitPanelState): void {
 function patchReadStateBanner(host: HTMLElement, state: GitPanelState): void {
   const ui = state.read;
   if (ui.phase === 'ready' || ui.phase === 'no-repo') {
+    delete host.dataset.phase;
     host.hidden = true;
     host.replaceChildren();
     return;

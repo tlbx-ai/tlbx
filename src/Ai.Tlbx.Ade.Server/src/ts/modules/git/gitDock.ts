@@ -13,7 +13,7 @@ import {
 import { handleDockLayoutChange } from '../terminal/scaling';
 import { setActionButtonActive } from '../sessionTabs';
 import { refreshGitPanel, renderGitPanelInto, suspendGitPanel } from './gitPanel';
-import { subscribeToSession } from './gitChannel';
+import { subscribeToSession, cancelFallback } from './gitChannel';
 import { closeCommandsDock } from '../commands/dock';
 import { adjustInnerDockPositions, updateAllDockMargins } from '../web';
 import { createLogger } from '../logging';
@@ -69,6 +69,7 @@ async function openGitDockAfterFileDecision(
 
   $gitPanelDocked.set(true);
   setActionButtonActive('git', true);
+  if (currentDockSessionId) cancelFallback(currentDockSessionId);
   currentDockSessionId = sessionId;
   currentDockRepoRoot = repoRoot;
 
@@ -97,6 +98,7 @@ async function openGitDockAfterFileDecision(
   activeUnsub?.();
   activeUnsub = $activeSessionId.subscribe((newId) => {
     if (!$gitPanelDocked.get() || !newId || newId === currentDockSessionId) return;
+    if (currentDockSessionId) cancelFallback(currentDockSessionId);
     currentDockSessionId = newId;
     currentDockRepoRoot = undefined;
     const dockBody = document
@@ -123,6 +125,7 @@ export async function openGitCommitDock(
 export function closeGitDock(): void {
   activeUnsub?.();
   activeUnsub = null;
+  if (currentDockSessionId) cancelFallback(currentDockSessionId);
   currentDockSessionId = null;
   currentDockRepoRoot = undefined;
 

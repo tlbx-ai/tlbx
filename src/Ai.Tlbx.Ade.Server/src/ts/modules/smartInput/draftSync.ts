@@ -22,7 +22,7 @@ const DRAFT_SYNC_DEBOUNCE_MS = 250;
 const lastKnownRevisions = new Map<string, number>();
 const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingSnapshots = new Map<string, SyncedPromptDraft>();
-const lastSentFingerprints = new Map<string, string>();
+const lastSentFingerprints = new Map<string, { fingerprint: string }>();
 let remoteListener: RemotePromptDraftListener | null = null;
 
 function getClientId(): string {
@@ -63,10 +63,12 @@ async function pushDraftToServer(
   const sourceClientId = getClientId();
   const isEmpty = composerDraftJson === null && attachments.length === 0;
   const fingerprint = isEmpty ? '' : `${composerDraftJson ?? ''}\0${JSON.stringify(attachments)}`;
-  if (lastSentFingerprints.get(sessionId) === fingerprint) {
+  if (lastSentFingerprints.get(sessionId)?.fingerprint === fingerprint) {
     return;
   }
-  lastSentFingerprints.set(sessionId, fingerprint);
+  const attempt = { fingerprint };
+  lastSentFingerprints.set(sessionId, attempt);
+  let savedSuccessfully = false;
 
   try {
     const url = isEmpty
@@ -86,6 +88,7 @@ async function pushDraftToServer(
         };
     const res = await fetch(url, init);
     if (!res.ok) return;
+    savedSuccessfully = true;
     const saved = (await res.json()) as SyncedPromptDraft;
     if (typeof saved.revision === 'number') {
       const prev = lastKnownRevisions.get(sessionId) ?? 0;
@@ -94,7 +97,10 @@ async function pushDraftToServer(
       }
     }
   } catch {
-    // Non-fatal: local draft remains intact even if network temporarily drops.
+    // A later edit can retry this draft.
+  } finally {
+    if (!savedSuccessfully && lastSentFingerprints.get(sessionId) === attempt)
+      lastSentFingerprints.delete(sessionId);
   }
 }
 
@@ -190,7 +196,9 @@ export function handleIncomingPromptDraftUpdate(draft: SyncedPromptDraft): void 
   const fingerprint = isEmpty
     ? ''
     : `${draft.composerDraftJson ?? ''}\0${JSON.stringify(draft.attachments)}`;
-  lastSentFingerprints.set(draft.sessionId, fingerprint);
+  clearTimeout(pendingTimers.get(draft.sessionId));
+  pendingTimers.delete(draft.sessionId);
+  lastSentFingerprints.set(draft.sessionId, { fingerprint });
 
   if (!remoteListener) {
     pendingSnapshots.set(draft.sessionId, draft);

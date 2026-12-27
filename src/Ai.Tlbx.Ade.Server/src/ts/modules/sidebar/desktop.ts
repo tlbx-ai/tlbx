@@ -708,6 +708,7 @@ function showDesktop(
   }
   entry.sessionId = sessionId;
   if (!sessionId) standalone = entry;
+  else if (standalone === entry) standalone = null;
   notifyListeners();
   if (!existing) entry.reconnect();
   focusDesktop(entry);

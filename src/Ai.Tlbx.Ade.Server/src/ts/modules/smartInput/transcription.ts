@@ -10,125 +10,66 @@ import { createLogger } from '../logging';
 
 const log = createLogger('transcription');
 
-let audioChunks: ArrayBuffer[] = [];
-let isRecording = false;
-let recordingStarted = false;
-let onCompletedCallback: ((text: string) => void) | null = null;
-let recordingToken = 0;
+interface Recording {
+  chunks: ArrayBuffer[];
+  phase: 'initializing' | 'starting' | 'recording';
+  complete: (text: string) => void;
+}
+
+let active: Recording | null = null;
 
 export function startHistoryion(
   _onDelta: (text: string) => void,
   onCompleted: (text: string) => void,
+  onFailure?: () => void,
 ): void {
-  onCompletedCallback = onCompleted;
-  audioChunks = [];
-  isRecording = true;
-  recordingStarted = false;
-  const token = ++recordingToken;
+  if (active) return;
+  const recording: Recording = { chunks: [], phase: 'initializing', complete: onCompleted };
+  active = recording;
+  void startCapture(recording).catch((error: unknown) => {
+    if (active !== recording) return;
+    active = null;
+    log.error(() => 'Recording startup failed: ' + String(error));
+    onFailure?.();
+  });
+}
 
-  log.info(() => 'Starting push-to-talk recording');
-
-  void (async () => {
-    try {
-      if (window.initAudioWithUserInteraction) {
-        await window.initAudioWithUserInteraction();
-        if (!isRecordingActive(token)) {
-          log.info(() => 'Push-to-talk start cancelled before audio initialization completed');
-          return;
-        }
-      }
-
-      if (!window.startRecording) {
-        log.error(() => 'Recording API not available');
-        isRecording = false;
-        return;
-      }
-
-      const success = await window.startRecording(
-        (base64Audio: string) => {
-          if (!isRecordingActive(token)) return;
-          audioChunks.push(base64ToArrayBuffer(base64Audio));
-        },
-        500,
-        null,
-        24000,
-      );
-
-      if (!isRecordingActive(token)) {
-        if (success && window.stopRecording) {
-          await window.stopRecording();
-        }
-        log.info(() => 'Push-to-talk start completed after release; recording was stopped');
-        return;
-      }
-
-      if (!success) {
-        log.error(() => 'Recording failed to start');
-        isRecording = false;
-        return;
-      }
-
-      recordingStarted = true;
-    } catch (error) {
-      if (token !== recordingToken) {
-        return;
-      }
-      isRecording = false;
-      recordingStarted = false;
-      log.error(() => `Recording startup failed: ${String(error)}`);
-    }
-  })();
+async function startCapture(recording: Recording): Promise<void> {
+  const initialized = await window.initAudioWithUserInteraction?.();
+  if (active !== recording) return;
+  if (initialized === false || !window.startRecording) throw new Error('Audio unavailable');
+  recording.phase = 'starting';
+  const success = await window.startRecording(
+    (audio: string) => recording.chunks.push(base64ToArrayBuffer(audio)),
+    500,
+    null,
+    24000,
+  );
+  if (active !== recording) return;
+  if (!success) throw new Error('Recording failed to start');
+  recording.phase = 'recording';
 }
 
 export async function stopHistoryion(): Promise<void> {
-  if (!isRecording) return;
-  isRecording = false;
-  recordingToken++;
-
-  if (recordingStarted && window.stopRecording) {
-    await window.stopRecording();
-  }
-  recordingStarted = false;
-
-  if (audioChunks.length === 0) {
-    audioChunks = [];
-    log.warn(() => 'No audio frames captured');
-    return;
-  }
-
-  const pcmData = concatenateBuffers(audioChunks);
-  audioChunks = [];
-
-  log.info(() => `Sending ${pcmData.byteLength} bytes for transcription`);
-
+  const recording = active;
+  if (!recording) return;
+  active = null;
   try {
+    if (recording.phase !== 'initializing') await window.stopRecording?.();
+    if (!recording.chunks.length) return;
+    const pcmData = concatenateBuffers(recording.chunks);
     await requireNativeAudioConsent();
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/octet-stream',
-    };
-
     const response = await fetch('/api/ai/transcribe', {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/octet-stream' },
       body: pcmData,
     });
-
-    if (!response.ok) {
-      log.error(() => `Historyion failed: ${String(response.status)}`);
-      return;
-    }
-
+    if (!response.ok) throw new Error(String(response.status));
     const result = (await response.json()) as { text?: string };
-    if (result.text && onCompletedCallback) {
-      onCompletedCallback(result.text);
-    }
-  } catch (e) {
-    log.error(() => `Historyion error: ${String(e)}`);
+    if (result.text) recording.complete(result.text);
+  } catch (error) {
+    log.error(() => 'Transcription failed: ' + String(error));
   }
-}
-
-function isRecordingActive(token: number): boolean {
-  return isRecording && recordingToken === token;
 }
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {

@@ -70,6 +70,24 @@ let currentGraph: ActionGraph | null = null;
 let selectedNodeId: string | null = null;
 let scopes: ActionGraphScope[] = [];
 let activeScopeId = 'default';
+let cancelCanvasGesture: (() => void) | undefined;
+let disarmDelete: (() => void) | undefined;
+function confirmDeletion(button: HTMLElement, label: string, confirmation: string): boolean {
+  const armed = button.dataset.confirm === 'armed';
+  disarmDelete?.();
+  if (armed) return true;
+  button.dataset.confirm = 'armed';
+  button.textContent = confirmation;
+  const timer = window.setTimeout(reset, 3000);
+  function reset(): void {
+    window.clearTimeout(timer);
+    button.dataset.confirm = '';
+    button.textContent = label;
+    disarmDelete = undefined;
+  }
+  disarmDelete = reset;
+  return false;
+}
 let editorOpen = false;
 let connectFromId: string | null = null;
 let panX = 40;
@@ -125,7 +143,7 @@ export function initActionGraphsView(nextOptions: ActionGraphsViewOptions): void
       });
   });
   graphSelect?.addEventListener('change', () => {
-    currentGraphId = graphSelect?.value || null;
+    selectGraphId(graphSelect?.value || null);
     selectNode(null);
     void refreshGraphs();
   });
@@ -172,6 +190,11 @@ export function openActionGraphsView(): void {
 }
 
 export function closeActionGraphsView(): void {
+  editorOpen = false;
+  connectFromId = null;
+  canvas?.classList.remove('ag-connecting');
+  cancelCanvasGesture?.();
+  disarmDelete?.();
   if (!view) return;
   $actionGraphsOpen.set(false);
   view.classList.add('hidden');
@@ -215,6 +238,15 @@ function stopRefreshTimer(): void {
   refreshAbort = null;
 }
 
+function selectGraphId(id: string | null): void {
+  if (currentGraphId === id) return;
+  disarmDelete?.();
+  cancelCanvasGesture?.();
+  connectFromId = null;
+  canvas?.classList.remove('ag-connecting');
+  editorOpen = false;
+  currentGraphId = id;
+}
 async function refreshGraphs(): Promise<void> {
   if (!$actionGraphsOpen.get()) return;
   if (editorOpen) return;
@@ -234,12 +266,12 @@ async function refreshGraphs(): Promise<void> {
     renderGraphSelect(graphList.map((graph) => ({ id: graph.id, name: graph.name })));
     const selectedGraphId = resolveGraphId(graphList.map((graph) => graph.id));
     if (!selectedGraphId) {
-      currentGraphId = null;
+      selectGraphId(null);
       currentGraph = null;
       renderGraph();
       return;
     }
-    currentGraphId = selectedGraphId;
+    selectGraphId(selectedGraphId);
     if (graphSelect) graphSelect.value = selectedGraphId;
     const selectedSummary = graphList.find((graph) => graph.id === selectedGraphId);
     if (isLoadedGraphCurrent(selectedGraphId, selectedSummary?.revision)) {
@@ -291,7 +323,7 @@ function wireHeaderControls(): void {
   const scopeSelect = document.getElementById('action-graphs-scope') as HTMLSelectElement | null;
   scopeSelect?.addEventListener('change', () => {
     activeScopeId = scopeSelect.value;
-    currentGraphId = null;
+    selectGraphId(null);
     selectNode(null);
     void refreshGraphs();
   });
@@ -347,7 +379,7 @@ function wireHeaderControls(): void {
     void createGraph(id, name, activeScopeId)
       .then(() => {
         if (input) input.value = '';
-        currentGraphId = id;
+        selectGraphId(id);
         managePanel?.classList.add('hidden');
         void refreshGraphs();
       })
@@ -365,7 +397,7 @@ function wireHeaderControls(): void {
       .then(() => {
         if (input) input.value = '';
         activeScopeId = id;
-        currentGraphId = null;
+        selectGraphId(null);
         managePanel?.classList.add('hidden');
         void refreshGraphs();
       })
@@ -377,20 +409,17 @@ function wireHeaderControls(): void {
   const deleteButton = document.getElementById('ag-delete-graph');
   deleteButton?.addEventListener('click', () => {
     if (!currentGraphId) return;
-    if (deleteButton.dataset.confirm !== 'armed') {
-      deleteButton.dataset.confirm = 'armed';
-      deleteButton.textContent = t('actionGraphs.deleteGraphConfirm');
-      window.setTimeout(() => {
-        deleteButton.dataset.confirm = '';
-        deleteButton.textContent = t('actionGraphs.deleteGraph');
-      }, 3000);
+    if (
+      !confirmDeletion(
+        deleteButton,
+        t('actionGraphs.deleteGraph'),
+        t('actionGraphs.deleteGraphConfirm'),
+      )
+    )
       return;
-    }
-    deleteButton.dataset.confirm = '';
-    deleteButton.textContent = t('actionGraphs.deleteGraph');
     void deleteGraph(currentGraphId, currentGraph?.revision)
       .then(() => {
-        currentGraphId = null;
+        selectGraphId(null);
         selectNode(null);
         managePanel?.classList.add('hidden');
         void refreshGraphs();
@@ -414,6 +443,7 @@ function openEditor(node: ActionGraphNode | null, position: { x: number; y: numb
   if (!detailPanel || !currentGraphId) return;
   editorOpen = true;
   connectFromId = null;
+  canvas?.classList.remove('ag-connecting');
   detailPanel.classList.remove('hidden');
   renderNodeEditor(detailPanel, {
     graphId: currentGraphId,
@@ -863,7 +893,12 @@ function wireCanvasInteractions(): void {
   let dragNodeId: string | null = null;
   let dragNodeEl: HTMLElement | null = null;
   let moved = false;
-  let suppressNextClick = false;
+  let pointerId: number | null = null;
+  let suppressionTimer: number | undefined;
+  function clearSuppression(): void {
+    window.clearTimeout(suppressionTimer);
+    suppressionTimer = undefined;
+  }
   let startClientX = 0;
   let startClientY = 0;
   let startPanX = 0;
@@ -871,8 +906,23 @@ function wireCanvasInteractions(): void {
   let startNodeX = 0;
   let startNodeY = 0;
 
+  const cancel = (event?: PointerEvent): void => {
+    if (event && event.pointerId !== pointerId) return;
+    if (dragNodeEl && moved) {
+      dragNodeEl.style.left = `${startNodeX}px`;
+      dragNodeEl.style.top = `${startNodeY}px`;
+    }
+    mode = 'none';
+    pointerId = null;
+    dragNodeEl = null;
+    dragNodeId = null;
+    clearSuppression();
+  };
+  cancelCanvasGesture = cancel;
   canvas.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || pointerId !== null) return;
+    clearSuppression();
+    pointerId = event.pointerId;
     const nodeEl = (event.target as HTMLElement).closest<HTMLElement>('.ag-node');
     moved = false;
     startClientX = event.clientX;
@@ -888,11 +938,15 @@ function wireCanvasInteractions(): void {
       startPanX = panX;
       startPanY = panY;
     }
-    canvas?.setPointerCapture(event.pointerId);
+    try {
+      canvas?.setPointerCapture(event.pointerId);
+    } catch {
+      cancel();
+    }
   });
 
   canvas.addEventListener('pointermove', (event) => {
-    if (mode === 'none') return;
+    if (event.pointerId !== pointerId || mode === 'none') return;
     const deltaX = event.clientX - startClientX;
     const deltaY = event.clientY - startClientY;
     if (!moved && Math.abs(deltaX) + Math.abs(deltaY) > 4) {
@@ -912,9 +966,11 @@ function wireCanvasInteractions(): void {
     }
   });
 
-  const finish = (): void => {
+  const finish = (event: PointerEvent): void => {
+    if (event.pointerId !== pointerId) return;
+    pointerId = null;
     if (moved) {
-      suppressNextClick = true;
+      suppressionTimer = window.setTimeout(clearSuppression, 0);
     }
     if (mode === 'node' && dragNodeId) {
       if (moved && dragNodeEl && currentGraphId) {
@@ -949,13 +1005,14 @@ function wireCanvasInteractions(): void {
   };
 
   canvas.addEventListener('pointerup', finish);
-  canvas.addEventListener('pointercancel', finish);
+  canvas.addEventListener('pointercancel', cancel);
+  canvas.addEventListener('lostpointercapture', cancel);
 
   // Selection also works from plain click events (keyboard activation and
   // browser automation dispatch click without a pointer sequence).
   canvas.addEventListener('click', (event) => {
-    if (suppressNextClick) {
-      suppressNextClick = false;
+    if (suppressionTimer !== undefined && event.detail !== 0) {
+      clearSuppression();
       return;
     }
     const nodeEl = (event.target as HTMLElement).closest<HTMLElement>('.ag-node');
@@ -1152,15 +1209,14 @@ function buildDetailEditRow(node: ActionGraphNode): HTMLElement {
   deleteNodeButton.className = 'ag-detail-delete';
   deleteNodeButton.textContent = t('actionGraphs.deleteNode');
   deleteNodeButton.addEventListener('click', () => {
-    if (deleteNodeButton.dataset.confirm !== 'armed') {
-      deleteNodeButton.dataset.confirm = 'armed';
-      deleteNodeButton.textContent = t('actionGraphs.deleteNodeConfirm');
-      window.setTimeout(() => {
-        deleteNodeButton.dataset.confirm = '';
-        deleteNodeButton.textContent = t('actionGraphs.deleteNode');
-      }, 3000);
+    if (
+      !confirmDeletion(
+        deleteNodeButton,
+        t('actionGraphs.deleteNode'),
+        t('actionGraphs.deleteNodeConfirm'),
+      )
+    )
       return;
-    }
     if (!currentGraphId) return;
     void deleteNode(currentGraphId, node.id, node.revision, currentGraph?.revision)
       .then(() => {

@@ -103,40 +103,30 @@ function closeRecordingsModal(): void {
   modalEl?.classList.add('hidden');
 }
 
-async function transcribeRecording(id: string): Promise<void> {
-  const idx = recordingsCache.findIndex((r) => r.id === id);
-  const current = idx >= 0 ? recordingsCache[idx] : undefined;
-  if (current) {
-    recordingsCache[idx] = { ...current, transcriptStatus: 'transcribing', transcriptError: null };
-    renderList();
-  }
+function updateRecording(id: string, patch: Partial<RecordingEntry>): void {
+  const entry = recordingsCache.find((recording) => recording.id === id);
+  if (entry) Object.assign(entry, patch);
+}
+
+export async function transcribeRecording(id: string): Promise<void> {
+  updateRecording(id, { transcriptStatus: 'transcribing', transcriptError: null });
+  renderList();
   try {
-    const res = await fetch(`/api/ai/recordings/${encodeURIComponent(id)}/transcribe`, {
+    const res = await fetch('/api/ai/recordings/' + encodeURIComponent(id) + '/transcribe', {
       method: 'POST',
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      const existing = idx >= 0 ? recordingsCache[idx] : undefined;
-      if (existing) {
-        recordingsCache[idx] = {
-          ...existing,
-          transcriptStatus: 'error',
-          transcriptError: errText || `HTTP ${res.status}`,
-        };
-      }
+      updateRecording(id, {
+        transcriptStatus: 'error',
+        transcriptError: errText || 'HTTP ' + String(res.status),
+      });
     } else {
       const updated = (await res.json()) as RecordingEntry;
-      if (idx >= 0) recordingsCache[idx] = updated;
+      if (updated.id === id) updateRecording(id, updated);
     }
   } catch {
-    const existing = idx >= 0 ? recordingsCache[idx] : undefined;
-    if (existing) {
-      recordingsCache[idx] = {
-        ...existing,
-        transcriptStatus: 'error',
-        transcriptError: t('recordings.error'),
-      };
-    }
+    updateRecording(id, { transcriptStatus: 'error', transcriptError: t('recordings.error') });
   }
   updateBadge(recordingsCache);
   renderList();

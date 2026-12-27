@@ -1,7 +1,7 @@
+import { anchorDisclosureToggleInViewport } from './historyViewport';
 import { t } from '../i18n';
 import { createHarnessHandoffElement } from './harnessHandoffRender';
 import {
-  anchorDisclosureToggleInViewport,
   buildRuntimeStatLabels,
   formatPercent,
   resolveTurnModelDisplayLabel,
@@ -400,17 +400,7 @@ export function createAgentHistoryDom(deps: AgentHistoryDomDeps) {
     summary: HTMLElement,
     performMutation: () => void,
   ): void {
-    anchorDisclosureToggleInViewport(
-      details,
-      summary,
-      () => {
-        const state = deps.getState(sessionId);
-        if (state) {
-          state.historyAutoScrollPinned = false;
-        }
-      },
-      performMutation,
-    );
+    anchorDisclosureToggleInViewport(details, summary, deps.getState(sessionId), performMutation);
   }
 
   function appendSpecializedHistoryEntry(

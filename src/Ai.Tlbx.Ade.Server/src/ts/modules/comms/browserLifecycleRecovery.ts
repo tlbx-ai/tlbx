@@ -72,7 +72,10 @@ export function setupBrowserLifecycleRecovery(
     const generation = recoveryGeneration;
     finishingGeneration = generation;
     void Promise.resolve()
-      .then(options.recoverTerminalPresentationAfterResume)
+      .then(() => {
+        if (generation !== recoveryGeneration || isDocumentHidden()) return;
+        return options.recoverTerminalPresentationAfterResume();
+      })
       .then(() => {
         if (generation !== recoveryGeneration || isDocumentHidden()) return;
         if (!$stateWsConnected.get() || !$muxWsConnected.get()) {
@@ -83,7 +86,8 @@ export function setupBrowserLifecycleRecovery(
         $browserResuming.set(false);
       })
       .catch(() => {
-        if (generation === recoveryGeneration) finishingGeneration = -1;
+        if (generation !== recoveryGeneration || isDocumentHidden()) return;
+        finishingGeneration = -1;
       });
   };
   const stopStateReadiness = $stateWsConnected.listen(finishRecovery);

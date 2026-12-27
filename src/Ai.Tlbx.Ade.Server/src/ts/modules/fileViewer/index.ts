@@ -686,6 +686,12 @@ function hideFileNavigation(): void {
   navigationBar?.setAttribute('hidden', '');
 }
 
+function closeDockForCommit(): void {
+  if ($fileViewerDocked.get()) {
+    closeFileViewerDock();
+    document.querySelector('#file-viewer-dock .file-viewer-dock-body')?.replaceChildren();
+  }
+}
 /** Lazy-load and display a single Git commit diff in the File Viewer modal. */
 export async function openCommitDiff(
   sessionId: string,
@@ -696,6 +702,7 @@ export async function openCommitDiff(
   const request = beginFileOpen(sessionId);
   if (!(await confirmCurrentFileNavigation()) || !isFileOpenCurrent(request)) return;
 
+  closeDockForCommit();
   currentPath = null;
   currentSessionId = sessionId;
   navigationHistory.clear();

@@ -412,9 +412,12 @@ function filterEntries(state: TreeState, entries: FileTreeEntry[]): FileTreeEntr
 
 function updateSelection(state: TreeState): void {
   state.rendering = true;
-  state.surface.selection.restore(state.viewSelection, state.viewAnchor);
-  state.surface.update();
-  state.rendering = false;
+  try {
+    state.surface.selection.restore(state.viewSelection, state.viewAnchor);
+    state.surface.update();
+  } finally {
+    state.rendering = false;
+  }
 }
 
 function shouldPreviewFile(state: TreeState, entry: FileTreeEntry): boolean {

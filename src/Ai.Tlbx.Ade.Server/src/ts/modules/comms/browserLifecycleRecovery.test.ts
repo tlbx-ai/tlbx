@@ -288,6 +288,17 @@ describe('browser transport lifecycle protocol', () => {
     expect(recover).not.toHaveBeenCalled();
     expect(suspend).toHaveBeenCalledTimes(2);
   });
+  it('drops queued presentation work when a ready tab immediately hides', async () => {
+    dispose = start();
+    viewport.dispatchEvent(new Event('tlbx-link-restored'));
+    await vi.advanceTimersByTimeAsync(0);
+    $stateWsConnected.set(true);
+    $muxWsConnected.set(true);
+    page.visibilityState = 'hidden';
+    page.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(present).not.toHaveBeenCalled();
+  });
   it('retries failed presentation instead of permanently leaving the recovery cover', async () => {
     present.mockRejectedValueOnce(new Error('renderer warming up'));
     dispose = start();

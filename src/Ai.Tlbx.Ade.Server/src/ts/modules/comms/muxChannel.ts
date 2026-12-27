@@ -181,7 +181,15 @@ const recoveryPreparationBarrierBypasses = new Set<string>();
 const RECOVERY_REQUEST_IN_FLIGHT_TIMEOUT_MS = 4000;
 const recoveryRequestsInFlight = new Set<string>();
 const recoveryRequestTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const recoveryFollowupCauses = new Map<string, string>();
+const recoveryFollowupCauses = new Map<
+  string,
+  { mode: 'quickResume' | 'fullReplay'; cause: string }
+>();
+function runRecoveryFollowup(sessionId: string): void {
+  const followup = recoveryFollowupCauses.get(sessionId);
+  recoveryFollowupCauses.delete(sessionId);
+  if (followup) requestBufferRefresh(sessionId, followup.mode, followup.cause);
+}
 
 function clearRecoveryRequestTimer(sessionId: string): void {
   const timer = recoveryRequestTimers.get(sessionId);
@@ -212,11 +220,7 @@ function armRecoveryRequestTimeout(sessionId: string): void {
       return;
     }
     recoveryRequestsInFlight.delete(sessionId);
-    const followupCause = recoveryFollowupCauses.get(sessionId);
-    recoveryFollowupCauses.delete(sessionId);
-    if (followupCause !== undefined) {
-      requestSessionRecovery(sessionId, followupCause);
-    }
+    runRecoveryFollowup(sessionId);
   }, RECOVERY_REQUEST_IN_FLIGHT_TIMEOUT_MS);
   recoveryRequestTimers.set(sessionId, timer);
 }
@@ -265,7 +269,12 @@ async function refreshSessionList(): Promise<void> {
   }
 }
 
-let pongCallback: ((mode: number, rtt: number, timestamp: number) => void) | null = null;
+const pongCallbacks = new Map<number, (mode: number, rtt: number) => void>();
+let lastPingTimestamp = 0;
+function nextPingTimestamp(): number {
+  lastPingTimestamp = Math.max(performance.now(), lastPingTimestamp + 0.001);
+  return lastPingTimestamp;
+}
 
 /** A resume probe is independent of the latency panel's outstanding ping. */
 export function probeMuxWebSocket(): Promise<boolean> {
@@ -289,7 +298,7 @@ export function probeMuxWebSocket(): Promise<boolean> {
     const frame = new Uint8Array(MUX_HEADER_SIZE + 9);
     frame[0] = MUX_TYPE_PING;
     encodeSessionId(frame, 1, $activeSessionId.get() ?? '00000000');
-    new DataView(frame.buffer).setFloat64(MUX_HEADER_SIZE + 1, performance.now(), true);
+    new DataView(frame.buffer).setFloat64(MUX_HEADER_SIZE + 1, nextPingTimestamp(), true);
     try {
       socket.send(frame);
     } catch {
@@ -305,7 +314,7 @@ export function sendPing(sessionId: string, mode: 0 | 1): Promise<number> {
       return;
     }
 
-    const timestamp = performance.now();
+    const timestamp = nextPingTimestamp();
     const timestampBytes = new Float64Array([timestamp]);
     const timestampBuffer = new Uint8Array(timestampBytes.buffer);
 
@@ -318,17 +327,17 @@ export function sendPing(sessionId: string, mode: 0 | 1): Promise<number> {
     sendFrame(frame);
 
     const timeout = setTimeout(() => {
-      pongCallback = null;
+      pongCallbacks.delete(timestamp);
       reject(new Error('Ping timeout'));
     }, 5000);
 
-    pongCallback = (pongMode, rtt, echoedTimestamp) => {
-      if (pongMode === mode && echoedTimestamp === timestamp) {
+    pongCallbacks.set(timestamp, (pongMode, rtt) => {
+      if (pongMode === mode) {
         clearTimeout(timeout);
-        pongCallback = null;
-        resolve(rtt);
+        pongCallbacks.delete(timestamp);
+        resolve(Math.max(0, rtt));
       }
-    };
+    });
   });
 }
 
@@ -1542,11 +1551,7 @@ function tryCompleteSessionRecovery(sessionId: string): void {
   if (recovery.resetTerminal) {
     snapshot.recoveryResetCount += 1;
   }
-  const followupCause = recoveryFollowupCauses.get(sessionId);
-  recoveryFollowupCauses.delete(sessionId);
-  if (followupCause !== undefined) {
-    requestSessionRecovery(sessionId, followupCause);
-  }
+  runRecoveryFollowup(sessionId);
   finishInitialSyncWhenRecoveriesAreParsed();
 }
 
@@ -1644,7 +1649,7 @@ function handleMuxPongFrame(type: number, payload: Uint8Array): boolean {
     return false;
   }
 
-  if (payload.length >= 9 && pongCallback) {
+  if (payload.length >= 9 && pongCallbacks.size > 0) {
     const pdv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
     const pongMode = pdv.getUint8(0);
     const timestampBytes = payload.slice(1, 9);
@@ -1654,7 +1659,7 @@ function handleMuxPongFrame(type: number, payload: Uint8Array): boolean {
       lastFlushDelayMs = pdv.getUint16(9, true);
       lastServerIoRttMs = pdv.getUint16(11, true);
     }
-    pongCallback(pongMode, rtt, timestamp);
+    pongCallbacks.get(timestamp)?.(pongMode, rtt);
   }
 
   return true;
@@ -1761,7 +1766,9 @@ export function connectMuxWebSocket(): void {
     setBellNotificationsSuppressed(true);
     if (syncCompleteTimeout !== null) clearTimeout(syncCompleteTimeout);
     syncCompleteTimeout = window.setTimeout(() => {
+      if (muxWs !== ws || ws.readyState !== WebSocket.OPEN) return;
       syncCompletePending = false;
+      $muxWsConnected.set(true);
       setBellNotificationsSuppressed(false);
       syncCompleteTimeout = null;
     }, 10000);
@@ -2076,6 +2083,8 @@ export function requestBufferRefresh(
   const snapshot = getOrCreateBrowserTransportSnapshot(sessionId);
   if (recoveryRequestsInFlight.has(sessionId) || activeSessionRecoveries.has(sessionId)) {
     snapshot.recoveryCoalesced += 1;
+    if (mode === 'fullReplay')
+      recoveryFollowupCauses.set(sessionId, { mode, cause: recoveryCause });
     return;
   }
   snapshot.lastReplayReason =
@@ -2154,7 +2163,8 @@ function requestSessionRecovery(sessionId: string, cause: string): void {
   if (activeSessionRecoveries.has(sessionId) || recoveryRequestsInFlight.has(sessionId)) {
     const snapshot = getOrCreateBrowserTransportSnapshot(sessionId);
     snapshot.recoveryCoalesced += 1;
-    recoveryFollowupCauses.set(sessionId, cause);
+    if (recoveryFollowupCauses.get(sessionId)?.mode !== 'fullReplay')
+      recoveryFollowupCauses.set(sessionId, { mode: 'quickResume', cause });
     return;
   }
   requestBufferRefresh(sessionId, 'quickResume', cause);
@@ -2370,7 +2380,7 @@ export function resetMuxChannelRuntimeForTests(): void {
   terminalParseStallHandler = null;
   outputDrainStartedAt = null;
   outputDrainYield = null;
-  pongCallback = null;
+  pongCallbacks.clear();
   lastOutputRtt = null;
   lastFlushDelayMs = null;
   lastServerIoRttMs = null;

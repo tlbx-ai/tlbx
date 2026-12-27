@@ -22,6 +22,7 @@ interface GoalView {
   pending: boolean;
   error: string;
 }
+let nextCommand = 0;
 const views = new Map<string, GoalView>();
 interface GoalMutation {
   threadId: string;
@@ -30,6 +31,11 @@ interface GoalMutation {
   revision: number;
 }
 const mutations = new Map<string, GoalMutation>();
+export function clearGoalSession(sessionId: string): void {
+  mutations.delete(sessionId);
+  if (views.delete(sessionId)) changed(sessionId);
+}
+
 function clearConfirmedDraft(sessionId: string, view: GoalView): void {
   const sent = mutations.get(sessionId);
   if (!sent || sent.threadId !== view.threadId) return;
@@ -110,6 +116,7 @@ export function syncAppServerControlGoal(
   };
   const next = nextGoalView(target, previous);
   if (JSON.stringify(next) === JSON.stringify(previous)) return;
+  if (previous?.threadId !== next.threadId) mutations.delete(snapshot.sessionId);
   views.set(snapshot.sessionId, next);
   clearConfirmedDraft(snapshot.sessionId, next);
   changed(snapshot.sessionId);
@@ -156,7 +163,8 @@ export async function controlAppServerControlGoal(
   const view = views.get(sessionId);
   if (!view) return;
   const revision = view.revision;
-  const commandRevision = ++view.commandRevision;
+  const commandRevision = ++nextCommand;
+  view.commandRevision = commandRevision;
   view.commandOperation = patch.operation ?? 'set';
   try {
     const guard = goalGuard(view);
@@ -192,8 +200,12 @@ function applyGoalReceipt(
   revision: number,
   receipt: AppServerControlGoalResponse,
 ): void {
-  if (current.revision === revision && receipt.state) current.state = receipt.state;
   current.pending = false;
+  if (current.revision !== revision) {
+    mutations.delete(sessionId);
+    return;
+  }
+  if (receipt.state) current.state = receipt.state;
   if (receipt.status === 'unconfirmed') {
     current.error = t('goal.unconfirmed');
     mutations.delete(sessionId);

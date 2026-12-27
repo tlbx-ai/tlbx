@@ -22,6 +22,7 @@ import {
   enqueuePendingComposerPrompt,
   getPendingComposerPrompts,
   initializePendingPromptBar,
+  interruptBeforeDispatch,
   type PendingComposerPrompt,
 } from './pendingPromptBar';
 import { uploadRichComposerFile } from './richComposerUpload';
@@ -146,6 +147,7 @@ import {
   waitForAcpSessionReady,
 } from '../appServerControl/optimisticLaunch';
 import { prepareSmartInputTerminalTurn } from './smartInputOutboundReferences';
+import { PointerClickGuard, SessionSendLock } from './inputGuards';
 import { startHistoryion, stopHistoryion } from './transcription';
 import { shouldShowDockedSmartInput, type SmartInputVisibilityState } from './visibility';
 import { captureImageFromWebcam } from './cameraCapture';
@@ -273,8 +275,9 @@ let pendingMicPinSessionId: string | null = null;
 let lastSessionId: string | null = null;
 let appServerControlQuickSettingsSheetOpen = false;
 let sendAutoSendLongPressTimer: number | null = null;
-let suppressNextSendClick = false;
-let suppressNextToolsToggleClick = false;
+const sendClicks = new PointerClickGuard();
+const toolsClicks = new PointerClickGuard();
+const terminalSends = new SessionSendLock();
 let footerResizeQueued = false;
 let footerResizeObserver: ResizeObserver | null = null;
 let lastReservedFooterHeightPx = Number.NaN;
@@ -2310,11 +2313,8 @@ function createDockedDOM(): void {
         sendInput(sessionId, '\x1b');
       }
     },
-    onSendClick: () => {
-      if (suppressNextSendClick) {
-        suppressNextSendClick = false;
-        return;
-      }
+    onSendClick: (event) => {
+      if (sendClicks.consume(event)) return;
 
       if (activeTextarea) {
         void sendText(activeTextarea);
@@ -2329,6 +2329,7 @@ function createDockedDOM(): void {
       toggleAutoSendEnabled();
     },
     onSendPointerDown: () => {
+      sendClicks.reset();
       if (!isMobileViewport()) {
         return;
       }
@@ -2336,7 +2337,7 @@ function createDockedDOM(): void {
       clearSendAutoSendLongPressTimer();
       sendAutoSendLongPressTimer = window.setTimeout(() => {
         toggleAutoSendEnabled();
-        suppressNextSendClick = true;
+        sendClicks.suppress();
         sendAutoSendLongPressTimer = null;
       }, AUTO_SEND_LONG_PRESS_MS);
     },
@@ -2474,13 +2475,14 @@ function createDockedDOM(): void {
       syncTextareaSelectionToComposerBoundaries(textarea);
     },
     onToolsTogglePointerDown: (event) => {
+      toolsClicks.reset();
       if (!isMobileViewport()) {
         return;
       }
 
       event.preventDefault();
       event.stopPropagation();
-      suppressNextToolsToggleClick = true;
+      toolsClicks.suppress();
       setToolsPanelOpen(!toolsPanelOpen);
       // Preventing the pointer default keeps the current input focused. Moving
       // focus to the composer here dismisses/reopens mobile keyboards when the
@@ -2489,10 +2491,7 @@ function createDockedDOM(): void {
     onToolsToggleClick: (event) => {
       event.preventDefault();
       event.stopPropagation();
-      if (suppressNextToolsToggleClick) {
-        suppressNextToolsToggleClick = false;
-        return;
-      }
+      if (toolsClicks.consume(event)) return;
       setToolsPanelOpen(!toolsPanelOpen);
     },
     resizeTextarea: resizeSmartInputTextarea,
@@ -2519,7 +2518,8 @@ function createDockedDOM(): void {
   syncPendingPromptBar = initializePendingPromptBar({
     host: dockedBar,
     activeSession: () => $activeSessionId.get(),
-    onDispatch: (sessionId, item) => {
+    onDispatch: async (sessionId, item, options) => {
+      if (!(await interruptBeforeDispatch(sessionId, item, options))) return;
       return dispatchPreparedRichComposerTurn(sessionId, item, activeTextarea);
     },
     onEdit: (sessionId, item) => {
@@ -3834,7 +3834,7 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
     return;
   let handledCommand = false;
   const isCurrentDocument = editor.captureDocumentGuard(sessionId);
-  editor.setSubmitting(sessionId, true);
+  const finishSubmission = editor.beginSubmission(sessionId);
   try {
     await waitForComposerPasteStagingToSettle(sessionId);
     if (!isCurrentDocument()) return;
@@ -3868,7 +3868,7 @@ async function sendRichComposerTurn(sessionId: string, ta: HTMLTextAreaElement):
   } catch (error) {
     showDropToast(error instanceof Error ? error.message : t('smartInput.attachmentSendFailed'));
   } finally {
-    if (isCurrentDocument()) editor.setSubmitting(sessionId, false);
+    finishSubmission();
     focusAfterComposerSend(sessionId, handledCommand);
   }
 }
@@ -3972,14 +3972,17 @@ async function sendText(ta: HTMLTextAreaElement): Promise<void> {
     await sendRichComposerTurn(sessionId, ta);
     return;
   }
-  await waitForComposerPasteStagingToSettle(sessionId);
   try {
-    await sendTerminalComposerTurn(
-      sessionId,
-      ta,
-      getSessionDraft(sessionId),
-      getAppServerControlDraftAttachments(sessionId),
-    );
+    await terminalSends.run(sessionId, async () => {
+      await waitForComposerPasteStagingToSettle(sessionId);
+      if ($activeSessionId.get() !== sessionId) return;
+      await sendTerminalComposerTurn(
+        sessionId,
+        ta,
+        getSessionDraft(sessionId),
+        getAppServerControlDraftAttachments(sessionId),
+      );
+    });
   } catch (error) {
     showDropToast(error instanceof Error ? error.message : String(error));
   }
@@ -4087,6 +4090,10 @@ function beginRecording(pinOnUse: boolean = false): void {
         setSessionDraftText(sessionId, completed);
         renderSessionDraftIntoTextarea(sessionId, ta);
       }
+    },
+    () => {
+      pendingMicPinSessionId = null;
+      endRecording();
     },
   );
 }
