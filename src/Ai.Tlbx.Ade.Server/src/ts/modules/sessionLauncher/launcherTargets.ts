@@ -74,7 +74,6 @@ export interface SessionLauncherSelection {
   bookmarkPeerName?: string | null;
   cloudLaunch?: {
     device: SidebarCloudDevice;
-    prompt: string | null;
     environmentId: string | null;
   } | null;
 }

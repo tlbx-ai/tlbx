@@ -31370,8 +31370,8 @@ button.tree-expand {
 }
 
 .sl-cloud-launch-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  display: flex;
+  align-items: center;
   gap: 8px;
   width: 100%;
 }
@@ -31391,12 +31391,6 @@ button.tree-expand {
 .sl-cloud-input:focus {
   outline: none;
   border-color: var(--accent-blue);
-}
-
-@media (max-width: 640px) {
-  .sl-cloud-launch-bar {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 .cloud-modal-form .modal-body {

@@ -17,7 +17,7 @@ const GROK_MODEL_PRESETS = [
 ] as const;
 
 export function getAppServerControlDefaultModelLabel(provider: string | null | undefined): string {
-  return provider === 'claude'
+  return provider === 'claude' || provider === 'claude-cloud'
     ? 'Default Claude model'
     : provider === 'grok'
       ? 'Default Grok model'
@@ -195,7 +195,7 @@ function humanizeEffort(value: string): string {
 }
 
 function getProviderModelPresets(provider: string | null | undefined): readonly string[] {
-  if (provider === 'claude') {
+  if (provider === 'claude' || provider === 'claude-cloud') {
     return CLAUDE_MODEL_PRESETS;
   }
 

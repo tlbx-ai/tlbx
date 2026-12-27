@@ -23,6 +23,7 @@ public sealed record CloudDeviceDto
     public bool SupportsTeleport { get; init; }
     public bool SupportsBrowse { get; init; }
     public bool SupportsLiveList { get; init; }
+    public string? AgentChatProfile { get; init; }
     public string? DiscoveryNote { get; init; }
     public List<CloudEnvironmentDto> Environments { get; init; } = [];
     public List<CloudSessionDto> Sessions { get; init; } = [];

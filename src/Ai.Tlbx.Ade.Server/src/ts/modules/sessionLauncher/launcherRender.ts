@@ -233,10 +233,9 @@ export function buildBookmarksPaneHtml(
 
 export function buildCloudLaunchBarHtml(args: {
   device: SidebarCloudDevice;
-  promptValue: string;
   environmentValue: string;
 }): string {
-  const { device, promptValue, environmentValue } = args;
+  const { device, environmentValue } = args;
   const envMeta = getCloudEnvironmentFieldMeta(device.id);
   const envListId = `sl-cloud-envs-${device.id}`;
   const envOptions = (device.environments ?? [])
@@ -249,15 +248,6 @@ export function buildCloudLaunchBarHtml(args: {
 
   return `
     <div class="sl-cloud-launch-bar" data-cloud-bar-provider="${escapeHtml(device.id)}">
-      <input
-        type="text"
-        class="sl-cloud-input sl-cloud-input-prompt"
-        data-cloud-input="prompt"
-        value="${escapeHtml(promptValue)}"
-        placeholder="${escapeHtml(t('cloudDevices.promptPlaceholder'))}"
-        aria-label="${escapeHtml(t('cloudDevices.promptLabel'))}"
-        autocomplete="off"
-      />
       <input
         type="text"
         class="sl-cloud-input sl-cloud-input-env"

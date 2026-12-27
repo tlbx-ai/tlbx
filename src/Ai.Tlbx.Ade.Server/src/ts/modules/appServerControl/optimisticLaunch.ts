@@ -49,7 +49,7 @@ export function buildWorkerLaunchPayload<TShell>(
   return {
     ...base,
     agentControlled: false,
-    injectGuidance: true,
+    injectGuidance: profile !== 'claude-cloud',
     profile,
     resumeThreadId: resumeThreadId ?? null,
     ...(cleanAgent ? { agent: cleanAgent } : {}),

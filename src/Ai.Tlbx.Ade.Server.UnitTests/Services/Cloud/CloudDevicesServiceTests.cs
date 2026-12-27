@@ -1,5 +1,6 @@
 using Ai.Tlbx.Ade.Common.Shells;
 using Ai.Tlbx.Ade.Server.Services.Cloud;
+using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Ai.Tlbx.Ade.Server.Settings;
 using Xunit;
 
@@ -248,12 +249,19 @@ public sealed class CloudDevicesServiceTests : IDisposable
                         200,
                         """{"data":[{"id":"session_xyz","title":"Fix mobile layout","session_status":"running","environment_id":"env_claude","session_context":{"sources":[{"url":"https://github.com/tlbx-ai/tlbx.git"}]},"updated_at":"2026-12-26T18:00:00Z"}]}"""));
                 }
+                if (url.Contains("/v1/environment_providers", StringComparison.Ordinal))
+                {
+                    return Task.FromResult(new CloudDevicesService.HttpJsonOutput(
+                        200,
+                        """{"environments":[{"kind":"anthropic_cloud","environment_id":"env_anthropic_default","name":"Default","state":"active"}]}"""));
+                }
                 return Task.FromResult(new CloudDevicesService.HttpJsonOutput(404, string.Empty));
             });
 
         var result = await service.GetDevicesAsync(forceRefresh: true, ct: TestContext.Current.CancellationToken);
 
         var openAi = Assert.Single(result.Devices, d => d.Id == CloudDevicesService.OpenAiProviderId);
+        Assert.Null(openAi.AgentChatProfile);
         var openAiTask = Assert.Single(openAi.Sessions);
         Assert.Equal("Refactor cloud sidebar", openAiTask.Title);
         Assert.Equal("tlbx-ai/tlbx", openAiTask.Subtitle);
@@ -264,10 +272,14 @@ public sealed class CloudDevicesServiceTests : IDisposable
         Assert.Equal("tlbx main", env.Label);
 
         var anthropic = Assert.Single(result.Devices, d => d.Id == CloudDevicesService.AnthropicProviderId);
+        Assert.Equal(AiCliProfileService.ClaudeCloudProfile, anthropic.AgentChatProfile);
         var claudeSession = Assert.Single(anthropic.Sessions);
         Assert.Equal("Fix mobile layout", claudeSession.Title);
         Assert.Equal("tlbx-ai/tlbx", claudeSession.Subtitle);
         Assert.Equal("https://claude.ai/code/session_xyz", claudeSession.WebUrl);
+        var anthropicEnv = Assert.Single(anthropic.Environments);
+        Assert.Equal("env_anthropic_default", anthropicEnv.Id);
+        Assert.Equal("Default", anthropicEnv.Label);
     }
 
     private CloudDevicesService CreateService(

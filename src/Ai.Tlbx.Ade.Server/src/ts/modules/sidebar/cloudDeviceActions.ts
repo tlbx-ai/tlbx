@@ -1,4 +1,4 @@
-import { $currentSettings, getSession } from '../../stores';
+import { $currentSettings, $sessionList, getSession } from '../../stores';
 import { escapeHtml } from '../../utils/dom';
 import { showAlert } from '../../utils/dialog';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
@@ -17,6 +17,52 @@ import {
 
 export interface CloudSessionLaunchEventDetail {
   launch: CloudSessionLaunchResponse;
+}
+
+export interface CloudChatSessionOpenEventDetail {
+  device: SidebarCloudDevice;
+  session: SidebarCloudSession;
+}
+
+function extractAnthropicCloudSessionId(raw: string): string {
+  const trimmed = raw.trim();
+  const match = /^https:\/\/claude\.ai\/code\/([A-Za-z0-9_-]+)/i.exec(trimmed);
+  return match?.[1] ?? trimmed;
+}
+
+function findOpenCloudChatSessionId(
+  device: SidebarCloudDevice,
+  session: SidebarCloudSession,
+): string | null {
+  if (session.localSessionId && getSession(session.localSessionId)) {
+    return session.localSessionId;
+  }
+  const chatProfile = device.agentChatProfile?.trim();
+  const externalId = session.externalId?.trim();
+  if (!chatProfile || !externalId) {
+    return null;
+  }
+  const match = $sessionList
+    .get()
+    .find(
+      (candidate) =>
+        candidate.appServerControlOnly &&
+        candidate.profileHint === chatProfile &&
+        candidate.appServerControlResumeThreadId === externalId,
+    );
+  return match?.id ?? null;
+}
+
+function dispatchOpenCloudChatSession(
+  device: SidebarCloudDevice,
+  session: SidebarCloudSession,
+): void {
+  expandSidebarCloudDevice(device.id);
+  document.dispatchEvent(
+    new CustomEvent<CloudChatSessionOpenEventDetail>('tlbx-open-cloud-chat-session', {
+      detail: { device, session },
+    }),
+  );
 }
 
 interface CloudAttachFormResult {
@@ -209,6 +255,20 @@ export async function runCloudSessionLaunch(
 export async function openCloudAttachDialog(device: SidebarCloudDevice): Promise<void> {
   const result = await openCloudAttachModal(device);
   if (!result) return;
+  if (!result.teleport && device.agentChatProfile) {
+    const externalId = extractAnthropicCloudSessionId(result.primary);
+    dispatchOpenCloudChatSession(device, {
+      id: `${device.id}:${externalId}`,
+      providerId: device.id,
+      externalId,
+      title: externalId,
+      status: 'running',
+      source: 'live',
+      environmentId: result.environment || null,
+      updatedAtUtc: new Date().toISOString(),
+    });
+    return;
+  }
   await runCloudSessionLaunch(device, result.teleport ? 'teleport' : 'attach', {
     externalId: result.primary,
     environmentId: result.environment || null,
@@ -221,13 +281,19 @@ export function activateCloudSession(
   onSelectLocalSession: (sessionId: string) => void,
   onCloseSidebar: () => void,
 ): void {
-  if (session.localSessionId && getSession(session.localSessionId)) {
-    onSelectLocalSession(session.localSessionId);
+  const existingId = findOpenCloudChatSessionId(device, session);
+  if (existingId) {
+    onSelectLocalSession(existingId);
     onCloseSidebar();
     return;
   }
 
   onCloseSidebar();
+  if (device.agentChatProfile) {
+    dispatchOpenCloudChatSession(device, session);
+    return;
+  }
+
   const action: CloudLaunchAction = session.externalId
     ? 'attach'
     : device.supportsBrowse
@@ -347,10 +413,14 @@ export function openCloudSessionMenu(
   onSelectLocalSession: (sessionId: string) => void,
   onCloseSidebar: () => void,
 ): void {
+  const hasExisting = Boolean(findOpenCloudChatSessionId(device, session));
   const items: Array<{ label: string; danger?: boolean; run: () => void }> = [
     {
-      label:
-        session.localSessionId && getSession(session.localSessionId)
+      label: device.agentChatProfile
+        ? hasExisting
+          ? t('cloudDevices.focusChat')
+          : t('cloudDevices.openInChat')
+        : hasExisting
           ? t('cloudDevices.focusTerminal')
           : t('cloudDevices.openInTerminal'),
       run: () => {
