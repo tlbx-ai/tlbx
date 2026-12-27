@@ -300,6 +300,7 @@ export class RichComposer {
     const generation = saved?.state.doc.eq(document) ? saved.generation : {};
     this.editors.set(sessionId, { state, draft: canonicalDraft, generation });
     this.sessionId = sessionId;
+    this.pruneEmptyInactiveEditors(sessionId);
     if (!draft.richDoc) this.callbacks.changed(sessionId, canonicalDraft, false);
     if (!this.view) this.createView(state);
     else if (this.view.state !== state) this.view.updateState(state);
@@ -312,6 +313,20 @@ export class RichComposer {
 
   refreshSuggestion(): void {
     if (this.view) this.syncPlaceholder(this.view.state.doc);
+  }
+
+  private pruneEmptyInactiveEditors(activeSessionId: string): void {
+    for (const [otherId, entry] of this.editors) {
+      if (otherId === activeSessionId || this.submitting.has(otherId)) continue;
+      const doc = entry.state.doc;
+      if (
+        doc.childCount <= 1 &&
+        (doc.firstChild?.childCount ?? 0) === 0 &&
+        doc.textContent.trim().length === 0
+      ) {
+        this.editors.delete(otherId);
+      }
+    }
   }
 
   private currentSuggestion(doc: ProseMirrorNode): string | undefined {

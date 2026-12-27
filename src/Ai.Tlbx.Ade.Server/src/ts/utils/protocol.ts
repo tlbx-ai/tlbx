@@ -33,8 +33,24 @@ type PendingCompressedFrame = {
 };
 
 let compressedFrameWorker: Worker | null | undefined;
+let compressedFrameWorkerIdleTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+const COMPRESSED_FRAME_WORKER_IDLE_MS = 30_000;
 let compressedFrameWorkerRequestId = 0;
 const pendingCompressedFrames = new Map<number, PendingCompressedFrame>();
+
+function scheduleCompressedFrameWorkerIdleTerminate(): void {
+  if (compressedFrameWorkerIdleTimer !== null) {
+    globalThis.clearTimeout(compressedFrameWorkerIdleTimer);
+    compressedFrameWorkerIdleTimer = null;
+  }
+  if (!compressedFrameWorker || pendingCompressedFrames.size > 0) return;
+  compressedFrameWorkerIdleTimer = globalThis.setTimeout(() => {
+    compressedFrameWorkerIdleTimer = null;
+    if (pendingCompressedFrames.size > 0) return;
+    compressedFrameWorker?.terminate();
+    compressedFrameWorker = undefined;
+  }, COMPRESSED_FRAME_WORKER_IDLE_MS);
+}
 
 /** Parsed output frame from server */
 export interface OutputFrame {
@@ -186,6 +202,7 @@ function getOrCreateCompressedFrameWorker(): Worker | null {
         data: new Uint8Array(response.data),
         valid: response.valid,
       });
+      scheduleCompressedFrameWorkerIdleTerminate();
     };
     compressedFrameWorker.onerror = (event) => {
       const error = new Error(event.message || 'Compressed frame worker failed');
@@ -207,6 +224,10 @@ function parseCompressedOutputFrameInWorker(
   worker: Worker,
   payload: Uint8Array,
 ): Promise<OutputFrame> {
+  if (compressedFrameWorkerIdleTimer !== null) {
+    globalThis.clearTimeout(compressedFrameWorkerIdleTimer);
+    compressedFrameWorkerIdleTimer = null;
+  }
   const id = ++compressedFrameWorkerRequestId;
   const payloadCopy = payload.slice();
   return new Promise((resolve, reject) => {

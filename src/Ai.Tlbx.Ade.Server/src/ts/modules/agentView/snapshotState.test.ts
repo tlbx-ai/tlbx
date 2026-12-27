@@ -4,7 +4,11 @@ import type {
   AppServerControlHistoryItem,
   AppServerControlHistorySnapshot,
 } from '../../api/types';
-import { applyCanonicalAppServerControlDelta } from './snapshotState';
+import {
+  applyCanonicalAppServerControlDelta,
+  filterHiddenBackgroundDelta,
+  stripHeavyToolPayloadsFromSnapshot,
+} from './snapshotState';
 import type { SessionAppServerControlViewState } from './types';
 
 const earlier = '2026-11-08T00:00:00Z';
@@ -444,5 +448,83 @@ describe('canonical history patch summary arrays', () => {
       },
     ];
     expect(applyCanonicalAppServerControlDelta(state, mismatch)).toBe(true);
+  });
+
+  it('keeps user and assistant messages live in hidden deltas while stripping tool/diff/reasoning payloads', () => {
+    const state = createState();
+    const snapshot = state.snapshot!;
+    const assistantMsg: AppServerControlHistoryItem = {
+      ...historyEntry('Hello from agent'),
+      entryId: 'assistant-1',
+      kind: 'assistant',
+      order: 2,
+    };
+    const toolEntry: AppServerControlHistoryItem = {
+      ...historyEntry('huge stdout output '.repeat(200)),
+      entryId: 'tool-1',
+      kind: 'tool',
+      order: 3,
+      toolPresentation: {
+        category: 'command',
+        label: 'PowerShell',
+        evidence: 'massive command output',
+        totalLineCount: 200,
+        omittedLineCount: 0,
+        paths: ['src/index.ts'],
+      },
+    };
+    const delta = createDelta(snapshot);
+    delta.historyUpserts = [assistantMsg, toolEntry];
+    delta.historyTextDeltas = [
+      {
+        entryId: 'assistant-1',
+        order: 2,
+        kind: 'assistant',
+        status: 'streaming',
+        expectedBaseLength: 16,
+        appendBody: '!',
+        streaming: true,
+        updatedAt: later,
+      },
+      {
+        entryId: 'tool-1',
+        order: 3,
+        kind: 'tool',
+        status: 'streaming',
+        expectedBaseLength: 0,
+        appendBody: 'more tool output',
+        streaming: true,
+        updatedAt: later,
+      },
+    ];
+    delta.itemUpserts = [{ ...item('tool-item-1'), detail: 'giant tool payload' }];
+    delta.streams = {
+      ...delta.streams,
+      assistantText: 'Live assistant text',
+      commandOutput: 'giant command output',
+      unifiedDiff: 'giant diff',
+    };
+
+    const { delta: filtered, strippedToolData } = filterHiddenBackgroundDelta(delta);
+    expect(strippedToolData).toBe(true);
+    expect(filtered.historyUpserts[0]!.body).toBe('Hello from agent');
+    expect(filtered.historyUpserts[1]!.body).toBe('');
+    expect(filtered.historyUpserts[1]!.toolPresentation?.evidence).toBeNull();
+    expect(filtered.historyTextDeltas).toHaveLength(1);
+    expect(filtered.historyTextDeltas?.[0]?.entryId).toBe('assistant-1');
+    expect(filtered.itemUpserts[0]!.detail).toBeNull();
+    expect(filtered.streams.assistantText).toBe('Live assistant text');
+    expect(filtered.streams.commandOutput).toBe('');
+    expect(filtered.streams.unifiedDiff).toBe('');
+
+    // Existing snapshot tool bodies are also stripped while keeping assistant messages intact.
+    snapshot.history.push(assistantMsg, toolEntry);
+    snapshot.streams.commandOutput = 'retained stdout';
+    expect(stripHeavyToolPayloadsFromSnapshot(snapshot)).toBe(true);
+    expect(snapshot.history.find((e) => e.entryId === 'assistant-1')?.body).toBe(
+      'Hello from agent',
+    );
+    expect(snapshot.history.find((e) => e.entryId === 'tool-1')?.body).toBe('');
+    expect(snapshot.streams.commandOutput).toBe('');
   });
 });

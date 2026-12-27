@@ -96,6 +96,11 @@ export function createUsageHistoryLoader(render: () => void) {
 
 const usageHistory = createUsageHistoryLoader(renderDetails);
 
+export function releaseHiddenAgentSessionToolSnapshot(sessionId: string): void {
+  if (opened?.sessionId === sessionId) return;
+  views.delete(sessionId);
+}
+
 export function sessionToolText(key: string): string {
   return t(`agentSession.${key}`);
 }

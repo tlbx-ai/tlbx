@@ -48,9 +48,11 @@ import {
 import {
   applyAppServerControlHistoryWindowState,
   collapseSnapshotToLatestWindow,
+  filterHiddenBackgroundDelta,
   mergeHistorySlice,
   missingHistorySlice,
   previousHistorySlice,
+  stripHeavyToolPayloadsFromSnapshot,
   type HistoryRange,
 } from './snapshotState';
 import {
@@ -62,7 +64,11 @@ import {
 } from './historyViewport';
 import { clearHistoryLayout, resolveHistoryWindowViewportWidth } from './historyMeasurements';
 import { createAgentHistoryDom } from './historyDom';
-import { syncAgentSessionTools, removeAgentSessionTools } from './sessionTools';
+import {
+  syncAgentSessionTools,
+  removeAgentSessionTools,
+  releaseHiddenAgentSessionToolSnapshot,
+} from './sessionTools';
 import { filterReadingHistory, showAgentTechnicalDetails } from './historyVisibility';
 import {
   createAgentHistoryRender,
@@ -171,9 +177,36 @@ import { clearAgentTileComposerDraft, syncAgentTileComposer } from './tileCompos
 const log = createLogger('agentView');
 const viewStates = new Map<string, SessionAppServerControlViewState>();
 const MAX_HIDDEN_RENDERED_SESSIONS = 1;
+const HIDDEN_ACP_TOOL_TRIM_IDLE_MS = 10_000;
 /** Oldest first. */
 const hiddenRenderedSessions = new Set<string>();
+const hiddenToolTrimTimers = new Map<string, number>();
 const activationFlights = new Map<string, Promise<void>>();
+
+function cancelHiddenToolTrim(sessionId: string): void {
+  const timer = hiddenToolTrimTimers.get(sessionId);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    hiddenToolTrimTimers.delete(sessionId);
+  }
+}
+
+function scheduleHiddenToolTrim(sessionId: string, state: SessionAppServerControlViewState): void {
+  if (hiddenToolTrimTimers.has(sessionId)) return;
+  const timer = window.setTimeout(() => {
+    hiddenToolTrimTimers.delete(sessionId);
+    const current = viewStates.get(sessionId);
+    if (current !== state || isAppServerControlViewVisible(sessionId)) return;
+    // Keep the live stream and conversation messages warm for instant 0ms switching,
+    // while shedding heavy tool/diff/reasoning payloads and cached session-tool snapshots.
+    if (current.snapshot && stripHeavyToolPayloadsFromSnapshot(current.snapshot)) {
+      current.needsForegroundRefresh = true;
+      current.renderDirty = true;
+    }
+    releaseHiddenAgentSessionToolSnapshot(sessionId);
+  }, HIDDEN_ACP_TOOL_TRIM_IDLE_MS);
+  hiddenToolTrimTimers.set(sessionId, timer);
+}
 
 interface AgentHistoryWheelMetrics {
   scrollTop: number;
@@ -643,6 +676,7 @@ export function initAgentView(): void {
  * surface so stale streams, timers, and attach state do not leak across turns.
  */
 export function destroyAgentView(sessionId: string, detachRuntime = true): void {
+  cancelHiddenToolTrim(sessionId);
   dismissBtwCard(sessionId);
   closeAppServerControlStream(sessionId);
   if (detachRuntime)
@@ -2392,7 +2426,12 @@ function shouldBatchLiveHistoryRender(delta: AppServerControlHistoryDelta): bool
   }
 
   const currentTurnState = (delta.currentTurn.state || '').toLowerCase();
-  if (currentTurnState !== 'running' && currentTurnState !== 'in_progress') {
+  if (
+    currentTurnState !== 'running' &&
+    currentTurnState !== 'in_progress' &&
+    currentTurnState !== 'starting' &&
+    currentTurnState !== 'working'
+  ) {
     return false;
   }
 
@@ -2433,6 +2472,7 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
     return;
   }
 
+  cancelHiddenToolTrim(sessionId);
   closeAppServerControlStream(sessionId);
   setActivationState(
     state,
@@ -2523,6 +2563,20 @@ function openLiveAppServerControlStream(sessionId: string, afterSequence: number
         return;
       }
 
+      if (!isAppServerControlViewVisible(sessionId)) {
+        const filtered = filterHiddenBackgroundDelta(delta);
+        const requiresWindowRefresh = applyLiveAppServerControlHistoryDelta(
+          current,
+          filtered.delta,
+        );
+        current.lastLiveUpdateAtMs = Date.now();
+        current.renderDirty = true;
+        if (filtered.strippedToolData || requiresWindowRefresh) {
+          current.needsForegroundRefresh = true;
+        }
+        return;
+      }
+
       current.lastLiveUpdateAtMs = Date.now();
       traceAppServerControlHistoryPush(sessionId, delta, current.snapshot);
       const requiresWindowRefresh = applyLiveAppServerControlHistoryDelta(current, delta);
@@ -2577,6 +2631,7 @@ function suspendHiddenAppServerControlRenderState(
   sessionId: string,
   state: SessionAppServerControlViewState,
 ): void {
+  scheduleHiddenToolTrim(sessionId, state);
   if (!state.historyCanvas) {
     pauseAppServerControlRendering(state);
     return;
@@ -3311,6 +3366,7 @@ function bindActiveAppServerControlSessionRendering(): void {
     const tiledIds = getTilingLayoutSessionIdSet();
     for (const [candidateSessionId, candidateState] of viewStates) {
       if (candidateSessionId === sessionId || tiledIds.has(candidateSessionId)) {
+        cancelHiddenToolTrim(candidateSessionId);
         hiddenRenderedSessions.delete(candidateSessionId);
         continue;
       }
@@ -3328,9 +3384,10 @@ function bindActiveAppServerControlSessionRendering(): void {
       return;
     }
 
+    cancelHiddenToolTrim(sessionId);
     if (state.deferredActivation && !document.hidden) {
       void activateAgentView(sessionId);
-    } else if (doesAgentViewLookBusy(state)) {
+    } else if (state.needsForegroundRefresh || doesAgentViewLookBusy(state)) {
       void refreshAppServerControlSnapshot(sessionId, { latestWindow: true });
     }
 
@@ -3406,6 +3463,7 @@ function bindActiveAppServerControlSessionRendering(): void {
         void compactHiddenAppServerControlSessionHistory(candidateSessionId, candidateState);
         continue;
       }
+      cancelHiddenToolTrim(candidateSessionId);
       hiddenRenderedSessions.delete(candidateSessionId);
       if (getActiveTab(candidateSessionId) === 'agent') {
         syncAgentTileComposer(
