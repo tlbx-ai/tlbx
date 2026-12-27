@@ -84,10 +84,12 @@ import {
   patchRemotePeerCategorySection,
 } from './remotePeerSection';
 import {
+  getActiveCloudSessions,
   getSidebarCloudDevices,
   initSidebarCloudDevices,
   refreshSidebarCloudDevices,
   type SidebarCloudDevice,
+  type SidebarCloudSession,
 } from './cloudDevicesState';
 import {
   createCloudDeviceCategorySection,
@@ -115,7 +117,7 @@ type SidebarTreeEntry = HierarchicalSessionEntry<SidebarSessionRef>;
 type SidebarRootItem =
   | { kind: 'adhoc'; sessions: SidebarSessionRef[] }
   | { kind: 'peer'; peer: SidebarRemotePeer; sessions: SidebarSessionRef[] }
-  | { kind: 'cloud'; device: SidebarCloudDevice };
+  | { kind: 'cloud'; device: SidebarCloudDevice; sessions: SidebarCloudSession[] };
 
 let callbacks: SessionListCallbacks | null = null;
 let queuedRenderFrameId: number | null = null;
@@ -312,8 +314,12 @@ function getSidebarRootItems(): SidebarRootItem[] {
   }
 
   if ($currentSettings.get()?.showCloudDevices !== false) {
+    const isLinkedLocalOpen = (session: SidebarCloudSession): boolean =>
+      Boolean(session.localSessionId && getSession(session.localSessionId));
     for (const device of getSidebarCloudDevices()) {
-      items.push({ kind: 'cloud', device });
+      const activeSessions = getActiveCloudSessions(device, isLinkedLocalOpen);
+      if (activeSessions.length === 0) continue;
+      items.push({ kind: 'cloud', device, sessions: activeSessions });
     }
   }
 
@@ -344,7 +350,7 @@ function patchSidebarRootNode(node: HTMLElement, item: SidebarRootItem): void {
     return;
   }
   if (item.kind === 'cloud') {
-    patchCloudDeviceCategorySection(node, item.device, getSearchValue(), {
+    patchCloudDeviceCategorySection(node, item.device, item.sessions, getSearchValue(), {
       onSelectLocalSession: (sessionId) => {
         callbacks?.onSelect(sessionId, { userInitiated: true });
       },

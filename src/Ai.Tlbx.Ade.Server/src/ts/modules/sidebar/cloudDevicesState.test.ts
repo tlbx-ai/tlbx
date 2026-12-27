@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  getActiveCloudSessions,
   getSidebarCloudDevices,
+  isCloudSessionActive,
   isSidebarCloudDeviceExpanded,
   prepareCloudSessionLaunch,
   refreshSidebarCloudDevices,
@@ -123,5 +125,76 @@ describe('cloudDevicesState', () => {
     await expect(
       prepareCloudSessionLaunch('openai', { action: 'create', prompt: 'test' }),
     ).rejects.toThrow('API key only is not supported');
+  });
+
+  it('filters sidebar cloud sessions to active or open local sessions only', () => {
+    const running = {
+      id: 'anthropic:1',
+      providerId: 'anthropic',
+      title: 'Active run',
+      status: 'running',
+      source: 'live',
+      updatedAtUtc: '2026-12-27T11:00:00Z',
+    };
+    const queued = {
+      id: 'openai:2',
+      providerId: 'openai',
+      title: 'Queued task',
+      status: 'queued',
+      source: 'live',
+      updatedAtUtc: '2026-12-27T11:00:00Z',
+    };
+    const idle = {
+      id: 'anthropic:3',
+      providerId: 'anthropic',
+      title: 'Idle thread',
+      status: 'idle',
+      source: 'live',
+      updatedAtUtc: '2026-12-27T11:00:00Z',
+    };
+    const completed = {
+      id: 'openai:4',
+      providerId: 'openai',
+      title: 'Finished task',
+      status: 'completed',
+      source: 'live',
+      updatedAtUtc: '2026-12-27T11:00:00Z',
+    };
+    const linked = {
+      id: 'openai:5',
+      providerId: 'openai',
+      title: 'Open local terminal',
+      status: 'tracked',
+      source: 'tracked',
+      localSessionId: 'local-1',
+      updatedAtUtc: '2026-12-27T11:00:00Z',
+    };
+
+    expect(isCloudSessionActive(running)).toBe(true);
+    expect(isCloudSessionActive(queued)).toBe(true);
+    expect(isCloudSessionActive(idle)).toBe(false);
+    expect(isCloudSessionActive(completed)).toBe(false);
+    expect(isCloudSessionActive(linked)).toBe(false);
+    expect(isCloudSessionActive(linked, (s) => s.localSessionId === 'local-1')).toBe(true);
+
+    const active = getActiveCloudSessions(
+      {
+        id: 'anthropic',
+        name: 'Anthropic Cloud',
+        providerLabel: 'Anthropic',
+        badge: 'CLOUD',
+        cliName: 'claude',
+        online: true,
+        authMode: 'subscription',
+        supportsCreate: true,
+        supportsAttach: true,
+        supportsTeleport: true,
+        supportsBrowse: false,
+        supportsLiveList: true,
+        sessions: [running, queued, idle, completed, linked],
+      },
+      (s) => s.localSessionId === 'local-1',
+    );
+    expect(active.map((s) => s.id)).toEqual(['anthropic:1', 'openai:2', 'openai:5']);
   });
 });

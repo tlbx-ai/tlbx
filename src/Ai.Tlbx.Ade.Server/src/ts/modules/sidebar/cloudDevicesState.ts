@@ -66,6 +66,7 @@ export interface CloudSessionLaunchResponse {
 }
 
 const EXPANDED_STORAGE_KEY = 'tlbx.sidebar.expandedCloudDevices';
+const ACTIVE_CLOUD_SESSION_STATUSES = new Set(['running', 'queued']);
 const POLL_MS = 45_000;
 const FAILURE_BACKOFF_MS = 60_000;
 
@@ -98,6 +99,21 @@ function saveExpandedDevices(): void {
   } catch {
     // Ignore storage errors.
   }
+}
+
+export function isCloudSessionActive(
+  session: SidebarCloudSession,
+  hasOpenLocalSession: (session: SidebarCloudSession) => boolean = () => false,
+): boolean {
+  if (hasOpenLocalSession(session)) return true;
+  return ACTIVE_CLOUD_SESSION_STATUSES.has(session.status.trim().toLowerCase());
+}
+
+export function getActiveCloudSessions(
+  device: SidebarCloudDevice,
+  hasOpenLocalSession: (session: SidebarCloudSession) => boolean = () => false,
+): SidebarCloudSession[] {
+  return device.sessions.filter((session) => isCloudSessionActive(session, hasOpenLocalSession));
 }
 
 export function getSidebarCloudDevices(): readonly SidebarCloudDevice[] {
@@ -138,12 +154,17 @@ function applyFetchedCloudDevices(data: CloudDevicesApiResponse): void {
   cachedEnabled = data.enabled;
   cachedDevices = Array.isArray(data.devices) ? data.devices : [];
   for (const device of cachedDevices) {
-    if (device.sessions.length > 0 && !autoExpandedDevices.has(device.id)) {
-      autoExpandedDevices.add(device.id);
-      if (!expandedDevices.has(device.id)) {
-        expandedDevices.add(device.id);
-        saveExpandedDevices();
+    const hasActive = getActiveCloudSessions(device).length > 0;
+    if (hasActive) {
+      if (!autoExpandedDevices.has(device.id)) {
+        autoExpandedDevices.add(device.id);
+        if (!expandedDevices.has(device.id)) {
+          expandedDevices.add(device.id);
+          saveExpandedDevices();
+        }
       }
+    } else {
+      autoExpandedDevices.delete(device.id);
     }
   }
   onChangeCallback?.();

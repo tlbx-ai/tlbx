@@ -276,10 +276,32 @@ public sealed class CloudDevicesServiceTests : IDisposable
         var claudeSession = Assert.Single(anthropic.Sessions);
         Assert.Equal("Fix mobile layout", claudeSession.Title);
         Assert.Equal("tlbx-ai/tlbx", claudeSession.Subtitle);
+        Assert.Equal("running", claudeSession.Status);
         Assert.Equal("https://claude.ai/code/session_xyz", claudeSession.WebUrl);
         var anthropicEnv = Assert.Single(anthropic.Environments);
         Assert.Equal("env_anthropic_default", anthropicEnv.Id);
         Assert.Equal("Default", anthropicEnv.Label);
+    }
+
+    [Fact]
+    public void ParseAnthropicCloudSessionsPreservesIdleStatusDistinctFromRunning()
+    {
+        var parsed = CloudDevicesService.ParseAnthropicCloudSessions(
+            """
+            {
+              "data": [
+                { "id": "session_idle", "title": "Finished task", "session_status": "idle" },
+                { "id": "session_run", "title": "Active task", "session_status": "running" },
+                { "id": "session_pend", "title": "Starting task", "session_status": "pending" }
+              ]
+            }
+            """,
+            DateTimeOffset.UtcNow);
+
+        Assert.Equal(3, parsed.Count);
+        Assert.Equal("idle", parsed[0].Status);
+        Assert.Equal("running", parsed[1].Status);
+        Assert.Equal("queued", parsed[2].Status);
     }
 
     private CloudDevicesService CreateService(
