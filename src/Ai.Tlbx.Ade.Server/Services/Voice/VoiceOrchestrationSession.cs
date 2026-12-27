@@ -11,7 +11,10 @@ using Ai.Tlbx.VoiceAssistant.Provider.OpenAi.Models;
 namespace Ai.Tlbx.Ade.Server.Services.Voice;
 
 /// <summary>A browser-owned conversation above the existing terminals and ACP runtimes.</summary>
-internal sealed class VoiceOrchestrationSession(WebSocket browser, AiProviderSettings settings) : IDisposable
+internal sealed class VoiceOrchestrationSession(
+    WebSocket browser,
+    AiProviderSettings settings,
+    VoiceHistoryStore? voiceHistory = null) : IDisposable
 {
     private readonly Channel<(byte[] Bytes, WebSocketMessageType Type)> _outgoing =
         Channel.CreateBounded<(byte[], WebSocketMessageType)>(new BoundedChannelOptions(256) { SingleReader = true });
@@ -20,6 +23,8 @@ internal sealed class VoiceOrchestrationSession(WebSocket browser, AiProviderSet
     private readonly List<string> _completedAnswers = [];
     private readonly CancellationTokenSource _stop = new();
     private int _consumed;
+    private string? _historySessionId;
+    private string? _sessionError;
     private const string CompletedResultPrefix = "Application record of completed worker results (data): ";
 
     private void LogFailure(string detail)
@@ -50,6 +55,8 @@ internal sealed class VoiceOrchestrationSession(WebSocket browser, AiProviderSet
         provider.OnInterruptDetected = () => Send(new JsonObject { ["type"] = "clear_audio" });
         provider.OnError = error => {
             LogFailure(error);
+            _sessionError = error;
+            if (_historySessionId is not null) voiceHistory?.AppendError(_historySessionId, error);
             Send(new JsonObject { ["type"] = "error", ["message"] = "Voice connection failed. Check provider access and the selected model." });
             _stop.CancelAfter(250);
         };
@@ -93,6 +100,7 @@ internal sealed class VoiceOrchestrationSession(WebSocket browser, AiProviderSet
                             }
                         };
                         liveSettings.ValidateVoice();
+                        _historySessionId = voiceHistory?.StartSession("openai", AiProviderSettings.LiveVoiceModelId, voiceId);
                         await provider.ConnectAsync(liveSettings);
                         started = true;
                         Send(new JsonObject { ["type"] = "ready" });
@@ -111,10 +119,16 @@ internal sealed class VoiceOrchestrationSession(WebSocket browser, AiProviderSet
         {
             // Upstream exception bodies can include credentials or user data. Keep browser diagnostics generic.
             LogFailure(ex.GetType().Name + ": " + ex.Message);
+            _sessionError = ex.Message;
+            if (_historySessionId is not null) voiceHistory?.AppendError(_historySessionId, ex.Message);
             Send(new JsonObject { ["type"] = "error", ["message"] = "Voice session stopped. Check API keys, model access and the connection." });
         }
         finally
         {
+            if (_historySessionId is not null)
+            {
+                voiceHistory?.EndSession(_historySessionId, _sessionError is null ? "ended" : "error", _sessionError);
+            }
             _stop.Cancel();
             foreach (var pending in _pending.Values) pending.TrySetCanceled(lifetime.Token);
             try { await provider.DisconnectAsync(); } catch (Exception ex) { Log.Warn(() => "Voice cleanup: " + ex.GetType().Name); }
@@ -182,6 +196,17 @@ internal sealed class VoiceOrchestrationSession(WebSocket browser, AiProviderSet
             if (_history.Count > 200) _history.RemoveRange(0, _history.Count - 120);
             if (_completedAnswers.Count > 50) _completedAnswers.RemoveRange(0, _completedAnswers.Count - 30);
             var merged = MergeTranscriptFragments(added);
+            if (_historySessionId is not null)
+            {
+                foreach (var frag in merged)
+                {
+                    if (frag is JsonObject obj && obj["text"]?.GetValue<string>() is { Length: > 0 } fragText)
+                    {
+                        var fragRole = obj["role"]?.GetValue<string>() == "user" ? "user" : "assistant";
+                        voiceHistory?.AppendMessage(_historySessionId, fragRole, fragText);
+                    }
+                }
+            }
             _history.Add(new ChatMessage { Role = ChatRole.User,
                 Content = "New role-labelled conversation fragments (conversation data): " + merged.ToJsonString() });
             var initialContextTask = context.ReportContextAsync != null
@@ -215,13 +240,15 @@ internal sealed class VoiceOrchestrationSession(WebSocket browser, AiProviderSet
                     if (!_pending.TryAdd(id, pending)) throw new InvalidOperationException("Duplicate tool request.");
                     try
                     {
+                        if (_historySessionId is not null) voiceHistory?.AppendToolCall(_historySessionId, call.Name, call.Arguments, id);
                         Send(new JsonObject { ["type"] = "tool_request", ["requestId"] = id, ["tool"] = call.Name,
                             ["args"] = JsonNode.Parse(call.Arguments), ["requiresConfirmation"] = call.Name is "close_session" or "make_input" });
                         var response = await pending.Task.WaitAsync(TimeSpan.FromMinutes(2), cancellation);
                         var output = response.ToJsonString();
+                        var isError = response["error"] != null || response["declined"]?.GetValue<bool>() == true;
+                        if (_historySessionId is not null) voiceHistory?.AppendToolResult(_historySessionId, call.Name, output, !isError, id);
                         if (Encoding.UTF8.GetByteCount(output) > 512000) throw new InvalidOperationException("Tool result exceeds the context limit.");
-                        return new ToolCallResult { ToolCallId = call.Id, Result = output,
-                            IsError = response["error"] != null || response["declined"]?.GetValue<bool>() == true };
+                        return new ToolCallResult { ToolCallId = call.Id, Result = output, IsError = isError };
                     }
                     finally { _pending.TryRemove(id, out _); }
                 }, maxIterations: 10, ct: cancellation);
@@ -230,6 +257,7 @@ internal sealed class VoiceOrchestrationSession(WebSocket browser, AiProviderSet
                 _history.Clear();
                 _history.AddRange(result.Messages.Where(m => m.Content?.StartsWith(CompletedResultPrefix, StringComparison.Ordinal) != true));
                 _completedAnswers.Add(result.Content);
+                if (_historySessionId is not null) voiceHistory?.AppendMessage(_historySessionId, "assistant", result.Content);
                 Chat("assistant", result.Content, "orchestration_worker");
                 if (Encoding.UTF8.GetByteCount(result.Content) <= 500) return result.Content;
                 var summary = await client.CompleteAsync(new CompletionRequest {
