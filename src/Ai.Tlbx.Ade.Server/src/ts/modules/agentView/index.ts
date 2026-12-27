@@ -170,7 +170,7 @@ import { clearAgentTileComposerDraft, syncAgentTileComposer } from './tileCompos
 
 const log = createLogger('agentView');
 const viewStates = new Map<string, SessionAppServerControlViewState>();
-const MAX_HIDDEN_RENDERED_SESSIONS = 4;
+const MAX_HIDDEN_RENDERED_SESSIONS = 1;
 /** Oldest first. */
 const hiddenRenderedSessions = new Set<string>();
 const activationFlights = new Map<string, Promise<void>>();
@@ -2617,6 +2617,11 @@ function releaseHiddenAppServerControlRenderState(state: SessionAppServerControl
   state.historyCanvas = null;
   state.historyMarkdownCache.clear();
   state.historyObservedHeights.clear();
+  state.historyMeasuredHeights.clear();
+  state.historyMeasuredHeightsByBucket.clear();
+  state.historyObservedHeightsByBucket.clear();
+  state.historyObservedHeightSamplesByBucket.clear();
+  state.completedTurnDurationEntries.clear();
   state.historyLeadingPlaceholders = [];
   state.historyTrailingPlaceholders = [];
   state.historyLastVoidSyncScrollTop = null;

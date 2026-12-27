@@ -11,12 +11,8 @@ import { recordTextActivity } from '../sidebar/heatIndicator';
  */
 
 import type {
-  BrowserSessionStatus,
   TerminalSizeControlCommandResult,
-  TerminalSizeControlStatus,
   DockPosition,
-  LayoutNode,
-  ManagerBarQueueEntry,
   Session,
   UpdateInfo,
   WsCommand,
@@ -34,12 +30,8 @@ import { applyTerminalScaling } from '../terminal/scaling';
 import { handleSessionClosed } from '../layout';
 import { updateEmptyState, updateMobileTitle } from '../sidebar/sessionList';
 import { renderUpdatePanel } from '../updating/checker';
-import {
-  handleComputerUseWsMessage,
-  reconcileComputerUseSessions,
-  type ComputerUseWsMessage,
-} from '../sidebar/computerUse';
-import { tryHandleElevatedWsMessage, type ElevatedWsMessage } from '../smartInput/elevatedBar';
+import { handleComputerUseWsMessage, reconcileComputerUseSessions } from '../sidebar/computerUse';
+import { tryHandleElevatedWsMessage } from '../smartInput/elevatedBar';
 import { tryHandleSecretPromptWsMessage } from '../smartInput/secretPromptBar';
 import { getRememberedActiveSessionId } from '../updating/appShellState';
 import { handleHiddenSessionClosed } from '../commands/commandsPanel';
@@ -69,102 +61,17 @@ import { checkVersionAndReload } from '../../utils/versionCheck';
 import type { MobileDeviceAction } from '../web/mobileDeviceBridge';
 import type { MobileDeviceCommandResult } from '../web/mobileDeviceController';
 import { getOrCreateTabId } from '../../utils/cookies';
-import { handlePromptDraftWsMessage, type PromptDraftWsMessage } from '../smartInput/draftSync';
+import { handlePromptDraftWsMessage } from '../smartInput/draftSync';
 import type { TerminalNotificationSignal } from '../terminal/terminalNotifications';
-
-interface TmuxDockMessage {
-  type: 'tmux-dock';
-  newSessionId: string;
-  relativeToSessionId: string;
-  position: string;
-}
-
-interface TmuxFocusMessage {
-  type: 'tmux-focus';
-  sessionId: string;
-}
-
-interface TmuxSwapMessage {
-  type: 'tmux-swap';
-  sessionIdA: string;
-  sessionIdB: string;
-}
-
-interface MainBrowserStatusMessage {
-  type: 'main-browser-status';
-  revision?: number;
-  isMain: boolean;
-  showButton: boolean;
-  browsers?: BrowserSessionStatus[];
-}
-
-interface BrowserUiMessage {
-  type: 'browser-ui';
-  command: string;
-  width?: number;
-  height?: number;
-  url?: string;
-  sessionId?: string;
-  previewName?: string;
-  activateSession?: boolean;
-  deviceAction?: string;
-  deviceProfile?: string;
-  requestId?: string;
-  targetRevision?: number;
-  deltaY?: number;
-  steps?: number;
-}
-
-interface LayoutStateMessage {
-  revision?: number;
-  root: LayoutNode | null;
-  focusedSessionId: string | null;
-}
-
-interface StateUpdateMessage {
-  type?: undefined;
-  peerRevision?: number | null;
-  sessions?: { sessions: Session[] } | null;
-  update?: UpdateInfo | null;
-  layout?: LayoutStateMessage | null;
-  managerBarQueue?: ManagerBarQueueEntry[];
-  terminalSizeControls?: TerminalSizeControlStatus[];
-}
-
-interface CommandResponseMessage {
-  type: 'response';
-  id: string;
-  success: boolean;
-  data?: unknown;
-  error?: string;
-}
-
-interface TerminalNotificationMessage extends TerminalNotificationSignal {
-  type: 'terminal-notification';
-  sessionId: string;
-}
-
-interface TerminalTextActivityMessage {
-  type: 'terminal-text-activity';
-  sessionId: string;
-  lastTextOutputAt: string | null;
-  textActivityAgeMs: number | null;
-}
-type DirectStateMessage =
-  | BrowserUiMessage
-  | TerminalNotificationMessage
-  | TerminalTextActivityMessage
-  | PromptDraftWsMessage
-  | ComputerUseWsMessage
-  | ElevatedWsMessage;
-type StateWsMessage =
-  | TmuxDockMessage
-  | TmuxFocusMessage
-  | TmuxSwapMessage
-  | MainBrowserStatusMessage
-  | DirectStateMessage
-  | StateUpdateMessage
-  | CommandResponseMessage;
+import type {
+  BrowserUiMessage,
+  DirectStateMessage,
+  LayoutStateMessage,
+  MainBrowserStatusMessage,
+  StateWsMessage,
+  TmuxDockMessage,
+  TmuxFocusMessage,
+} from './stateChannelTypes';
 
 const log = createLogger('state');
 const stateReconnect = new ReconnectController();
@@ -240,6 +147,8 @@ let stateWsHasConnected = false;
 let lastUpdateInfoSignature = '';
 let initialStateHydrated = false;
 let handleInitialStateHydrated: (() => void) | null = null;
+const knownLocalSessionIds = new Set<string>();
+let handleSessionRemoved: (sessionId: string) => void = () => {};
 
 // Pending dock instructions for sessions that haven't appeared in state yet
 interface PendingDock {
@@ -286,6 +195,10 @@ export function setInitialStateHydratedCallback(callback: (() => void) | null): 
   if (callback && initialStateHydrated) {
     callback();
   }
+}
+
+export function setSessionRemovedCallback(callback: (sessionId: string) => void): void {
+  handleSessionRemoved = callback;
 }
 
 function handleTmuxDockMessage(data: TmuxDockMessage): void {
@@ -521,19 +434,38 @@ export function connectStateWebSocket(): void {
 
 function removeClosedSessions(validSessions: readonly (Session & { id: string })[]): void {
   const newIds = new Set(validSessions.map((s) => s.id));
+  const removedIds = new Set<string>();
+
   sessionTerminals.forEach((_, id) => {
     // This snapshot describes local PTYs only. Hub terminals belong to their
     // remote host; absence here says nothing about their lifetime or ownership.
     if (!isHubSessionId(id) && !newIds.has(id) && !hiddenSessionIds.has(id)) {
-      handleSessionClosed(id);
-      destroySessionWrapper(id);
-      destroyTerminalForSession(id);
-      newlyCreatedSessions.delete(id);
+      removedIds.add(id);
     }
   });
 
+  for (const id of knownLocalSessionIds) {
+    if (!isHubSessionId(id) && !newIds.has(id) && !hiddenSessionIds.has(id)) {
+      removedIds.add(id);
+    }
+  }
+
+  for (const id of removedIds) {
+    knownLocalSessionIds.delete(id);
+    handleSessionClosed(id);
+    destroySessionWrapper(id);
+    destroyTerminalForSession(id);
+    newlyCreatedSessions.delete(id);
+    handleSessionRemoved(id);
+  }
+
+  for (const id of newIds) {
+    if (!isHubSessionId(id)) knownLocalSessionIds.add(id);
+  }
+
   for (const hiddenId of hiddenSessionIds) {
     if (!newIds.has(hiddenId)) {
+      knownLocalSessionIds.delete(hiddenId);
       handleHiddenSessionClosed(hiddenId);
       closeOverlay(hiddenId);
     }
@@ -567,11 +499,6 @@ function syncSessionTerminalState(session: Session & { id: string }): void {
   if (state) {
     state.serverCols = cols;
     state.serverRows = rows;
-    return;
-  }
-
-  if (!session.appServerControlOnly) {
-    createTerminalForSession(session.id, session);
   }
 }
 
@@ -579,10 +506,13 @@ function applyPendingDocks(): void {
   for (let i = pendingDocks.length - 1; i >= 0; i--) {
     const dock = pendingDocks[i];
     if (!dock) continue;
-    if (sessionTerminals.has(dock.newSessionId)) {
-      pendingDocks.splice(i, 1);
-      dockSession(dock.targetSessionId, dock.newSessionId, dock.position as DockPosition, true);
+    const session = getSession(dock.newSessionId);
+    if (!session) continue;
+    if (!session.appServerControlOnly && !sessionTerminals.has(dock.newSessionId)) {
+      createTerminalForSession(dock.newSessionId, session);
     }
+    pendingDocks.splice(i, 1);
+    dockSession(dock.targetSessionId, dock.newSessionId, dock.position as DockPosition, true);
   }
 }
 
@@ -1382,6 +1312,8 @@ export function resetStateChannelRuntimeForTests(): void {
   lastUpdateInfoSignature = '';
   initialStateHydrated = false;
   handleInitialStateHydrated = null;
+  knownLocalSessionIds.clear();
+  handleSessionRemoved = () => {};
   selectSession = () => {};
   handleTerminalNotification = () => {};
   lastReportedBrowserActivity = undefined;

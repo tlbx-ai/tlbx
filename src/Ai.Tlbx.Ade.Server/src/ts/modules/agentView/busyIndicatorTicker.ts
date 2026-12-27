@@ -16,7 +16,8 @@ export function syncBusyIndicatorTicker(args: {
 }): void {
   const { snapshot, state, entries, renderCurrentAgentView, updateBusyIndicatorElapsed } = args;
   const sessionId = args.sessionId ?? snapshot?.sessionId ?? '';
-  if (!sessionId || !entries.some((entry) => entry.busyIndicator)) {
+  const hidden = typeof document !== 'undefined' && document.hidden;
+  if (!sessionId || hidden || !entries.some((entry) => entry.busyIndicator)) {
     if (state.busyIndicatorTickHandle !== null) {
       window.clearTimeout(state.busyIndicatorTickHandle);
       state.busyIndicatorTickHandle = null;

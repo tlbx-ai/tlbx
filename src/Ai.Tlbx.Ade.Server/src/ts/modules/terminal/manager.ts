@@ -958,6 +958,28 @@ function recordWebglContextLoss(sessionId: string): number {
 }
 
 const webglReattachTimers = new WeakMap<TerminalState, number>();
+const webglHiddenDetachTimers = new WeakMap<TerminalState, number>();
+const HIDDEN_WEBGL_IDLE_DETACH_MS = 15_000;
+
+function cancelWebglHiddenDetach(state: TerminalState): void {
+  const timer = webglHiddenDetachTimers.get(state);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    webglHiddenDetachTimers.delete(state);
+  }
+}
+
+function scheduleWebglHiddenDetach(sessionId: string, state: TerminalState): void {
+  if (webglHiddenDetachTimers.has(state)) return;
+  const timer = window.setTimeout(() => {
+    webglHiddenDetachTimers.delete(state);
+    if (sessionTerminals.get(sessionId) !== state || !state.hasWebgl) return;
+    if (webglPrioritySessionIds.has(sessionId)) return;
+    detachWebglAddon(sessionId, state);
+  }, HIDDEN_WEBGL_IDLE_DETACH_MS);
+  webglHiddenDetachTimers.set(state, timer);
+}
+
 function cancelWebglReattach(state: TerminalState): void {
   window.clearTimeout(webglReattachTimers.get(state));
   webglReattachTimers.delete(state);
@@ -991,6 +1013,7 @@ function scheduleWebglReattach(sessionId: string, state: TerminalState, delayMs:
 
 function detachWebglAddon(sessionId: string, state: TerminalState): void {
   cancelWebglReattach(state);
+  cancelWebglHiddenDetach(state);
   detachTerminalLigatureState(state);
   const addon = state.webglAddon;
   state.webglAddon = null;
@@ -1011,6 +1034,7 @@ function detachWebglAddon(sessionId: string, state: TerminalState): void {
 
 function attachWebglAddon(sessionId: string, state: TerminalState): boolean {
   cancelWebglReattach(state);
+  cancelWebglHiddenDetach(state);
   if (!state.opened) {
     return false;
   }
@@ -1099,12 +1123,20 @@ export function syncWebglSessionPriority(prioritySessionIds: readonly string[]):
     return;
   }
 
-  // Retain visited renderers within MAX_WEBGL_CONTEXTS. Destroying a renderer
-  // on every tab switch reallocates its canvases and causes a visible repaint.
-  // Existing eviction gives visible sessions priority and removes the least
-  // recently used hidden holder only when a new context needs the budget.
+  // Retain visited renderers briefly for instant back-and-forth tab switches,
+  // then release hidden WebGL contexts after idle to keep GPU/tab RAM bounded.
   for (const sessionId of prioritySessionIds) {
+    const state = sessionTerminals.get(sessionId);
+    if (state) cancelWebglHiddenDetach(state);
     if (terminalsWithWebgl.delete(sessionId)) terminalsWithWebgl.add(sessionId);
+  }
+
+  for (const sessionId of terminalsWithWebgl) {
+    if (webglPrioritySessionIds.has(sessionId)) continue;
+    const state = sessionTerminals.get(sessionId);
+    if (state?.hasWebgl) {
+      scheduleWebglHiddenDetach(sessionId, state);
+    }
   }
 
   webglPrioritySessionIds.forEach((sessionId) => {

@@ -21,6 +21,7 @@ import {
   connectSettingsWebSocket,
   handleStateUpdate,
   setSelectSessionCallback,
+  setSessionRemovedCallback,
   setTerminalNotificationCallback,
   sendInput,
   requestBufferRefresh,
@@ -430,6 +431,7 @@ async function init(): Promise<void> {
   getOrCreateClientId(); // Ensure mt-client-id cookie exists before WS upgrade
   bindTabIdentityCollisionRecovery();
   await initializeTabIdentity();
+  initWindowActivityClass();
   bindTerminalVisibilitySync();
   initMobilePiP();
   setupVisibilityChangeHandler(true);
@@ -537,6 +539,7 @@ async function initShared(): Promise<void> {
   await initializeTabIdentity();
 
   setSelectSessionCallback(selectSession);
+  setSessionRemovedCallback(cleanupClosedSessionResources);
   setTerminalNotificationCallback(showTerminalNotification);
   setShowTerminalNotificationCallback((sessionId, signal) => {
     if (isHubSessionId(sessionId)) showTerminalNotification(sessionId, signal);
@@ -553,6 +556,7 @@ async function initShared(): Promise<void> {
   syncAppModeClasses();
   setupResizeObserver();
   setupVisualViewport();
+  initWindowActivityClass();
   setupVisibilityChangeHandler(false);
 
   try {
@@ -672,8 +676,20 @@ function bindTabIdentityCollisionRecovery(): void {
 // Callback Registration
 // =============================================================================
 
+function initWindowActivityClass(): void {
+  const syncWindowActivity = (): void => {
+    const inactive = document.hidden || !document.hasFocus();
+    document.body.classList.toggle('tlbx-window-inactive', inactive);
+  };
+  document.addEventListener('visibilitychange', syncWindowActivity);
+  window.addEventListener('focus', syncWindowActivity);
+  window.addEventListener('blur', syncWindowActivity);
+  syncWindowActivity();
+}
+
 function registerCallbacks(): void {
   setSelectSessionCallback(selectSession);
+  setSessionRemovedCallback(cleanupClosedSessionResources);
   setTerminalNotificationCallback(showTerminalNotification);
   setShowTerminalNotificationCallback((sessionId, signal) => {
     if (isHubSessionId(sessionId)) showTerminalNotification(sessionId, signal);
@@ -800,6 +816,7 @@ function activateNewAppServerControlSession(session: Session): void {
 }
 
 const {
+  cleanupClosedSessionResources,
   deleteSession,
   enableMidtermFeatures,
   pinSessionToHistory,

@@ -275,7 +275,6 @@ async function refreshGraphs(): Promise<void> {
     if (graphSelect) graphSelect.value = selectedGraphId;
     const selectedSummary = graphList.find((graph) => graph.id === selectedGraphId);
     if (isLoadedGraphCurrent(selectedGraphId, selectedSummary?.revision)) {
-      scheduleViewportRender();
       return;
     }
     const nextGraph = await fetchGraph(selectedGraphId, abort.signal);

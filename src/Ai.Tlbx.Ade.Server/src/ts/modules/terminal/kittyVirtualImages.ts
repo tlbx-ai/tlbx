@@ -26,7 +26,9 @@ interface PreviousCell {
 /** The missing Kitty Unicode-placement extension. Ordinary images stay in ImageAddon. */
 export class KittyVirtualImages implements ITerminalAddon {
   private terminal?: Terminal;
+  private screen?: HTMLElement;
   private canvas?: HTMLCanvasElement;
+  private hasDrawnPixels = false;
   private readonly subscriptions: IDisposable[] = [];
   private readonly images = new Map<number, VirtualImage>();
   private pending: Pending | undefined;
@@ -36,15 +38,7 @@ export class KittyVirtualImages implements ITerminalAddon {
     this.terminal = terminal;
     const screen = terminal.element?.querySelector<HTMLElement>('.xterm-screen');
     if (!screen) throw new Error('Virtual images require an opened terminal');
-    this.canvas = document.createElement('canvas');
-    this.canvas.dataset.tlbxKittyVirtual = 'true';
-    Object.assign(this.canvas.style, {
-      position: 'absolute',
-      inset: '0',
-      pointerEvents: 'none',
-      zIndex: '10',
-    });
-    screen.appendChild(this.canvas);
+    this.screen = screen;
     this.subscriptions.push(
       terminal.parser.registerApcHandler({ final: 'G' }, (data) => this.command(data)),
       terminal.parser.registerEscHandler({ final: 'c' }, () => {
@@ -75,10 +69,38 @@ export class KittyVirtualImages implements ITerminalAddon {
     this.disposed = true;
     for (const subscription of this.subscriptions) subscription.dispose();
     this.reset();
-    this.canvas?.remove();
+    this.releaseCanvas();
     this.subscriptions.length = 0;
     delete this.terminal;
+    delete this.screen;
+  }
+
+  private ensureCanvas(): HTMLCanvasElement | undefined {
+    if (this.canvas) return this.canvas;
+    if (!this.screen) return undefined;
+    const canvas = document.createElement('canvas');
+    canvas.dataset.tlbxKittyVirtual = 'true';
+    Object.assign(canvas.style, {
+      position: 'absolute',
+      inset: '0',
+      pointerEvents: 'none',
+      zIndex: '10',
+    });
+    this.screen.appendChild(canvas);
+    this.canvas = canvas;
+    return canvas;
+  }
+
+  private releaseCanvas(): void {
+    if (!this.canvas) {
+      this.hasDrawnPixels = false;
+      return;
+    }
+    this.canvas.width = 0;
+    this.canvas.height = 0;
+    this.canvas.remove();
     delete this.canvas;
+    this.hasDrawnPixels = false;
   }
 
   private reset(): void {
@@ -200,22 +222,36 @@ export class KittyVirtualImages implements ITerminalAddon {
     this.images.set(id, image);
   }
 
-  private render(): void {
-    // xterm disposes its renderer before addons. Teardown must never read dimensions.
-    if (this.disposed) return;
-    const terminal = this.terminal;
-    const canvas = this.canvas;
-    const dimensions = terminal?.dimensions;
-    if (!terminal || !canvas || !dimensions) return;
+  private prepareCanvasContext(
+    dimensions: NonNullable<Terminal['dimensions']>,
+  ): CanvasRenderingContext2D | null {
+    const canvas = this.ensureCanvas();
+    if (!canvas) return null;
     const { width, height } = dimensions.device.canvas;
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
-    canvas.style.width = `${dimensions.css.canvas.width}px`;
-    canvas.style.height = `${dimensions.css.canvas.height}px`;
+    const cssWidth = `${dimensions.css.canvas.width}px`;
+    const cssHeight = `${dimensions.css.canvas.height}px`;
+    if (canvas.style.width !== cssWidth) canvas.style.width = cssWidth;
+    if (canvas.style.height !== cssHeight) canvas.style.height = cssHeight;
     const context = canvas.getContext('2d');
+    context?.clearRect(0, 0, width, height);
+    return context;
+  }
+
+  private render(): void {
+    // xterm disposes its renderer before addons. Teardown must never read dimensions.
+    if (this.disposed) return;
+    if (!this.images.size) {
+      if (this.canvas || this.hasDrawnPixels) this.releaseCanvas();
+      return;
+    }
+    const terminal = this.terminal;
+    const dimensions = terminal?.dimensions;
+    if (!terminal || !dimensions) return;
+    const context = this.prepareCanvasContext(dimensions);
     if (!context) return;
-    context.clearRect(0, 0, width, height);
-    if (!this.images.size) return;
+    this.hasDrawnPixels = true;
     const cellWidth = dimensions.device.cell.width;
     const cellHeight = dimensions.device.cell.height;
     const buffer = terminal.buffer.active;

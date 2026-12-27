@@ -28,6 +28,7 @@ const POLL_MS = 15_000;
 
 let localServer = { name: '', os: '' };
 let cachedPeers: SidebarRemotePeer[] = [];
+let lastPeersSignature = '';
 const expandedPeers = new Set<string>(loadExpandedPeers());
 const loadingPeers = new Set<string>();
 const federatedPeers = new Set<string>();
@@ -161,10 +162,15 @@ async function refreshScopePeers(force = false): Promise<void> {
     // A poll started before a login or logout can arrive after it.
     if (revision !== refreshRevision) return;
     const nextPeers = data.enrolled && Array.isArray(data.peers) ? data.peers : [];
-    localServer = { name: data.localName ?? '', os: data.localOs ?? '' };
+    const nextLocal = { name: data.localName ?? '', os: data.localOs ?? '' };
+    const nextSignature = JSON.stringify({ local: nextLocal, peers: nextPeers });
+    localServer = nextLocal;
     cachedPeers = nextPeers;
     syncExpandedPeerFederations(nextPeers);
-    onChangeCallback?.();
+    if (nextSignature !== lastPeersSignature) {
+      lastPeersSignature = nextSignature;
+      onChangeCallback?.();
+    }
   } catch {
     peerPollBackoffUntil = Date.now() + PEER_POLL_FAILURE_BACKOFF_MS;
   }
@@ -174,8 +180,25 @@ export function initSidebarRemotePeers(onChange: () => void): void {
   onChangeCallback = onChange;
   if (initialized) return;
   initialized = true;
+  const syncPollTimer = (): void => {
+    if (document.visibilityState === 'hidden') {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      return;
+    }
+    if (pollTimer === null) {
+      pollTimer = window.setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          void refreshScopePeers();
+        }
+      }, POLL_MS);
+    }
+  };
   const refreshOnResume = (): void => {
     peerPollBackoffUntil = 0;
+    syncPollTimer();
     if (document.visibilityState === 'visible') void refreshScopePeers(true);
   };
   window.addEventListener('online', refreshOnResume);
@@ -185,13 +208,7 @@ export function initSidebarRemotePeers(onChange: () => void): void {
   });
   document.addEventListener('visibilitychange', refreshOnResume);
   void refreshScopePeers();
-  if (pollTimer === null) {
-    pollTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void refreshScopePeers();
-      }
-    }, POLL_MS);
-  }
+  syncPollTimer();
 }
 
 export function getSidebarLocalServer(): Readonly<typeof localServer> {

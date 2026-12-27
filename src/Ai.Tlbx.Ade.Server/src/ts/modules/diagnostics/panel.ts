@@ -116,6 +116,7 @@ export function stopLatencyMeasurement(): void {
 }
 
 async function runLatencyPing(): Promise<void> {
+  if (typeof document !== 'undefined' && document.hidden) return;
   const sessionId = $activeSessionId.get();
   if (!sessionId) {
     clearTerminalTransportDiagnostics();

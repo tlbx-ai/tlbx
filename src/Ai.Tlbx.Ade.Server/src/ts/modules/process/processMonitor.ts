@@ -46,6 +46,13 @@ export function getProcessState(sessionId: string): ProcessState {
 }
 
 /**
+ * Remove tracked foreground process state when a session closes.
+ */
+export function removeProcessMonitorState(sessionId: string): void {
+  processStates.delete(sessionId);
+}
+
+/**
  * Handle foreground process change from server.
  */
 export function handleForegroundChange(sessionId: string, payload: ForegroundChangePayload): void {

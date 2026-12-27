@@ -719,12 +719,8 @@
     var(--bg-sidebar-opaque, var(--bg-sidebar)) 47%,
     transparent
   );
-  --sidebar-readable-text-shadow:
-    0 0 2px var(--sidebar-readable-shadow-core), 0 1px 12px var(--sidebar-readable-shadow-soft),
-    0 2px 26px var(--sidebar-readable-shadow-wide);
-  --sidebar-readable-icon-shadow: drop-shadow(0 0 2px var(--sidebar-readable-shadow-core))
-    drop-shadow(0 1px 16px var(--sidebar-readable-shadow-soft))
-    drop-shadow(0 2px 34px var(--sidebar-readable-shadow-wide));
+  --sidebar-readable-text-shadow: 0 1px 3px var(--sidebar-readable-shadow-core);
+  --sidebar-readable-icon-shadow: drop-shadow(0 1px 4px var(--sidebar-readable-shadow-core));
   --sidebar-readable-ellipsis-pad-x: 24px;
   --sidebar-readable-ellipsis-pad-y: 8px;
 
@@ -1055,9 +1051,30 @@ body::before {
   transform: var(--app-background-transform, translate3d(0px, 0px, 0) scale(1));
   transform-origin: center center;
   animation: var(--app-background-animation, none);
-  will-change: transform;
   z-index: -2;
   pointer-events: none;
+}
+
+body.app-bg-ken-burns-active::before {
+  will-change: transform;
+}
+
+body.tlbx-window-inactive::before,
+body.tlbx-window-inactive .heat-canvas[data-heat-busy='true']::before,
+body.tlbx-window-inactive .agent-history-busy-label-glow,
+body.tlbx-window-inactive .session-swarm[data-state='started'] summary::after,
+body.tlbx-window-inactive .session-swarm li[data-state='started']::before,
+body.tlbx-window-inactive .computer-use-status-dot,
+body.tlbx-window-inactive .pending-prompt-dot,
+body.tlbx-window-inactive .empty-state-logo,
+body.tlbx-window-inactive .ag-node-live {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body::before {
+    animation: none;
+  }
 }
 
 @keyframes tlbx-app-background-ken-burns {
@@ -3605,8 +3622,7 @@ body::before {
   left: 50%;
   transform: translate(-50%, -50%);
   padding: 12px 24px;
-  background: color-mix(in srgb, var(--bg-sidebar) 92%, transparent);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--bg-sidebar) 95%, transparent);
   border: 1px solid var(--accent-blue);
   border-radius: 10px;
   box-shadow: 0 8px 28px rgb(0 0 0 / 35%);
@@ -3621,13 +3637,11 @@ body::before {
 @keyframes session-dropzone-pulse {
   0%,
   100% {
-    opacity: 0.85;
-    border-color: var(--accent-blue);
+    opacity: 0.78;
   }
 
   50% {
     opacity: 1;
-    border-color: color-mix(in srgb, var(--accent-blue) 65%, #fff);
   }
 }
 
@@ -3657,13 +3671,18 @@ body::before {
     color-mix(in srgb, var(--accent-blue) 8%, var(--bg-terminal))
   );
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 140ms ease;
+  transition:
+    opacity 140ms ease,
+    visibility 0s linear 140ms;
   z-index: 120;
 }
 
 .terminal-container.terminal-transfer-active .terminal-transfer-overlay {
   opacity: 1;
+  visibility: visible;
+  transition: opacity 140ms ease;
 }
 
 .terminal-transfer-spinner {
@@ -3673,8 +3692,12 @@ body::before {
   border: 3px solid color-mix(in srgb, var(--accent-blue) 18%, transparent);
   border-top-color: var(--accent-blue);
   border-right-color: color-mix(in srgb, var(--accent-blue) 82%, transparent);
-  animation: terminal-transfer-spin 0.85s linear infinite;
+  animation: none;
   box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent-blue) 8%, transparent);
+}
+
+.terminal-container.terminal-transfer-active .terminal-transfer-spinner {
+  animation: terminal-transfer-spin 0.85s linear infinite;
 }
 
 .terminal-transfer-label {
@@ -8558,18 +8581,6 @@ body::before {
     color-mix(in srgb, var(--bg-terminal) 70%, var(--bg-primary) 30%) 50%,
     var(--bg-primary) 100%
   );
-  background-size: 400% 400%;
-  animation: harbor-drift 30s ease infinite;
-}
-
-@keyframes harbor-drift {
-  0%,
-  100% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
 }
 
 .login-container {
@@ -11601,6 +11612,11 @@ body.shared-session-mode .session-tab-bar {
 .network-section.collapsed .network-section-content {
   max-height: 0;
   opacity: 0;
+  visibility: hidden;
+}
+
+.network-section.collapsed .trust-warning {
+  animation: none;
 }
 
 /* Network Actions (Trust + Share) */
@@ -17123,7 +17139,6 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   letter-spacing: 0.04em;
   user-select: none;
   pointer-events: auto;
-  backdrop-filter: blur(5px);
 }
 
 .agent-runtime-stats[hidden] {
@@ -17183,7 +17198,6 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   contain: layout style;
   border-radius: 6px;
   background: var(--agent-glass-column-bg);
-  backdrop-filter: blur(12px) saturate(1.1);
   border: 0;
 }
 
@@ -17254,7 +17268,6 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--agent-history-progress-accent) 9%, transparent),
     0 3px 8px color-mix(in srgb, var(--agent-history-progress-surface) 16%, transparent);
-  will-change: translate;
   transition:
     opacity 120ms ease,
     box-shadow 120ms ease,
@@ -18398,22 +18411,12 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
   display: inline-flex;
   align-items: center;
   color: var(--text-on-accent);
-  text-shadow:
-    0 0 5px color-mix(in srgb, var(--text-on-accent) 85%, transparent),
-    0 0 11px color-mix(in srgb, var(--text-on-accent) 60%, transparent),
-    0 0 18px color-mix(in srgb, var(--agent-appServerControl-live) 48%, transparent);
+  text-shadow: 0 0 6px color-mix(in srgb, var(--agent-appServerControl-live) 52%, transparent);
   white-space: pre;
   pointer-events: none;
-  -webkit-mask-image: linear-gradient(90deg, transparent 38%, black 50%, transparent 62%);
-  mask-image: linear-gradient(90deg, transparent 38%, black 50%, transparent 62%);
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  -webkit-mask-size: 300% 100%;
-  mask-size: 300% 100%;
   animation: agent-history-busy-sweep var(--agent-busy-animation-duration-ms, 2450.5ms) ease-in-out
     infinite alternate;
   animation-delay: var(--agent-busy-animation-delay-ms, 0ms);
-  will-change: mask-position;
 }
 
 .agent-history-busy-status {
@@ -18434,13 +18437,11 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 @keyframes agent-history-busy-sweep {
   0% {
-    -webkit-mask-position: 66% 0;
-    mask-position: 66% 0;
+    opacity: 0.35;
   }
 
   100% {
-    -webkit-mask-position: 34% 0;
-    mask-position: 34% 0;
+    opacity: 1;
   }
 }
 
@@ -19820,12 +19821,11 @@ button.agent-history-attachment-image {
   padding: 6px 10px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
-  background: color-mix(in srgb, var(--surface-0) 88%, transparent);
+  background: color-mix(in srgb, var(--surface-0) 94%, transparent);
   color: color-mix(in srgb, var(--text-primary) 78%, var(--text-secondary) 22%);
   font-size: 0.72rem;
   line-height: 1.2;
   letter-spacing: 0.01em;
-  backdrop-filter: blur(8px);
 }
 
 .agent-history-placeholder-title,
@@ -25413,7 +25413,6 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
   height: 7px;
   border-radius: 50%;
   background: var(--accent-green);
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-green) 55%, transparent);
   animation: ag-session-pulse 2.2s ease-out infinite;
 }
 
@@ -25422,11 +25421,14 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
 }
 
 @keyframes ag-session-pulse {
-  45% {
-    box-shadow: 0 0 0 5px transparent;
-  }
+  0%,
   100% {
-    box-shadow: 0 0 0 5px transparent;
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.25);
   }
 }
 
@@ -26265,7 +26267,7 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
 .system-health-progress.is-active::after {
   content: '';
   position: absolute;
-  inset: 0 auto 0 -40%;
+  inset: 0 auto 0 0;
   width: 40%;
   background: var(--accent-blue);
   animation: system-health-indeterminate 1.15s ease-in-out infinite;
@@ -26273,11 +26275,11 @@ body.keyboard-visible .adaptive-footer-dock:not([data-device='mobile']) .manager
 
 @keyframes system-health-indeterminate {
   0% {
-    left: -40%;
+    transform: translateX(-100%);
   }
 
   100% {
-    left: 100%;
+    transform: translateX(350%);
   }
 }
 
@@ -28910,17 +28912,17 @@ button.tree-expand {
   bottom: 0;
   height: 2px;
   background: linear-gradient(90deg, transparent, var(--accent-blue), transparent);
-  background-size: 200% 100%;
-  animation: rich-composer-upload-bar 1s linear infinite;
+  animation: rich-composer-upload-bar 1s ease-in-out infinite;
   z-index: 3;
   pointer-events: none;
 }
 @keyframes rich-composer-upload-bar {
-  0% {
-    background-position: 100% 0;
-  }
+  0%,
   100% {
-    background-position: -100% 0;
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
   }
 }
 .rich-composer-caret-anchor {
@@ -28966,11 +28968,10 @@ button.tree-expand {
   bottom: 4px;
   padding: 1px 5px;
   border-radius: 4px;
-  background: rgb(0 0 0 / 72%);
+  background: rgb(0 0 0 / 78%);
   color: #fff;
   font-size: 10.5px;
   line-height: 1.3;
-  backdrop-filter: blur(4px);
   pointer-events: none;
 }
 .rich-composer-attachment-preview {
@@ -29015,11 +29016,10 @@ button.tree-expand {
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  background: rgb(0 0 0 / 74%);
+  background: rgb(0 0 0 / 80%);
   color: #fff;
   font-size: 13px;
   line-height: 1;
-  backdrop-filter: blur(4px);
   z-index: 2;
 }
 .rich-composer-attachment[data-attachment-kind='image']
@@ -29039,12 +29039,11 @@ button.tree-expand {
   max-width: calc(100% - 28px);
   padding: 1px 6px;
   border-radius: 4px;
-  background: rgb(0 0 0 / 70%);
+  background: rgb(0 0 0 / 78%);
   color: #fff;
   font-size: 10px;
   line-height: 1.35;
   pointer-events: none;
-  backdrop-filter: blur(4px);
 }
 @media (max-width: 640px), (pointer: coarse) {
   .rich-composer-menu button {
@@ -29506,15 +29505,13 @@ button.tree-expand {
   padding: 2px;
   border: 1px solid color-mix(in srgb, var(--accent-blue) 18%, var(--border-subtle) 64%);
   border-radius: 6px;
-  background: color-mix(in srgb, var(--bg-primary) 78%, transparent);
-  backdrop-filter: blur(12px) saturate(1.1);
+  background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
   box-shadow: 0 4px 18px color-mix(in srgb, black 24%, transparent);
 }
 .adaptive-footer-dock[data-surface='appServerControl'] .adaptive-footer-context {
   padding: 3px 10px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--bg-primary) 68%, transparent);
-  backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
   border: 1px solid color-mix(in srgb, var(--border-color) 42%, transparent);
 }
 .agent-view-panel .agent-history-meta {
@@ -30234,13 +30231,7 @@ button.tree-expand {
 .agent-usage-skeleton-line,
 .agent-usage-skeleton-bar {
   border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, white 5%, transparent) 25%,
-    color-mix(in srgb, white 12%, transparent) 50%,
-    color-mix(in srgb, white 5%, transparent) 75%
-  );
-  background-size: 200% 100%;
+  background: color-mix(in srgb, white 9%, transparent);
   animation: agent-usage-shimmer 1.3s ease-in-out infinite;
 }
 .agent-usage-skeleton-title {
@@ -30272,11 +30263,12 @@ button.tree-expand {
 }
 
 @keyframes agent-usage-shimmer {
-  0% {
-    background-position: 200% 0;
-  }
+  0%,
   100% {
-    background-position: -200% 0;
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
   }
 }
 .agent-session-notice {
@@ -30849,12 +30841,11 @@ button.tree-expand {
   padding: 7px;
   border: 1px solid color-mix(in srgb, var(--cu-accent) 52%, transparent);
   border-radius: 4px 4px 8px 8px;
-  background: color-mix(in srgb, var(--cu-accent) 9%, var(--bg-primary));
+  background: color-mix(in srgb, var(--cu-accent) 13%, var(--bg-primary));
   color: var(--text-primary);
   font-size: var(--fs-xs);
   line-height: 1.3;
   cursor: default;
-  animation: cu-request 1.5s ease-in-out infinite;
 }
 
 .session-computer-use [hidden],
@@ -30867,7 +30858,6 @@ button.tree-expand {
   flex-wrap: nowrap;
   padding: 2px 3px 2px 7px;
   border-color: color-mix(in srgb, var(--cu-accent) 26%, transparent);
-  animation: none;
 }
 
 .computer-use-status-dot {
@@ -30887,17 +30877,15 @@ button.tree-expand {
   animation-duration: 1.8s;
 }
 
-@keyframes cu-request {
-  50% {
-    border-color: var(--cu-accent);
-    background-color: color-mix(in srgb, var(--cu-accent) 21%, var(--bg-primary));
-  }
-}
-
 @keyframes cu-active {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
   50% {
-    opacity: 0.62;
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--cu-accent) 25%, transparent);
+    opacity: 0.52;
+    transform: scale(1.18);
   }
 }
 
