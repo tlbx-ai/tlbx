@@ -17866,7 +17866,8 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 @media (pointer: coarse) {
   .agent-tool-activity > summary {
-    min-height: 44px;
+    min-height: 28px;
+    padding: 2px 0;
     align-items: center;
   }
 }
@@ -18789,7 +18790,8 @@ body.opaque-terminal-surfaces .session-wrapper[data-active-tab='agent'] .session
 
 @media (pointer: coarse) {
   .agent-history-command-disclosure > .agent-history-disclosure-summary {
-    min-height: 44px;
+    min-height: 28px;
+    padding: 2px 0;
   }
 }
 
@@ -20340,7 +20342,26 @@ button.agent-history-attachment-image {
   .agent-history-system,
   .agent-history-notice {
     width: 100%;
-    padding: 4px 0;
+    padding: 3px var(--agent-history-column-inset, 6px);
+  }
+
+  .agent-history-entry.agent-history-tool-activity,
+  .agent-history-entry.agent-history-file-changes,
+  .agent-history-entry.agent-history-command-entry,
+  .agent-history-entry.agent-history-compact-tool {
+    padding: 1px var(--agent-history-column-inset, 6px);
+    gap: 0;
+  }
+
+  .agent-history-command-entry .agent-history-disclosure-shell {
+    margin-top: 0;
+  }
+
+  .agent-tool-activity > summary,
+  .agent-history-command-disclosure > .agent-history-disclosure-summary {
+    min-height: 26px;
+    padding: 2px 0;
+    gap: 6px;
   }
 
   .agent-history-artifact[data-artifact-position='middle'],
