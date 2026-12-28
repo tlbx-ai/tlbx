@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import sys
 from urllib.parse import quote
+import zipfile
 
 from mobile_store import BUNDLE, CONNECTORS, checked, file, run_build, run_store
 
@@ -166,10 +167,13 @@ def deploy(args, output, work, log):
         raise SystemExit("Use the release upload key instead of the Android debug key.")
 
     outputs = checked(ANDROID / "app/build/outputs")
+    wear_outputs = checked(ANDROID / "wear/build/outputs")
+    watchface_outputs = checked(ANDROID / "watchface/build/outputs")
     wrapper = [ANDROID / "gradlew.bat"] if os.name == "nt" else ["sh", "gradlew"]
-    print("Building the signed Android release...", flush=True)
+    print("Building the signed Android, Wear OS, and Watch Face releases...", flush=True)
     run_build(log, *wrapper, "--no-daemon", "--console=plain", f"-PtlbxStoreVersion={args.version}",
-              f"-PtlbxStoreBuild={args.build}", ":app:assembleRelease", ":app:bundleRelease", cwd=ANDROID)
+              f"-PtlbxStoreBuild={args.build}", ":app:assembleRelease", ":app:bundleRelease",
+              ":wear:assembleRelease", ":watchface:assembleRelease", cwd=ANDROID)
     apk_dir = outputs / "apk/release"
     metadata = json.loads(file(apk_dir / "output-metadata.json").read_text(encoding="utf-8"))
     if metadata["applicationId"] != BUNDLE or len(metadata["elements"]) != 1:
@@ -180,15 +184,25 @@ def deploy(args, output, work, log):
         raise SystemExit("Unexpected Android release identity, version or build number.")
     apk = file(output / "tlbx.apk")
     bundle = file(output / "tlbx.aab")
+    wear_apk = file(output / "tlbx-wear.apk")
+    watchface_apk = file(output / "tlbx-watchface.apk")
     shutil.copyfile(file(apk_dir / "app-release.apk"), work / apk.name)
     shutil.copyfile(file(outputs / "bundle/release/app-release.aab"), work / bundle.name)
+    shutil.copyfile(file(wear_outputs / "apk/release/wear-release.apk"), work / wear_apk.name)
+    shutil.copyfile(file(watchface_outputs / "apk/release/watchface-release.apk"), work / watchface_apk.name)
+    with zipfile.ZipFile(work / watchface_apk.name) as zf:
+        dex_entries = [name for name in zf.namelist() if name.endswith(".dex")]
+        if dex_entries:
+            raise SystemExit(f"Watch Face Format APK must contain zero DEX files, found: {dex_entries}")
     java = os.environ.get("JAVA_HOME")
     signer = Path(java) / "bin/jarsigner" if java else "jarsigner"
     run_build(log, signer, "-verify", "-strict", "-keystore", keystore, "-storepass:env",
               "KEYSTORE_PASSWORD", work / bundle.name, alias)
     (work / apk.name).replace(apk)
     (work / bundle.name).replace(bundle)
-    print(f"Signed APK: {apk}\nVerified upload bundle: {bundle}", flush=True)
+    (work / wear_apk.name).replace(wear_apk)
+    (work / watchface_apk.name).replace(watchface_apk)
+    print(f"Signed APK: {apk}\nSigned Wear APK: {wear_apk}\nSigned Watch Face APK: {watchface_apk}\nVerified upload bundle: {bundle}", flush=True)
     if args.action == "upload":
         upload_release(token, bundle, args)
 

@@ -192,4 +192,28 @@ public sealed class ClaudeGoalRuntimeMergeTests
         finally { history.Forget(sessionId); if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 
+    [Theory]
+    [InlineData("provider", "native-turn/provider")]
+    [InlineData("goal", "native-turn/goal")]
+    [InlineData(null, "native-turn/provider")]
+    public async Task NativeProviderStartedTurnDeliversAssistantOutputAndCompletesCleanly(string? origin, string expectedMethod)
+    {
+        var events = new List<AppServerControlProviderEvent>();
+        await using var runtime = new ClaudeAppServerControlAgentRuntime(events.Add);
+        Set(runtime, "_sessionId", "host"); Set(runtime, "_providerThreadId", "own");
+        Line(runtime, JsonSerializer.Serialize(new { type = "bridge.native.turn.started", turnId = "native-1", origin }));
+        Line(runtime, """{"type":"assistant","session_id":"own","message":{"id":"bg-1","content":[{"type":"text","text":"Background task finished."}]}}""");
+        Line(runtime, """{"type":"result","session_id":"own","subtype":"success","is_error":false,"result":"Background task finished."}""");
+        var started = Assert.Single(events.Where(e => e.TurnStarted is not null));
+        Assert.Equal("native-1", started.TurnId);
+        Assert.Equal(expectedMethod, started.Raw?.Method);
+        var assistant = Assert.Single(events.Where(e => e.Item?.ItemType == "assistant_message" && e.Item.Status == "completed"));
+        Assert.Equal("native-1", assistant.TurnId);
+        Assert.Equal("Background task finished.", assistant.Item!.Detail);
+        var completed = Assert.Single(events.Where(e => e.TurnCompleted is not null));
+        Assert.Equal("native-1", completed.TurnId);
+        Assert.Equal("completed", completed.TurnCompleted!.State);
+        Assert.Null(typeof(ClaudeAppServerControlAgentRuntime).GetField("_activeTurnId", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime));
+    }
+
 }

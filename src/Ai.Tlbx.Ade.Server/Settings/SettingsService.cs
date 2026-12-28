@@ -396,6 +396,11 @@ public sealed class SettingsService
             settings.ShowBookmarks = true;
         }
 
+        if (!json.Contains("\"showCloudDevices\"", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.ShowCloudDevices = true;
+        }
+
         if (!json.Contains("\"hideBackgroundImageOnMobile\"", StringComparison.OrdinalIgnoreCase))
         {
             settings.HideBackgroundImageOnMobile = true;
@@ -595,6 +600,7 @@ public sealed class SettingsService
         current.DefaultCols = old.DefaultCols;
         current.DefaultRows = old.DefaultRows;
         current.DefaultWorkingDirectory = old.DefaultWorkingDirectory;
+        current.DefaultAgentStartDir = old.DefaultAgentStartDir;
         current.TerminalEnvironmentVariables = old.TerminalEnvironmentVariables;
         current.CodexYoloDefault = old.CodexYoloDefault;
         current.CodexDefaultAppServerControlModel = old.CodexDefaultAppServerControlModel;
@@ -663,6 +669,11 @@ public sealed class SettingsService
         if (oldJson.Contains("\"allowAdHocSessionBookmarks\"", StringComparison.OrdinalIgnoreCase))
         {
             current.AllowAdHocSessionBookmarks = old.AllowAdHocSessionBookmarks;
+        }
+
+        if (oldJson.Contains("\"showCloudDevices\"", StringComparison.OrdinalIgnoreCase))
+        {
+            current.ShowCloudDevices = old.ShowCloudDevices;
         }
 
         // Restore security/installer fields (these come from the installer, not the user)

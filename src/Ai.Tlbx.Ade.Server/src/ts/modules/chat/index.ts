@@ -18,6 +18,13 @@ const MAX_CHAT_MESSAGES = 200;
 
 const chatMessages: ChatMessage[] = [];
 let autoAcceptEnabled = false;
+const pendingApprovals = new Set<() => void>();
+export function resetVoiceApprovals(): void {
+  autoAcceptEnabled = false;
+  for (const decline of pendingApprovals) decline();
+}
+
+let hydration: 'idle' | 'loading' | 'ready' = 'idle';
 
 interface ToolEntry {
   toolName: string;
@@ -63,6 +70,68 @@ export function initChatPanel(): void {
   log.info(() => 'Chat panel initialized');
 }
 
+interface PersistedVoiceHistoryEntry {
+  timestampUtc: string;
+  role: string;
+  kind: string;
+  content: string;
+  toolName?: string | null;
+  toolCallId?: string | null;
+  toolArgsJson?: string | null;
+}
+
+interface PersistedVoiceHistoryDetail {
+  entries?: PersistedVoiceHistoryEntry[];
+}
+
+function appendPersistedVoiceEntry(entry: PersistedVoiceHistoryEntry): void {
+  if (entry.kind === 'tool_call') {
+    const argsSuffix = entry.toolArgsJson ? `\n${entry.toolArgsJson}` : '';
+    addChatMessage({
+      role: 'assistant',
+      content: `Calling tool: ${entry.toolName ?? 'tool'}${argsSuffix}`,
+      ...(entry.toolCallId ? { toolRequestId: entry.toolCallId } : {}),
+      timestamp: entry.timestampUtc,
+    });
+    return;
+  }
+  if (entry.kind === 'tool_result') {
+    addChatMessage({
+      role: 'tool',
+      content: entry.content,
+      ...(entry.toolName ? { toolName: entry.toolName } : {}),
+      ...(entry.toolCallId ? { toolRequestId: entry.toolCallId } : {}),
+      timestamp: entry.timestampUtc,
+    });
+    return;
+  }
+  if (entry.role === 'user' || entry.role === 'assistant') {
+    addChatMessage({
+      role: entry.role,
+      content: entry.content,
+      timestamp: entry.timestampUtc,
+    });
+  }
+}
+
+async function hydrateLatestVoiceHistoryOnce(): Promise<void> {
+  if (hydration !== 'idle' || chatMessages.length > 0) return;
+  hydration = 'loading';
+  try {
+    const response = await fetch('/api/ai/voice/history/latest?limit=100');
+    if (!response.ok) throw new Error(String(response.status));
+    const data = (await response.json()) as PersistedVoiceHistoryDetail;
+    hydration = 'ready';
+    if (!data.entries?.length || chatMessages.length > 0) return;
+    for (const entry of data.entries) {
+      appendPersistedVoiceEntry(entry);
+    }
+    finalizeToolGroup();
+  } catch {
+    hydration = 'idle';
+  }
+}
+
 /**
  * Show the chat panel
  */
@@ -70,6 +139,7 @@ export function showChatPanel(): void {
   const panel = document.getElementById('chat-panel');
   if (panel) {
     panel.classList.remove('hidden');
+    void hydrateLatestVoiceHistoryOnce();
     log.info(() => 'Chat panel shown');
   }
 }
@@ -624,7 +694,8 @@ export function showToolConfirmation(
     const autoAcceptCheck = msgEl.querySelector('.tool-auto-accept-check') as HTMLInputElement;
 
     const handleResponse = (approved: boolean): void => {
-      if (autoAcceptCheck.checked) {
+      if (!pendingApprovals.delete(decline)) return;
+      if (approved && autoAcceptCheck.checked) {
         autoAcceptEnabled = true;
         log.info(() => 'Auto-accept enabled for this session');
       }
@@ -641,6 +712,10 @@ export function showToolConfirmation(
       resolve(approved);
     };
 
+    const decline = (): void => {
+      handleResponse(false);
+    };
+    pendingApprovals.add(decline);
     acceptBtn.addEventListener('click', () => {
       handleResponse(true);
     });

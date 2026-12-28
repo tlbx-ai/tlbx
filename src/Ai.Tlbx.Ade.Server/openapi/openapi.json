@@ -7531,6 +7531,7 @@
           "defaultCols",
           "defaultRows",
           "defaultWorkingDirectory",
+          "defaultAgentStartDir",
           "terminalEnvironmentVariables",
           "codexYoloDefault",
           "codexDefaultAppServerControlModel",
@@ -7604,6 +7605,7 @@
           "showBookmarks",
           "allowAdHocSessionBookmarks",
           "showSidebarSessionFilter",
+          "showCloudDevices",
           "worktreeRootDirectory",
           "tmuxCompatibility",
           "managerBarEnabled",
@@ -7647,6 +7649,9 @@
             "format": "int32"
           },
           "defaultWorkingDirectory": {
+            "type": "string"
+          },
+          "defaultAgentStartDir": {
             "type": "string"
           },
           "terminalEnvironmentVariables": {
@@ -7901,6 +7906,9 @@
             "type": "boolean"
           },
           "showSidebarSessionFilter": {
+            "type": "boolean"
+          },
+          "showCloudDevices": {
             "type": "boolean"
           },
           "worktreeRootDirectory": {

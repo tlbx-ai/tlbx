@@ -101,9 +101,12 @@ export function setHistoryScrollMode(
   state: SessionAppServerControlViewState,
   mode: HistoryScrollMode,
 ): HistoryScrollMode {
+  if (state.historyNavigatorMode === 'follow-live' && mode !== 'follow')
+    state.historyNavigatorMode = 'browse';
   state.historyScrollMode = mode;
   state.historyAutoScrollPinned = isHistoryScrollModePinned(mode);
   if (state.historyAutoScrollPinned) {
+    state.historyNavigatorMode = 'follow-live';
     state.historyReaderAnchor = null;
     state.historyReaderResizeMeasurementPending = false;
   }
@@ -239,4 +242,31 @@ function resolveCurrentSelection(): Pick<
   }
 
   return window.getSelection();
+}
+
+export function anchorDisclosureToggleInViewport(
+  details: HTMLDetailsElement,
+  summary: HTMLElement,
+  state: SessionAppServerControlViewState | undefined,
+  performMutation: () => void,
+): void {
+  if (state) setHistoryScrollMode(state, 'browse');
+  const viewport = details.closest<HTMLElement>('.agent-history-viewport');
+  const summaryTopBefore = viewport ? summary.getBoundingClientRect().top : null;
+  performMutation();
+  if (!viewport || summaryTopBefore == null) {
+    return;
+  }
+  const restoreAnchor = () => {
+    if (!details.isConnected || !viewport.isConnected) return;
+    const drift = summary.getBoundingClientRect().top - summaryTopBefore;
+    if (Math.abs(drift) > 1) {
+      const maxScrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      viewport.scrollTop = Math.max(0, Math.min(maxScrollTop, viewport.scrollTop + drift));
+    }
+  };
+  restoreAnchor();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(restoreAnchor);
+  }
 }

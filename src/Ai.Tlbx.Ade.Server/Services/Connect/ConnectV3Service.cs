@@ -632,10 +632,14 @@ public sealed class ConnectV3Service : BackgroundService
 
         await using var standby = new ConnectResponderStandby(_settings.SettingsDirectory, ct);
         standby.Prepare();
+        await using var localLoopback = ConnectV3LocalLoopbackListener.TryStart(
+            cfg.ServerUrl,
+            (scopeId, peerNodeId, connId, localWs, localCt) => HandleLocalLoopbackConnectionAsync(cfg, scopeId, peerNodeId, connId, localWs, localCt),
+            ct);
         var buffer = new byte[64 * 1024];
         try
         {
-            await PublishPresenceAsync(ws, cfg, ct);
+            await PublishPresenceAsync(ws, cfg, localLoopback?.Port, ct);
             while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
             {
                 var length = 0;
@@ -665,14 +669,15 @@ public sealed class ConnectV3Service : BackgroundService
         }
     }
 
-    private async Task PublishPresenceAsync(ClientWebSocket ws, ConnectV3ScopeConfiguration cfg, CancellationToken ct)
+    private async Task PublishPresenceAsync(ClientWebSocket ws, ConnectV3ScopeConfiguration cfg, int? localPort, CancellationToken ct)
     {
         // Every scope member can read presence before signing into this host.
         // Session metadata belongs exclusively on the password-protected API.
         var metaKey = ConnectLinkCrypto.Decode(cfg.MetaKey, 64);
         try
         {
-            var summary = new ConnectV3PresenceSummary([], GetAppVersion(), OsLabel, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            var pqKem = ConnectV3Crypto.IsMlKem1024Supported ? ConnectV3Crypto.MlKem1024Alg : null;
+            var summary = new ConnectV3PresenceSummary([], GetAppVersion(), OsLabel, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), pqKem, localPort);
             var json = JsonSerializer.SerializeToUtf8Bytes(summary, ConnectV3JsonContext.Default.ConnectV3PresenceSummary);
             var encrypted = ConnectV3Crypto.EncryptOpaque(metaKey, $"tlbx-link/v3/presence|{cfg.ServerUrl}|{cfg.ScopeId}|{cfg.NodeId}", json);
             await SendSocketJsonAsync(ws, new ConnectV3WsPresenceMessage("presence", encrypted), ConnectV3JsonContext.Default.ConnectV3WsPresenceMessage, ct);
@@ -709,6 +714,7 @@ public sealed class ConnectV3Service : BackgroundService
 
             case "ready":
                 await ApplyReadySnapshotAsync(cfg, root);
+                standby.Prepare();
                 return;
 
             case "peer_joined":
@@ -1026,7 +1032,7 @@ public sealed class ConnectV3Service : BackgroundService
                 onDetached: _resumable.Detached,
                 onEnded: token => _ = _resumable.EndAsync(token));
 
-            var owner = new IncomingTunnelOwner(peerNodeId, transport, tunnel, auth, identity);
+            var owner = new IncomingTunnelOwner(peerNodeId, transport, transport, tunnel, auth, identity);
             if (!_incoming.TryAdd(connId, owner))
                 await owner.DisposeAsync();
         }
@@ -1038,6 +1044,106 @@ public sealed class ConnectV3Service : BackgroundService
             auth.Dispose();
             identity.Dispose();
             await SendSocketJsonAsync(ws, new ConnectV3WsCloseMessage("close", connId), ConnectV3JsonContext.Default.ConnectV3WsCloseMessage, ct);
+        }
+    }
+
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Ownership transfers to IncomingTunnelOwner or is disposed in finally.")]
+    [SuppressMessage("IDisposableAnalyzers.Correctness", "IDISP001:Dispose created", Justification = "Ownership transfers to IncomingTunnelOwner or is disposed in finally.")]
+    private async Task HandleLocalLoopbackConnectionAsync(
+        ConnectV3ScopeConfiguration cfg,
+        string scopeId,
+        string peerNodeId,
+        string connId,
+        WebSocket socket,
+        CancellationToken ct)
+    {
+        if (!string.Equals(scopeId, cfg.ScopeId, StringComparison.Ordinal)
+            || _incoming.Count >= MaximumIncomingTunnels
+            || !_peers.TryGetValue(peerNodeId, out var peer)
+            || !peer.CertVerified
+            || peer.Revoked
+            || IsNodeRevoked(peerNodeId) || IsNodeRevoked(cfg.NodeId))
+        {
+            return;
+        }
+
+        var nodePrivD = ConnectLinkCrypto.Decode(cfg.NodePrivD, 64);
+        var nodePub = ConnectLinkCrypto.Decode(cfg.NodePub, 128);
+        var peerPub = ConnectLinkCrypto.Decode(peer.PublicKey, 128);
+        var metaKey = ConnectLinkCrypto.Decode(cfg.MetaKey, 64);
+        var scopePqPsk = ConnectV3Crypto.DeriveScopePqPsk(metaKey, cfg.ServerUrl, cfg.ScopeId);
+        CryptographicOperations.ZeroMemory(metaKey);
+        var identity = ConnectV3Crypto.ImportP256Private(nodePrivD, nodePub);
+        CryptographicOperations.ZeroMemory(nodePrivD);
+
+        var auth = new ConnectV3PeerAuthentication(cfg.ScopeId, connId, cfg.NodeId, peerNodeId, peerPub, scopePqPsk, identity, isInitiator: false);
+        CryptographicOperations.ZeroMemory(scopePqPsk);
+        auth.SetLoopbackTransport();
+
+        var transport = new ConnectLoopbackTransport(socket);
+        ConnectTunnel? tunnel = null;
+        var registered = false;
+        try
+        {
+            tunnel = new ConnectTunnel(
+                _binding,
+                _previewOrigin,
+                _previewRegistry,
+                GetPeerSession(cfg, peerNodeId),
+                _loopbackHttp,
+                send: (frame, token) => transport.SendAsync(auth.SealOutgoing(frame), token),
+                peer: auth,
+                ct: ct,
+                claimResumable: token => _resumable.Claim(peerNodeId, token),
+                registerResumable: created => _resumable.Register(peerNodeId, created),
+                onDetached: _resumable.Detached,
+                onEnded: token => _ = _resumable.EndAsync(token));
+
+            var owner = new IncomingTunnelOwner(peerNodeId, transport, webRtcTransport: null, tunnel, auth, identity);
+            if (!_incoming.TryAdd(connId, owner))
+            {
+                await owner.DisposeAsync();
+                return;
+            }
+            registered = true;
+
+            await tunnel.BeginAuthenticationAsync();
+            using var authDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(10), authDeadline.Token);
+                    if (!auth.Authenticated) await RemoveIncomingAsync(connId);
+                }
+                catch (OperationCanceledException) { }
+            }, CancellationToken.None);
+
+            await transport.ReceiveLoopAsync(
+                async frame =>
+                {
+                    await tunnel.ReceiveFrameAsync(auth.OpenIncoming(frame));
+                    if (auth.Authenticated) await authDeadline.CancelAsync();
+                },
+                ct);
+        }
+        catch (Exception ex) when (ex is IOException or WebSocketException or OperationCanceledException or ObjectDisposedException or InvalidDataException)
+        {
+            Log.Info(() => $"[Link] Loopback peer {peerNodeId[..8]} closed: {ex.Message}");
+        }
+        finally
+        {
+            if (registered)
+            {
+                await RemoveIncomingAsync(connId);
+            }
+            else
+            {
+                if (tunnel is not null) await tunnel.DisposeAsync();
+                await transport.DisposeAsync();
+                auth.Dispose();
+                identity.Dispose();
+            }
         }
     }
 
@@ -1083,7 +1189,8 @@ public sealed class ConnectV3Service : BackgroundService
         if (type == "offer" && !string.IsNullOrEmpty(signal.Sdp))
             owner.Auth.SetOffer(signal.Sdp);
 
-        await owner.Transport.ApplySignalAsync(signal, ct);
+        if (owner.WebRtcTransport is null) return;
+        await owner.WebRtcTransport.ApplySignalAsync(signal, ct);
     }
 
     private static ConnectSignal ParseSignal(JsonElement root, string type, string connId) => new()
@@ -1804,17 +1911,23 @@ public sealed class ConnectV3Service : BackgroundService
         }
     }
 
-    private sealed class IncomingTunnelOwner(string peerNodeId, ConnectWebRtcTransport transport, ConnectTunnel tunnel, ConnectV3PeerAuthentication auth, ECDsa identity) : IAsyncDisposable
+    private sealed class IncomingTunnelOwner(
+        string peerNodeId,
+        IAsyncDisposable transport,
+        ConnectWebRtcTransport? webRtcTransport,
+        ConnectTunnel tunnel,
+        ConnectV3PeerAuthentication auth,
+        ECDsa identity) : IAsyncDisposable
     {
         public string PeerNodeId { get; } = peerNodeId;
-        public ConnectWebRtcTransport Transport { get; } = transport;
+        public ConnectWebRtcTransport? WebRtcTransport { get; } = webRtcTransport;
         public ConnectV3PeerAuthentication Auth { get; } = auth;
 
         [SuppressMessage("IDisposableAnalyzers.Correctness", "IDISP007:Don't dispose injected", Justification = "IncomingTunnelOwner explicitly takes ownership of per-connection resources.")]
         public async ValueTask DisposeAsync()
         {
             await tunnel.CloseLinkAsync();
-            await Transport.DisposeAsync();
+            await transport.DisposeAsync();
             Auth.Dispose();
             identity.Dispose();
         }

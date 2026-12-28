@@ -491,3 +491,64 @@ export function isStaleSettledTurn(
     (state.length > 0 && !['running', 'in_progress', 'starting', 'submitted'].includes(state));
   return settled && (snapshot.hasOlderHistory || elapsedMs > 15_000);
 }
+
+export function runActivationFlight(
+  flights: Map<string, Promise<void>>,
+  id: string,
+  activate: () => Promise<void>,
+): Promise<void> {
+  const existing = flights.get(id);
+  if (existing) return existing;
+  const flight = Promise.resolve()
+    .then(() => {
+      if (flights.get(id) === flight) return activate();
+      return undefined;
+    })
+    .finally(() => {
+      if (flights.get(id) === flight) flights.delete(id);
+    });
+  flights.set(id, flight);
+  return flight;
+}
+
+export function planActivation(
+  state: SessionAppServerControlViewState,
+  hidden: boolean,
+  alreadyAttached: boolean,
+): 'attach' | 'already-attached' | 'defer' {
+  const plan = alreadyAttached ? 'already-attached' : (state.deferredActivation ?? 'attach');
+  if (hidden) {
+    state.deferredActivation = plan;
+    state.needsForegroundRefresh = true;
+    if (!state.snapshot) state.activationState = 'suspended';
+    return 'defer';
+  }
+  delete state.deferredActivation;
+  return plan;
+}
+
+export function failLiveActivation(state: SessionAppServerControlViewState, error: unknown): void {
+  state.streamConnected = false;
+  state.activationError = describeError(error);
+  state.activationIssue = classifyAppServerControlActivationIssue(error, Boolean(state.snapshot));
+  setActivationState(
+    state,
+    'failed',
+    state.activationError,
+    'Live connection failed.',
+    state.activationError,
+    'attention',
+  );
+}
+
+export function currentStreamReader(
+  state: SessionAppServerControlViewState,
+  getState: () => SessionAppServerControlViewState | undefined,
+): () => SessionAppServerControlViewState | undefined {
+  const generation = state.streamGeneration;
+  const run = state.activationRunId;
+  return () =>
+    getState() === state && generation === state.streamGeneration && run === state.activationRunId
+      ? state
+      : undefined;
+}

@@ -9,6 +9,7 @@ import { buildAppServerControlHistoryEntries } from './historyProcessing';
 import {
   applyAppServerControlHistoryWindowState,
   applyCanonicalAppServerControlDelta,
+  mergeLiveTailMetadataIntoHistoricalWindow,
 } from './snapshotState';
 import { syncAppServerControlQuickSettingsFromHistory } from '../appServerControl/quickSettings';
 import type { AppServerControlHistoryDelta } from '../../api/types';
@@ -48,6 +49,31 @@ export function hasRenderableAppServerControlHistory(
   );
 }
 
+function resolveApplicableFetchedSnapshot(
+  state: SessionAppServerControlViewState,
+  currentSnapshot: AppServerControlHistorySnapshot | null,
+  snapshot: AppServerControlHistorySnapshot,
+  windowRevision: string | null,
+): AppServerControlHistorySnapshot | null {
+  if (!currentSnapshot || snapshot.latestSequence >= currentSnapshot.latestSequence) {
+    return snapshot;
+  }
+  // A browse fetch for an older window can arrive after streaming deltas bumped
+  // latestSequence on the live tail. Accept it when the revision matches and
+  // the fetched slice is strictly behind the live edge.
+  const canApplyHistoricalBrowseWindow =
+    !state.historyAutoScrollPinned &&
+    windowRevision !== null &&
+    windowRevision === state.historyWindowRevision &&
+    snapshot.sessionId === currentSnapshot.sessionId &&
+    snapshot.thread.threadId === currentSnapshot.thread.threadId &&
+    snapshot.historyWindowEnd < currentSnapshot.historyCount;
+  if (!canApplyHistoricalBrowseWindow) {
+    return null;
+  }
+  return mergeLiveTailMetadataIntoHistoricalWindow(snapshot, currentSnapshot);
+}
+
 export function applyFetchedAppServerControlHistoryWindow(
   sessionId: string,
   state: SessionAppServerControlViewState,
@@ -64,15 +90,21 @@ export function applyFetchedAppServerControlHistoryWindow(
     return false;
   }
 
-  if (currentSnapshot && snapshot.latestSequence < currentSnapshot.latestSequence) {
+  const nextSnapshot = resolveApplicableFetchedSnapshot(
+    state,
+    currentSnapshot,
+    snapshot,
+    windowRevision,
+  );
+  if (!nextSnapshot) {
     return false;
   }
 
-  applyAppServerControlHistoryWindowState(state, snapshot);
-  state.snapshot = snapshot;
-  syncAppServerControlTurnExecutionState(sessionId, snapshot.currentTurn);
-  syncAppServerControlQuickSettingsFromHistory(snapshot, state.streamConnected);
-  syncAppServerControlGoal(snapshot, state.streamConnected);
+  applyAppServerControlHistoryWindowState(state, nextSnapshot);
+  state.snapshot = nextSnapshot;
+  syncAppServerControlTurnExecutionState(sessionId, nextSnapshot.currentTurn);
+  syncAppServerControlQuickSettingsFromHistory(nextSnapshot, state.streamConnected);
+  syncAppServerControlGoal(nextSnapshot, state.streamConnected);
   state.historyWindowRevision = windowRevision ?? state.historyWindowRevision;
   if (state.disconnectStream) {
     if (state.historyWindowViewportWidth == null) {
@@ -93,5 +125,20 @@ export function applyFetchedAppServerControlHistoryWindow(
     }
   }
 
+  return true;
+}
+
+/** Hidden compaction shares ownership of window revisions with foreground reads. */
+export function beginHiddenHistoryRefresh(state: SessionAppServerControlViewState): boolean {
+  if (
+    state.refreshInFlight ||
+    state.historyPendingViewportSnapshot ||
+    state.historyViewportCommitPending ||
+    !state.historyAutoScrollPinned ||
+    state.debugScenarioActive ||
+    !state.snapshot
+  )
+    return false;
+  state.refreshInFlight = true;
   return true;
 }

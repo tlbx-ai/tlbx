@@ -257,7 +257,7 @@ export function renderPreview(
   entry: FileTreeEntry,
   sessionId: string,
 ): void {
-  delete container.dataset.previewMode;
+  container.dataset.previewMode = 'file';
   requestedEditors.delete(container);
   previewLoads.get(container)?.abort();
   const load = new FileViewLoad(entry.fullPath, sessionId, container);

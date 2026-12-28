@@ -5,6 +5,7 @@ import type {
   AppServerControlTurnRequest,
   AppServerControlTurnStartResponse,
 } from '../../api/types';
+import { clearGoalSession } from './goals';
 import { $sessions } from '../../stores';
 import { showAlert } from '../../utils/dialog';
 import { t } from '../i18n';
@@ -17,6 +18,7 @@ import {
   waitForAppServerControlSessionReady,
 } from './quickSettings';
 import {
+  cancelClosedAcpLaunch,
   isPendingOrAttachingAcpSession,
   resolveLiveAcpSessionId,
   waitForAcpSessionReady,
@@ -68,7 +70,7 @@ type AppServerControlTurnLifecycleEventDetail =
 interface AppServerControlTurnExecutionState {
   currentTurnId: string | null;
   currentTurnRunning: boolean;
-  submittingTurn: boolean;
+  submissions: number;
   pendingInterruptAfterSubmit: boolean;
   interruptInFlight: boolean;
 }
@@ -107,27 +109,10 @@ export async function submitAppServerControlTurn(
   sessionId: string,
   request: AppServerControlTurnRequest,
 ): Promise<AppServerControlTurnStartResponse> {
-  const normalizedRequest = normalizeAppServerControlTurnRequest(request);
-  const optimisticId = dispatchSubmittedAppServerControlTurn(sessionId, normalizedRequest);
-  const state = getOrCreateAppServerControlTurnState(sessionId);
-  state.submittingTurn = true;
-
-  try {
-    const response = await sendAppServerControlTurnWithLifecycle(
-      sessionId,
-      optimisticId,
-      normalizedRequest,
-    );
-    state.currentTurnId = response.turnId ?? state.currentTurnId;
-    state.currentTurnRunning = true;
-    await maybeInterruptAppServerControlTurnAfterSubmit(sessionId, state);
-    return response;
-  } catch (error) {
-    clearQueuedInterrupt(sessionId, state);
-    throw error;
-  } finally {
-    state.submittingTurn = false;
-  }
+  return submitWithLifecycle(sessionId, request, async (id, turn) => {
+    await waitForTurnQuickSettings(id);
+    return sendAppServerControlTurn(id, turn);
+  });
 }
 
 /** The shared composer API retains native steering, with the same immediate local echo. */
@@ -140,19 +125,34 @@ export async function submitAppServerControlComposerPrompt(
   ) => Promise<AppServerControlTurnStartResponse | null>,
   existingOptimisticId?: string,
 ): Promise<void> {
+  await submitWithLifecycle(sessionId, request, send, existingOptimisticId);
+}
+
+async function submitWithLifecycle<T extends AppServerControlTurnStartResponse | null>(
+  sessionId: string,
+  request: AppServerControlTurnRequest,
+  send: (id: string, turn: AppServerControlTurnRequest) => Promise<T>,
+  existingOptimisticId?: string,
+): Promise<T> {
   const normalizedRequest = normalizeAppServerControlTurnRequest(request);
   const optimisticId =
     existingOptimisticId ?? dispatchSubmittedAppServerControlTurn(sessionId, normalizedRequest);
   let targetSessionId = sessionId;
   let state = getOrCreateAppServerControlTurnState(targetSessionId);
-  state.submittingTurn = true;
+  state.submissions++;
   try {
     if (isPendingOrAttachingAcpSession(sessionId)) {
       targetSessionId = await waitForAcpSessionReady(sessionId);
       if (targetSessionId !== sessionId) {
-        state.submittingTurn = false;
+        const previous = state;
+        previous.submissions--;
         state = getOrCreateAppServerControlTurnState(targetSessionId);
-        state.submittingTurn = true;
+        state.submissions++;
+        if (previous.pendingInterruptAfterSubmit) {
+          state.pendingInterruptAfterSubmit = true;
+          clearQueuedInterrupt(sessionId, previous);
+          notifyStopChanged(targetSessionId);
+        }
       }
     }
     if (getAppServerControlStartupState(targetSessionId) === 'loading') {
@@ -185,9 +185,9 @@ export async function submitAppServerControlComposerPrompt(
       response,
     });
     await maybeInterruptAppServerControlTurnAfterSubmit(targetSessionId, state);
+    return response;
   } catch (error) {
     const liveId = resolveLiveAcpSessionId(targetSessionId);
-    clearQueuedInterrupt(liveId, state);
     dispatchAppServerControlTurnEvent(APP_SERVER_CONTROL_TURN_FAILED_EVENT, {
       optimisticId,
       sessionId: liveId,
@@ -196,7 +196,7 @@ export async function submitAppServerControlComposerPrompt(
     });
     throw error;
   } finally {
-    state.submittingTurn = false;
+    if (--state.submissions === 0) clearQueuedInterrupt(targetSessionId, state);
   }
 }
 
@@ -216,9 +216,9 @@ export function failOptimisticAppServerControlTurn(
 
 export async function handleAppServerControlEscape(sessionId: string): Promise<boolean> {
   const state = getOrCreateAppServerControlTurnState(sessionId);
-  if (state.currentTurnRunning && state.currentTurnId)
+  if (state.currentTurnRunning)
     return requestAppServerControlTurnInterrupt(sessionId, state, state.currentTurnId);
-  if (state.submittingTurn) {
+  if (state.submissions > 0) {
     state.pendingInterruptAfterSubmit = true;
     notifyStopChanged(sessionId);
     return true;
@@ -228,7 +228,7 @@ export async function handleAppServerControlEscape(sessionId: string): Promise<b
 
 export function hasInterruptibleAppServerControlTurnWork(sessionId: string): boolean {
   const state = getOrCreateAppServerControlTurnState(sessionId);
-  return state.currentTurnRunning || state.submittingTurn;
+  return state.currentTurnRunning || state.submissions > 0;
 }
 
 export function isAppServerControlStopPending(sessionId: string): boolean {
@@ -260,12 +260,14 @@ export function syncAppServerControlTurnExecutionState(
       }),
     );
   }
-  if (turnId && running && state.pendingInterruptAfterSubmit)
+  if (running && state.pendingInterruptAfterSubmit)
     void requestAppServerControlTurnInterrupt(sessionId, state, turnId);
 }
 
 export function clearAppServerControlTurnSessionState(sessionId: string): void {
   appServerControlTurnStates.delete(sessionId);
+  clearGoalSession(sessionId);
+  cancelClosedAcpLaunch(sessionId);
 }
 
 function dispatchAppServerControlTurnEvent(
@@ -317,40 +319,6 @@ export function dispatchSubmittedAppServerControlTurn(
   return optimisticId;
 }
 
-async function sendAppServerControlTurnWithLifecycle(
-  sessionId: string,
-  optimisticId: string,
-  request: AppServerControlTurnRequest,
-): Promise<AppServerControlTurnStartResponse> {
-  let targetSessionId = sessionId;
-  try {
-    if (isPendingOrAttachingAcpSession(sessionId)) {
-      targetSessionId = await waitForAcpSessionReady(sessionId);
-    }
-    if (getAppServerControlStartupState(targetSessionId) === 'loading') {
-      await waitForAppServerControlSessionReady(targetSessionId);
-    }
-    await waitForTurnQuickSettings(targetSessionId);
-    const response = await sendAppServerControlTurn(targetSessionId, request);
-    acceptAppServerControlQuickSettings(targetSessionId, response.provider, response.quickSettings);
-    dispatchAppServerControlTurnEvent(APP_SERVER_CONTROL_TURN_ACCEPTED_EVENT, {
-      optimisticId,
-      sessionId: targetSessionId,
-      request,
-      response,
-    });
-    return response;
-  } catch (error) {
-    dispatchAppServerControlTurnEvent(APP_SERVER_CONTROL_TURN_FAILED_EVENT, {
-      optimisticId,
-      sessionId: resolveLiveAcpSessionId(targetSessionId),
-      request,
-      errorMessage: String(error),
-    });
-    throw error;
-  }
-}
-
 function getOrCreateAppServerControlTurnState(
   sessionId: string,
 ): AppServerControlTurnExecutionState {
@@ -359,7 +327,7 @@ function getOrCreateAppServerControlTurnState(
   const created: AppServerControlTurnExecutionState = {
     currentTurnId: null,
     currentTurnRunning: false,
-    submittingTurn: false,
+    submissions: 0,
     pendingInterruptAfterSubmit: false,
     interruptInFlight: false,
   };
@@ -383,7 +351,7 @@ function clearQueuedInterrupt(sessionId: string, state: AppServerControlTurnExec
 async function requestAppServerControlTurnInterrupt(
   sessionId: string,
   state: AppServerControlTurnExecutionState,
-  turnId: string,
+  turnId: string | null,
 ): Promise<boolean> {
   if (state.interruptInFlight) return true;
 
@@ -419,10 +387,8 @@ async function maybeInterruptAppServerControlTurnAfterSubmit(
   state: AppServerControlTurnExecutionState,
 ): Promise<void> {
   if (!state.pendingInterruptAfterSubmit) return;
-  if (state.currentTurnId && state.currentTurnRunning) {
+  if (state.currentTurnRunning) {
     await requestAppServerControlTurnInterrupt(sessionId, state, state.currentTurnId);
-  } else {
-    clearQueuedInterrupt(sessionId, state);
   }
 }
 
@@ -432,6 +398,8 @@ function isRunningAppServerControlTurnState(state: string | null | undefined): b
     normalized === 'running' ||
     normalized === 'in_progress' ||
     normalized === 'started' ||
+    normalized === 'starting' ||
+    normalized === 'pending' ||
     normalized === 'submitted'
   );
 }

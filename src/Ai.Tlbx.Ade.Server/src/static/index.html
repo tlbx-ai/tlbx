@@ -402,21 +402,44 @@
               <div class="voice-controls">
                 <button
                   id="btn-voice-toggle"
-                  class="voice-btn"
+                  type="button"
+                  class="voice-btn voice-btn-primary"
                   data-i18n-title="sidebar.voiceStartStop"
                   title="Start/Stop"
                 >
-                  <span class="icon">&#xea15;</span>
+                  <svg class="voice-icon-start" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                    <line x1="12" x2="12" y1="19" y2="22" />
+                  </svg>
+                  <svg class="voice-icon-stop hidden" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+                    <rect x="5" y="5" width="14" height="14" rx="2" />
+                  </svg>
+                  <span class="voice-btn-label">Start</span>
                 </button>
                 <button
                   id="btn-voice-chat"
-                  class="voice-btn"
+                  type="button"
+                  class="voice-btn voice-btn-icon"
                   data-i18n-title="sidebar.voiceToggleChat"
                   title="Toggle Chat Panel"
                 >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
                     <path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z" />
                   </svg>
+                </button>
+                <button
+                  id="btn-voice-recordings"
+                  type="button"
+                  class="voice-btn voice-btn-recordings"
+                  data-i18n-title="sidebar.voiceRecordings"
+                  title="Meeting Recordings"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    <circle cx="12" cy="12" r="9" />
+                    <circle cx="12" cy="12" r="3" fill="currentColor" />
+                  </svg>
+                  <span id="voice-recordings-badge" class="voice-recordings-badge hidden"></span>
                 </button>
               </div>
               <div class="voice-settings" id="voice-settings">
@@ -1054,7 +1077,7 @@
               <aside id="action-graphs-detail" class="action-graphs-detail hidden"></aside>
             </div>
           </section>
-          <div id="empty-state" class="empty-state" data-tlbx-region="empty-state">
+          <div id="empty-state" class="empty-state hidden" data-tlbx-region="empty-state">
             <button
               type="button"
               class="session-tab-sidebar-expand empty-state-sidebar-expand"
@@ -1261,7 +1284,9 @@
                   <div class="settings-section">
                     <h3 data-i18n="settings.aiVoice.providersModels">Providers &amp; Models</h3>
                     <p class="setting-hint" data-i18n="settings.aiVoice.keysHint">
-                      Stored locally in protected secret storage. OpenAI is required for voice.
+                      Stored in the tlbx Secret Vault (link an existing vault secret or save a new
+                      key). Google AI Studio key is used for Gemini 4 Live; OpenAI for GPT-Live 1.1
+                      and transcription.
                     </p>
                     <div class="setting-row ai-provider-row">
                       <div class="setting-label">
@@ -1269,6 +1294,11 @@
                         ><span class="setting-description" id="ai-key-status-openai">Loading…</span>
                       </div>
                       <div class="setting-control ai-provider-controls">
+                        <select
+                          id="ai-vault-openai"
+                          class="ai-vault-select"
+                          aria-label="OpenAI Secret Vault entry"
+                        ></select>
                         <input
                           id="ai-key-openai"
                           type="password"
@@ -1291,6 +1321,11 @@
                         ><span class="setting-description" id="ai-key-status-google">Loading…</span>
                       </div>
                       <div class="setting-control ai-provider-controls">
+                        <select
+                          id="ai-vault-google"
+                          class="ai-vault-select"
+                          aria-label="Google Secret Vault entry"
+                        ></select>
                         <input
                           id="ai-key-google"
                           type="password"
@@ -1315,6 +1350,11 @@
                         >
                       </div>
                       <div class="setting-control ai-provider-controls">
+                        <select
+                          id="ai-vault-anthropic"
+                          class="ai-vault-select"
+                          aria-label="Anthropic Secret Vault entry"
+                        ></select>
                         <input
                           id="ai-key-anthropic"
                           type="password"
@@ -1337,6 +1377,11 @@
                         ><span class="setting-description" id="ai-key-status-xai">Loading…</span>
                       </div>
                       <div class="setting-control ai-provider-controls">
+                        <select
+                          id="ai-vault-xai"
+                          class="ai-vault-select"
+                          aria-label="xAI Secret Vault entry"
+                        ></select>
                         <input
                           id="ai-key-xai"
                           type="password"
@@ -1352,6 +1397,11 @@
                       </div>
                     </div>
                     <div class="setting-row">
+                      <label for="ai-voice-provider" data-i18n="settings.aiVoice.voiceProvider"
+                        >Voice model</label
+                      ><select id="ai-voice-provider"></select>
+                    </div>
+                    <div class="setting-row" id="ai-worker-model-row">
                       <label for="ai-worker-model" data-i18n="settings.aiVoice.workerModel"
                         >Orchestration worker</label
                       ><select id="ai-worker-model"></select>
@@ -1480,6 +1530,27 @@
 
                   <div class="settings-section">
                     <h3 data-i18n="settings.aiVoice.voiceAndAgents">Voice &amp; Agents</h3>
+                    <div class="setting-row">
+                      <label
+                        for="setting-default-agent-start-dir"
+                        data-i18n="settings.aiVoice.defaultAgentStartDir"
+                        >Default Agent Start Directory</label
+                      >
+                      <div class="text-input-wrapper" data-setting="defaultAgentStartDir">
+                        <input
+                          type="text"
+                          id="setting-default-agent-start-dir"
+                          data-i18n-placeholder="settings.aiVoice.defaultAgentStartDirHint"
+                          placeholder="Leave empty to fall back to the default working directory"
+                        />
+                        <button type="button" class="inline-save-btn" title="Save">
+                          <span class="icon">&#xe90f;</span>
+                        </button>
+                      </div>
+                    </div>
+                    <p class="setting-hint" data-i18n="settings.aiVoice.defaultAgentStartDirDesc">
+                      Starting directory for new agent sessions (including instant watch sessions) when no explicit workspace is given.
+                    </p>
                     <div class="setting-row">
                       <div class="setting-label">
                         <label for="setting-voice-autosend" data-i18n="settings.aiVoice.voiceAutoSend"
@@ -2792,6 +2863,14 @@
                           >Sidebar Terminal Filter</label
                         >
                         <input type="checkbox" id="setting-show-sidebar-session-filter" />
+                      </div>
+                      <div class="setting-row">
+                        <label
+                          for="setting-show-cloud-devices"
+                          data-i18n="settings.behavior.showCloudDevices"
+                          >Cloud Devices in Sidebar</label
+                        >
+                        <input type="checkbox" id="setting-show-cloud-devices" />
                       </div>
                     </div>
                   </div>

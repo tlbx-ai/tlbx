@@ -81,7 +81,7 @@ const goals = new NativeGoalCommands({
   runtime: () => runtime, push: (value) => prompts.push(value),
   sessionId: () => currentSessionId ?? configuration?.resume ?? configuration?.sessionId,
   emit: (event) => {
-    if (event.type === "bridge.goal.turn.started") { activeTurnId = event.turnId; steeringPending = false; }
+    if (event.type === "bridge.goal.turn.started" || event.type === "bridge.native.turn.started") { activeTurnId = event.turnId; steeringPending = false; }
     forwardProviderMessage(event);
   } });
 const confirmedSettings = { permissionMode: "manual", planMode: "off" };

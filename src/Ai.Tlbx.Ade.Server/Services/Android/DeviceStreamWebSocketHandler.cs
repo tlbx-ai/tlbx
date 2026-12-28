@@ -126,6 +126,27 @@ public sealed partial class DeviceStreamWebSocketHandler(AndroidDeviceService de
         await using var iphone = phone is null ? null : new IphoneStream(deviceService, phone,
             context.Request.Query["sessionId"].ToString(), ws, sendLock, cts);
 
+        CancellationTokenSource? activeH264SegmentCts = null;
+        long lastResyncTick = 0;
+        void RequestH264Resync()
+        {
+            var now = Stopwatch.GetTimestamp();
+            var prev = Interlocked.Read(ref lastResyncTick);
+            if (prev != 0 && Stopwatch.GetElapsedTime(prev, now).TotalMilliseconds < 1500)
+            {
+                return;
+            }
+            if (Interlocked.CompareExchange(ref lastResyncTick, now, prev) != prev)
+            {
+                return;
+            }
+            try
+            {
+                Volatile.Read(ref activeH264SegmentCts)?.Cancel();
+            }
+            catch (ObjectDisposedException) { /* segment already rotating */ }
+        }
+
         // Continue reading close frames while the current gesture or text command
         // runs. Switching sessions must cancel queued input on the old socket.
         var commands = Channel.CreateBounded<string>(new BoundedChannelOptions(64)
@@ -134,7 +155,7 @@ public sealed partial class DeviceStreamWebSocketHandler(AndroidDeviceService de
             SingleWriter = true
         });
         var receiveTask = ReceiveClientCommandsAsync(ws, commands.Writer, cts);
-        var controlTask = RunCommandsAsync(ws, serial, sendLock, commands.Reader, iphone, cts.Token);
+        var controlTask = RunCommandsAsync(ws, serial, sendLock, commands.Reader, iphone, RequestH264Resync, cts.Token);
 
         try
         {
@@ -148,7 +169,13 @@ public sealed partial class DeviceStreamWebSocketHandler(AndroidDeviceService de
             }
             else
             {
-                var h264Worked = await TryStreamAndroidH264Async(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
+                var h264Worked = await TryStreamAndroidH264Async(
+                    ws,
+                    serial,
+                    targetFps,
+                    sendLock,
+                    segCts => Volatile.Write(ref activeH264SegmentCts, segCts),
+                    cts.Token).ConfigureAwait(false);
                 if (!h264Worked && !cts.IsCancellationRequested && ws.State == WebSocketState.Open)
                 {
                     await StreamDeviceFramesAsync(ws, serial, targetFps, sendLock, cts.Token).ConfigureAwait(false);
@@ -249,7 +276,13 @@ public sealed partial class DeviceStreamWebSocketHandler(AndroidDeviceService de
         }
     }
 
-    private async Task<bool> TryStreamAndroidH264Async(WebSocket ws, string serial, int targetFps, SemaphoreSlim sendLock, CancellationToken ct)
+    private async Task<bool> TryStreamAndroidH264Async(
+        WebSocket ws,
+        string serial,
+        int targetFps,
+        SemaphoreSlim sendLock,
+        Action<CancellationTokenSource?> setActiveSegmentCts,
+        CancellationToken ct)
     {
         var (touchW, touchH) = await deviceService.TryGetAndroidScreenSizeAsync(serial, ct).ConfigureAwait(false);
 
@@ -284,6 +317,9 @@ public sealed partial class DeviceStreamWebSocketHandler(AndroidDeviceService de
             var parser = new AnnexBNalParser();
             var receivedAnyBytes = false;
             var gotFrameThisSegment = false;
+            var resyncRestart = false;
+            using var segmentCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            setActiveSegmentCts(segmentCts);
 
             async ValueTask EmitPacketsAsync(IReadOnlyList<AnnexBNalParser.FramePacket> packets)
             {
@@ -312,17 +348,43 @@ public sealed partial class DeviceStreamWebSocketHandler(AndroidDeviceService de
                     async chunk =>
                     {
                         receivedAnyBytes = true;
-                        await EmitPacketsAsync(parser.Push(chunk.Span)).ConfigureAwait(false);
+                        var packets = parser.Push(chunk.Span);
+                        if (parser.NeedsKeyframeResync)
+                        {
+                            // An optimistic idle flush truncated a NAL unit mid-frame; restart
+                            // screenrecord immediately so a clean IDR restores decoder state.
+                            resyncRestart = true;
+                            await segmentCts.CancelAsync().ConfigureAwait(false);
+                            return;
+                        }
+                        await EmitPacketsAsync(packets).ConfigureAwait(false);
                     },
                     async () =>
                     {
-                        await EmitPacketsAsync(parser.Flush()).ConfigureAwait(false);
+                        if (!segmentCts.IsCancellationRequested)
+                        {
+                            await EmitPacketsAsync(parser.Flush()).ConfigureAwait(false);
+                        }
                     },
-                    ct).ConfigureAwait(false);
+                    segmentCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && segmentCts.IsCancellationRequested)
+            {
+                resyncRestart = true;
             }
             catch (AdbProtocolException) when (!emittedAnyKeyframe)
             {
                 return false;
+            }
+            finally
+            {
+                setActiveSegmentCts(null);
+            }
+
+            if (resyncRestart)
+            {
+                consecutiveEmptySegments = 0;
+                continue;
             }
 
             if (!gotFrameThisSegment && !receivedAnyBytes)
@@ -393,13 +455,13 @@ public sealed partial class DeviceStreamWebSocketHandler(AndroidDeviceService de
     }
 
     private async Task RunCommandsAsync(WebSocket ws, string serial, SemaphoreSlim sendLock, ChannelReader<string> reader,
-        IphoneStream? iphone, CancellationToken ct)
+        IphoneStream? iphone, Action requestH264Resync, CancellationToken ct)
     {
         if (iphone is not null) await iphone.ConnectInputAsync(ct).ConfigureAwait(false);
         await foreach (var json in reader.ReadAllAsync(ct).ConfigureAwait(false))
         {
             ct.ThrowIfCancellationRequested();
-            await ExecuteControlCommandAsync(ws, serial, json, sendLock, iphone, ct).ConfigureAwait(false);
+            await ExecuteControlCommandAsync(ws, serial, json, sendLock, iphone, requestH264Resync, ct).ConfigureAwait(false);
         }
     }
 
@@ -439,7 +501,7 @@ public sealed partial class DeviceStreamWebSocketHandler(AndroidDeviceService de
     }
 
     private async Task ExecuteControlCommandAsync(WebSocket ws, string serial, string json, SemaphoreSlim sendLock,
-        IphoneStream? iphone, CancellationToken ct)
+        IphoneStream? iphone, Action requestH264Resync, CancellationToken ct)
     {
         try
         {
@@ -447,6 +509,11 @@ public sealed partial class DeviceStreamWebSocketHandler(AndroidDeviceService de
             var root = doc.RootElement;
             var type = root.TryGetProperty("type", out var t) ? t.GetString() : null;
             if (string.IsNullOrWhiteSpace(type)) return;
+            if (string.Equals(type, "resync", StringComparison.OrdinalIgnoreCase))
+            {
+                if (iphone is null) requestH264Resync();
+                return;
+            }
 
             var step = new AndroidBatchStep { Action = type };
             if (root.TryGetProperty("x", out var x) && x.TryGetInt32(out var xv)) step.X = xv;

@@ -1088,3 +1088,27 @@ async function runRequestAction(
     deps.renderCurrentAgentView(sessionId);
   }
 }
+
+export function syncRequestInteractionState(
+  state: SessionAppServerControlViewState,
+  requests: readonly AppServerControlHistoryRequestSummary[],
+): void {
+  const activeRequestIds = new Set(
+    requests.filter((request) => request.state === 'open').map((request) => request.requestId),
+  );
+
+  for (const requestId of state.requestBusyIds) {
+    if (!activeRequestIds.has(requestId)) state.requestBusyIds.delete(requestId);
+  }
+  for (const requestId of Object.keys(state.requestDraftAnswersById)) {
+    if (!activeRequestIds.has(requestId)) {
+      Reflect.deleteProperty(state.requestDraftAnswersById, requestId);
+    }
+  }
+
+  for (const requestId of Object.keys(state.requestQuestionIndexById)) {
+    if (!activeRequestIds.has(requestId)) {
+      Reflect.deleteProperty(state.requestQuestionIndexById, requestId);
+    }
+  }
+}

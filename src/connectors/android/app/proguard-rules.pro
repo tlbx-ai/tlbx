@@ -4,8 +4,10 @@
 -overloadaggressively
 -mergeinterfacesaggressively
 
-# Android instantiates the launcher activity.
+# Android instantiates the application, launcher activity, and Wear OS listener service.
+-keep class ai.tlbx.app.TlbxApp { <init>(); }
 -keep class ai.tlbx.app.MainActivity { <init>(); }
+-keep class ai.tlbx.app.PhoneWearListenerService { <init>(); }
 
 # Strip debug logging and Kotlin runtime assertions
 -dontwarn kotlin.**

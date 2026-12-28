@@ -320,9 +320,12 @@ export class NativeGoalCommands {
   }
 
   normalMessage(message) {
-    if (!this.busy && this.state.goal && message.type === "stream_event" && message.event?.type === "message_start") {
-      this.busy = true; this.turnId = `goal-native-${randomUUID()}`;
-      this.emit({ type: "bridge.goal.turn.started", turnId: this.turnId });
+    // Claude starts model work without tlbx input: an active goal continuing, or
+    // a <task-notification> from a background task, ScheduleWakeup or Monitor.
+    // Own it as a turn, otherwise the host discards every event of that work.
+    if (!this.busy && message.type === "stream_event" && message.event?.type === "message_start") {
+      this.busy = true; this.turnId = `native-${randomUUID()}`;
+      this.emit({ type: "bridge.native.turn.started", turnId: this.turnId, origin: this.state.goal ? "goal" : "provider" });
       this.interruptPendingClear();
     }
     if (message.type !== "result") return false;

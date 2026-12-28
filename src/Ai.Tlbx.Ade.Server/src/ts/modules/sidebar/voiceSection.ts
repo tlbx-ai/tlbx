@@ -113,11 +113,14 @@ export function setVoiceStatus(status: string): void {
 /** Reflects recording state in the footer so the voice toggle never lies about capture. */
 export function setToggleRecording(recording: boolean): void {
   const toggleBtn = document.getElementById('btn-voice-toggle');
-  if (toggleBtn) {
-    toggleBtn.classList.toggle('recording', recording);
-    const icon = toggleBtn.querySelector('.icon');
-    if (icon) {
-      icon.textContent = recording ? '\uea17' : '\uea15';
-    }
+  if (!toggleBtn) return;
+  toggleBtn.classList.toggle('recording', recording);
+  const label = toggleBtn.querySelector('.voice-btn-label');
+  if (label) {
+    label.textContent = recording ? 'Stop' : 'Start';
   }
+  const iconStart = toggleBtn.querySelector('.voice-icon-start');
+  const iconStop = toggleBtn.querySelector('.voice-icon-stop');
+  iconStart?.classList.toggle('hidden', recording);
+  iconStop?.classList.toggle('hidden', !recording);
 }

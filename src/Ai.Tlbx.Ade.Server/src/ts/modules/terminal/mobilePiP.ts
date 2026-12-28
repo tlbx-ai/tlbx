@@ -36,9 +36,9 @@ interface DocumentPictureInPictureApi {
   requestWindow(options?: DocumentPictureInPictureWindowOptions): Promise<Window>;
 }
 
-interface WindowWithDocumentPictureInPicture extends Window {
+type WindowWithDocumentPictureInPicture = Omit<Window, 'documentPictureInPicture'> & {
   documentPictureInPicture?: DocumentPictureInPictureApi;
-}
+};
 
 type HeatTrend = 'idle' | 'up' | 'down' | 'steady';
 

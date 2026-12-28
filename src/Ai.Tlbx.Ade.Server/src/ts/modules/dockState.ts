@@ -46,8 +46,8 @@ function readCurrentDock(): SessionDockInfo {
 
 function closeCurrentDock(): void {
   if ($gitPanelDocked.get()) closeGitDock();
-  else if ($commandsPanelDocked.get()) closeCommandsDock();
-  else if ($fileViewerDocked.get()) closeFileViewerDock();
+  if ($commandsPanelDocked.get()) closeCommandsDock();
+  if ($fileViewerDocked.get()) closeFileViewerDock();
 }
 
 function restoreDock(sessionId: string, info: SessionDockInfo): void {
@@ -67,7 +67,7 @@ function restoreDock(sessionId: string, info: SessionDockInfo): void {
 }
 
 export function initDockState(): void {
-  let previousId: string | null = null;
+  let previousId = $activeSessionId.get();
 
   $activeSessionId.subscribe((newId) => {
     if (previousId === newId) return;

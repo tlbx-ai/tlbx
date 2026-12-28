@@ -478,7 +478,7 @@ export function createImageView(
   let drawingPointerId: number | null = null;
 
   stage.addEventListener('pointerdown', (e) => {
-    if (!loaded || (e.pointerType === 'mouse' && e.button !== 0)) {
+    if (drawingPointerId !== null || !loaded || (e.pointerType === 'mouse' && e.button !== 0)) {
       return;
     }
     e.preventDefault();
@@ -489,7 +489,7 @@ export function createImageView(
       // pointer already released before capture; pan still works while it hovers the stage
     }
     const point = localPoint(e);
-    if (annotationLayer.isDrawingMode() && pointers.size === 0 && drawingPointerId === null) {
+    if (annotationLayer.isDrawingMode() && pointers.size === 0) {
       drawingPointerId = e.pointerId;
       annotationLayer.startStroke(
         stageToImagePoint(point, view, geometry, rotation, naturalWidth, naturalHeight, e.pressure),
@@ -615,6 +615,23 @@ export function createImageView(
 
   stage.addEventListener('pointerup', releasePointer);
   stage.addEventListener('pointercancel', releasePointer);
+  stage.addEventListener('lostpointercapture', releasePointer);
+  window.addEventListener(
+    'blur',
+    () => {
+      const captured = [...pointers.keys()];
+      if (drawingPointerId !== null) {
+        captured.push(drawingPointerId);
+        drawingPointerId = null;
+        annotationLayer.endStroke();
+      }
+      pointers.clear();
+      pinchBaseline = null;
+      stage.classList.remove('is-panning');
+      for (const id of captured) if (stage.hasPointerCapture(id)) stage.releasePointerCapture(id);
+    },
+    { signal: load.signal },
+  );
 
   stage.addEventListener('dblclick', (e) => {
     if (!loaded || annotationLayer.isDrawingMode() || performance.now() < suppressDblclickUntil) {

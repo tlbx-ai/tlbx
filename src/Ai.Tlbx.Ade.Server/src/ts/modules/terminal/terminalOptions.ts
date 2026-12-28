@@ -107,7 +107,7 @@ function resolveGeneralTerminalOptions(
     cursorBlink: false,
     cursorStyle: currentSettings?.cursorStyle ?? 'block',
     cursorInactiveStyle: currentSettings?.cursorInactiveStyle ?? 'none',
-    scrollback: currentSettings?.scrollbackLines ?? 10000,
+    scrollback: currentSettings?.scrollbackLines ?? 3000,
     smoothScrollDuration: currentSettings?.smoothScrolling ? 50 : 0,
     allowProposedApi: true,
     allowTransparency: true,

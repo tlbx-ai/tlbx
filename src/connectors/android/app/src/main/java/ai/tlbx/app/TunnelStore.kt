@@ -23,6 +23,11 @@ internal class TunnelStore(context: Context) {
         get() = prefs.getInt("lock_grace_seconds", 60).coerceIn(0, 900)
         set(value) { prefs.edit().putInt("lock_grace_seconds", value.coerceIn(0, 900)).apply() }
 
+    /** Allows a paired Wear OS watch to wake a headless WebView connection while phone is locked. */
+    var watchBackgroundWake: Boolean
+        get() = prefs.getBoolean("watch_background_wake", true)
+        set(value) { prefs.edit().putBoolean("watch_background_wake", value).apply() }
+
     val overviewUrl get() = "$serverOrigin/"
     val targetUrl: String
         get() {

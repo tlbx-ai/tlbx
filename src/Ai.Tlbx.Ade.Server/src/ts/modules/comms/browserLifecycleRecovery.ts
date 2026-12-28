@@ -50,6 +50,7 @@ export function setupBrowserLifecycleRecovery(
   let recoveryGeneration = 0;
   let forceTransportReconnect = false;
   let recoveryTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  let heartbeatTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   let lastRecoveryAtMs = Number.NEGATIVE_INFINITY;
   let lastForegroundHeartbeatAtMs = Date.now();
   let resumeFromBackgroundPending = isDocumentHidden();
@@ -72,7 +73,10 @@ export function setupBrowserLifecycleRecovery(
     const generation = recoveryGeneration;
     finishingGeneration = generation;
     void Promise.resolve()
-      .then(options.recoverTerminalPresentationAfterResume)
+      .then(() => {
+        if (generation !== recoveryGeneration || isDocumentHidden()) return;
+        return options.recoverTerminalPresentationAfterResume();
+      })
       .then(() => {
         if (generation !== recoveryGeneration || isDocumentHidden()) return;
         if (!$stateWsConnected.get() || !$muxWsConnected.get()) {
@@ -83,7 +87,8 @@ export function setupBrowserLifecycleRecovery(
         $browserResuming.set(false);
       })
       .catch(() => {
-        if (generation === recoveryGeneration) finishingGeneration = -1;
+        if (generation !== recoveryGeneration || isDocumentHidden()) return;
+        finishingGeneration = -1;
       });
   };
   const stopStateReadiness = $stateWsConnected.listen(finishRecovery);
@@ -196,8 +201,15 @@ export function setupBrowserLifecycleRecovery(
     cancelScheduledRecovery();
   };
 
+  const stopHeartbeatTimer = (): void => {
+    if (heartbeatTimer === null) return;
+    globalThis.clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  };
+
   const enterBrowserBackground = (): void => {
     if (capturesActive > 0 && !pageFrozen) return;
+    stopHeartbeatTimer();
     rememberBackgroundStart();
     if (backgroundLifecycleApplied) return;
 
@@ -219,6 +231,7 @@ export function setupBrowserLifecycleRecovery(
   const scheduleForegroundRecovery = (): void => {
     const now = Date.now();
     lastForegroundHeartbeatAtMs = now;
+    if (!isDocumentHidden()) ensureHeartbeatTimer();
     // Being hidden alone says nothing about connection health. A real freeze
     // invalidates transports; ordinary tab switches keep healthy sockets alive.
     // Link resumes sockets after a freeze and reports the ones it could not keep.
@@ -426,36 +439,45 @@ export function setupBrowserLifecycleRecovery(
   // visibility/focus event. A suspended event loop makes this lightweight
   // heartbeat arrive late; treat that gap exactly like a long background
   // interval instead of waiting for TCP/WebSocket timeouts.
-  const heartbeatTimer = globalThis.setInterval(() => {
-    const now = Date.now();
-    const previousHeartbeatAtMs = lastForegroundHeartbeatAtMs;
-    lastForegroundHeartbeatAtMs = now;
+  // Pause the interval while the document is hidden so background tabs stay idle.
+  const ensureHeartbeatTimer = (): void => {
+    if (heartbeatTimer !== null || isDocumentHidden()) return;
+    lastForegroundHeartbeatAtMs = Date.now();
+    heartbeatTimer = globalThis.setInterval(() => {
+      const now = Date.now();
+      const previousHeartbeatAtMs = lastForegroundHeartbeatAtMs;
+      lastForegroundHeartbeatAtMs = now;
 
-    if (isDocumentHidden()) {
-      enterBrowserBackground();
-      return;
-    }
-    if (resumeFromBackgroundPending) {
-      scheduleForegroundRecovery();
-      return;
-    }
-    finishRecovery();
-    if (!hasSuspendedForegroundEventLoop(previousHeartbeatAtMs, now)) {
-      if (
-        !probesPending &&
-        !$browserResuming.get() &&
-        now - lastTransportProbeAtMs >= FOREGROUND_TRANSPORT_PROBE_INTERVAL_MS
-      ) {
-        probesPending = true;
-        completeTransportProbes(probeReusedTransports());
+      if (isDocumentHidden()) {
+        enterBrowserBackground();
+        return;
       }
-      return;
-    }
+      if (resumeFromBackgroundPending) {
+        scheduleForegroundRecovery();
+        return;
+      }
+      finishRecovery();
+      if (!hasSuspendedForegroundEventLoop(previousHeartbeatAtMs, now)) {
+        if (
+          !probesPending &&
+          !$browserResuming.get() &&
+          now - lastTransportProbeAtMs >= FOREGROUND_TRANSPORT_PROBE_INTERVAL_MS
+        ) {
+          probesPending = true;
+          completeTransportProbes(probeReusedTransports());
+        }
+        return;
+      }
 
-    if (window.__tlbxConnectPreview) resumeFromBackgroundPending = true;
-    else forceTransportReconnect = true;
-    scheduleForegroundRecovery();
-  }, FOREGROUND_HEARTBEAT_INTERVAL_MS);
+      if (window.__tlbxConnectPreview) resumeFromBackgroundPending = true;
+      else forceTransportReconnect = true;
+      scheduleForegroundRecovery();
+    }, FOREGROUND_HEARTBEAT_INTERVAL_MS);
+  };
+
+  if (!isDocumentHidden()) {
+    ensureHeartbeatTimer();
+  }
 
   return () => {
     captureReleases.forEach((release) => {
@@ -470,7 +492,7 @@ export function setupBrowserLifecycleRecovery(
     $browserResuming.set(false);
     unsubscribeBackgroundActivity?.();
     cancelScheduledRecovery();
-    globalThis.clearInterval(heartbeatTimer);
+    stopHeartbeatTimer();
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     window.removeEventListener('focus', handleFocus);
     window.removeEventListener('online', handleOnline);

@@ -21,6 +21,7 @@ import {
   connectSettingsWebSocket,
   handleStateUpdate,
   setSelectSessionCallback,
+  setSessionRemovedCallback,
   setTerminalNotificationCallback,
   sendInput,
   requestBufferRefresh,
@@ -147,6 +148,14 @@ import {
   showAppServerControlDebugScenario,
 } from './modules/agentView';
 import { initDesktopTabs } from './modules/sidebar/desktop';
+import type {
+  CloudChatSessionOpenEventDetail,
+  CloudSessionLaunchEventDetail,
+} from './modules/sidebar/cloudDeviceActions';
+import {
+  launchCloudTerminalSession,
+  openCloudChatSession,
+} from './modules/sidebar/cloudSessionLauncher';
 import {
   activateMobileTab,
   bindMobileActionsMenu,
@@ -365,6 +374,11 @@ async function init(): Promise<void> {
   // Chrome can offer installation while translations or other startup work is
   // still loading. Capture that one-shot event before the first await.
   initPwaInstall();
+  // Run the 60ms BroadcastChannel tab-identity probe in parallel with i18n loading
+  // instead of blocking initial session WebSockets serially afterward.
+  getOrCreateClientId();
+  bindTabIdentityCollisionRecovery();
+  const tabIdentityPromise = initializeTabIdentity();
   await initI18n();
   initGlobalHistoryView(selectSession, activateNewAppServerControlSession);
   initUpdateUi();
@@ -419,9 +433,8 @@ async function init(): Promise<void> {
   bindBrowserSurfaceActivityReporting();
   initAgentView();
   initFileBrowser();
-  getOrCreateClientId(); // Ensure mt-client-id cookie exists before WS upgrade
-  bindTabIdentityCollisionRecovery();
-  await initializeTabIdentity();
+  await tabIdentityPromise;
+  initWindowActivityClass();
   bindTerminalVisibilitySync();
   initMobilePiP();
   setupVisibilityChangeHandler(true);
@@ -493,7 +506,7 @@ async function init(): Promise<void> {
       renderHubSettings();
     });
     initDiagnosticsPanel();
-  }, 350);
+  }, 1200);
 
   let serviceWorker: ServiceWorkerContainer | undefined;
   try {
@@ -529,6 +542,7 @@ async function initShared(): Promise<void> {
   await initializeTabIdentity();
 
   setSelectSessionCallback(selectSession);
+  setSessionRemovedCallback(cleanupClosedSessionResources);
   setTerminalNotificationCallback(showTerminalNotification);
   setShowTerminalNotificationCallback((sessionId, signal) => {
     if (isHubSessionId(sessionId)) showTerminalNotification(sessionId, signal);
@@ -545,6 +559,7 @@ async function initShared(): Promise<void> {
   syncAppModeClasses();
   setupResizeObserver();
   setupVisualViewport();
+  initWindowActivityClass();
   setupVisibilityChangeHandler(false);
 
   try {
@@ -664,8 +679,20 @@ function bindTabIdentityCollisionRecovery(): void {
 // Callback Registration
 // =============================================================================
 
+function initWindowActivityClass(): void {
+  const syncWindowActivity = (): void => {
+    const inactive = document.hidden || !document.hasFocus();
+    document.body.classList.toggle('tlbx-window-inactive', inactive);
+  };
+  document.addEventListener('visibilitychange', syncWindowActivity);
+  window.addEventListener('focus', syncWindowActivity);
+  window.addEventListener('blur', syncWindowActivity);
+  syncWindowActivity();
+}
+
 function registerCallbacks(): void {
   setSelectSessionCallback(selectSession);
+  setSessionRemovedCallback(cleanupClosedSessionResources);
   setTerminalNotificationCallback(showTerminalNotification);
   setShowTerminalNotificationCallback((sessionId, signal) => {
     if (isHubSessionId(sessionId)) showTerminalNotification(sessionId, signal);
@@ -792,6 +819,7 @@ function activateNewAppServerControlSession(session: Session): void {
 }
 
 const {
+  cleanupClosedSessionResources,
   deleteSession,
   enableMidtermFeatures,
   pinSessionToHistory,
@@ -1125,9 +1153,32 @@ function clickActiveSessionTabBarControl(selector: string): void {
   getActiveSessionTabBar()?.querySelector<HTMLButtonElement>(selector)?.click();
 }
 
+function getCloudSessionLauncherDeps() {
+  return {
+    resolveNewSessionDimensions,
+    waitForApiReachability,
+    resolveLauncherShell,
+    closeSidebar,
+    newlyCreatedSessions,
+    selectSession,
+    activateNewAppServerControlSession,
+    logError: (msg: () => string) => {
+      log.error(msg);
+    },
+  };
+}
+
 function bindEvents(): void {
   document.addEventListener('tlbx-new-session-on-device', (event) => {
     void createSession(undefined, (event as CustomEvent<string>).detail);
+  });
+  document.addEventListener('tlbx-launch-cloud-session', (event) => {
+    const detail = (event as CustomEvent<CloudSessionLaunchEventDetail | undefined>).detail;
+    if (detail) void launchCloudTerminalSession(getCloudSessionLauncherDeps(), detail);
+  });
+  document.addEventListener('tlbx-open-cloud-chat-session', (event) => {
+    const detail = (event as CustomEvent<CloudChatSessionOpenEventDetail | undefined>).detail;
+    if (detail) void openCloudChatSession(getCloudSessionLauncherDeps(), detail);
   });
   bindClick('btn-new-session', () => {
     void createSession();

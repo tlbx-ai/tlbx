@@ -23,6 +23,9 @@ import {
   removeAppServerControlQuickSettingsSessionState,
   setAppServerControlQuickSettingsDraft,
   setAppServerControlResuming,
+  setAppServerControlStartupFailed,
+  disconnectAppServerControlQuickSettingsRuntime,
+  APP_SERVER_CONTROL_QUICK_SETTINGS_CHANGED_EVENT,
   syncAppServerControlQuickSettingsFromSnapshot,
   syncAppServerControlQuickSettingsFromHistory,
 } from './quickSettings';
@@ -274,6 +277,38 @@ describe('runtime quick-settings acknowledgements', () => {
     removeAppServerControlQuickSettingsSessionState(id);
     $sessions.set({});
     vi.unstubAllGlobals();
+  });
+
+  it('leaves resuming on failure and announces a runtime disconnect', () => {
+    vi.stubGlobal('window', new EventTarget());
+    setAppServerControlResuming(id, true);
+    setAppServerControlStartupFailed(id, true);
+    expect(getAppServerControlStartupState(id)).toBe('failed');
+    setAppServerControlResuming(id, true);
+    expect(getAppServerControlStartupState(id)).toBe('resuming');
+    const listener = vi.fn();
+    window.addEventListener(APP_SERVER_CONTROL_QUICK_SETTINGS_CHANGED_EVENT, listener);
+    disconnectAppServerControlQuickSettingsRuntime(id);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains native changes after an unavailable runtime rejects another field', async () => {
+    const option = { configId: 'concise', name: 'Concise', type: 'boolean', currentValue: false };
+    syncAppServerControlQuickSettingsFromSnapshot(id, 'codex', {
+      ...original,
+      configOptions: [option],
+    });
+    setAppServerControlQuickSettingsDraft(id, {
+      configOptions: [{ ...option, currentValue: true }],
+    });
+    const applying = configureAppServerControlQuickSettings(id, { effort: 'high' });
+    disconnectAppServerControlQuickSettingsRuntime(id);
+    await applying;
+    syncAppServerControlQuickSettingsFromSnapshot(id, 'codex', {
+      ...original,
+      configOptions: [option],
+    });
+    expect(getAppServerControlQuickSettingsDraft(id).configOptions?.[0]?.currentValue).toBe(true);
   });
 
   function startupSnapshot(threadId = id, sessionState = 'starting'): AppServerControlHistorySnapshot {

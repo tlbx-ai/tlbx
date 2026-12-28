@@ -45,6 +45,7 @@ public sealed class AiCliCapabilityService
         {
             AiCliProfileService.CodexProfile => await BuildCodexSnapshotAsync(userProfileDirectory, appServerControlOnly, ct).ConfigureAwait(false),
             AiCliProfileService.ClaudeProfile => BuildClaudeTerminalSnapshot(userProfileDirectory, appServerControlOnly),
+            AiCliProfileService.ClaudeCloudProfile => BuildClaudeCloudSnapshot(userProfileDirectory, appServerControlOnly),
             AiCliProfileService.GrokProfile => await BuildGrokSnapshotAsync(userProfileDirectory, appServerControlOnly, ct).ConfigureAwait(false),
             AiCliProfileService.OpenCodeProfile => BuildOpenCodeSnapshot(userProfileDirectory, appServerControlOnly),
             AiCliProfileService.GenericAiProfile => BuildGenericSnapshot(),
@@ -290,6 +291,38 @@ public sealed class AiCliCapabilityService
                 CreateCapability("cli", "OpenCode CLI", "ready", "Ready", $"Using `{binaryPath}`."),
                 CreateCapability("native", "OpenCode ACP", "ready", "Ready", "`opencode acp` is available for Agent Controller Sessions."),
                 CreateCapability("terminal", "Terminal", appServerControlOnly ? "absent" : "ready", appServerControlOnly ? "Absent" : "Ready", appServerControlOnly ? "Agent Controller Sessions do not own an `mthost` terminal." : "xterm remains available.")
+            ]);
+    }
+
+    private static AiCliCapabilitySnapshot BuildClaudeCloudSnapshot(
+        string? userProfileDirectory,
+        bool appServerControlOnly)
+    {
+        var hasCredentials = !string.IsNullOrWhiteSpace(userProfileDirectory) &&
+            File.Exists(Path.Combine(userProfileDirectory, ".claude", ".credentials.json"));
+        if (!hasCredentials)
+        {
+            return BuildSnapshot(
+                "missing",
+                "attention",
+                "Subscription sign-in required",
+                "Sign in with `claude` to use Anthropic Cloud threads with your Claude subscription.",
+                [
+                    CreateCapability("auth", "Claude subscription", "missing", "Missing", "No Claude OAuth credentials were found in `~/.claude/.credentials.json`."),
+                    CreateCapability("native", "Claude Cloud", "missing", "Missing", "Remote Anthropic Cloud sessions require subscription OAuth."),
+                    CreateCapability("terminal", "Terminal", appServerControlOnly ? "absent" : "ready", appServerControlOnly ? "Absent" : "Ready", "Claude Cloud threads run directly inside the Agent Controller chat.")
+                ]);
+        }
+
+        return BuildSnapshot(
+            "native",
+            "ready",
+            "Ready",
+            "Anthropic Cloud runs inside the Agent Controller chat using your Claude subscription OAuth.",
+            [
+                CreateCapability("auth", "Claude subscription", "ready", "Ready", "Using signed-in Claude subscription OAuth (no pay-per-token API key)."),
+                CreateCapability("native", "Claude Cloud", "ready", "Ready", "Materializes a remote Claude Code session on your first prompt and streams follow-ups."),
+                CreateCapability("terminal", "Terminal", appServerControlOnly ? "absent" : "ready", appServerControlOnly ? "Absent" : "Ready", "Agent Controller Sessions do not own an `mthost` terminal.")
             ]);
     }
 

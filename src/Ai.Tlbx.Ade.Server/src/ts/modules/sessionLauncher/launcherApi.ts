@@ -33,7 +33,7 @@ export interface LauncherDirectoryMutationResponse {
 
 export interface LauncherTargetRef {
   id: string;
-  kind: 'local' | 'hub';
+  kind: 'local' | 'hub' | 'cloud';
   machineId?: string;
 }
 
@@ -70,14 +70,17 @@ export async function fetchScopeBoxPeers(): Promise<ScopeBoxPeerInfo[]> {
 }
 
 export function getLauncherApiBasePath(target: LauncherTargetRef): string {
-  return target.kind === 'local'
-    ? '/api/files/picker'
-    : `/api/connect/v3/peer-proxy/${encodeURIComponent(target.machineId ?? '')}/api/files/picker`;
+  return target.kind === 'hub'
+    ? `/api/connect/v3/peer-proxy/${encodeURIComponent(target.machineId ?? '')}/api/files/picker`
+    : '/api/files/picker';
 }
 
 export async function fetchAgentControllerInstallations(
   target?: LauncherTargetRef,
 ): Promise<AgentControllerInstallation[]> {
+  if (target?.kind === 'cloud') {
+    return [];
+  }
   const url =
     !target || target.kind === 'local'
       ? '/api/agent-controller/installations'
@@ -200,6 +203,25 @@ export async function deletePeerHistoryEntry(peerNodeId: string, entryId: string
   );
   if (!response.ok) {
     throw new Error(`Failed to delete remote bookmark (${response.status})`);
+  }
+}
+
+export async function reorderPeerHistoryEntries(
+  peerNodeId: string,
+  orderedIds: string[],
+): Promise<boolean> {
+  try {
+    const response = await fetch(
+      `/api/connect/v3/peer-proxy/${encodeURIComponent(peerNodeId)}/api/history/reorder`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderedIds }),
+      },
+    );
+    return response.ok;
+  } catch {
+    return false;
   }
 }
 

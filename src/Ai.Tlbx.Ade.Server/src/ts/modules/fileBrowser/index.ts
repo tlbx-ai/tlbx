@@ -192,7 +192,9 @@ function ensureFileBrowserForSession(sessionId: string, panel: HTMLDivElement): 
     const selectFile = async (entry: FileTreeEntry, focus = false): Promise<boolean> => {
       navigators.get(sessionId)?.cancelPending();
       const request = beginFileOpen(sessionId);
-      const sameFile = previewContainer.dataset.selectedPath === entry.fullPath;
+      const sameFile =
+        previewContainer.dataset.previewMode === 'file' &&
+        previewContainer.dataset.selectedPath === entry.fullPath;
       if (
         (!sameFile && !(await confirmFileNavigation(previewContainer))) ||
         !isFileOpenCurrent(request)

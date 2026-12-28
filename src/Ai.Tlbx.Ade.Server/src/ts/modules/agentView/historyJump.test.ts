@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isHistoryNavigationActive,
+  landHistoryJump,
+  cancelHistoryNavigation,
+  historyDragReleaseTarget,
+  settleHistoryNavigation,
   alignHistoryJumpTarget,
   buildHistoryJumpVirtualWindow,
   clearHistoryJumpTarget,
@@ -46,6 +51,50 @@ describe('persistent canonical seek alignment', () => {
     } as unknown as SessionAppServerControlViewState;
     return { state, viewport, layout };
   }
+
+  it('releases the target on landing even if preview already aligned it', () => {
+    const { state, viewport } = fixture();
+    state.historyNavigatorGeneration = 2;
+    state.historyNavigatorMode = 'settling';
+    expect(isHistoryNavigationActive(state)).toBe(true);
+    setHistoryJumpTarget(state, 125, 'center');
+    alignHistoryJumpTarget(viewport, state);
+    settleHistoryNavigation(state, 2, 125, true);
+    expect(landHistoryJump(viewport, state)).toBe(false);
+    expect(state.historyPendingJumpTargetIndex).toBeNull();
+    viewport.scrollTop = 42;
+    expect(alignHistoryJumpTarget(viewport, state)).toBeNull();
+    expect(viewport.scrollTop).toBe(42);
+  });
+
+  it('returns to browse after rejected hydration and ignores an earlier drag at the same index', () => {
+    const { state } = fixture();
+    Object.assign(state, {
+      historyNavigatorGeneration: 2,
+      historyNavigatorPreviewHandle: null,
+      historyNavigatorHydrateHandle: null,
+      historyNavigatorQueuedTargetIndex: 125,
+      historyNavigatorQueuedRequestKind: 'hydrate',
+    });
+    setHistoryJumpTarget(state, 125, 'center');
+    state.historyNavigatorMode = 'settling';
+    settleHistoryNavigation(state, 2, 125, false);
+    expect(isHistoryNavigationActive(state)).toBe(false);
+    expect(state.historyNavigatorMode).toBe('browse');
+    expect(state.historyPendingJumpTargetIndex).toBeNull();
+    expect(state.historyNavigatorQueuedTargetIndex).toBeNull();
+    setHistoryJumpTarget(state, 125, 'center');
+    state.historyNavigatorMode = 'drag-preview';
+    settleHistoryNavigation(state, 2, 125, true);
+    expect(state.historyNavigatorMode).toBe('drag-preview');
+    cancelHistoryNavigation(state);
+    expect(state.historyNavigatorMode).toBe('browse');
+  });
+
+  it.each(['pointercancel', 'lostpointercapture'])('does not finalize %s', (type) => {
+    expect(historyDragReleaseTarget({ type, clientY: 75 } as PointerEvent)).toBeNull();
+    expect(historyDragReleaseTarget({ type: 'pointerup', clientY: 75 } as PointerEvent)).toBe(75);
+  });
 
   it('keeps canonical 125 through preview, hydration, preceding-row growth and target reflow', () => {
     const { state, viewport, layout } = fixture();

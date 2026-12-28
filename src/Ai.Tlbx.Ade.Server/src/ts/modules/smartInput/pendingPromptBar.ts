@@ -6,6 +6,7 @@
  * "Send now (cancels current)" action if the user intentionally wants to abort.
  */
 
+import { SessionSendLock } from './inputGuards';
 import type { AppServerControlComposerDraftAttachment } from './appServerControlAttachments';
 import {
   APP_SERVER_CONTROL_QUICK_SETTINGS_CHANGED_EVENT,
@@ -15,6 +16,7 @@ import {
 import type { SmartInputComposerDraft } from './smartInputComposerDraft';
 import {
   APP_SERVER_CONTROL_TURN_STATE_CHANGED_EVENT,
+  handleAppServerControlEscape,
   hasInterruptibleAppServerControlTurnWork,
 } from '../appServerControl/input';
 
@@ -42,7 +44,33 @@ export interface PendingPromptBarArgs {
 
 const CHANGED_EVENT = 'tlbx:pending-prompts-changed';
 const queues = new Map<string, PendingComposerPrompt[]>();
-const dispatchingSessions = new Set<string>();
+const dispatchingSessions = new SessionSendLock();
+
+export async function interruptBeforeDispatch(
+  sessionId: string,
+  item: PendingComposerPrompt,
+  options: PendingPromptDispatchOptions,
+): Promise<boolean> {
+  if (!options.interruptActiveTurn || !hasInterruptibleAppServerControlTurnWork(sessionId))
+    return true;
+  if (await handleAppServerControlEscape(sessionId)) return true;
+  queues.set(sessionId, [item, ...(queues.get(sessionId) ?? [])]);
+  notifyChanged(sessionId);
+  return false;
+}
+
+export function dispatchPendingPrompt(
+  sessionId: string,
+  dispatch: PendingPromptBarArgs['onDispatch'],
+  promptId?: string,
+): Promise<void> {
+  return dispatchingSessions.run(sessionId, async () => {
+    const item = promptId
+      ? removePendingComposerPrompt(sessionId, promptId)
+      : shiftPendingComposerPrompt(sessionId);
+    if (item) await dispatch(sessionId, item, { interruptActiveTurn: Boolean(promptId) });
+  });
+}
 let nextPendingId = 1;
 
 function notifyChanged(sessionId: string): void {
@@ -164,8 +192,7 @@ function createPromptRow(
     sendNowBtn.textContent = 'Send now (cancels current)';
     sendNowBtn.title = 'Interrupt the currently running task and send this prompt immediately';
     sendNowBtn.addEventListener('click', () => {
-      const removed = removePendingComposerPrompt(sessionId, item.id);
-      if (removed) void args.onDispatch(sessionId, removed, { interruptActiveTurn: true });
+      void dispatchPendingPrompt(sessionId, args.onDispatch, item.id);
     });
     actions.append(sendNowBtn);
   }
@@ -219,15 +246,10 @@ export function initializePendingPromptBar(args: PendingPromptBarArgs): () => vo
   };
 
   const flushIfIdle = (sessionId: string): void => {
-    if (!queues.has(sessionId) || dispatchingSessions.has(sessionId)) return;
+    if (!queues.has(sessionId)) return;
     if (getAppServerControlStartupState(sessionId) !== 'ready') return;
     if (hasInterruptibleAppServerControlTurnWork(sessionId)) return;
-    const next = shiftPendingComposerPrompt(sessionId);
-    if (!next) return;
-    dispatchingSessions.add(sessionId);
-    void args.onDispatch(sessionId, next, { interruptActiveTurn: false }).finally(() => {
-      dispatchingSessions.delete(sessionId);
-    });
+    void dispatchPendingPrompt(sessionId, args.onDispatch);
   };
 
   const onTurnStateChanged = (event: Event): void => {

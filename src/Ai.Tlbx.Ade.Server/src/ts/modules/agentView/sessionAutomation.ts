@@ -171,8 +171,8 @@ function showEditor(sessionId: string, initial: SessionAutomationView): void {
   const preview = find('.automation-preview');
   const errorLine = find('[role="alert"]');
   let status = initial.status;
-  let saving = false;
-  let confirming = false;
+  let action: 'editing' | 'confirming' | 'saving' = 'editing';
+  let previewSource: 'status' | 'draft' = 'draft';
   let previewTimer: number | undefined;
   let previewRequest: AbortController | undefined;
 
@@ -278,7 +278,8 @@ function showEditor(sessionId: string, initial: SessionAutomationView): void {
         : 1440,
     );
     errorLine.hidden = true;
-    confirming = false;
+    if (action !== 'saving') action = 'editing';
+    previewSource = 'draft';
     remove.textContent = label('remove');
     window.clearTimeout(previewTimer);
     previewRequest?.abort();
@@ -295,6 +296,7 @@ function showEditor(sessionId: string, initial: SessionAutomationView): void {
       draft.quietFrom === config.quietFrom &&
       draft.quietUntil === config.quietUntil
     ) {
+      previewSource = 'status';
       showNext();
       return;
     }
@@ -319,8 +321,8 @@ function showEditor(sessionId: string, initial: SessionAutomationView): void {
   }
 
   function save(deleting: boolean): void {
-    if (saving) return;
-    saving = true;
+    if (action === 'saving') return;
+    action = 'saving';
     submit.disabled = remove.disabled = true;
     void sessionAutomation(
       sessionId,
@@ -333,7 +335,8 @@ function showEditor(sessionId: string, initial: SessionAutomationView): void {
         errorLine.scrollIntoView({ block: 'nearest' });
       })
       .finally(() => {
-        saving = false;
+        action = 'editing';
+        remove.textContent = label('remove');
         submit.disabled = remove.disabled = false;
       });
   }
@@ -361,9 +364,9 @@ function showEditor(sessionId: string, initial: SessionAutomationView): void {
     }
   });
   remove.addEventListener('click', () => {
-    if (confirming) save(true);
-    else {
-      confirming = true;
+    if (action === 'confirming') save(true);
+    else if (action === 'editing') {
+      action = 'confirming';
       remove.textContent = label('confirm');
     }
   });
@@ -383,7 +386,7 @@ function showEditor(sessionId: string, initial: SessionAutomationView): void {
     }
     if (live.automation && live.automation !== status) {
       showMetrics(live.automation);
-      if (config) changed();
+      if (previewSource === 'status') showNext();
     }
   });
   document.body.append(dialog);

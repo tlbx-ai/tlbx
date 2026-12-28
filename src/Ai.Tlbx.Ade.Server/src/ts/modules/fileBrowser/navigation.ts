@@ -237,8 +237,7 @@ export class BrowserNavigation {
       this.refreshController?.abort();
       this.events?.close();
       this.events = null;
-      if (this.refreshTimer) clearTimeout(this.refreshTimer);
-      this.refreshTimer = null;
+      this.cancelRefreshTimer();
     } else {
       this.startWatching();
       if (this.metadata && !this.busy) this.scheduleRefresh();
@@ -335,11 +334,16 @@ export class BrowserNavigation {
       await this.navigate(path, action === 'back' || action === 'forward' ? action : 'push');
   }
 
+  private cancelRefreshTimer(): void {
+    if (this.refreshTimer !== null) clearTimeout(this.refreshTimer);
+    this.refreshTimer = null;
+  }
   public async navigate(
     path: string,
     action: 'push' | 'back' | 'forward' = 'push',
   ): Promise<boolean> {
     if (!path) return false;
+    this.cancelRefreshTimer();
     const generation = ++this.generation;
     this.locationController?.abort();
     this.refreshController?.abort();

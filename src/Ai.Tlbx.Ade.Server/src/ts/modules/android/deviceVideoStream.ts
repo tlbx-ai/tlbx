@@ -125,6 +125,8 @@ export class DeviceVideoStream {
   private scaled = false;
   private forceFrames = false;
   private sawKeyframe = false;
+  private h264RecoveryCount = 0;
+  private lastRecoveryAt = 0;
   private hasRenderedFrame = false;
   private decodingBitmap = false;
   private bitmapRevision = 0;
@@ -196,8 +198,7 @@ export class DeviceVideoStream {
     if (
       this.activeSerial === serial &&
       this.sessionId === sessionId &&
-      this.ws &&
-      this.ws.readyState <= WebSocket.OPEN
+      (this.reconnectTimer !== null || (this.ws && this.ws.readyState <= WebSocket.OPEN))
     )
       return;
     this.stop();
@@ -206,6 +207,8 @@ export class DeviceVideoStream {
     this.sessionId = sessionId;
     this.forceFrames = forceFrames;
     this.reconnectAttempts = 0;
+    this.h264RecoveryCount = 0;
+    this.lastRecoveryAt = 0;
     this.connect();
     this.startFpsTicker();
   }
@@ -320,7 +323,7 @@ export class DeviceVideoStream {
           else this.drawVideoFrame(frame);
         },
         error: () => {
-          if (this.decoder === decoder) this.fallbackToFramesMode();
+          if (this.decoder === decoder) this.recoverH264Decoder();
         },
       });
       this.decoder = decoder;
@@ -332,6 +335,20 @@ export class DeviceVideoStream {
     } catch {
       this.fallbackToFramesMode();
     }
+  }
+
+  private recoverH264Decoder(): void {
+    if (this.stopped || this.forceFrames) return;
+    if (!this.codec || !this.isActive() || this.h264RecoveryCount >= 3) {
+      this.fallbackToFramesMode();
+      return;
+    }
+    const codec = this.codec;
+    this.h264RecoveryCount++;
+    this.lastRecoveryAt = performance.now();
+    this.closeDecoder();
+    this.configureH264Decoder(codec);
+    this.sendControl({ type: 'resync' });
   }
 
   private fallbackToFramesMode(): void {
@@ -361,6 +378,10 @@ export class DeviceVideoStream {
   private decodeH264Packet(isKey: boolean, payload: Uint8Array): void {
     if (!this.decoder || this.decoder.state !== 'configured') return;
     if (!isKey && !this.sawKeyframe) return;
+    if (!isKey && this.decoder.decodeQueueSize > 30) {
+      this.recoverH264Decoder();
+      return;
+    }
     if (isKey) this.sawKeyframe = true;
 
     try {
@@ -372,7 +393,7 @@ export class DeviceVideoStream {
       });
       this.decoder.decode(chunk);
     } catch {
-      this.fallbackToFramesMode();
+      this.recoverH264Decoder();
     }
   }
 
@@ -380,6 +401,9 @@ export class DeviceVideoStream {
     // The full-resolution poster can still be decoding when video starts.
     if (this.decodingBitmap) this.discardBitmaps();
     const now = performance.now();
+    if (this.h264RecoveryCount > 0 && now - this.lastRecoveryAt > 5000) {
+      this.h264RecoveryCount = 0;
+    }
     const elapsed = now - this.lastPaintAt;
     if (!this.hasRenderedFrame || elapsed >= this.targetPaintIntervalMs) {
       this.clearPendingFrame();
@@ -486,15 +510,25 @@ export class DeviceVideoStream {
 
   private startFpsTicker(): void {
     let previous = performance.now();
+    let lastBadge = '';
     this.fpsTimer = globalThis.setInterval(() => {
       if (this.stopped) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        this.framesThisSecond = 0;
+        previous = performance.now();
+        return;
+      }
       const now = performance.now();
       const fps = Math.round((1000 * this.framesThisSecond) / Math.max(1, now - previous));
       previous = now;
       this.framesThisSecond = 0;
       if (this.hasRenderedFrame && this.isActive()) {
         const prefix = this.mode === 'h264' ? 'H.264' : 'Live';
-        this.callbacks.onBadge(fps > 0 ? `${prefix} · ${fps} fps` : prefix);
+        const nextBadge = fps > 0 ? `${prefix} · ${fps} fps` : prefix;
+        if (nextBadge !== lastBadge) {
+          lastBadge = nextBadge;
+          this.callbacks.onBadge(nextBadge);
+        }
       }
     }, 1000);
   }
@@ -513,12 +547,12 @@ export class DeviceVideoStream {
   }
 
   private waitForFirstFrame(): void {
-    if (!isPhysicalIphone(this.activeSerial)) return;
+    if (!isPhysicalIphone(this.activeSerial) && (this.forceFrames || !supportsWebCodecs())) return;
     this.clearFrameDeadline();
     const socket = this.ws;
     this.firstFrameTimer = globalThis.setTimeout(() => {
       if (this.ws !== socket || this.hasRenderedFrame) return;
-      if (this.mode === 'h264' && !this.forceFrames) this.fallbackToFramesMode();
+      if (!this.forceFrames && supportsWebCodecs()) this.fallbackToFramesMode();
       else this.scheduleReconnect();
     }, 12_000);
   }

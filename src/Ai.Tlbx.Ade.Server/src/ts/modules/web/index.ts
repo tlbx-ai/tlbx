@@ -112,8 +112,9 @@ export function initWebPreview(): void {
         removeSessionState(oldId);
       }
     }
+    const activeId = $activeSessionId.get();
     for (const id of ids) {
-      if (!knownSessionIds.has(id)) {
+      if (!knownSessionIds.has(id) && (!activeId || id === activeId)) {
         recoverPreviews(id);
       }
     }

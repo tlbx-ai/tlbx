@@ -89,19 +89,23 @@ public sealed partial class AdbWireClient
     /// Invokes <paramref name="onIdle"/> when a short read pause occurs so damage-driven H.264 encoders
     /// (like Android <c>screenrecord</c>) flush their completed tail NAL unit with zero 1-frame stall.
     /// </summary>
+    internal const int DefaultIdleFlushDelayMs = 65;
+
     public async Task StreamExecAsync(
         string serial,
         string command,
         Func<ReadOnlyMemory<byte>, ValueTask> onChunk,
         CancellationToken ct,
-        Func<ValueTask>? onIdle = null)
+        Func<ValueTask>? onIdle = null,
+        int idleFlushDelayMs = DefaultIdleFlushDelayMs)
     {
         using var tcp = await ConnectToTransportAsync(serial, ct).ConfigureAwait(false);
         await using var stream = tcp.GetStream();
         await SendCommandAsync(stream, "exec:" + command, ct).ConfigureAwait(false);
 
-        var buffer = new byte[32 * 1024];
+        var buffer = new byte[64 * 1024];
         var pendingIdleFlush = false;
+        var flushDelayMs = Math.Max(1, idleFlushDelayMs);
 
         while (!ct.IsCancellationRequested)
         {
@@ -109,7 +113,7 @@ public sealed partial class AdbWireClient
             if (pendingIdleFlush && onIdle is not null && !readTask.IsCompleted)
             {
                 using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                var delayTask = Task.Delay(12, delayCts.Token);
+                var delayTask = Task.Delay(flushDelayMs, delayCts.Token);
                 var completed = await Task.WhenAny(readTask, delayTask).ConfigureAwait(false);
                 if (completed == delayTask)
                 {

@@ -1,3 +1,4 @@
+import { isHistoryNavigationActive } from './historyJump';
 import { normalizeAppServerControlProvider } from './activationHelpers';
 import { setHistoryScrollMode } from './historyViewport';
 import type { SessionAppServerControlViewState } from './types';
@@ -23,7 +24,7 @@ export function prepareAppServerControlForForeground(
   if (state.historyAutoScrollPinned) {
     state.historyNavigatorMode = 'follow-live';
     state.historyNavigatorDragTargetIndex = null;
-  } else if (state.historyNavigatorMode !== 'drag-preview') {
+  } else if (!isHistoryNavigationActive(state)) {
     state.historyNavigatorMode = 'browse';
   }
 }

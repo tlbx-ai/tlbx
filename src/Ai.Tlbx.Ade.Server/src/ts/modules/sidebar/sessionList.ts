@@ -13,6 +13,7 @@ import {
   $settingsOpen,
   $activeSessionId,
   $currentSettings,
+  $initialStateHydrated,
   $sessionList,
   getSession,
 } from '../../stores';
@@ -237,6 +238,11 @@ export function updateEmptyState(): void {
   const sessions = $sessionList.get();
   const hasHubSessions = getHubSidebarSections().some((machine) => machine.sessions.length > 0);
   if (sessions.length === 0 && !hasHubSessions) {
+    // Never flash "No terminals open" before the first session snapshot arrives.
+    if (!$initialStateHydrated.get()) {
+      dom.emptyState.classList.add('hidden');
+      return;
+    }
     // Only show empty state if settings panel is not open
     if (!isSettingsOpen) {
       dom.emptyState.classList.remove('hidden');

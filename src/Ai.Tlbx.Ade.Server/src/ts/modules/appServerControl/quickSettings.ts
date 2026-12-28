@@ -33,8 +33,7 @@ interface AppServerControlQuickSettingsSessionState {
   draft: AppServerControlQuickSettingsSummary;
   draftDirty: boolean;
   runtime?: RuntimeSettingsState;
-  startupFailed?: boolean;
-  resuming?: boolean;
+  startupOverride?: 'failed' | 'resuming';
 }
 
 const runtimeFields = ['model', 'effort', 'planMode', 'permissionMode', 'fastMode'] as const;
@@ -400,8 +399,7 @@ export type AppServerControlStartupState = 'loading' | 'resuming' | 'ready' | 'f
 
 export function getAppServerControlStartupState(sessionId: string): AppServerControlStartupState {
   const state = sessionStates.get(sessionId);
-  if (state?.resuming) return 'resuming';
-  if (state?.startupFailed) return 'failed';
+  if (state?.startupOverride) return state.startupOverride;
   // A previous connection's first snapshot cannot authorize a send while reattaching.
   return state?.runtime?.initialTarget && state.runtime.target?.connected ? 'ready' : 'loading';
 }
@@ -441,19 +439,24 @@ export function waitForAppServerControlSessionReady(sessionId: string): Promise<
   });
 }
 
-export function setAppServerControlResuming(sessionId: string, resuming: boolean): void {
+function setStartupOverride(
+  sessionId: string,
+  phase: 'failed' | 'resuming',
+  enabled: boolean,
+): void {
   const state = getOrCreateSessionState(sessionId);
-  if (Boolean(state.resuming) === resuming) return;
-  state.resuming = resuming;
-  if (resuming) state.startupFailed = false;
+  if ((state.startupOverride === phase) === enabled) return;
+  if (enabled) state.startupOverride = phase;
+  else delete state.startupOverride;
   dispatchQuickSettingsChange(sessionId, state, 'sync');
 }
 
+export function setAppServerControlResuming(sessionId: string, resuming: boolean): void {
+  setStartupOverride(sessionId, 'resuming', resuming);
+}
+
 export function setAppServerControlStartupFailed(sessionId: string, failed: boolean): void {
-  const state = getOrCreateSessionState(sessionId);
-  if (Boolean(state.startupFailed) === failed) return;
-  state.startupFailed = failed;
-  dispatchQuickSettingsChange(sessionId, state, 'sync');
+  setStartupOverride(sessionId, 'failed', failed);
 }
 
 export function getAppServerControlQuickSettingsDraft(
@@ -669,8 +672,11 @@ export function syncAppServerControlQuickSettingsFromHistory(
 }
 
 export function disconnectAppServerControlQuickSettingsRuntime(sessionId: string): void {
-  const runtime = sessionStates.get(sessionId)?.runtime;
-  if (runtime?.target) runtime.target = { ...runtime.target, connected: false, ready: false };
+  const state = sessionStates.get(sessionId);
+  const runtime = state?.runtime;
+  if (!state || !runtime?.target) return;
+  runtime.target = { ...runtime.target, connected: false, ready: false };
+  dispatchQuickSettingsChange(sessionId, state, 'sync');
 }
 
 function cancelRuntimeReadinessWait(runtime: RuntimeSettingsState | undefined): void {
@@ -1206,9 +1212,9 @@ export function configureAppServerControlQuickSettings(
     const problem = getRuntimeTargetProblem(runtime, target, state.provider, requestedTarget);
     if (problem || !target) {
       rejectRuntimeFields(state, runtime, currentFields, revision, problem ?? 'unconfirmed');
-      state.draftDirty = Object.values(runtime.statuses).some(
-        (status) => status.state === 'pending',
-      );
+      state.draftDirty =
+        Object.values(runtime.statuses).some((status) => status.state === 'pending') ||
+        Object.keys(getNativeConfigChanges(state.draft, state.effective)).length > 0;
       dispatchQuickSettingsChange(sessionId, state, 'sync');
       return;
     }

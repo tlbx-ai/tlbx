@@ -11,4 +11,5 @@ export {
   initializeFromSession,
   getForegroundInfo,
   handleOsc7Cwd,
+  removeProcessMonitorState,
 } from './processMonitor';

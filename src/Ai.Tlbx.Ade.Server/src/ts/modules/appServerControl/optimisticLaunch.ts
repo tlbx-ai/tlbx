@@ -2,6 +2,7 @@ interface OptimisticAcpLaunchRecord {
   tempId: string;
   realSessionId: string | null;
   settled: boolean;
+  stopWatching?: () => void;
   promise: Promise<string>;
   resolve: (sessionId: string) => void;
   reject: (error: Error) => void;
@@ -49,7 +50,7 @@ export function buildWorkerLaunchPayload<TShell>(
   return {
     ...base,
     agentControlled: false,
-    injectGuidance: true,
+    injectGuidance: profile !== 'claude-cloud',
     profile,
     resumeThreadId: resumeThreadId ?? null,
     ...(cleanAgent ? { agent: cleanAgent } : {}),
@@ -66,6 +67,7 @@ export function buildWorkerLaunchPayload<TShell>(
  * runtime attach complete in the background.
  */
 export function registerPendingAcpLaunch(tempId: string): void {
+  failPendingAcpLaunch(tempId, new Error('Session launch superseded.'));
   let resolve!: (sessionId: string) => void;
   let reject!: (error: Error) => void;
   const promise = new Promise<string>((res, rej) => {
@@ -91,35 +93,50 @@ export function bindPendingAcpLaunch(
   onTransfer?: (fromId: string, toId: string) => void,
 ): void {
   const record = launchesByKey.get(tempId);
-  if (record && !record.settled) {
-    record.realSessionId = realSessionId;
-    launchesByKey.set(realSessionId, record);
-  }
+  if (!record || record.settled) return;
+  record.realSessionId = realSessionId;
+  launchesByKey.set(realSessionId, record);
   onTransfer?.(tempId, realSessionId);
 }
 
-export function markAcpSessionReady(sessionId: string): void {
-  const record = launchesByKey.get(sessionId);
+function takeLaunch(id: string): OptimisticAcpLaunchRecord | undefined {
+  const record = launchesByKey.get(id);
   if (!record || record.settled) return;
   record.settled = true;
+  record.stopWatching?.();
   launchesByKey.delete(record.tempId);
-  if (record.realSessionId) {
-    launchesByKey.delete(record.realSessionId);
-  }
-  launchesByKey.delete(sessionId);
-  record.resolve(sessionId);
+  if (record.realSessionId) launchesByKey.delete(record.realSessionId);
+  return record;
+}
+
+export function markAcpSessionReady(sessionId: string): void {
+  const record = takeLaunch(sessionId);
+  record?.resolve(record.realSessionId ?? sessionId);
 }
 
 export function failPendingAcpLaunch(sessionIdOrTempId: string, error: unknown): void {
-  const record = launchesByKey.get(sessionIdOrTempId);
-  if (!record || record.settled) return;
-  record.settled = true;
-  launchesByKey.delete(record.tempId);
-  if (record.realSessionId) {
-    launchesByKey.delete(record.realSessionId);
-  }
-  launchesByKey.delete(sessionIdOrTempId);
-  record.reject(error instanceof Error ? error : new Error(String(error)));
+  takeLaunch(sessionIdOrTempId)?.reject(error instanceof Error ? error : new Error(String(error)));
+}
+
+export function cancelClosedAcpLaunch(id: string): void {
+  const record = launchesByKey.get(id);
+  // Clearing the temporary sidebar row is part of a successful transfer.
+  if (record && (!record.realSessionId || record.realSessionId === id))
+    failPendingAcpLaunch(id, new Error('Session closed before activation.'));
+}
+
+function watchActivation(sessionId: string): void {
+  const record = launchesByKey.get(sessionId);
+  if (!record || typeof document === 'undefined') return;
+  const onVisibility = (): void => {
+    if (document.hidden)
+      failPendingAcpLaunch(sessionId, new Error('Session activation suspended in background.'));
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  record.stopWatching = () => {
+    document.removeEventListener('visibilitychange', onVisibility);
+  };
+  onVisibility();
 }
 
 export function isPendingOrAttachingAcpSession(sessionId: string): boolean {
@@ -159,22 +176,32 @@ export function runOptimisticAcpSessionLaunch<TSession extends { id: string }>(o
     onError,
   } = options;
   registerPendingAcpLaunch(tempId);
-  openPending(tempId);
-  startBootstrap()
-    .then(({ data }) => {
+  const record = launchesByKey.get(tempId);
+  let cleared = false;
+  const clear = (): void => {
+    if (cleared) return;
+    cleared = true;
+    clearPending(tempId);
+  };
+  void (async () => {
+    try {
+      openPending(tempId);
+      const { data } = await startBootstrap();
+      if (launchesByKey.get(tempId) !== record) return;
       const session = data?.session;
-      if (!session) {
-        failPendingAcpLaunch(tempId, new Error('Session creation returned no session.'));
-        clearPending(tempId);
-        return;
-      }
+      if (!session) throw new Error('Session creation returned no session.');
       bindPendingAcpLaunch(tempId, session.id, transferState);
-      clearPending(tempId);
+      clear();
       activateReal(session);
-    })
-    .catch((e: unknown) => {
-      onError(e);
-    });
+      watchActivation(session.id);
+    } catch (error) {
+      if (launchesByKey.get(tempId) !== record) return;
+      failPendingAcpLaunch(tempId, error);
+      onError(error);
+    } finally {
+      clear();
+    }
+  })();
 }
 
 export function runHubTerminalSessionLaunch<TSession extends { id: string }>(options: {
@@ -228,5 +255,5 @@ export function runLocalTerminalSessionLaunch<TSession extends { id: string }>(o
 }
 
 export function resetOptimisticAcpLaunchesForTests(): void {
-  launchesByKey.clear();
+  for (const id of launchesByKey.keys()) failPendingAcpLaunch(id, new Error('Reset'));
 }

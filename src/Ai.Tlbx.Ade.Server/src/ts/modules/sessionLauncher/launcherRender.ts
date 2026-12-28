@@ -8,6 +8,8 @@ import {
   normalizeHistoryAppServerControlProfile,
 } from '../history/launchMode';
 import type { LauncherSurfaceMode } from './launcherCache';
+import type { SidebarCloudDevice } from '../sidebar/cloudDevicesState';
+import { getCloudEnvironmentFieldMeta } from '../sidebar/cloudDeviceActions';
 
 export interface LauncherRenderProviderDef {
   provider: string;
@@ -20,6 +22,10 @@ export interface LauncherRenderProviderDef {
 
 const STAR_SVG =
   '<svg viewBox="0 0 20 20" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M10 2.5l2.2 4.5 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L2.8 7.7l5-.7L10 2.5Z"/></svg>';
+const CLOUD_SVG =
+  '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 15h9.2a3.3 3.3 0 0 0 .5-6.56A4.7 4.7 0 0 0 6.1 7.2 3.6 3.6 0 0 0 5.5 15Z"/></svg>';
+const DRAG_SVG =
+  '<svg viewBox="0 0 10 14" width="8" height="11" fill="currentColor" aria-hidden="true"><circle cx="2.5" cy="2.5" r="1.15"/><circle cx="7.5" cy="2.5" r="1.15"/><circle cx="2.5" cy="7" r="1.15"/><circle cx="7.5" cy="7" r="1.15"/><circle cx="2.5" cy="11.5" r="1.15"/><circle cx="7.5" cy="11.5" r="1.15"/></svg>';
 const TERMINAL_SVG =
   '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 6.5 4 3.5-4 3.5M10.5 13.5h5"/></svg>';
 const AGENT_SVG =
@@ -141,7 +147,22 @@ export function buildLauncherModalShellHtml(): string {
             <h3 id="session-launcher-title">${escapeHtml(t('sessionLauncher.title'))}</h3>
             <div class="sl-targets" data-role="targets" hidden></div>
           </div>
-          <button class="modal-close" type="button" data-role="cancel" aria-label="${escapeHtml(t('dialog.cancel'))}">&times;</button>
+          <div class="sl-header-right">
+            <button
+              type="button"
+              class="sl-cloud-toggle"
+              data-role="cloud-toggle"
+              role="switch"
+              aria-checked="false"
+              title="${escapeHtml(t('sessionLauncher.cloudTargetsToggleHint'))}"
+              hidden
+            >
+              ${CLOUD_SVG}
+              <span class="sl-cloud-toggle-label">${escapeHtml(t('sessionLauncher.cloudTargetsToggle'))}</span>
+              <span class="sl-cloud-toggle-track" aria-hidden="true"><span class="sl-cloud-toggle-thumb"></span></span>
+            </button>
+            <button class="modal-close" type="button" data-role="cancel" aria-label="${escapeHtml(t('dialog.cancel'))}">&times;</button>
+          </div>
         </div>
         <div class="sl-dialog-split">
           <aside class="sl-bookmarks-pane" data-role="bookmarks-pane" aria-label="${escapeHtml(t('sessionLauncher.bookmarks'))}"></aside>
@@ -167,6 +188,7 @@ export function buildLauncherModalShellHtml(): string {
 export function buildBookmarksPaneHtml(
   items: ReadonlyArray<LauncherBookmarkItem>,
   selectedTargetId: string,
+  savedOrder: ReadonlyArray<string> = [],
 ): string {
   const starred = items.filter((item) => item.entry.isStarred);
   const heading = `<div class="sl-bookmarks-heading">${STAR_SVG}<span>${escapeHtml(t('sessionLauncher.bookmarks'))}</span></div>`;
@@ -175,7 +197,20 @@ export function buildBookmarksPaneHtml(
     return `${heading}<div class="sl-bookmarks-empty">${escapeHtml(t('history.noBookmarks') || 'No bookmarks yet')}</div>`;
   }
 
+  const orderIndex = new Map<string, number>();
+  savedOrder.forEach((key, idx) => orderIndex.set(key, idx));
+  const hasSavedOrder = orderIndex.size > 0;
+
   const sorted = [...starred].sort((a, b) => {
+    if (hasSavedOrder) {
+      const aKey = `${a.originTargetId}:${a.entry.id}`;
+      const bKey = `${b.originTargetId}:${b.entry.id}`;
+      const aIdx = orderIndex.get(aKey);
+      const bIdx = orderIndex.get(bKey);
+      if (aIdx !== undefined && bIdx !== undefined) return aIdx - bIdx;
+      if (aIdx !== undefined) return -1;
+      if (bIdx !== undefined) return 1;
+    }
     const aSelected = a.originTargetId === selectedTargetId ? 0 : 1;
     const bSelected = b.originTargetId === selectedTargetId ? 0 : 1;
     if (aSelected !== bSelected) return aSelected - bSelected;
@@ -200,7 +235,8 @@ export function buildBookmarksPaneHtml(
       const isSelectedOrigin = item.originTargetId === selectedTargetId;
       const key = `${item.originTargetId}:${entry.id}`;
       return `
-        <div class="sl-bookmark-row${isSelectedOrigin ? ' is-selected-origin' : ''}" data-bookmark-key="${escapeHtml(key)}">
+        <div class="sl-bookmark-row${isSelectedOrigin ? ' is-selected-origin' : ''}" data-bookmark-key="${escapeHtml(key)}" draggable="true">
+          <span class="sl-bookmark-drag" aria-hidden="true">${DRAG_SVG}</span>
           <button
             type="button"
             class="sl-bookmark-launch-btn"
@@ -211,8 +247,9 @@ export function buildBookmarksPaneHtml(
               <span class="sl-bookmark-label">${escapeHtml(label)}</span>
               <span class="sl-bookmark-origin${isSelectedOrigin ? ' active' : ''}">${escapeHtml(item.originLabel)}</span>
             </div>
-            <div class="sl-bookmark-mode">${escapeHtml(modeLabel)}</div>
-            ${dir ? `<div class="sl-bookmark-dir">${escapeHtml(dir)}</div>` : ''}
+            <div class="sl-bookmark-meta">
+              <span class="sl-bookmark-mode">${escapeHtml(modeLabel)}</span>${dir ? `<span class="sl-bookmark-sep" aria-hidden="true">&middot;</span><span class="sl-bookmark-dir">${escapeHtml(dir)}</span>` : ''}
+            </div>
           </button>
           <button
             type="button"
@@ -227,6 +264,38 @@ export function buildBookmarksPaneHtml(
     .join('');
 
   return `${heading}<div class="sl-bookmarks-list">${rows}</div>`;
+}
+
+export function buildCloudLaunchBarHtml(args: {
+  device: SidebarCloudDevice;
+  environmentValue: string;
+}): string {
+  const { device, environmentValue } = args;
+  const envMeta = getCloudEnvironmentFieldMeta(device.id);
+  const envListId = `sl-cloud-envs-${device.id}`;
+  const envOptions = (device.environments ?? [])
+    .map(
+      (env) =>
+        `<option value="${escapeHtml(env.id)}">${escapeHtml(env.repoFullName ? `${env.label} (${env.repoFullName})` : env.label)}</option>`,
+    )
+    .join('');
+  const datalistHtml = envOptions ? `<datalist id="${envListId}">${envOptions}</datalist>` : '';
+
+  return `
+    <div class="sl-cloud-launch-bar" data-cloud-bar-provider="${escapeHtml(device.id)}">
+      <input
+        type="text"
+        class="sl-cloud-input sl-cloud-input-env"
+        data-cloud-input="environment"
+        value="${escapeHtml(environmentValue)}"
+        placeholder="${escapeHtml(envMeta.placeholder)}"
+        aria-label="${escapeHtml(envMeta.label)}"
+        ${envOptions ? `list="${envListId}"` : ''}
+        autocomplete="off"
+      />
+      ${datalistHtml}
+    </div>
+  `;
 }
 
 export function formatPrimaryLaunchLabel(

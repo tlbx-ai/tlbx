@@ -11,8 +11,10 @@ import {
 } from './historyWindowSizing';
 import {
   alignHistoryJumpTarget,
+  landHistoryJump,
   buildHistoryJumpVirtualWindow,
   clearHistoryJumpTarget,
+  isHistoryNavigationActive,
   resolveHistoryJumpEntryIndex,
 } from './historyJump';
 import {
@@ -270,7 +272,10 @@ export function prepareHistoryReaderResize(state: SessionAppServerControlViewSta
 
 export function prepareHistoryViewportResize(state: SessionAppServerControlViewState): boolean {
   const viewport = state.historyViewport;
-  if (!viewport) return false;
+  if (!viewport || viewport.clientHeight <= 0 || viewport.clientWidth <= 0) {
+    suspendHistoryViewport(state);
+    return false;
+  }
   const next = { width: viewport.clientWidth, height: viewport.clientHeight };
   const previous = state.historyViewportSize;
   if (previous && previous.width === next.width && previous.height === next.height) return false;
@@ -301,9 +306,24 @@ export function restoreHistoryReaderBeforePaint(state: SessionAppServerControlVi
   restorePendingHistoryAnchor(viewport, state, 'pendingHistoryLayoutAnchor');
 }
 
-export function completeHistoryReaderMeasurements(state: SessionAppServerControlViewState): void {
+export function suspendHistoryViewport(state: SessionAppServerControlViewState): void {
+  state.historyViewportSize = null;
+  state.renderDirty = true;
+  if (state.historyPendingViewportSnapshot) {
+    state.historyPendingViewportSnapshot = null;
+    state.historyViewportSyncPending = true;
+    state.historyWindowOnlyRenderPending = false;
+  }
+  state.historyViewportCommitPending = false;
   state.historyReaderResizeMeasurementPending = false;
-  confirmHistoryReaderAnchor(state);
+}
+
+export function completeHistoryReaderMeasurements(
+  state: SessionAppServerControlViewState,
+  hasConcreteRows = true,
+): void {
+  state.historyReaderResizeMeasurementPending = false;
+  if (hasConcreteRows) confirmHistoryReaderAnchor(state);
 }
 
 function recordPositionedScroll(
@@ -404,7 +424,19 @@ export function restorePendingHistoryAnchor(
     return false;
   }
   const node = state.historyRenderedNodes.get(anchor.entryId)?.node;
-  if (!node || !node.isConnected || typeof node.getBoundingClientRect !== 'function') return false;
+  if (!node || !node.isConnected || typeof node.getBoundingClientRect !== 'function') {
+    if (!state.historyEntries.some((entry) => entry.id === anchor.entryId)) {
+      state[key] = null;
+      if (
+        !state.pendingHistoryPrependAnchor &&
+        !state.pendingHistoryLayoutAnchor &&
+        !state.historyAutoScrollPinned
+      ) {
+        setHistoryScrollMode(state, 'browse');
+      }
+    }
+    return false;
+  }
 
   state[key] = null;
   if (key === 'pendingHistoryPrependAnchor') state.pendingHistoryLayoutAnchor = null;
@@ -547,6 +579,133 @@ function shouldReconcileMeasuredHistory(
   return (leading?.length ?? 0) > 0 || (trailing?.length ?? 0) > 0;
 }
 
+function commitHistoryMeasurementChanges(args: {
+  sessionId: string;
+  current: SessionAppServerControlViewState;
+  viewport: HTMLDivElement;
+  measurementChanges: readonly VirtualizerMeasuredItemChange[];
+  bucketChanged: boolean;
+  browseAnchorIndex: number | null;
+  beforeScrollTop: number;
+  scheduleHistoryRender: (sessionId: string) => void;
+}): void {
+  const {
+    sessionId,
+    current,
+    viewport,
+    measurementChanges,
+    bucketChanged,
+    browseAnchorIndex,
+    beforeScrollTop,
+    scheduleHistoryRender,
+  } = args;
+  syncPositionedHistoryRows(current);
+
+  if (current.historyPendingJumpTargetIndex != null) {
+    suppressViewportWindowSync(current);
+    alignHistoryJumpTarget(viewport, current);
+    current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
+    scheduleHistoryRender(sessionId);
+    return;
+  }
+
+  const compensationDelta = resolveScrollCompensationDelta({
+    changes: measurementChanges,
+    anchorAbsoluteIndex: browseAnchorIndex ?? undefined,
+  });
+  if (current.historyAutoScrollPinned) {
+    suppressViewportWindowSync(current);
+    syncViewportScrollPosition(viewport, viewport.scrollHeight - viewport.clientHeight);
+    current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
+  } else if (compensationDelta !== 0) {
+    suppressViewportWindowSync(current);
+    syncViewportScrollPosition(viewport, beforeScrollTop + compensationDelta);
+    current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
+    confirmHistoryReaderAnchor(current);
+  }
+
+  if (shouldReconcileMeasuredHistory(current, bucketChanged)) {
+    scheduleHistoryRender(sessionId);
+  }
+}
+
+function invalidateObservedHistoryNode(
+  state: SessionAppServerControlViewState,
+  node: HTMLElement,
+): void {
+  if (state.historyObservedNodes?.delete(node)) {
+    state.historyMeasurementObserver?.unobserve(node);
+  }
+}
+
+function resolveMeasuredHistoryRowTarget(
+  current: SessionAppServerControlViewState | undefined,
+  row: HTMLElement,
+) {
+  const viewport = current?.historyViewport;
+  const entryId = row.dataset.appServerControlEntryId;
+  if (
+    !current ||
+    !viewport ||
+    !entryId ||
+    viewport.clientHeight <= 0 ||
+    viewport.clientWidth <= 0
+  ) {
+    return null;
+  }
+  const rendered = current.historyRenderedNodes.get(entryId);
+  if (!rendered || rendered.node !== row || !row.isConnected) return null;
+  const measuredHeight =
+    typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect().height : 0;
+  if (!Number.isFinite(measuredHeight) || measuredHeight <= 0) return null;
+  return { current, viewport, entryId, rendered, measuredHeight };
+}
+
+function reconcileMeasuredHistoryRowNode(args: {
+  sessionId: string;
+  row: HTMLElement;
+  getState: (sessionId: string) => SessionAppServerControlViewState | undefined;
+  scheduleHistoryRender: (sessionId: string) => void;
+}): void {
+  const target = resolveMeasuredHistoryRowTarget(args.getState(args.sessionId), args.row);
+  if (!target) return;
+
+  const { current, viewport, entryId, rendered, measuredHeight } = target;
+  const layoutWidth = resolveHistoryLayoutWidth(viewport, current);
+  const previousWidthBucket = current.historyMeasuredWidthBucket;
+  const browseAnchorIndex = resolveMeasurementBrowseAnchorIndex(current, viewport);
+  const beforeScrollTop = viewport.scrollTop;
+  const positions = historyLayout(current, layoutWidth).orders;
+  const previousSize = resolveHistoryViewportEntryHeight(rendered.entry, current, layoutWidth);
+  const sizeChanged = recordHistoryMeasuredHeight(current, entryId, measuredHeight, layoutWidth);
+  rendered.lastMeasuredWidthBucket = current.historyMeasuredWidthBucket;
+  const bucketChanged = current.historyMeasuredWidthBucket !== previousWidthBucket;
+  if (!sizeChanged && !bucketChanged) return;
+
+  const nextSize = resolveHistoryViewportEntryHeight(rendered.entry, current, layoutWidth);
+  commitHistoryMeasurementChanges({
+    sessionId: args.sessionId,
+    current,
+    viewport,
+    measurementChanges: sizeChanged
+      ? [
+          {
+            absoluteIndex: Math.max(
+              0,
+              (positions.get(entryId) ?? Math.round(rendered.entry.order)) - 1,
+            ),
+            previousSize,
+            nextSize,
+          },
+        ]
+      : [],
+    bucketChanged,
+    browseAnchorIndex,
+    beforeScrollTop,
+    scheduleHistoryRender: args.scheduleHistoryRender,
+  });
+}
+
 export function syncHistoryMeasurementObserver(args: {
   sessionId: string;
   state: SessionAppServerControlViewState;
@@ -565,6 +724,10 @@ export function syncHistoryMeasurementObserver(args: {
       return;
     }
 
+    if (viewport.clientHeight <= 0 || viewport.clientWidth <= 0) {
+      suspendHistoryViewport(current);
+      return;
+    }
     prepareHistoryReaderResize(current);
     restoreHistoryReaderBeforePaint(current);
     const previousWidthBucket = current.historyMeasuredWidthBucket;
@@ -577,36 +740,19 @@ export function syncHistoryMeasurementObserver(args: {
     });
     const bucketChanged = current.historyMeasuredWidthBucket !== previousWidthBucket;
     if (measurementChanges.length === 0 && !bucketChanged) {
+      if (current.historyReaderResizeMeasurementPending) args.scheduleHistoryRender(args.sessionId);
       return;
     }
-    syncPositionedHistoryRows(current);
-
-    if (current.historyPendingJumpTargetIndex != null) {
-      suppressViewportWindowSync(current);
-      alignHistoryJumpTarget(viewport, current);
-      current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
-      args.scheduleHistoryRender(args.sessionId);
-      return;
-    }
-
-    const compensationDelta = resolveScrollCompensationDelta({
-      changes: measurementChanges,
-      anchorAbsoluteIndex: browseAnchorIndex ?? undefined,
+    commitHistoryMeasurementChanges({
+      sessionId: args.sessionId,
+      current,
+      viewport,
+      measurementChanges,
+      bucketChanged,
+      browseAnchorIndex,
+      beforeScrollTop: before,
+      scheduleHistoryRender: args.scheduleHistoryRender,
     });
-    if (current.historyAutoScrollPinned) {
-      suppressViewportWindowSync(current);
-      syncViewportScrollPosition(viewport, viewport.scrollHeight - viewport.clientHeight);
-      current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
-    } else if (compensationDelta !== 0) {
-      suppressViewportWindowSync(current);
-      syncViewportScrollPosition(viewport, before + compensationDelta);
-      current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
-      confirmHistoryReaderAnchor(current);
-    }
-
-    if (shouldReconcileMeasuredHistory(current, bucketChanged)) {
-      args.scheduleHistoryRender(args.sessionId);
-    }
   });
 
   const observed = (args.state.historyObservedNodes ??= new Set());
@@ -850,10 +996,7 @@ function resolveHistoryNavigatorAnchorIndex(
   const retained = resolveHistoryRetainedWindowDescriptor(state.historyEntries, state);
   const count = retained.totalCount;
   if (count <= 0) return null;
-  if (
-    state.historyNavigatorMode === 'drag-preview' &&
-    typeof state.historyNavigatorDragTargetIndex === 'number'
-  )
+  if (isHistoryNavigationActive(state) && typeof state.historyNavigatorDragTargetIndex === 'number')
     return clampHistoryAbsoluteIndex(state.historyNavigatorDragTargetIndex, count);
   if (state.historyAutoScrollPinned) return count - 1;
   if (!rows) {
@@ -1012,7 +1155,7 @@ function refreshNavigatorRows(
   const viewport = state.historyViewport;
   if (
     !viewport ||
-    state.historyNavigatorMode === 'drag-preview' ||
+    isHistoryNavigationActive(state) ||
     (!refreshFromViewport && !refreshVisibleRange && state.historyNavigatorVisibleCount !== null)
   )
     return null;
@@ -1050,7 +1193,7 @@ function syncHistoryProgressNavigatorUi(
   );
   const refreshFromViewport =
     options.refreshAnchorFromViewport === true &&
-    state.historyNavigatorMode !== 'drag-preview' &&
+    !isHistoryNavigationActive(state) &&
     state.historyPendingJumpTargetIndex == null;
   const rows = refreshNavigatorRows(
     state,
@@ -1373,7 +1516,7 @@ function expandHistoryVirtualWindowForPendingAnchor(args: {
   };
 }
 
-/* eslint-disable max-lines-per-function, complexity -- AppServerControl history render orchestration is intentionally centralized while the virtualizer contract is still moving. */
+/* eslint-disable max-lines-per-function -- AppServerControl history render orchestration is intentionally centralized while the virtualizer contract is still moving. */
 export function createAgentHistoryRender(deps: HistoryRenderDeps) {
   function isVirtualizedHistoryContext(
     state: SessionAppServerControlViewState | undefined,
@@ -1401,6 +1544,126 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     renderComposerInterruption(panel, sessionId, [], state);
     renderHistory(panel, entries, sessionId);
   }
+  function prepareHistoryRows(
+    panel: HTMLDivElement,
+    viewport: HTMLDivElement,
+    state: SessionAppServerControlViewState,
+    entries: AppServerControlHistoryEntry[],
+    viewportOnly: boolean,
+  ): void {
+    prepareHistoryReaderResize(state);
+    const renderAnchor =
+      !viewportOnly &&
+      !state.historyAutoScrollPinned &&
+      state.historyPendingJumpTargetIndex === null &&
+      state.historyRenderedNodes.size > 0 &&
+      typeof viewport.getBoundingClientRect === 'function' &&
+      state.pendingHistoryPrependAnchor === null &&
+      state.pendingHistoryLayoutAnchor === null
+        ? readHistoryReaderAnchor(state)
+        : null;
+    state.historyViewport = viewport;
+    if (renderAnchor) state.pendingHistoryLayoutAnchor = renderAnchor;
+    if (!viewportOnly) rebindHistoryGroupAnchor(state, entries);
+    state.historyEntries = entries;
+    state.historyLastScrollMetrics ??= readHistoryScrollMetrics(viewport, state);
+    retainHistoryMeasurementsAcrossWindowShift(state);
+    if (!viewportOnly) deps.pruneHistoryMarkdownCache(state, entries);
+    renderScrollToBottomControl(panel, state);
+  }
+
+  function hasStaleHistoryRows(
+    state: SessionAppServerControlViewState,
+    renderPlan: HistoryRenderPlan,
+    viewportOnly: boolean,
+    activeWidthBucket: number,
+  ): boolean {
+    return renderPlan.visibleEntries.some((visibleEntry) => {
+      const rendered = state.historyRenderedNodes.get(visibleEntry.key);
+      if (!rendered?.node.isConnected) return false;
+      // During scroll (viewportOnly), let ResizeObserver measure newly scrolled-in
+      // rows asynchronously. On content updates (new messages / tool calls), measure
+      // newly mounted unmeasured rows synchronously before paint so the canvas does
+      // not paint an estimated-height frame and jump 1-2 frames later.
+      if (viewportOnly && !state.historyObservedNodes?.has(rendered.node)) return false;
+      return (
+        !state.historyMeasuredHeights.has(visibleEntry.key) ||
+        rendered.lastMeasuredWidthBucket !== activeWidthBucket
+      );
+    });
+  }
+
+  function measureHistoryPlan(
+    sessionId: string,
+    viewport: HTMLDivElement,
+    state: SessionAppServerControlViewState,
+    renderPlan: HistoryRenderPlan,
+    viewportOnly: boolean,
+    canUseObserverBeforeReconcile: boolean,
+    entryCount: number,
+  ): void {
+    // Reconcile may have mounted or resized the canvas; resolve layout width after mount.
+    const postReconcileWidth = resolveHistoryLayoutWidth(viewport, state);
+    const activeWidthBucket = resolveHistoryMeasurementWidthBucket(postReconcileWidth);
+    const hasStaleObservedRows = hasStaleHistoryRows(
+      state,
+      renderPlan,
+      viewportOnly,
+      activeWidthBucket,
+    );
+    const observerMeasurements =
+      !state.historyReaderResizeMeasurementPending &&
+      !hasStaleObservedRows &&
+      (viewportOnly || canUseObserverBeforeReconcile);
+    const measurementChanged = !observerMeasurements
+      ? measureRenderedHistoryHeights(
+          sessionId,
+          state,
+          renderPlan.visibleEntries,
+          postReconcileWidth,
+        )
+      : false;
+    if (observerMeasurements) {
+      // ResizeObserver supplies post-layout sizes before paint. Scrolling must
+      // not force a synchronous measure followed by a second anchor layout.
+      syncHistoryMeasurementObserver({
+        sessionId,
+        state,
+        visibleEntries: renderPlan.visibleEntries,
+        getState: deps.getState,
+        scheduleHistoryRender: deps.scheduleHistoryRender,
+      });
+    }
+    if (measurementChanged || hasStaleObservedRows) syncPositionedHistoryRows(state);
+    if (renderPlan.wheelAnchor !== undefined) {
+      settleHistoryWheelMotion(viewport, state, renderPlan.wheelAnchor, postReconcileWidth);
+    }
+    if (measurementChanged && isVirtualizedHistoryContext(state, entryCount)) {
+      // Heights were just read from the concrete rows. Reconcile their updated
+      // spacer estimates next frame instead of writing the DOM a second time and
+      // forcing another synchronous layout when the reader anchor is restored.
+      deps.scheduleHistoryRender(sessionId);
+    }
+  }
+
+  function needsHistoryPositionRestore(
+    state: SessionAppServerControlViewState | undefined,
+    viewportOnly: boolean,
+  ): boolean {
+    // Ordinary native scrolling already records its reader and navigator in the
+    // scroll frame. Let layout/ResizeObserver settle new rows before paint rather
+    // than forcing another geometry pass just to confirm that same position.
+    return (
+      !viewportOnly ||
+      !state ||
+      state.historyAutoScrollPinned ||
+      state.historyReaderResizeMeasurementPending ||
+      state.pendingHistoryPrependAnchor !== null ||
+      state.pendingHistoryLayoutAnchor !== null ||
+      state.historyPendingJumpTargetIndex != null
+    );
+  }
+
   function renderHistory(
     panel: HTMLDivElement,
     entries: AppServerControlHistoryEntry[],
@@ -1414,29 +1677,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
 
     const state = deps.getState(sessionId);
     const viewport = container as HTMLDivElement;
-    if (state) prepareHistoryReaderResize(state);
-    const renderAnchor =
-      !viewportOnly &&
-      state &&
-      !state.historyAutoScrollPinned &&
-      state.historyPendingJumpTargetIndex === null &&
-      state.historyRenderedNodes.size > 0 &&
-      typeof viewport.getBoundingClientRect === 'function' &&
-      state.pendingHistoryPrependAnchor === null &&
-      state.pendingHistoryLayoutAnchor === null
-        ? readHistoryReaderAnchor(state)
-        : null;
-    if (state) {
-      state.historyViewport = viewport;
-      if (renderAnchor) state.pendingHistoryLayoutAnchor = renderAnchor;
-      if (!viewportOnly) rebindHistoryGroupAnchor(state, entries);
-      state.historyEntries = entries;
-      state.historyLastScrollMetrics ??= readHistoryScrollMetrics(viewport, state);
-      retainHistoryMeasurementsAcrossWindowShift(state);
-      if (!viewportOnly) deps.pruneHistoryMarkdownCache(state, entries);
-      renderScrollToBottomControl(panel, state);
-    }
-
+    if (state) prepareHistoryRows(panel, viewport, state, entries, viewportOnly);
     const metrics = readHistoryViewportMetrics(viewport, state);
     const renderPlan = buildHistoryRenderPlan(entries, metrics, state, viewportOnly);
     const canUseObserverBeforeReconcile =
@@ -1444,57 +1685,16 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       state?.historyCanvas?.isConnected === true &&
       !state.historyReaderResizeMeasurementPending;
     reconcileHistoryRenderPlan(sessionId, viewport, renderPlan);
-    // Reconcile may have mounted or resized the canvas; resolve layout width after mount.
-    const postReconcileWidth = resolveHistoryLayoutWidth(viewport, state);
-    const activeWidthBucket = state ? resolveHistoryMeasurementWidthBucket(postReconcileWidth) : 0;
-    const hasStaleObservedRows = Boolean(
-      state &&
-      renderPlan.visibleEntries.some((visibleEntry) => {
-        const rendered = state.historyRenderedNodes.get(visibleEntry.key);
-        if (!rendered?.node.isConnected) return false;
-        // During scroll (viewportOnly), let ResizeObserver measure newly scrolled-in
-        // rows asynchronously. On content updates (new messages / tool calls), measure
-        // newly mounted unmeasured rows synchronously before paint so the canvas does
-        // not paint an estimated-height frame and jump 1-2 frames later.
-        if (viewportOnly && !state.historyObservedNodes?.has(rendered.node)) return false;
-        return (
-          !state.historyMeasuredHeights.has(visibleEntry.key) ||
-          rendered.lastMeasuredWidthBucket !== activeWidthBucket
-        );
-      }),
-    );
-    const observerMeasurements =
-      !hasStaleObservedRows && (viewportOnly || canUseObserverBeforeReconcile);
-    const measurementChanged =
-      state && !observerMeasurements
-        ? measureRenderedHistoryHeights(
-            sessionId,
-            state,
-            renderPlan.visibleEntries,
-            postReconcileWidth,
-          )
-        : false;
-    if (state && observerMeasurements) {
-      // ResizeObserver supplies post-layout sizes before paint. Scrolling must
-      // not force a synchronous measure followed by a second anchor layout.
-      syncHistoryMeasurementObserver({
+    if (state)
+      measureHistoryPlan(
         sessionId,
+        viewport,
         state,
-        visibleEntries: renderPlan.visibleEntries,
-        getState: deps.getState,
-        scheduleHistoryRender: deps.scheduleHistoryRender,
-      });
-    }
-    if (state && (measurementChanged || hasStaleObservedRows)) syncPositionedHistoryRows(state);
-    if (state && renderPlan.wheelAnchor !== undefined) {
-      settleHistoryWheelMotion(viewport, state, renderPlan.wheelAnchor, postReconcileWidth);
-    }
-    if (measurementChanged && isVirtualizedHistoryContext(state, entries.length)) {
-      // Heights were just read from the concrete rows. Reconcile their updated
-      // spacer estimates next frame instead of writing the DOM a second time and
-      // forcing another synchronous layout when the reader anchor is restored.
-      deps.scheduleHistoryRender(sessionId);
-    }
+        renderPlan,
+        viewportOnly,
+        canUseObserverBeforeReconcile,
+        entries.length,
+      );
     if (state?.snapshot) {
       traceRenderedAppServerControlHistoryWindow({
         sessionId,
@@ -1504,17 +1704,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
         resolveEntryHeight: (entry) => resolveHistoryEntryHeight(entry, state, metrics.clientWidth),
       });
     }
-    // Ordinary native scrolling already records its reader and navigator in the
-    // scroll frame. Let layout/ResizeObserver settle new rows before paint rather
-    // than forcing another geometry pass just to confirm that same position.
-    const needsPositionRestore =
-      !viewportOnly ||
-      !state ||
-      state.historyAutoScrollPinned ||
-      state.pendingHistoryPrependAnchor !== null ||
-      state.pendingHistoryLayoutAnchor !== null ||
-      state.historyPendingJumpTargetIndex != null;
-    if (needsPositionRestore) {
+    if (needsHistoryPositionRestore(state, viewportOnly)) {
       finalizeRenderedHistoryState(sessionId, panel, viewport, entries, state);
       syncHistoryProgressNavigatorUi(
         state,
@@ -1562,6 +1752,48 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     if (follow) state.historyNavigatorMode = 'follow-live';
   }
 
+  function planPendingWheel(
+    state: SessionAppServerControlViewState | undefined,
+    metrics: HistoryViewportMetrics,
+    renderScrollTop: number,
+    contentHeightPx: number,
+    paddingTop: number,
+  ) {
+    if (
+      state?.historyViewportCommitPending &&
+      !state.historyAutoScrollPinned &&
+      state.historyPendingJumpTargetIndex === null &&
+      state.historyPendingWheelDeltaPx !== 0
+    ) {
+      const paddingBottom =
+        state.historyViewport && typeof getComputedStyle === 'function'
+          ? Number.parseFloat(getComputedStyle(state.historyViewport).paddingBottom) || 0
+          : 0;
+      const wheelAnchor = state.pendingHistoryPrependAnchor ?? state.pendingHistoryLayoutAnchor;
+      const wheelMotion = resolveHistoryWheelMotion({
+        scrollTop: renderScrollTop,
+        scrollHeight: contentHeightPx + paddingTop + paddingBottom,
+        clientHeight: metrics.clientHeight,
+        deltaY: state.historyPendingWheelDeltaPx,
+        hasMore:
+          state.historyPendingWheelDeltaPx < 0
+            ? state.snapshot?.hasOlderHistory === true
+            : state.snapshot?.hasNewerHistory === true,
+      });
+
+      // The carried gesture selects a new reader. Do not mount the entire
+      // corridor back to the old anchor and then scroll away from those rows.
+      state.pendingHistoryPrependAnchor = null;
+      state.pendingHistoryLayoutAnchor = null;
+      return { scrollTop: wheelMotion.scrollTop, wheelAnchor };
+    }
+    return { scrollTop: renderScrollTop, wheelAnchor: undefined };
+  }
+
+  function followsHistoryEnd(state: SessionAppServerControlViewState | undefined): boolean {
+    return state?.historyAutoScrollPinned === true && state.historyPendingJumpTargetIndex === null;
+  }
+
   function buildHistoryRenderPlan(
     entries: readonly AppServerControlHistoryEntry[],
     metrics: HistoryViewportMetrics,
@@ -1593,45 +1825,20 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     );
     const contentHeightPx =
       layout?.totalSize ?? sumHistoryEntryHeights(entries, 0, entries.length, resolveEntryHeight);
-    if (
-      !viewportOnly &&
-      state?.historyAutoScrollPinned &&
-      state.historyPendingJumpTargetIndex === null
-    )
+    if (!viewportOnly && followsHistoryEnd(state))
       // A fetched window can be shorter or taller than the one on screen. Rows picked at the old
       // position would leave one empty frame before the viewport follows to the new end.
       renderScrollTop = Math.max(0, contentHeightPx + paddingTop - metrics.clientHeight);
-    let wheelAnchor: HistoryRenderPlan['wheelAnchor'];
-    if (
-      state?.historyViewportCommitPending &&
-      !state.historyAutoScrollPinned &&
-      state.historyPendingJumpTargetIndex === null &&
-      state.historyPendingWheelDeltaPx !== 0
-    ) {
-      const paddingBottom =
-        state.historyViewport && typeof getComputedStyle === 'function'
-          ? Number.parseFloat(getComputedStyle(state.historyViewport).paddingBottom) || 0
-          : 0;
-      wheelAnchor = anchor ?? null;
-      const wheelMotion = resolveHistoryWheelMotion({
-        scrollTop: renderScrollTop,
-        scrollHeight: contentHeightPx + paddingTop + paddingBottom,
-        clientHeight: metrics.clientHeight,
-        deltaY: state.historyPendingWheelDeltaPx,
-        hasMore:
-          state.historyPendingWheelDeltaPx < 0
-            ? state.snapshot?.hasOlderHistory === true
-            : state.snapshot?.hasNewerHistory === true,
-      });
-      renderScrollTop = wheelMotion.scrollTop;
-      // The carried gesture selects a new reader. Do not mount the entire
-      // corridor back to the old anchor and then scroll away from those rows.
-      state.pendingHistoryPrependAnchor = null;
-      state.pendingHistoryLayoutAnchor = null;
-    }
+    const { scrollTop, wheelAnchor } = planPendingWheel(
+      state,
+      metrics,
+      renderScrollTop,
+      contentHeightPx,
+      paddingTop,
+    );
     const virtualWindow = computeHistoryVirtualWindow(
       entries,
-      Math.max(0, renderScrollTop - paddingTop),
+      Math.max(0, scrollTop - paddingTop),
       metrics.clientHeight,
       metrics.clientWidth,
       resolveEntryHeight,
@@ -1748,7 +1955,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
   ): boolean | null {
     if (state.historyPendingJumpTargetIndex == null) return null;
     suppressViewportWindowSync(state);
-    const adjusted = alignHistoryJumpTarget(viewport, state);
+    const adjusted = landHistoryJump(viewport, state);
     state.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, state);
     return adjusted;
   }
@@ -1760,20 +1967,15 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     entries: readonly AppServerControlHistoryEntry[],
     state: SessionAppServerControlViewState | undefined,
   ): void {
-    const jumpResult = state ? restorePendingHistoryJumpTarget(viewport, state) : null;
+    if (!state) return;
+    const jumpResult = restorePendingHistoryJumpTarget(viewport, state);
     const jumpViewportAdjusted = jumpResult === true;
     const browseViewportAdjusted =
       jumpResult !== null ? false : adjustBrowseViewportIfNeeded(sessionId, viewport, state);
-    const hasPlaceholderRanges =
-      state !== undefined &&
-      (state.historyLeadingPlaceholders.length > 0 || state.historyTrailingPlaceholders.length > 0);
-    const viewportHasConcreteRows =
-      !state || !hasPlaceholderRanges ? true : hasIntersectingRenderedHistoryEntry(viewport, state);
-
-    if (state?.historyAutoScrollPinned) {
+    if (state.historyAutoScrollPinned) {
       state.historyLastVoidSyncScrollTop = null;
       syncPinnedHistoryViewport(sessionId, panel, viewport, entries.length);
-    } else if (state && (jumpViewportAdjusted || browseViewportAdjusted)) {
+    } else if (jumpViewportAdjusted || browseViewportAdjusted) {
       state.historyLastVoidSyncScrollTop = null;
       state.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, state);
       renderScrollToBottomControl(panel, state);
@@ -1782,12 +1984,22 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       }
     }
 
-    if (state && viewportHasConcreteRows) {
-      state.historyLastVoidSyncScrollTop = null;
-      completeHistoryReaderMeasurements(state);
-    }
+    finishReaderMeasurement(sessionId, viewport, state, entries.length);
+  }
 
-    if (state && !state.historyAutoScrollPinned && entries.length > 0 && !viewportHasConcreteRows) {
+  function finishReaderMeasurement(
+    sessionId: string,
+    viewport: HTMLDivElement,
+    state: SessionAppServerControlViewState,
+    entryCount: number,
+  ): void {
+    const hasPlaceholders =
+      state.historyLeadingPlaceholders.length > 0 || state.historyTrailingPlaceholders.length > 0;
+    const viewportHasConcreteRows =
+      !hasPlaceholders || hasIntersectingRenderedHistoryEntry(viewport, state);
+    if (viewportHasConcreteRows) state.historyLastVoidSyncScrollTop = null;
+    completeHistoryReaderMeasurements(state, viewportHasConcreteRows);
+    if (!state.historyAutoScrollPinned && entryCount > 0 && !viewportHasConcreteRows) {
       const roundedScrollTop = Math.round(viewport.scrollTop);
       if (state.historyLastVoidSyncScrollTop !== roundedScrollTop) {
         state.historyLastVoidSyncScrollTop = roundedScrollTop;
@@ -1825,6 +2037,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     renderScrollToBottomControl(panel, currentAfterScroll);
   }
 
+  /* eslint-disable complexity -- existing row signatures and node reconciliation. */
   function buildHistoryEntrySignature(
     entry: AppServerControlHistoryEntry,
     cluster: ArtifactClusterInfo | null,
@@ -1937,6 +2150,22 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     if (!canvas || canvas.parentElement !== container) {
       canvas = container.ownerDocument.createElement('div');
       canvas.className = 'agent-history-canvas';
+      const handleCanvasMediaSettle = (event: Event): void => {
+        const target = event.target as HTMLElement | null;
+        if (!target || target.tagName !== 'IMG' || typeof target.closest !== 'function') return;
+        const row = target.closest<HTMLElement>('[data-app-server-control-entry-id]');
+        if (!row) return;
+        reconcileMeasuredHistoryRowNode({
+          sessionId,
+          row,
+          getState: deps.getState,
+          scheduleHistoryRender: deps.scheduleHistoryRender,
+        });
+      };
+      if (typeof (canvas as Partial<EventTarget>).addEventListener === 'function') {
+        canvas.addEventListener('load', handleCanvasMediaSettle, true);
+        canvas.addEventListener('error', handleCanvasMediaSettle, true);
+      }
       state.historyCanvas = canvas;
       canvas.style.height = `${plan.contentHeightPx}px`;
       container.replaceChildren(canvas);
@@ -1993,7 +2222,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     }
     // Detached rows preserve parsed Markdown, interactive state and measured
     // layout for a nearby reversal without growing the live DOM or archive RAM.
-    while (retained.size > 64) {
+    while (retained.size > 16) {
       const oldest = retained.keys().next().value;
       if (oldest === undefined) break;
       retained.delete(oldest);
@@ -2099,6 +2328,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       existing.entry = visibleEntry.entry;
       existing.cluster = visibleEntry.cluster;
       existing.lastMeasuredWidthBucket = null;
+      invalidateObservedHistoryNode(state, existing.node);
       return existing.node;
     }
 
@@ -2120,6 +2350,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       existing.entry = visibleEntry.entry;
       existing.cluster = visibleEntry.cluster;
       existing.lastMeasuredWidthBucket = null;
+      invalidateObservedHistoryNode(state, existing.node);
       return existing.node;
     }
 
@@ -2270,27 +2501,6 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     );
   }
 
-  function syncRequestInteractionState(
-    state: SessionAppServerControlViewState,
-    requests: readonly AppServerControlHistoryRequestSummary[],
-  ): void {
-    const activeRequestIds = new Set(
-      requests.filter((request) => request.state === 'open').map((request) => request.requestId),
-    );
-
-    for (const requestId of Object.keys(state.requestDraftAnswersById)) {
-      if (!activeRequestIds.has(requestId)) {
-        Reflect.deleteProperty(state.requestDraftAnswersById, requestId);
-      }
-    }
-
-    for (const requestId of Object.keys(state.requestQuestionIndexById)) {
-      if (!activeRequestIds.has(requestId)) {
-        Reflect.deleteProperty(state.requestQuestionIndexById, requestId);
-      }
-    }
-  }
-
   function scrollHistoryToBottom(sessionId: string, behavior: ScrollBehavior = 'auto'): void {
     const state = deps.getState(sessionId);
     const viewport = state?.historyViewport;
@@ -2394,7 +2604,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
   function getUnderfilledHistoryWindowRequest(state: SessionAppServerControlViewState) {
     const viewport = state.historyViewport;
     const snapshot = state.snapshot;
-    if (!viewport || !snapshot || state.historyNavigatorMode === 'drag-preview') return null;
+    if (!viewport || !snapshot || isHistoryNavigationActive(state)) return null;
     // Mounted rows are only the visible subset. Measure the retained
     // canvas, otherwise virtualization itself keeps requesting larger pages.
     if (
@@ -2443,7 +2653,6 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     shouldRenderForViewportScroll,
     suppressActiveComposerRequestEntries,
     syncViewportOffset,
-    syncRequestInteractionState,
     updateBusyIndicatorElapsed: (sessionId: string, elapsedText: string) =>
       updateBusyIndicatorElapsedInState(deps.getState(sessionId), elapsedText),
   };

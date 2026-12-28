@@ -1,4 +1,4 @@
-import { registerFilePaths } from '../../api/client';
+import { areFilePathsRegistered, registerFilePaths } from '../../api/client';
 import type { AppServerControlAttachmentReference } from '../../api/types';
 import { beginFileOpen } from '../fileViewer/loadState';
 import {
@@ -8,6 +8,46 @@ import {
 } from './activationHelpers';
 
 const INLINE_IMAGE_REF_RE = /\[Image\s+(\d+)\]/gi;
+const KNOWN_IMAGE_DIMENSIONS_LIMIT = 200;
+const knownImageDimensions = new Map<string, { width: number; height: number }>();
+
+function bindAttachmentThumbnail(
+  image: HTMLImageElement,
+  thumbnailUrl: string,
+  readySync: boolean,
+  accessReady: Promise<unknown>,
+): void {
+  const known = knownImageDimensions.get(thumbnailUrl);
+  if (known) {
+    image.width = known.width;
+    image.height = known.height;
+  }
+  image.addEventListener(
+    'load',
+    () => {
+      if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+        knownImageDimensions.delete(thumbnailUrl);
+        knownImageDimensions.set(thumbnailUrl, {
+          width: image.naturalWidth,
+          height: image.naturalHeight,
+        });
+        while (knownImageDimensions.size > KNOWN_IMAGE_DIMENSIONS_LIMIT) {
+          const oldest = knownImageDimensions.keys().next().value;
+          if (oldest === undefined) break;
+          knownImageDimensions.delete(oldest);
+        }
+      }
+    },
+    { once: true },
+  );
+  if (readySync) {
+    image.src = thumbnailUrl;
+  } else {
+    void accessReady.then(() => {
+      image.src = thumbnailUrl;
+    });
+  }
+}
 
 function createAttachmentControl(
   sessionId: string,
@@ -51,12 +91,15 @@ export function createHistoryAttachmentControl(
     frame.className = 'agent-history-attachment-image-frame';
     const image = document.createElement('img');
     image.className = 'agent-history-attachment-image-el';
-    void accessReady.then(() => {
-      image.src = previewUrl.replace('/api/files/view?', '/api/files/thumbnail?');
-    });
     image.loading = 'lazy';
     image.decoding = 'async';
     image.alt = resolveAttachmentLabel(attachment);
+    bindAttachmentThumbnail(
+      image,
+      previewUrl.replace('/api/files/view?', '/api/files/thumbnail?'),
+      areFilePathsRegistered(sessionId, [attachment.path]),
+      accessReady,
+    );
     frame.appendChild(image);
     link.appendChild(frame);
     const caption = document.createElement('span');
@@ -151,7 +194,10 @@ export function hydrateInlineUserImages(
   if (byOrdinal.size === 0) return inlined;
 
   const referencedPaths = [...new Set(imageAttachments.map((item) => item.path))];
-  const accessReady = registerFilePaths(sessionId, referencedPaths).catch(() => undefined);
+  const readySync = areFilePathsRegistered(sessionId, referencedPaths);
+  const accessReady = readySync
+    ? Promise.resolve(undefined)
+    : registerFilePaths(sessionId, referencedPaths).catch(() => undefined);
 
   for (const node of textNodes) {
     const value = node.nodeValue ?? '';
@@ -183,9 +229,12 @@ export function hydrateInlineUserImages(
         img.loading = 'lazy';
         img.decoding = 'async';
         img.alt = resolveAttachmentLabel(attachment);
-        void accessReady.then(() => {
-          img.src = previewUrl.replace('/api/files/view?', '/api/files/thumbnail?');
-        });
+        bindAttachmentThumbnail(
+          img,
+          previewUrl.replace('/api/files/view?', '/api/files/thumbnail?'),
+          readySync,
+          accessReady,
+        );
 
         const label = document.createElement('span');
         label.className = 'agent-history-inline-image-label';

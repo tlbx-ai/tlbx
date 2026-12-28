@@ -225,30 +225,3 @@ export function buildRuntimeStatLabels(
   }
   return labels;
 }
-
-export function anchorDisclosureToggleInViewport(
-  details: HTMLDetailsElement,
-  summary: HTMLElement,
-  unpinAutoScroll: () => void,
-  performMutation: () => void,
-): void {
-  unpinAutoScroll();
-  const viewport = details.closest<HTMLElement>('.agent-history-viewport');
-  const summaryTopBefore = viewport ? summary.getBoundingClientRect().top : null;
-  performMutation();
-  if (!viewport || summaryTopBefore == null) {
-    return;
-  }
-  const restoreAnchor = () => {
-    if (!details.isConnected || !viewport.isConnected) return;
-    const drift = summary.getBoundingClientRect().top - summaryTopBefore;
-    if (Math.abs(drift) > 1) {
-      const maxScrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-      viewport.scrollTop = Math.max(0, Math.min(maxScrollTop, viewport.scrollTop + drift));
-    }
-  };
-  restoreAnchor();
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(restoreAnchor);
-  }
-}

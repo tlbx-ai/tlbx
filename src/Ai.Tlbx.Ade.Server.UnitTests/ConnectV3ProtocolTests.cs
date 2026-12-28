@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -101,6 +103,47 @@ public sealed class ConnectV3ProtocolTests
         var bulkSealed = responder.SealBulk(bulkPlain);
         var bulkOpened = initiator.OpenBulk(bulkSealed);
         Assert.Equal(bulkPlain, bulkOpened.ToArray());
+
+        var expectedKem = ConnectV3Crypto.IsMlKem1024Supported ? "ML-KEM-1024+P-256" : "P-256";
+        Assert.Equal(expectedKem, initiator.NegotiatedKem);
+        Assert.Equal(expectedKem, responder.NegotiatedKem);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void BestMatchHandshakeFallsBackCleanlyToClassicP256WhenEitherPeerLacksMlKem(
+        bool responderMlKem, bool initiatorMlKem)
+    {
+        const string origin = "https://lnk.tlbx.ai";
+        var (_, scopePub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var scopeId = ConnectV3Crypto.ComputeScopeId(origin, scopePub);
+        var (initPriv, initPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var (respPriv, respPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var initId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, initPub);
+        var respId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, respPub);
+        using var initKey = ConnectV3Crypto.ImportP256Private(initPriv, initPub);
+        using var respKey = ConnectV3Crypto.ImportP256Private(respPriv, respPub);
+        var offerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("AA", 32)) + "\r\n";
+        var answerSdp = "v=0\r\na=fingerprint:sha-256 " + string.Join(':', Enumerable.Repeat("BB", 32)) + "\r\n";
+        var scopePqPsk = ConnectV3Crypto.DeriveScopePqPsk(RandomNumberGenerator.GetBytes(32), origin, scopeId);
+
+        using var responder = new ConnectV3PeerAuthentication(scopeId, "conn-fb", respId, initId, initPub, scopePqPsk, respKey, isInitiator: false, allowMlKem: responderMlKem);
+        using var initiator = new ConnectV3PeerAuthentication(scopeId, "conn-fb", initId, respId, respPub, scopePqPsk, initKey, isInitiator: true, allowMlKem: initiatorMlKem);
+        responder.SetOffer(offerSdp);
+        responder.SetAnswer(answerSdp);
+        initiator.SetOffer(offerSdp);
+        initiator.SetAnswer(answerSdp);
+
+        var proof = initiator.VerifyChallengeAndCreateProof(responder.CreateChallenge());
+        responder.AcceptProof(proof);
+
+        Assert.Equal("P-256", initiator.NegotiatedKem);
+        Assert.Equal("P-256", responder.NegotiatedKem);
+
+        var msg = Encoding.UTF8.GetBytes("classic-fallback-ok");
+        Assert.Equal(msg, responder.OpenIncoming(initiator.SealOutgoing(msg)).ToArray());
     }
 
     [Fact]
@@ -150,5 +193,96 @@ public sealed class ConnectV3ProtocolTests
         Assert.NotNull(verified);
         Assert.Equal(1, verified!.Epoch);
         Assert.Contains(nodeId, verified.RevokedNodeIds, StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public async Task LocalLoopbackListener_EnforcesOriginAndCompletesMutualE2eeHandshake()
+    {
+        const string origin = "https://lnk.tlbx.ai";
+        var (_, scopePub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var scopeId = ConnectV3Crypto.ComputeScopeId(origin, scopePub);
+        var (initPriv, initPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var (respPriv, respPub) = ConnectV3Crypto.GenerateP256KeyPair();
+        var initId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, initPub);
+        var respId = ConnectV3Crypto.ComputeNodeId(origin, scopeId, respPub);
+        var metaKey = RandomNumberGenerator.GetBytes(32);
+        var psk = ConnectV3Crypto.DeriveScopePqPsk(metaKey, origin, scopeId);
+        var connId = Guid.NewGuid().ToString("D");
+
+        using var initKey = ConnectV3Crypto.ImportP256Private(initPriv, initPub);
+        using var respKey = ConnectV3Crypto.ImportP256Private(respPriv, respPub);
+        using var initAuth = new ConnectV3PeerAuthentication(scopeId, connId, initId, respId, respPub, psk, initKey, isInitiator: true);
+        using var respAuth = new ConnectV3PeerAuthentication(scopeId, connId, respId, initId, initPub, psk, respKey, isInitiator: false);
+        initAuth.SetLoopbackTransport();
+        respAuth.SetLoopbackTransport();
+
+        var receivedPlaintext = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var listener = ConnectV3LocalLoopbackListener.TryStart(
+            origin,
+            async (acceptedScope, acceptedPeer, acceptedConn, serverWs, ct) =>
+            {
+                Assert.Equal(scopeId, acceptedScope);
+                Assert.Equal(initId, acceptedPeer);
+                Assert.Equal(connId, acceptedConn);
+                await using var transport = new ConnectLoopbackTransport(serverWs);
+                var serverFrames = new ConnectFrames();
+                var challenge = respAuth.CreateChallenge();
+                var challengeJson = JsonSerializer.SerializeToUtf8Bytes(challenge, ConnectJsonContext.Default.ConnectEnvelope);
+                await transport.SendAsync(serverFrames.Encode(challengeJson).Single(), ct);
+                await transport.ReceiveLoopAsync(frame =>
+                {
+                    var plain = respAuth.OpenIncoming(frame);
+                    if (!respAuth.Authenticated)
+                    {
+                        var assembled = serverFrames.ReceiveFrame(plain.Span);
+                        Assert.NotNull(assembled);
+                        var proof = JsonSerializer.Deserialize(assembled.Value.Payload, ConnectJsonContext.Default.ConnectEnvelope)!;
+                        respAuth.AcceptProof(proof);
+                    }
+                    else
+                    {
+                        receivedPlaintext.TrySetResult(Encoding.UTF8.GetString(plain.Span));
+                    }
+                    return Task.CompletedTask;
+                }, ct);
+            },
+            CancellationToken.None);
+
+        Assert.NotNull(listener);
+        Assert.InRange(listener!.Port, 1024, 65535);
+
+        var wsUri = new Uri(string.Create(
+            CultureInfo.InvariantCulture,
+            $"ws://127.0.0.1:{listener.Port}/ws/connect-v3-local?scopeId={scopeId}&nodeId={initId}&connectionId={connId}"));
+        var ct = TestContext.Current.CancellationToken;
+
+        // Untrusted origin must be rejected before WebSocket upgrade.
+        using (var badWs = new ClientWebSocket())
+        {
+            badWs.Options.SetRequestHeader("Origin", "https://evil.example");
+            await Assert.ThrowsAsync<WebSocketException>(() => badWs.ConnectAsync(wsUri, ct));
+        }
+
+        // Trusted Link origin upgrades cleanly and completes mutual E2EE authentication + encrypted frame transfer.
+        using var clientWs = new ClientWebSocket();
+        clientWs.Options.SetRequestHeader("Origin", origin);
+        await clientWs.ConnectAsync(wsUri, ct);
+
+        var clientFrames = new ConnectFrames();
+        var buf = new byte[16384];
+        var res = await clientWs.ReceiveAsync(buf, ct);
+        var challengeFrame = clientFrames.ReceiveFrame(buf.AsSpan(0, res.Count));
+        Assert.NotNull(challengeFrame);
+        var challengeEnv = JsonSerializer.Deserialize(challengeFrame.Value.Payload, ConnectJsonContext.Default.ConnectEnvelope)!;
+        var proofEnv = initAuth.VerifyChallengeAndCreateProof(challengeEnv);
+        var proofFrame = clientFrames.Encode(JsonSerializer.SerializeToUtf8Bytes(proofEnv, ConnectJsonContext.Default.ConnectEnvelope)).Single();
+        await clientWs.SendAsync(proofFrame, WebSocketMessageType.Binary, true, ct);
+
+        var sealedMsg = initAuth.SealOutgoing(Encoding.UTF8.GetBytes("hello-loopback-e2ee"));
+        await clientWs.SendAsync(sealedMsg, WebSocketMessageType.Binary, true, ct);
+
+        var decrypted = await receivedPlaintext.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("hello-loopback-e2ee", decrypted);
+        Assert.True(respAuth.Authenticated);
     }
 }

@@ -141,6 +141,7 @@ public static class ServerSetup
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default);
             options.SerializerOptions.TypeInfoResolverChain.Insert(1, EnterprisePolicyJsonContext.Default);
             options.SerializerOptions.TypeInfoResolverChain.Insert(2, AuditJsonContext.Default);
+            options.SerializerOptions.TypeInfoResolverChain.Insert(3, Services.Cloud.CloudJsonContext.Default);
         });
 
         builder.Services.AddSingleton(policyService);
@@ -148,6 +149,8 @@ public static class ServerSetup
         builder.Services.AddSingleton(settingsService);
         builder.Services.AddSingleton(_ => new Services.Secrets.SecretVault(
             settingsService.SettingsDirectory, settingsService.SecretStorage));
+        builder.Services.AddSingleton(_ => new Services.Secrets.VaultPasskeyService(
+            settingsService.SettingsDirectory));
         builder.Services.AddSingleton<Services.Secrets.SecretPromptService>();
         Services.Mcp.TlbxMcpEndpoints.AddServices(builder.Services);
         builder.Services.AddSingleton(runtimeOptions);
@@ -192,6 +195,7 @@ public static class ServerSetup
         builder.Services.AddSingleton<SessionContextSnapshotService>();
         builder.Services.AddSingleton<Services.Android.IosMacDeviceService>();
         builder.Services.AddSingleton<Services.Android.AndroidDeviceService>();
+        builder.Services.AddSingleton<Services.Cloud.CloudDevicesService>();
         builder.Services.AddSingleton<Services.ComputerUse.ComputerUseService>();
         builder.Services.AddSingleton<Services.Elevated.ElevatedExecutionService>();
         builder.Services.AddSingleton<Services.Android.DeviceStreamWebSocketHandler>();
@@ -209,6 +213,7 @@ public static class ServerSetup
         builder.Services.AddSingleton<SystemHealthService>();
         builder.Services.AddSingleton<UsageHistoryService>();
         builder.Services.AddSingleton<Services.Voice.AiProviderSettings>();
+        builder.Services.AddSingleton<Services.Voice.VoiceHistoryStore>();
         builder.Services.AddSingleton<AgentSideQuestionService>();
         builder.Services.AddSingleton<ConversationIndexService>();
         builder.Services.AddSingleton<SessionForegroundProcessService>();

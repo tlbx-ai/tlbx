@@ -130,7 +130,7 @@ export function updateAllDockMargins(): void {
 /** Toggle the web preview dock panel open or closed based on current state. */
 export function toggleWebPreviewDock(): void {
   const mode = getActiveMode();
-  if (mode === 'docked') {
+  if (mode === 'docked' && $webPreviewDocked.get()) {
     closeWebPreviewDock();
   } else {
     openWebPreviewDock();
@@ -337,6 +337,7 @@ export function setupWebPreviewDockResize(): void {
     updateResize(e.clientX);
   });
   document.addEventListener('mouseup', endResize);
+  window.addEventListener('blur', endResize);
 
   grip.addEventListener(
     'touchstart',

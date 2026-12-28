@@ -4,6 +4,7 @@ import * as constants from '../../constants';
 import * as state from '../../state';
 import * as stores from '../../stores';
 import {
+  sendPing,
   probeMuxWebSocket,
   prepareMuxTerminalCapture,
   connectMuxWebSocket,
@@ -321,6 +322,50 @@ async function loadHarness(nowValues: number[]): Promise<Harness> {
 }
 
 describe('muxChannel', () => {
+  it('releases resume when a live socket never sends sync complete', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ws } = await loadHarness([1]);
+      stores.$muxWsConnected.set(false);
+      ws.onopen?.(new Event('open'));
+      vi.advanceTimersByTime(10000);
+      expect(stores.$muxWsConnected.get()).toBe(true);
+    } finally {
+      resetMuxChannelRuntimeForTests();
+      vi.useRealTimers();
+    }
+  });
+  it('keeps the stronger replay queued behind quick resume until its deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ws } = await loadHarness([1]);
+      ws.send.mockClear();
+      requestBufferRefresh('sess1234', 'quickResume');
+      requestBufferRefresh('sess1234', 'fullReplay', 'manual');
+      requestBufferRefresh('sess1234', 'quickResume');
+      vi.advanceTimersByTime(4000);
+      expect(
+        ws.send.mock.calls.filter(([frame]) => frame[0] === constants.MUX_TYPE_BUFFER_REQUEST),
+      ).toHaveLength(2);
+      expect(getBrowserTransportSnapshot('sess1234')?.lastRecoveryCause).toBe('manual');
+    } finally {
+      resetMuxChannelRuntimeForTests();
+      vi.useRealTimers();
+    }
+  });
+  it('matches simultaneous pings even with identical clock readings and reversed replies', async () => {
+    const { ws } = await loadHarness([100]);
+    ws.send.mockClear();
+    const first = sendPing('sess1234', 0);
+    const second = sendPing('sess1234', 0);
+    const pings = ws.send.mock.calls.map(([frame]) => frame.slice()).reverse();
+    expect(pings[0]).not.toEqual(pings[1]);
+    for (const frame of pings) {
+      frame[0] = constants.MUX_TYPE_PONG;
+      ws.onmessage?.({ data: frame.buffer } as MessageEvent<ArrayBuffer>);
+    }
+    expect(await Promise.all([first, second])).toEqual([0, 0]);
+  });
   it('capture waits for the server recovery boundary, parser callback and synchronized frame end', async () => {
     vi.useFakeTimers();
     const h = await loadHarness([0]);

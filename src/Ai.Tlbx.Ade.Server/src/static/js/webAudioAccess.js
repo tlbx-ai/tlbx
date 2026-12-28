@@ -9,8 +9,28 @@ let isRecording = false;
 let audioContext = null;
 let audioInitialized = false;
 let audioContextSampleRate = 48000;
-let playbackNodeConnected = false;
-let onAudioDataCallback = null;
+let recordingGeneration = 0;
+let playbackGeneration = 0;
+let idleSuspendTimer = null;
+
+function cancelIdleAudioSuspend() {
+  if (idleSuspendTimer !== null) {
+    clearTimeout(idleSuspendTimer);
+    idleSuspendTimer = null;
+  }
+}
+
+function scheduleIdleAudioSuspend(delayMs) {
+  cancelIdleAudioSuspend();
+  if (!audioContext || isRecording) return;
+  idleSuspendTimer = setTimeout(() => {
+    idleSuspendTimer = null;
+    if (!audioContext || isRecording || audioContext.state !== 'running') return;
+    try {
+      Promise.resolve(audioContext.suspend?.()).catch(() => {});
+    } catch { }
+  }, delayMs);
+}
 let onRecordingStateCallback = null;
 let onErrorCallback = null;
 
@@ -43,6 +63,11 @@ async function loadAudioWorkletModules() {
   }
 }
 
+function disconnectPlayback() {
+  playbackWorkletNode?.disconnect();
+  playbackWorkletNode = null;
+}
+
 async function initAudioWithUserInteraction() {
   try {
     console.log('Initializing audio with user interaction');
@@ -60,7 +85,7 @@ async function initAudioWithUserInteraction() {
       console.log('AudioContext resumed', { state: audioContext.state });
     }
 
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("This browser doesn't support accessing the microphone.");
     }
 
@@ -69,10 +94,7 @@ async function initAudioWithUserInteraction() {
     }
 
     // Setup Playback Worklet Node
-    if (playbackWorkletNode) {
-      playbackWorkletNode.disconnect();
-      playbackWorkletNode = null;
-    }
+    disconnectPlayback();
 
     try {
       playbackWorkletNode = new AudioWorkletNode(audioContext, 'playback-processor');
@@ -81,7 +103,6 @@ async function initAudioWithUserInteraction() {
         onErrorCallback?.('Playback processor error occurred.');
       };
       playbackWorkletNode.connect(audioContext.destination);
-      playbackNodeConnected = true;
       console.log('PlaybackProcessor node created and connected.');
     } catch (nodeError) {
       console.error('Failed to create or connect PlaybackProcessor node:', nodeError);
@@ -96,10 +117,7 @@ async function initAudioWithUserInteraction() {
     onErrorCallback?.(`Audio initialization failed: ${error.message}`);
     audioInitialized = false;
 
-    if (playbackWorkletNode) {
-      playbackWorkletNode.disconnect();
-      playbackWorkletNode = null;
-    }
+    disconnectPlayback();
     if (audioContext && audioContext.state !== 'closed') {
       await audioContext.close();
       audioContext = null;
@@ -182,17 +200,14 @@ async function ensureAudioContextResumed() {
   return audioContext.state === 'running';
 }
 
-async function startRecording(callback, intervalMs = 500, deviceId = null, targetSampleRate = 24000) {
-  console.log('Attempting to start recording', { intervalMs, deviceId, targetSampleRate });
-
-  onAudioDataCallback = callback;
-
+async function prepareRecording(generation) {
   if (!(await ensureAudioContextResumed())) {
     console.error('Cannot start recording: AudioContext not running');
     onErrorCallback?.('Cannot start recording: AudioContext is not active.');
     return false;
   }
 
+  if (generation !== recordingGeneration) return false;
   if (!audioInitialized) {
     const ok = await initAudioWithUserInteraction();
     if (!ok) {
@@ -201,9 +216,16 @@ async function startRecording(callback, intervalMs = 500, deviceId = null, targe
     }
   }
 
-  if (isRecording) {
-    return true;
-  }
+  return generation === recordingGeneration;
+}
+
+async function startRecording(callback, intervalMs = 500, deviceId = null, targetSampleRate = 24000) {
+  console.log('Attempting to start recording', { intervalMs, deviceId, targetSampleRate });
+
+  if (isRecording) return false;
+  const generation = ++recordingGeneration;
+
+  if (!(await prepareRecording(generation))) return false;
 
   try {
     const constraints = {
@@ -218,26 +240,13 @@ async function startRecording(callback, intervalMs = 500, deviceId = null, targe
       video: false
     };
 
-    mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    if (generation !== recordingGeneration) {
+      stream.getTracks().forEach(track => track.stop());
+      return false;
+    }
+    mediaStream = stream;
     console.log('Media stream obtained', { active: mediaStream.active });
-
-    // Clean up existing nodes
-    if (audioWorkletNode) {
-      audioWorkletNode.disconnect();
-      audioWorkletNode = null;
-    }
-    if (deEsserNode) {
-      deEsserNode.disconnect();
-      deEsserNode = null;
-    }
-    if (compressorNode) {
-      compressorNode.disconnect();
-      compressorNode = null;
-    }
-    if (makeupGainNode) {
-      makeupGainNode.disconnect();
-      makeupGainNode = null;
-    }
 
     // Create recorder worklet
     audioWorkletNode = new AudioWorkletNode(audioContext, 'audio-recorder-processor', {
@@ -292,8 +301,8 @@ async function startRecording(callback, intervalMs = 500, deviceId = null, targe
         }
         const base64Audio = btoa(binary);
 
-        if (onAudioDataCallback) {
-          onAudioDataCallback(base64Audio);
+        if (callback) {
+          callback(base64Audio);
         } else {
           console.warn('[WebAudio] No callback registered for audio data!');
         }
@@ -309,85 +318,56 @@ async function startRecording(callback, intervalMs = 500, deviceId = null, targe
     compressorNode.connect(audioWorkletNode);
 
     isRecording = true;
+    cancelIdleAudioSuspend();
     console.log('Recording started successfully');
     onRecordingStateCallback?.(true);
     return true;
   } catch (error) {
+    if (generation !== recordingGeneration) return false;
     console.error('Error starting recording:', error);
-    isRecording = false;
+    void stopRecording();
     onRecordingStateCallback?.(false);
     onErrorCallback?.(`Failed to start recording: ${error.message}`);
 
-    if (mediaStream) {
-      mediaStream.getTracks().forEach(track => track.stop());
-      mediaStream = null;
-    }
     return false;
   }
 }
 
 async function stopRecording() {
-  console.log(`[WebAudio] Stopping recording (processed ${audioFrameCounter} frames)`);
-  if (!isRecording) {
-    console.warn('Recording not in progress');
-    return;
-  }
-
+  ++recordingGeneration;
+  const recorder = audioWorkletNode;
+  const stream = mediaStream;
+  const nodes = [mediaStreamSource, deEsserNode, compressorNode, makeupGainNode];
+  mediaStreamSource = deEsserNode = compressorNode = makeupGainNode = null;
+  audioWorkletNode = mediaStream = null;
+  const wasRecording = isRecording;
   isRecording = false;
-
-  if (mediaStreamSource) {
-    try {
-      mediaStreamSource.disconnect();
-    } catch (e) { }
+  for (const node of nodes) {
+    try { node?.disconnect(); } catch { }
   }
+  stream?.getTracks().forEach(track => track.stop());
+  if (wasRecording) onRecordingStateCallback?.(false);
+  if (!recorder) return;
 
-  if (deEsserNode) {
-    try { deEsserNode.disconnect(); } catch (e) { }
-    deEsserNode = null;
+  // Drain only the detached recorder, even if a new capture starts immediately.
+  try {
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, 200);
+      const forward = recorder.port.onmessage;
+      recorder.port.onmessage = event => {
+        if (event.data.audioData) forward?.(event);
+        if (event.data.stopped) {
+          clearTimeout(timer);
+          resolve();
+        }
+      };
+      recorder.port.postMessage({ command: 'stop' });
+    });
+  } finally {
+    recorder.port.onmessage = null;
+    recorder.disconnect();
+    scheduleIdleAudioSuspend(500);
   }
-  if (compressorNode) {
-    try { compressorNode.disconnect(); } catch (e) { }
-    compressorNode = null;
-  }
-  if (makeupGainNode) {
-    try { makeupGainNode.disconnect(); } catch (e) { }
-    makeupGainNode = null;
-  }
-
-  if (audioWorkletNode) {
-    try {
-      const stopPromise = new Promise((resolve) => {
-        const originalHandler = audioWorkletNode.port.onmessage;
-        audioWorkletNode.port.onmessage = (event) => {
-          if (originalHandler && event.data.audioData) {
-            originalHandler(event);
-          }
-          if (event.data.stopped) {
-            resolve();
-          }
-        };
-        audioWorkletNode.port.postMessage({ command: 'stop' });
-        setTimeout(resolve, 200);
-      });
-      await stopPromise;
-      audioWorkletNode.disconnect();
-      audioWorkletNode = null;
-    } catch (e) { }
-  }
-
-  await new Promise(resolve => setTimeout(resolve, 100));
-
-  if (mediaStream) {
-    const tracks = mediaStream.getTracks();
-    tracks.forEach(track => { track.enabled = false; });
-    await new Promise(resolve => setTimeout(resolve, 150));
-    tracks.forEach(track => { try { track.stop(); } catch (e) { } });
-    mediaStream = null;
-    mediaStreamSource = null;
-  }
-
-  console.log('Recording stopped successfully');
-  onRecordingStateCallback?.(false);
 }
 
 function pcm16Base64ToFloat32(base64Audio) {
@@ -411,11 +391,14 @@ function pcm16Base64ToFloat32(base64Audio) {
 }
 
 async function playAudio(base64Audio, sampleRate = 24000) {
+  const generation = playbackGeneration;
+  cancelIdleAudioSuspend();
   if (!(await ensureAudioContextResumed())) {
     console.error('Cannot play audio: AudioContext not running');
     return false;
   }
 
+  if (generation !== playbackGeneration) return false;
   if (!playbackWorkletNode) {
     console.error('Cannot play audio: Playback worklet node not initialized');
     return false;
@@ -429,6 +412,7 @@ async function playAudio(base64Audio, sampleRate = 24000) {
 
   try {
     playbackWorkletNode.port.postMessage({ audioData: float32Audio.buffer }, [float32Audio.buffer]);
+    scheduleIdleAudioSuspend(5000);
     return true;
   } catch (error) {
     console.error('Error sending audio data to PlaybackProcessor:', error);
@@ -437,27 +421,19 @@ async function playAudio(base64Audio, sampleRate = 24000) {
 }
 
 async function stopAudioPlayback() {
-  console.log('Stopping audio playback');
+  playbackGeneration++;
 
   if (!audioContext || !playbackWorkletNode) {
     return;
   }
 
   try {
+    // Port messages are ordered. Keep the node connected for the next chunk.
     playbackWorkletNode.port.postMessage({ command: 'clear' });
-    playbackWorkletNode.disconnect();
-    playbackNodeConnected = false;
-
-    setTimeout(() => {
-      if (playbackWorkletNode && audioContext && audioContext.state === 'running') {
-        try {
-          playbackWorkletNode.connect(audioContext.destination);
-          playbackNodeConnected = true;
-        } catch (e) { }
-      }
-    }, 50);
   } catch (error) {
     console.error('Error stopping playback:', error);
+  } finally {
+    scheduleIdleAudioSuspend(200);
   }
 }
 
@@ -474,20 +450,12 @@ function cleanupAudio() {
   stopRecording();
   stopAudioPlayback();
 
-  if (playbackWorkletNode) {
-    playbackWorkletNode.disconnect();
-    playbackWorkletNode = null;
-  }
-  if (audioWorkletNode) {
-    audioWorkletNode.disconnect();
-    audioWorkletNode = null;
-  }
+  disconnectPlayback();
   if (audioContext && audioContext.state !== 'closed') {
     audioContext.close();
     audioContext = null;
   }
   audioInitialized = false;
-  playbackNodeConnected = false;
 }
 
 // Attach to window for global access
@@ -503,9 +471,4 @@ window.setOnError = setOnError;
 window.setOnRecordingState = setOnRecordingState;
 
 // Cleanup on page unload
-window.addEventListener('beforeunload', () => {
-  if (isRecording) {
-    stopRecording();
-  }
-  cleanupAudio();
-});
+window.addEventListener('beforeunload', cleanupAudio);

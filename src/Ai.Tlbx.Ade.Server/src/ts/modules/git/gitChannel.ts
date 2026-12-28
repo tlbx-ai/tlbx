@@ -160,16 +160,20 @@ function sendUnsubscribe(sessionId: string): void {
 function scheduleFallback(sessionId: string): void {
   cancelFallback(sessionId);
   const timer = window.setTimeout(() => {
-    pendingFallbacks.delete(sessionId);
     emitDiag('fallback', `REST fallback for ${sessionId.substring(0, 8)}`);
-    void runFallbackAsync(sessionId);
+    void runFallbackAsync(sessionId, () => pendingFallbacks.get(sessionId) === timer).finally(
+      () => {
+        if (pendingFallbacks.get(sessionId) === timer) pendingFallbacks.delete(sessionId);
+      },
+    );
   }, 3000);
   pendingFallbacks.set(sessionId, timer);
 }
 
-async function runFallbackAsync(sessionId: string): Promise<void> {
+async function runFallbackAsync(sessionId: string, current: () => boolean): Promise<void> {
   try {
     const response = await fetchGitRepos(sessionId);
+    if (!current()) return;
     if (response?.repos.length) {
       reposCallback?.(sessionId, response.repos);
       for (const repo of response.repos) {
@@ -184,7 +188,9 @@ async function runFallbackAsync(sessionId: string): Promise<void> {
     // Fall through to the legacy single-repo status request.
   }
 
+  if (!current()) return;
   const status = await fetchGitStatus(sessionId);
+  if (!current()) return;
   if (status) {
     emitDiag('fallback-ok', status.branch);
     statusCallback?.(sessionId, status);
@@ -193,7 +199,7 @@ async function runFallbackAsync(sessionId: string): Promise<void> {
   }
 }
 
-function cancelFallback(sessionId: string): void {
+export function cancelFallback(sessionId: string): void {
   const timer = pendingFallbacks.get(sessionId);
   if (timer !== undefined) {
     clearTimeout(timer);

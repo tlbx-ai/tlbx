@@ -22,6 +22,7 @@ public sealed class MidTermSettings
     public int DefaultCols { get; set; } = 120;
     public int DefaultRows { get; set; } = 30;
     public string DefaultWorkingDirectory { get; set; } = "";
+    public string DefaultAgentStartDir { get; set; } = "";
     public string TerminalEnvironmentVariables { get; set; } = "";
     public bool CodexYoloDefault { get; set; } = false;
     public Dictionary<string, Dictionary<string, string?>> AppServerControlProviderPreferences { get; set; } = new(StringComparer.Ordinal);
@@ -123,6 +124,9 @@ public sealed class MidTermSettings
 
     // Sidebar session filter - Shows the sidebar filter input for narrowing visible sessions
     public bool ShowSidebarSessionFilter { get; set; } = false;
+
+    // Cloud devices - Shows subscription-authenticated vendor cloud CLI devices in the sidebar
+    public bool ShowCloudDevices { get; set; } = true;
 
     // Linked worktree root - when empty, MidTerm falls back to an OS-specific managed default directory
     public string WorktreeRootDirectory { get; set; } = "";

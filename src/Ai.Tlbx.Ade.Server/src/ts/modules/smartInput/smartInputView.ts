@@ -58,7 +58,7 @@ interface CreateSmartInputDomArgs {
   onPhotoInputChange: (files: FileList) => void;
   onExpandToggleClick: (event: MouseEvent) => void;
   onEscapeClick: () => void;
-  onSendClick: () => void;
+  onSendClick: (event: MouseEvent) => void;
   onSendDoubleClick: (event: MouseEvent) => void;
   onSendPointerDown: () => void;
   onSendPointerEnd: () => void;

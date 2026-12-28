@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "tlbx-app"
-include(":app")
+include(":app", ":wear", ":watchface")

@@ -33,6 +33,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
 
     private const string CodexMode = "codex";
     private const string ClaudeAgentSdkMode = "claude-agent-sdk";
+    private const string ClaudeCloudMode = "claude-cloud";
     private const string OffMode = "off";
     private const string SyntheticMode = "synthetic";
     private const string HostModeEnvironmentVariable = "MIDTERM_APP_SERVER_CONTROL_HOST_MODE";
@@ -175,6 +176,7 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
         return _mode is SyntheticMode or CodexMode &&
             (string.Equals(profile, AiCliProfileService.CodexProfile, StringComparison.Ordinal) ||
              string.Equals(profile, AiCliProfileService.ClaudeProfile, StringComparison.Ordinal) ||
+             string.Equals(profile, AiCliProfileService.ClaudeCloudProfile, StringComparison.Ordinal) ||
                 _acpAgentCatalog.ContainsProfile(profile));
     }
 
@@ -531,11 +533,12 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
             var userProfileDirectory = AppServerControlHostEnvironmentResolver.ResolveConfiguredWindowsProfileDirectory(settings);
             var isCodex = string.Equals(profile, AiCliProfileService.CodexProfile, StringComparison.Ordinal);
             var isClaude = string.Equals(profile, AiCliProfileService.ClaudeProfile, StringComparison.Ordinal);
+            var isClaudeCloud = string.Equals(profile, AiCliProfileService.ClaudeCloudProfile, StringComparison.Ordinal);
             ResolvedAcpAgentDefinition? acpAgent = null;
             var executablePath = attachPoint is null && (isCodex || isClaude)
                 ? AiCliCommandLocator.ResolveExecutablePath(profile, session, userProfileDirectory)
                 : null;
-            if (!isCodex && !isClaude && !_acpAgentCatalog.TryResolve(profile, userProfileDirectory, out acpAgent))
+            if (!isCodex && !isClaude && !isClaudeCloud && !_acpAgentCatalog.TryResolve(profile, userProfileDirectory, out acpAgent))
             {
                 state.Status = HostRuntimeStatus.Error;
                 state.LastError = $"ACP executable for profile '{profile}' could not be resolved from the trusted catalog.";
@@ -544,6 +547,10 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
 
             executablePath ??= acpAgent?.ExecutablePath;
             var preferredProfileDirectory = AppServerControlHostEnvironmentResolver.ResolvePreferredWindowsProfileDirectory(settings, executablePath);
+            if (isClaudeCloud && string.IsNullOrWhiteSpace(preferredProfileDirectory))
+            {
+                preferredProfileDirectory = ProviderResumeCatalogService.ResolveProviderProfileDirectory(settings, AiCliProfileService.ClaudeProfile);
+            }
             BuildLaunchEnvironment(
                 settings,
                 executablePath,
@@ -648,20 +655,34 @@ public sealed partial class SessionAppServerControlHostRuntimeService : IAsyncDi
                     workingDirectory);
             }
 
+            Dictionary<string, string?> ResolveAttachEnvironmentVariables()
+            {
+                var env = acpAgent?.EnvironmentVariables is { } environment
+                    ? new Dictionary<string, string?>(environment, StringComparer.Ordinal)
+                    : new Dictionary<string, string?>(StringComparer.Ordinal);
+                if (isClaudeCloud &&
+                    _sessionLaunchExtras.TryGetValue(sessionId, out var cloudExtras) &&
+                    !string.IsNullOrWhiteSpace(cloudExtras.Agent))
+                {
+                    env["TLBX_CLOUD_ENVIRONMENT_ID"] = cloudExtras.Agent;
+                }
+
+                return env;
+            }
+
             AppServerControlAttachRuntimeRequest CreateAttach() => new()
                     {
                         SessionId = sessionId,
                         Provider = profile,
-                        RuntimeKind = isCodex ? CodexMode : isClaude ? ClaudeAgentSdkMode : acpAgent?.RuntimeKind ?? "acp-v1",
+                        RuntimeKind = isCodex ? CodexMode : isClaude ? ClaudeAgentSdkMode : isClaudeCloud ? ClaudeCloudMode : acpAgent?.RuntimeKind ?? "acp-v1",
                         WorkingDirectory = workingDirectory,
                         InstanceId = _instanceIdentity.InstanceId,
                         OwnerToken = _instanceIdentity.OwnerToken,
                         AttachPoint = attachPoint,
                         ExecutablePath = executablePath,
-                        AgentName = acpAgent?.Name,
+                        AgentName = isClaudeCloud ? "Claude Cloud" : acpAgent?.Name,
                         ExecutableArguments = ResolveExecutableArguments(),
-                        EnvironmentVariables = acpAgent?.EnvironmentVariables is { } environment
-                            ? new Dictionary<string, string?>(environment, StringComparer.Ordinal) : new(StringComparer.Ordinal),
+                        EnvironmentVariables = ResolveAttachEnvironmentVariables(),
                         AuthenticationMethodId = acpAgent?.AuthenticationMethodId,
                         JetBrainsAir = acpAgent?.JetBrainsAir == true,
                         UserProfileDirectory = preferredProfileDirectory,

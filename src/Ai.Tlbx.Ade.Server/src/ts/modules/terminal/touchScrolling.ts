@@ -52,6 +52,7 @@ interface TouchScrollState {
     touchstart: (e: TouchEvent) => void;
     touchmove: (e: TouchEvent) => void;
     touchend: (e: TouchEvent) => void;
+    blur: () => void;
     touchcancel: (e: TouchEvent) => void;
   };
   documentTouchEnd: ((e: TouchEvent) => void) | null;
@@ -98,6 +99,9 @@ export function initTouchScrolling(
     scrollAccumulator: 0,
     cellHeight: 0,
     handlers: {
+      blur: () => {
+        resetGesture(touchState);
+      },
       touchstart: (e) => {
         handleTouchStart(sessionId, e);
       },
@@ -119,6 +123,7 @@ export function initTouchScrolling(
   overlay.addEventListener('touchend', touchState.handlers.touchend, { passive: false });
   overlay.addEventListener('touchcancel', touchState.handlers.touchcancel, { passive: true });
 
+  window.addEventListener('blur', touchState.handlers.blur);
   states.set(sessionId, touchState);
 }
 
@@ -130,6 +135,7 @@ export function teardownTouchScrolling(sessionId: string): void {
   cancelKineticScroll(s);
   removeDocumentListener(s);
 
+  window.removeEventListener('blur', s.handlers.blur);
   s.overlay.removeEventListener('touchstart', s.handlers.touchstart);
   s.overlay.removeEventListener('touchmove', s.handlers.touchmove);
   s.overlay.removeEventListener('touchend', s.handlers.touchend);
@@ -149,7 +155,10 @@ function handleTouchStart(sessionId: string, e: TouchEvent): void {
   if (!s) return;
 
   // Only handle single-finger touches; multi-touch goes to gesture system
-  if (e.touches.length !== 1) return;
+  if (e.touches.length !== 1) {
+    resetGesture(s);
+    return;
+  }
 
   // Stop propagation to prevent xterm.js v6's document-level gesture system
   // from intercepting this touch and converting scroll into cursor key sequences
@@ -280,6 +289,11 @@ function handleTouchCancel(sessionId: string, e: TouchEvent): void {
   const s = states.get(sessionId);
   if (!s) return;
   e.stopPropagation();
+  resetGesture(s);
+}
+function resetGesture(s: TouchScrollState): void {
+  removeDocumentListener(s);
+  s.overlay.style.pointerEvents = '';
   cancelLongPress(s);
   cancelKineticScroll(s);
   s.mode = 'idle';
@@ -294,7 +308,7 @@ function enterSelectionMode(s: TouchScrollState, clientX: number, clientY: numbe
   s.longPressTimer = null;
 
   // Haptic feedback
-  navigator.vibrate(30);
+  if (typeof navigator.vibrate === 'function') navigator.vibrate(30);
 
   // Hide overlay so touches reach xterm for selection
   s.overlay.style.pointerEvents = 'none';

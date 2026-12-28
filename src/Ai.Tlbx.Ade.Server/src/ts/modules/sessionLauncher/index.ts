@@ -1,23 +1,21 @@
+import { LauncherRequests } from './launcherRequests';
 import { bindPickerActions, collectPickerPlaces, renderPickerPlaces } from '../filePicker';
 import { renderPickerFolders } from '../filePickerRows';
 import { bindAddressBar } from '../fileAddress';
 import { escapeHtml } from '../../utils/dom';
 import type { AgentControllerInstallation } from '../../api/types';
 import { showTextPrompt } from '../../utils/dialog';
-import { JS_BUILD_VERSION } from '../../constants';
-import { $activeSessionId, $sessionList } from '../../stores';
+import { $activeSessionId, $serverHostname, $sessionList } from '../../stores';
 import { t } from '../i18n';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
 import { getLaunchableHubMachines, refreshHubState, subscribeHubState } from '../hub/runtime';
-import type { HubMachineState } from '../hub/types';
 import type { LaunchEntry } from '../history/historyDropdown';
-import { removeHistoryEntry } from '../history/historyApi';
 import { openProviderResumePicker } from '../providerResume';
+import { bindLauncherBookmarksPane } from './launcherBookmarks';
 import {
   applyLauncherBrowserDefaults,
   commitLauncherPathForAction,
   filterLauncherDirectoryEntries,
-  resolveTuiCommandForProfile,
 } from './launcherInit';
 import {
   getCachedConversationDirs,
@@ -26,10 +24,13 @@ import {
   getCachedHomeDefaults,
   getCachedInstallations,
   getCachedTargetRoots,
+  getRememberedBookmarkOrder,
   getRememberedLauncherRecentPaths,
+  getRememberedShowCloudTargets,
   getRememberedSurfaceMode,
   invalidateCachedDirectoryListing,
   rememberLauncherRecentPath,
+  rememberShowCloudTargets,
   rememberSurfaceMode,
   setCachedConversationDirs,
   setCachedDirectoryListing,
@@ -42,7 +43,6 @@ import {
 import {
   cloneLauncherRepository,
   createLauncherFolder,
-  deletePeerHistoryEntry,
   fetchAgentControllerInstallations,
   fetchDirectories,
   fetchHomePath,
@@ -58,6 +58,7 @@ import {
 } from './launcherApi';
 import {
   buildBookmarksPaneHtml,
+  buildCloudLaunchBarHtml,
   buildLauncherModalShellHtml,
   buildProviderBarHtml,
   formatPrimaryLaunchLabel,
@@ -65,66 +66,42 @@ import {
   type LauncherRenderProviderDef,
 } from './launcherRender';
 import { createAntigravityAgentPicker } from './antigravityAgentPicker';
+import {
+  fetchOnlineCloudDevices,
+  getSidebarCloudDevices,
+  type SidebarCloudDevice,
+} from '../sidebar/cloudDevicesState';
 
-export type LauncherProvider = string;
-export type LauncherLaunchMode = 'new' | 'resume';
+import {
+  buildSessionLauncherTargets,
+  getLauncherTargetWarning,
+  getRememberedSessionLauncherProvider,
+  getSessionLauncherProviderDefinitions,
+  isProviderSupportedOnTarget,
+  LOCAL_TARGET_ID,
+  rememberSessionLauncherProvider,
+  type LauncherLaunchMode,
+  type LauncherProvider,
+  type SessionLauncherSelection,
+  type SessionLauncherTarget,
+} from './launcherTargets';
+
+export {
+  buildSessionLauncherTargets,
+  getRememberedSessionLauncherProvider,
+  getSessionLauncherProviderDefinitions,
+  hasMatchingMajorMinorVersion,
+  isProviderSupportedOnTarget,
+  rememberSessionLauncherProvider,
+  type CloudSessionLauncherTarget,
+  type HubSessionLauncherTarget,
+  type LauncherLaunchMode,
+  type LauncherProvider,
+  type LocalSessionLauncherTarget,
+  type SessionLauncherSelection,
+  type SessionLauncherTarget,
+} from './launcherTargets';
 export type { LauncherSurfaceMode };
-
-const LOCAL_TARGET_ID = 'local';
-const LAST_PROVIDER_STORAGE_KEY = 'tlbx.sessionLauncher.lastProvider';
-
-export function getRememberedSessionLauncherProvider(): LauncherProvider | null {
-  if (typeof localStorage === 'undefined') {
-    return null;
-  }
-  try {
-    return localStorage.getItem(LAST_PROVIDER_STORAGE_KEY)?.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-export function rememberSessionLauncherProvider(provider: LauncherProvider): void {
-  const normalizedProvider = provider.trim();
-  if (!normalizedProvider || typeof localStorage === 'undefined') {
-    return;
-  }
-  try {
-    localStorage.setItem(LAST_PROVIDER_STORAGE_KEY, normalizedProvider);
-  } catch {
-    // Ignore storage failures.
-  }
-}
-
-export interface LocalSessionLauncherTarget {
-  id: typeof LOCAL_TARGET_ID;
-  kind: 'local';
-}
-
-export interface HubSessionLauncherTarget {
-  id: string;
-  kind: 'hub';
-  machineId: string;
-  machineName: string;
-  baseUrl: string;
-  currentVersion: string | null;
-}
-
-export type SessionLauncherTarget = LocalSessionLauncherTarget | HubSessionLauncherTarget;
-
-export interface SessionLauncherSelection {
-  provider: LauncherProvider;
-  launchMode: LauncherLaunchMode;
-  surfaceMode?: LauncherSurfaceMode;
-  tuiCommand?: string | null;
-  workingDirectory: string | null;
-  resumeThreadId?: string | null;
-  agent?: string | null;
-  target: SessionLauncherTarget;
-  bookmarkEntry?: LaunchEntry | null;
-  bookmarkPeerNodeId?: string | null;
-  bookmarkPeerName?: string | null;
-}
 
 let activeLauncherPromise: Promise<SessionLauncherSelection | null> | null = null;
 
@@ -153,79 +130,7 @@ interface LauncherState {
   selectedProvider: LauncherProvider;
   surfaceMode: LauncherSurfaceMode;
   agentControllerInstallations: AgentControllerInstallation[];
-}
-
-export function buildSessionLauncherTargets(
-  machines: ReadonlyArray<HubMachineState>,
-  scopePeers: ReadonlyArray<ScopeBoxPeerInfo> = [],
-): SessionLauncherTarget[] {
-  const peerTargets: HubSessionLauncherTarget[] = scopePeers
-    .filter((peer) => peer.online)
-    .map((peer) => ({
-      id: `peer:${peer.nodeId}`,
-      kind: 'hub' as const,
-      machineId: peer.nodeId,
-      machineName: peer.name,
-      baseUrl: peer.linkUrl,
-      currentVersion: peer.version ?? null,
-    }));
-
-  const seenIds = new Set(peerTargets.map((target) => target.machineId));
-  const hubTargets: HubSessionLauncherTarget[] = machines
-    .filter((machine) => !seenIds.has(machine.machine.id))
-    .map((machine) => ({
-      id: `hub:${machine.machine.id}`,
-      kind: 'hub' as const,
-      machineId: machine.machine.id,
-      machineName: machine.machine.name,
-      baseUrl: machine.machine.baseUrl,
-      currentVersion: machine.currentVersion ?? null,
-    }));
-
-  return [{ id: LOCAL_TARGET_ID, kind: 'local' }, ...peerTargets, ...hubTargets];
-}
-
-export function isProviderSupportedOnTarget(
-  _provider: LauncherProvider,
-  _target: SessionLauncherTarget,
-): boolean {
-  return true;
-}
-
-function getMajorMinorVersion(version: string | null | undefined): string | null {
-  const match = version?.trim().match(/^v?(\d+)\.(\d+)/i);
-  return match ? `${match[1]}.${match[2]}` : null;
-}
-
-export function hasMatchingMajorMinorVersion(
-  localVersion: string | null | undefined,
-  remoteVersion: string | null | undefined,
-): boolean {
-  const localMajorMinor = getMajorMinorVersion(localVersion);
-  const remoteMajorMinor = getMajorMinorVersion(remoteVersion);
-  return !localMajorMinor || !remoteMajorMinor || localMajorMinor === remoteMajorMinor;
-}
-
-export function getSessionLauncherProviderDefinitions(
-  installations: ReadonlyArray<AgentControllerInstallation> = [],
-): ReadonlyArray<LauncherRenderProviderDef> {
-  return [
-    {
-      provider: 'terminal',
-      title: t('sessionLauncher.terminalTitle'),
-      description: t('sessionLauncher.terminalDescription'),
-      launchLabel: t('sessionLauncher.startTerminal'),
-      tuiCommand: null,
-    },
-    ...installations.map((installation) => ({
-      provider: installation.profile,
-      title: installation.name,
-      description: `${installation.protocol} · ${installation.command}`,
-      launchLabel: installation.name,
-      supportsResume: installation.supportsResume,
-      tuiCommand: resolveTuiCommandForProfile(installation.profile, installation.command),
-    })),
-  ];
+  cloudEnvDraft: string;
 }
 
 function resolveOpeningPresetPath(): string | null {
@@ -238,17 +143,6 @@ function resolveOpeningPresetPath(): string | null {
   }
   const recent = getRememberedLauncherRecentPaths();
   return recent[0] ?? null;
-}
-
-function getLauncherTargetWarning(target: SessionLauncherTarget): string | null {
-  if (target.kind !== 'hub') {
-    return null;
-  }
-  const localVersion = JS_BUILD_VERSION;
-  if (!hasMatchingMajorMinorVersion(localVersion, target.currentVersion)) {
-    return `${t('sessionLauncher.remoteVersionWarning')} (${target.currentVersion ?? '?'} vs ${localVersion})`;
-  }
-  return null;
 }
 
 export async function openSessionLauncher(
@@ -271,24 +165,40 @@ async function openSessionLauncherInternal(
   preset?: string,
   peerId?: string,
 ): Promise<SessionLauncherSelection | null> {
-  const initialPeers = peerId ? await fetchScopeBoxPeers() : [];
-  if (peerId && !initialPeers.some((peer) => peer.nodeId === peerId))
+  const isInitialCloud = Boolean(peerId?.startsWith('cloud:'));
+  const isInitialRemotePeer = Boolean(peerId && !isInitialCloud);
+  const initialPeers = isInitialRemotePeer ? await fetchScopeBoxPeers() : [];
+  if (isInitialRemotePeer && !initialPeers.some((peer) => peer.nodeId === peerId))
     throw new Error(t('auth.connectionError'));
-  const initialId = peerId ? 'peer:' + peerId : LOCAL_TARGET_ID;
+  const cachedCloudDevices = getSidebarCloudDevices().filter(
+    (device) => device.online && device.supportsCreate,
+  );
+  const initialCloudDevices = isInitialCloud
+    ? cachedCloudDevices.some((device) => `cloud:${device.id}` === peerId)
+      ? cachedCloudDevices
+      : await fetchOnlineCloudDevices()
+    : cachedCloudDevices;
+  const initialId = isInitialCloud
+    ? (peerId ?? LOCAL_TARGET_ID)
+    : isInitialRemotePeer
+      ? `peer:${peerId}`
+      : LOCAL_TARGET_ID;
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay session-launcher-overlay';
     overlay.innerHTML = buildLauncherModalShellHtml();
 
-    const cachedInstallations = peerId ? null : getCachedInstallations();
+    const cachedInstallations = isInitialRemotePeer ? null : getCachedInstallations();
     const rememberedProvider = getRememberedSessionLauncherProvider() ?? 'terminal';
-    const openingPresetPath = preset ?? (peerId ? undefined : resolveOpeningPresetPath());
-    const cachedHome = getCachedHomeDefaults(initialId);
-    const cachedRoots = getCachedTargetRoots(initialId) ?? [];
+    const openingPresetPath =
+      preset ?? (isInitialRemotePeer ? undefined : resolveOpeningPresetPath());
+    const cacheTargetKey = isInitialCloud ? LOCAL_TARGET_ID : initialId;
+    const cachedHome = getCachedHomeDefaults(cacheTargetKey);
+    const cachedRoots = getCachedTargetRoots(cacheTargetKey) ?? [];
     const initialCandidatePath =
       openingPresetPath ?? cachedHome?.startPath ?? cachedHome?.homePath ?? '';
     const cachedInitialListing = initialCandidatePath
-      ? getCachedDirectoryListing(initialId, initialCandidatePath)
+      ? getCachedDirectoryListing(cacheTargetKey, initialCandidatePath)
       : null;
 
     const state: LauncherState = {
@@ -311,13 +221,19 @@ async function openSessionLauncherInternal(
       loadingMessage: null,
       error: null,
       requestToken: 0,
-      targets: buildSessionLauncherTargets(getLaunchableHubMachines(), initialPeers),
+      targets: buildSessionLauncherTargets(
+        getLaunchableHubMachines(),
+        initialPeers,
+        initialCloudDevices,
+      ),
       selectedTargetId: initialId,
       selectedProvider: rememberedProvider,
       surfaceMode: getRememberedSurfaceMode(rememberedProvider),
       agentControllerInstallations: cachedInstallations ?? [],
+      cloudEnvDraft: '',
     };
 
+    const requests = new LauncherRequests(state);
     function requireEl(selector: string): HTMLElement {
       const el = overlay.querySelector<HTMLElement>(selector);
       if (!el) throw new Error(`Session launcher element missing: ${selector}`);
@@ -326,6 +242,7 @@ async function openSessionLauncherInternal(
 
     const bookmarksPaneEl = requireEl('[data-role="bookmarks-pane"]');
     const targetsEl = requireEl('[data-role="targets"]');
+    const cloudToggleBtn = requireEl('[data-role="cloud-toggle"]') as HTMLButtonElement;
     const providersEl = requireEl('[data-role="providers"]');
     const agyAgentPicker = createAntigravityAgentPicker(providersEl);
     const providerHintEl = requireEl('[data-role="provider-hint"]');
@@ -390,10 +307,20 @@ async function openSessionLauncherInternal(
     }
 
     let scopeBoxPeers: ScopeBoxPeerInfo[] = initialPeers;
+    let cloudDevices: SidebarCloudDevice[] = initialCloudDevices;
+    let showCloudTargets = isInitialCloud || getRememberedShowCloudTargets();
+    let savedBookmarkOrder: string[] = getRememberedBookmarkOrder();
     const remoteBookmarksByPeer = new Map<string, LaunchEntry[]>();
 
+    function getLocalTargetLabel(): string {
+      const hostname = $serverHostname.get().trim();
+      return hostname
+        ? `${hostname} (${t('sessionLauncher.localHereSuffix')})`
+        : t('sessionLauncher.localTargetTitle');
+    }
+
     function collectAllBookmarkItems(): LauncherBookmarkItem[] {
-      const localLabel = t('sessionLauncher.localTargetTitle');
+      const localLabel = getLocalTargetLabel();
       const items: LauncherBookmarkItem[] = state.historyEntries.map((entry) => ({
         entry,
         originTargetId: LOCAL_TARGET_ID,
@@ -415,21 +342,40 @@ async function openSessionLauncherInternal(
     }
 
     function renderTargets(): void {
-      state.targets = buildSessionLauncherTargets(getLaunchableHubMachines(), scopeBoxPeers);
+      const allTargets = buildSessionLauncherTargets(
+        getLaunchableHubMachines(),
+        scopeBoxPeers,
+        cloudDevices,
+      );
+      const hasCloudTargets = allTargets.some((target) => target.kind === 'cloud');
+      cloudToggleBtn.hidden = !hasCloudTargets;
+      cloudToggleBtn.classList.toggle('active', showCloudTargets);
+      cloudToggleBtn.setAttribute('aria-checked', showCloudTargets ? 'true' : 'false');
+
+      state.targets = showCloudTargets
+        ? allTargets
+        : allTargets.filter((target) => target.kind !== 'cloud');
+
       if (!state.targets.some((target) => target.id === state.selectedTargetId)) {
+        invalidateTargetRequests();
         state.selectedTargetId = LOCAL_TARGET_ID;
+        loadInstallationsForTarget(getSelectedTarget());
+        void loadSelectedTargetBrowser(getSelectedTarget());
       }
-      const show = state.targets.length > 1;
+      const show = state.targets.length > 1 || hasCloudTargets;
       targetsEl.hidden = !show;
       if (!show) {
         targetsEl.innerHTML = '';
         return;
       }
+      const localLabel = getLocalTargetLabel();
       targetsEl.innerHTML = state.targets
         .map((target) => {
           const active = state.selectedTargetId === target.id ? ' active' : '';
-          const label =
-            target.kind === 'local' ? t('sessionLauncher.localTargetTitle') : target.machineName;
+          if (target.kind === 'cloud') {
+            return `<button type="button" class="sl-target-pill sl-target-pill-cloud${active}" data-target-id="${escapeHtml(target.id)}">${escapeHtml(target.cloudDevice.name)}<span class="sl-target-cloud-tag">${escapeHtml(target.cloudDevice.badge)}</span></button>`;
+          }
+          const label = target.kind === 'local' ? localLabel : target.machineName;
           return `<button type="button" class="sl-target-pill${active}" data-target-id="${escapeHtml(target.id)}">${escapeHtml(label)}</button>`;
         })
         .join('');
@@ -437,6 +383,34 @@ async function openSessionLauncherInternal(
 
     function renderProvidersAndFooter(): void {
       const target = getSelectedTarget();
+      if (target.kind === 'cloud') {
+        agyAgentPicker.sync({
+          provider: '',
+          surfaceMode: '',
+          workingDirectory: null,
+          peerNodeId: null,
+        });
+        const currentCloudBar = providersEl.querySelector<HTMLElement>('[data-cloud-bar-provider]');
+        if (currentCloudBar?.dataset.cloudBarProvider !== target.cloudDevice.id) {
+          providersEl.innerHTML = buildCloudLaunchBarHtml({
+            device: target.cloudDevice,
+            environmentValue: state.cloudEnvDraft,
+          });
+        }
+        providerHintEl.hidden = false;
+        const hintKey = target.cloudDevice.agentChatProfile
+          ? 'cloudDevices.chatThreadNote'
+          : 'cloudDevices.subscriptionNote';
+        providerHintEl.textContent = t(hintKey).replace('{cli}', target.cloudDevice.cliName);
+        launchBtn.disabled = state.loading;
+        launchBtn.textContent = target.cloudDevice.name;
+        resumeBtn.hidden = true;
+        const displayPath = state.currentPath || state.pathDraft;
+        footerPathEl.textContent = displayPath;
+        footerPathEl.title = displayPath;
+        return;
+      }
+
       const definitions = getSessionLauncherProviderDefinitions(state.agentControllerInstallations);
       const activeDef = getActiveProviderDef();
       const effectiveMode: LauncherSurfaceMode =
@@ -493,6 +467,7 @@ async function openSessionLauncherInternal(
       bookmarksPaneEl.innerHTML = buildBookmarksPaneHtml(
         collectAllBookmarkItems(),
         state.selectedTargetId,
+        savedBookmarkOrder,
       );
       const target = getSelectedTarget();
       const { recent } = collectPickerPlaces(state.historyEntries, state.conversationDirs);
@@ -501,7 +476,7 @@ async function openSessionLauncherInternal(
         homePath: state.homePath,
         roots: state.roots,
         currentPath: state.currentPath,
-        isLocal: target.kind === 'local',
+        isLocal: target.kind !== 'hub',
       });
     }
 
@@ -652,10 +627,11 @@ async function openSessionLauncherInternal(
 
     async function loadRoots(target: SessionLauncherTarget): Promise<void> {
       rootsController?.abort();
-      rootsController = new AbortController();
+      const controller = new AbortController();
+      rootsController = controller;
       try {
-        const entries = await fetchTargetRoots(target, rootsController.signal);
-        if (rootsController.signal.aborted || state.selectedTargetId !== target.id) return;
+        const entries = await fetchTargetRoots(target, controller.signal);
+        if (controller.signal.aborted || state.selectedTargetId !== target.id) return;
         state.roots = entries;
         setCachedTargetRoots(target.id, entries);
         renderPlaces();
@@ -668,6 +644,7 @@ async function openSessionLauncherInternal(
       target: SessionLauncherTarget,
       presetPath?: string | null,
     ): Promise<void> {
+      const revision = requests.targetRevision;
       void loadRoots(target);
       const cached = getCachedHomeDefaults(target.id);
       if (cached) {
@@ -679,7 +656,7 @@ async function openSessionLauncherInternal(
 
       try {
         const defaults = await fetchHomePath(target);
-        if (state.selectedTargetId !== target.id) return;
+        if (revision !== requests.targetRevision || state.selectedTargetId !== target.id) return;
         setCachedHomeDefaults(target.id, defaults);
         if (!cached) {
           const pathToLoad = applyLauncherBrowserDefaults(state, defaults, presetPath);
@@ -691,7 +668,7 @@ async function openSessionLauncherInternal(
           renderPlaces();
         }
       } catch (error) {
-        if (state.selectedTargetId !== target.id) return;
+        if (revision !== requests.targetRevision || state.selectedTargetId !== target.id) return;
         if (!state.currentPath) {
           state.error = error instanceof Error ? error.message : String(error);
           renderStatus();
@@ -699,8 +676,13 @@ async function openSessionLauncherInternal(
       }
     }
 
-    function close(result: SessionLauncherSelection | null): void {
+    function invalidateTargetRequests(): void {
+      requests.invalidate();
       rootsController?.abort();
+    }
+
+    function close(result: SessionLauncherSelection | null): void {
+      invalidateTargetRequests();
       clearPendingPathFollow();
       document.removeEventListener('keydown', onKeyDown);
       releaseHubStateSubscription();
@@ -733,6 +715,41 @@ async function openSessionLauncherInternal(
       resumeThreadId?: string | null;
     }): Promise<void> {
       const target = getSelectedTarget();
+      if (target.kind === 'cloud') {
+        const environmentId = state.cloudEnvDraft.trim();
+        const workingDirectory =
+          options?.overridePath?.trim() ||
+          state.currentPath.trim() ||
+          state.pathDraft.trim() ||
+          null;
+        if (workingDirectory) {
+          rememberLauncherRecentPath(workingDirectory);
+        }
+        if (target.cloudDevice.agentChatProfile) {
+          close({
+            provider: target.cloudDevice.agentChatProfile,
+            launchMode: 'new',
+            surfaceMode: 'acp',
+            workingDirectory,
+            agent: environmentId || null,
+            target: { id: LOCAL_TARGET_ID, kind: 'local' },
+          });
+          return;
+        }
+        close({
+          provider: 'terminal',
+          launchMode: 'new',
+          surfaceMode: 'tui',
+          workingDirectory,
+          target,
+          cloudLaunch: {
+            device: target.cloudDevice,
+            environmentId: environmentId || null,
+          },
+        });
+        return;
+      }
+
       const activeDef = getActiveProviderDef();
       if (!activeDef || !isProviderSupportedOnTarget(activeDef.provider, target)) {
         return;
@@ -801,38 +818,40 @@ async function openSessionLauncherInternal(
     }
 
     async function runCloneRepo(): Promise<void> {
+      const revision = requests.targetRevision;
       const parentPath = await commitCurrentPath();
-      if (!parentPath) return;
+      if (!parentPath || revision !== requests.targetRevision) return;
       const target = getSelectedTarget();
-      try {
-        const access = await fetchWritableDirectory(target, parentPath);
-        if (!access.canWrite) {
-          state.error = t('sessionLauncher.directoryNotWritable');
+      await requests.clone(
+        async (current) => {
+          const access = await fetchWritableDirectory(target, parentPath);
+          if (!current()) return;
+          if (!access.canWrite) {
+            state.error = t('sessionLauncher.directoryNotWritable');
+            renderStatus();
+            return;
+          }
+          const repositoryUrl = await showTextPrompt({
+            title: t('sessionLauncher.cloneRepoTitle'),
+            message: t('sessionLauncher.cloneRepoPrompt'),
+            placeholder: t('sessionLauncher.cloneRepoPlaceholder'),
+            confirmLabel: t('sessionLauncher.cloneRepoAction'),
+            validate: (value) => (value.trim() ? null : t('sessionLauncher.repoUrlRequired')),
+          });
+          if (!repositoryUrl || !current()) return;
+          state.loading = true;
+          state.loadingMessage = t('sessionLauncher.cloningRepo');
           renderStatus();
-          return;
-        }
-        const repositoryUrl = await showTextPrompt({
-          title: t('sessionLauncher.cloneRepoTitle'),
-          message: t('sessionLauncher.cloneRepoPrompt'),
-          placeholder: t('sessionLauncher.cloneRepoPlaceholder'),
-          confirmLabel: t('sessionLauncher.cloneRepoAction'),
-          validate: (value) => (value.trim() ? null : t('sessionLauncher.repoUrlRequired')),
-        });
-        if (!repositoryUrl) return;
-        state.loading = true;
-        state.loadingMessage = t('sessionLauncher.cloningRepo');
-        renderStatus();
-        renderProvidersAndFooter();
-        const cloned = await cloneLauncherRepository(target, access.path, repositoryUrl);
-        invalidateCachedDirectoryListing(target.id, access.path);
-        await launch({ overridePath: cloned.path });
-      } catch (error) {
-        state.loading = false;
-        state.loadingMessage = null;
-        state.error = error instanceof Error ? error.message : String(error);
-        renderStatus();
-        renderProvidersAndFooter();
-      }
+          renderProvidersAndFooter();
+          const cloned = await cloneLauncherRepository(target, access.path, repositoryUrl);
+          invalidateCachedDirectoryListing(target.id, access.path);
+          if (current()) await launch({ overridePath: cloned.path });
+        },
+        () => {
+          renderStatus();
+          renderProvidersAndFooter();
+        },
+      );
     }
 
     async function navigateBack(): Promise<boolean> {
@@ -937,6 +956,24 @@ async function openSessionLauncherInternal(
     });
 
     // Event bindings
+    providersEl.addEventListener('input', (event) => {
+      const input = event.target as HTMLInputElement | null;
+      if (!input) return;
+      if (input.dataset.cloudInput === 'environment') {
+        state.cloudEnvDraft = input.value;
+      }
+    });
+
+    providersEl.addEventListener('keydown', (event) => {
+      if (
+        event.key === 'Enter' &&
+        (event.target as HTMLElement | null)?.dataset.cloudInput !== undefined
+      ) {
+        event.preventDefault();
+        void launch();
+      }
+    });
+
     providersEl.addEventListener('click', (event) => {
       const target = event.target as HTMLElement | null;
       const modeBtn = target?.closest<HTMLElement>('[data-surface-mode]');
@@ -958,12 +995,13 @@ async function openSessionLauncherInternal(
     });
 
     function loadInstallationsForTarget(target: SessionLauncherTarget): void {
+      const current = requests.beginInstallations();
       const targetId = target.id;
       state.providersLoaded = false;
       renderProvidersAndFooter();
       void fetchAgentControllerInstallations(target)
         .then((installations) => {
-          if (state.selectedTargetId !== targetId) return;
+          if (!current() || state.selectedTargetId !== targetId) return;
           if (target.kind === 'local') {
             setCachedInstallations(installations);
           }
@@ -979,30 +1017,47 @@ async function openSessionLauncherInternal(
           renderProvidersAndFooter();
         })
         .catch(() => {
-          if (state.selectedTargetId !== targetId) return;
+          if (!current() || state.selectedTargetId !== targetId) return;
           state.providersLoaded = true;
           renderProvidersAndFooter();
         });
     }
+
+    cloudToggleBtn.addEventListener('click', () => {
+      showCloudTargets = !showCloudTargets;
+      rememberShowCloudTargets(showCloudTargets);
+      renderTargets();
+      renderProvidersAndFooter();
+    });
 
     targetsEl.addEventListener('click', (event) => {
       const targetId = (event.target as HTMLElement | null)?.closest<HTMLElement>(
         '[data-target-id]',
       )?.dataset.targetId;
       if (!targetId || state.selectedTargetId === targetId) return;
+      const previousKind = getSelectedTarget().kind;
       clearPendingPathFollow();
+      invalidateTargetRequests();
       state.selectedTargetId = targetId;
-      state.pathDirty = false;
-      state.pathEditing = false;
-      state.pathHistory = [];
-      state.currentPath = '';
-      state.pathDraft = '';
-      state.entries = [];
-      state.roots = getCachedTargetRoots(targetId) ?? [];
-      renderAll();
       const nextTarget = getSelectedTarget();
-      void loadSelectedTargetBrowser(nextTarget);
-      loadInstallationsForTarget(nextTarget);
+      const sameLocalFs = previousKind !== 'hub' && nextTarget.kind !== 'hub';
+      if (!sameLocalFs) {
+        state.pathDirty = false;
+        state.pathEditing = false;
+        state.pathHistory = [];
+        state.currentPath = '';
+        state.pathDraft = '';
+        state.entries = [];
+        state.roots =
+          getCachedTargetRoots(nextTarget.kind === 'cloud' ? LOCAL_TARGET_ID : targetId) ?? [];
+      }
+      renderAll();
+      if (!sameLocalFs) {
+        void loadSelectedTargetBrowser(nextTarget);
+      }
+      if (nextTarget.kind !== 'cloud') {
+        loadInstallationsForTarget(nextTarget);
+      }
     });
 
     pathEl.addEventListener('input', () => {
@@ -1080,55 +1135,33 @@ async function openSessionLauncherInternal(
       );
     }
 
-    bookmarksPaneEl.addEventListener('click', (event) => {
-      const target = event.target as HTMLElement | null;
-      const deleteBtn = target?.closest<HTMLElement>('[data-delete-bookmark-key]');
-      const deleteKey = deleteBtn?.dataset.deleteBookmarkKey;
-      if (deleteKey) {
-        event.stopPropagation();
-        const item = collectAllBookmarkItems().find(
-          (candidate) => `${candidate.originTargetId}:${candidate.entry.id}` === deleteKey,
-        );
-        if (!item) return;
-        const removePromise = item.peerNodeId
-          ? deletePeerHistoryEntry(item.peerNodeId, item.entry.id)
-          : removeHistoryEntry(item.entry.id);
-        void removePromise
-          .then(() => {
-            if (item.peerNodeId) {
-              const prev = remoteBookmarksByPeer.get(item.peerNodeId) ?? [];
-              remoteBookmarksByPeer.set(
-                item.peerNodeId,
-                prev.filter((entry) => entry.id !== item.entry.id),
-              );
-            } else {
-              state.historyEntries = state.historyEntries.filter(
-                (entry) => entry.id !== item.entry.id,
-              );
-              setCachedHistoryEntries(state.historyEntries);
-            }
-            renderPlaces();
-          })
-          .catch(() => {});
-        return;
-      }
-
-      const launchBtnEl = target?.closest<HTMLElement>('[data-launch-bookmark-key]');
-      const bookmarkKey = launchBtnEl?.dataset.launchBookmarkKey;
-      if (!bookmarkKey) return;
-      const item = collectAllBookmarkItems().find(
-        (candidate) => `${candidate.originTargetId}:${candidate.entry.id}` === bookmarkKey,
-      );
-      if (!item) return;
-      close({
-        provider: 'terminal',
-        launchMode: 'new',
-        workingDirectory: item.entry.workingDirectory || null,
-        target: getSelectedTarget(),
-        bookmarkEntry: item.entry,
-        bookmarkPeerNodeId: item.peerNodeId,
-        bookmarkPeerName: item.originLabel,
-      });
+    bindLauncherBookmarksPane({
+      bookmarksPaneEl,
+      collectAllBookmarkItems,
+      getLocalHistoryEntries: () => state.historyEntries,
+      setLocalHistoryEntries: (entries) => {
+        state.historyEntries = entries;
+        setCachedHistoryEntries(entries);
+      },
+      getScopeBoxPeers: () => scopeBoxPeers,
+      remoteBookmarksByPeer,
+      onOrderChanged: (orderedKeys) => {
+        savedBookmarkOrder = orderedKeys;
+      },
+      onRenderBookmarks: () => {
+        renderPlaces();
+      },
+      onLaunchBookmark: (item) => {
+        close({
+          provider: 'terminal',
+          launchMode: 'new',
+          workingDirectory: item.entry.workingDirectory || null,
+          target: getSelectedTarget(),
+          bookmarkEntry: item.entry,
+          bookmarkPeerNodeId: item.peerNodeId,
+          bookmarkPeerName: item.originLabel,
+        });
+      },
     });
 
     launchBtn.addEventListener('click', () => {
@@ -1188,19 +1221,30 @@ async function openSessionLauncherInternal(
     // Background revalidation (non-blocking)
     void loadSelectedTargetBrowser(getSelectedTarget(), openingPresetPath);
     void refreshHubState().catch(() => {});
-    void (peerId ? Promise.resolve(initialPeers) : fetchScopeBoxPeers()).then((peers) => {
-      scopeBoxPeers = peers;
+    void (isInitialRemotePeer ? Promise.resolve(initialPeers) : fetchScopeBoxPeers()).then(
+      (peers) => {
+        scopeBoxPeers = peers;
+        renderTargets();
+        for (const peer of peers) {
+          void fetchPeerHistoryEntries(peer.nodeId).then((entries) => {
+            if (entries.length > 0) {
+              remoteBookmarksByPeer.set(peer.nodeId, entries);
+              renderPlaces();
+            }
+          });
+        }
+      },
+    );
+    void fetchOnlineCloudDevices().then((devices) => {
+      cloudDevices = devices;
       renderTargets();
-      for (const peer of peers) {
-        void fetchPeerHistoryEntries(peer.nodeId).then((entries) => {
-          if (entries.length > 0) {
-            remoteBookmarksByPeer.set(peer.nodeId, entries);
-            renderPlaces();
-          }
-        });
+      if (getSelectedTarget().kind === 'cloud') {
+        renderProvidersAndFooter();
       }
     });
-    loadInstallationsForTarget(getSelectedTarget());
+    if (getSelectedTarget().kind !== 'cloud') {
+      loadInstallationsForTarget(getSelectedTarget());
+    }
 
     void fetchLauncherHistoryEntries().then((entries) => {
       if (entries.length > 0) {

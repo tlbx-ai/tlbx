@@ -383,6 +383,17 @@ public sealed partial class AndroidDeviceService : IDisposable
         }
     }
 
+    internal const int StreamBitRateBps = 4_000_000;
+    internal const int StreamSegmentSeconds = 60;
+
+    internal static string BuildScreenrecordH264Command(int screenWidth, int screenHeight)
+    {
+        var sizeArg = BuildScaledScreenrecordSizeArg(screenWidth, screenHeight);
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"screenrecord --output-format=h264 {sizeArg}--bit-rate {StreamBitRateBps} --time-limit {StreamSegmentSeconds} -");
+    }
+
     public Task StreamAndroidH264RawAsync(
         string serial,
         int screenWidth,
@@ -391,8 +402,7 @@ public sealed partial class AndroidDeviceService : IDisposable
         Func<ValueTask> onIdle,
         CancellationToken ct)
     {
-        var sizeArg = BuildScaledScreenrecordSizeArg(screenWidth, screenHeight);
-        var cmd = $"screenrecord --output-format=h264 {sizeArg}--bit-rate 1000000 --time-limit 180 -";
+        var cmd = BuildScreenrecordH264Command(screenWidth, screenHeight);
         return _adb.StreamExecAsync(serial, cmd, onChunk, ct, onIdle);
     }
 

@@ -320,6 +320,10 @@ function openProviderResumePickerInternal(
       }
 
       activeScope = nextScope;
+      entries = [];
+      activeIndex = 0;
+      applyFilter();
+      render();
       void loadEntries();
     });
 

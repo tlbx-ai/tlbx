@@ -5348,6 +5348,7 @@ export interface components {
       /** Format: int32 */
       defaultRows: number;
       defaultWorkingDirectory: string;
+      defaultAgentStartDir: string;
       terminalEnvironmentVariables: string;
       codexYoloDefault: boolean;
       codexDefaultAppServerControlModel: string;
@@ -5441,6 +5442,7 @@ export interface components {
       showBookmarks: boolean;
       allowAdHocSessionBookmarks: boolean;
       showSidebarSessionFilter: boolean;
+      showCloudDevices: boolean;
       worktreeRootDirectory: string;
       tmuxCompatibility: boolean;
       managerBarEnabled: boolean;

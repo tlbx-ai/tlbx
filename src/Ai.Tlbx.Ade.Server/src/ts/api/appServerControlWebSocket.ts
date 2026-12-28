@@ -490,11 +490,15 @@ function rejectConnectAttempt(error: Error): void {
   reject?.(error);
 }
 
+const decoders = new WeakMap<WebSocket, NativeHistoryDecoder>();
+
 function closeSupersededSocket(socket: WebSocket | null): void {
   if (!socket) {
     return;
   }
 
+  decoders.get(socket)?.dispose();
+  decoders.delete(socket);
   socket.onopen = null;
   socket.onmessage = null;
   socket.onerror = null;
@@ -558,6 +562,7 @@ async function ensureConnected(): Promise<void> {
     };
 
     const decoder = new NativeHistoryDecoder();
+    decoders.set(socket, decoder);
     let receiveChain = Promise.resolve();
     socket.binaryType = 'arraybuffer';
     socket.onmessage = (event) => {
@@ -586,6 +591,7 @@ async function ensureConnected(): Promise<void> {
     };
 
     socket.onclose = (event) => {
+      decoders.delete(socket);
       decoder.dispose();
       if (generation !== connectionGeneration || ws !== socket) {
         return;
@@ -886,19 +892,26 @@ export function openAppServerControlHistorySocket(
   if (nextHistoryWindow) {
     subscription.historyWindow = nextHistoryWindow;
   }
-  subscription.listeners.add(callbacks);
+  let openedSocket: WebSocket | null = null;
+  const listener: AppServerControlSubscriptionCallbacks = {
+    ...callbacks,
+    onOpen: () => {
+      openedSocket = ws;
+      callbacks.onOpen?.();
+    },
+  };
+  subscription.listeners.add(listener);
   subscriptions.set(sessionId, subscription);
   clearSubscribeRetry(sessionId, true);
 
-  const connectedSocket = ws?.readyState === WebSocket.OPEN ? ws : null;
   void ensureConnected()
     .then(() => {
-      if (!connectedSocket || ws !== connectedSocket) {
+      if (!ws || ws.readyState !== WebSocket.OPEN || openedSocket === ws) {
         return;
       }
 
       const current = subscriptions.get(sessionId);
-      if (!current || !current.listeners.has(callbacks)) {
+      if (!current || !current.listeners.has(listener)) {
         return;
       }
 
@@ -908,10 +921,11 @@ export function openAppServerControlHistorySocket(
         afterSequence: current.afterSequence,
         historyWindow: current.historyWindow,
       });
-      callbacks.onOpen?.();
+      listener.onOpen?.();
     })
     .catch(() => {
-      callbacks.onError?.(new Event('error'));
+      if (subscriptions.get(sessionId)?.listeners.has(listener))
+        callbacks.onError?.(new Event('error'));
     });
 
   return () => {
@@ -920,7 +934,7 @@ export function openAppServerControlHistorySocket(
       return;
     }
 
-    current.listeners.delete(callbacks);
+    current.listeners.delete(listener);
     if (current.listeners.size > 0) {
       return;
     }

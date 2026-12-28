@@ -105,6 +105,12 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     validation: 'string path, empty allowed',
     applyMode: 'new-session',
   }),
+  controlEntry('defaultAgentStartDir', 'setting-default-agent-start-dir', 'text', '', {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'string path, empty allowed',
+    applyMode: 'new-session',
+  }),
   controlEntry('worktreeRootDirectory', 'setting-worktree-root-dir', 'text', '', {
     editable: true,
     storage: 'settings.json',
@@ -449,7 +455,7 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
     validation: 'boolean',
     applyMode: 'immediate',
   }),
-  controlEntry('scrollbackLines', 'setting-scrollback', 'int', 10000, {
+  controlEntry('scrollbackLines', 'setting-scrollback', 'int', 3000, {
     editable: true,
     storage: 'settings.json',
     validation: 'integer, UI clamps to 500-10000',
@@ -612,6 +618,12 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
       applyMode: 'immediate',
     },
   ),
+  controlEntry('showCloudDevices', 'setting-show-cloud-devices', 'checkbox', true, {
+    editable: true,
+    storage: 'settings.json',
+    validation: 'boolean',
+    applyMode: 'immediate',
+  }),
   controlEntry('tmuxCompatibility', 'setting-tmux-compatibility', 'checkbox', true, {
     editable: true,
     storage: 'settings.json',

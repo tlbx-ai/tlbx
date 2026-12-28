@@ -1,20 +1,35 @@
+using System.Buffers;
 using System.Globalization;
 
 namespace Ai.Tlbx.Ade.Server.Services.Android;
 
 /// <summary>
 /// Incremental H.264 Annex-B NAL unit parser that extracts SPS/PPS parameter sets,
-/// derives the WebCodecs avc1 codec string, and emits complete keyframe (SPS+PPS+IDR)
-/// and delta-frame access units for low-latency WebSocket streaming.
+/// derives the WebCodecs avc1 codec string, assembles single- and multi-slice access units,
+/// detects mid-NAL truncation after optimistic idle flushes, and emits complete keyframe
+/// (SPS+PPS+IDR) and delta-frame packets for low-latency WebSocket streaming.
 /// </summary>
 public sealed class AnnexBNalParser
 {
+    private const int MaxBufferedBytes = 2 * 1024 * 1024;
     private byte[] _buffer = [];
     private byte[]? _sps;
     private byte[]? _pps;
     private bool _emittedKeyframe;
+    private bool _flushedSliceTail;
+    private readonly ArrayBufferWriter<byte> _pendingPicture = new();
+    private bool _hasPendingPicture;
+    private bool _pendingIsKeyFrame;
 
     public string? CodecString { get; private set; }
+
+    /// <summary>
+    /// Set to true when an optimistic <see cref="Flush"/> emitted a slice that turned out to be
+    /// truncated mid-NAL (the next chunk arrived without a start code). Delta frames are suppressed
+    /// until a clean IDR keyframe restores decoder state, and callers should restart the stream
+    /// to force an immediate IDR.
+    /// </summary>
+    public bool NeedsKeyframeResync { get; private set; }
 
     public readonly record struct FramePacket(bool IsKeyFrame, byte[] Payload);
 
@@ -22,16 +37,49 @@ public sealed class AnnexBNalParser
     {
         if (chunk.IsEmpty) return [];
 
+        if (_flushedSliceTail)
+        {
+            _flushedSliceTail = false;
+            // If the previous idle Flush() cut a NAL unit in half, the continuation bytes arrive
+            // without an Annex-B start code. Flag resync immediately so the caller forces a fresh
+            // IDR instead of letting corrupted P-frames linger on top of a broken reference frame.
+            if (GetStartCodeLength(chunk) == 0)
+            {
+                NeedsKeyframeResync = true;
+                _emittedKeyframe = false;
+                DiscardPendingPicture();
+            }
+        }
+
         var combined = new byte[_buffer.Length + chunk.Length];
-        Buffer.BlockCopy(_buffer, 0, combined, 0, _buffer.Length);
+        if (_buffer.Length > 0)
+        {
+            Buffer.BlockCopy(_buffer, 0, combined, 0, _buffer.Length);
+        }
         chunk.CopyTo(combined.AsSpan(_buffer.Length));
 
         var startPositions = FindStartCodes(combined);
-        if (startPositions.Count < 2)
+        if (startPositions.Count == 0)
         {
-            // Keep at most 2 MB buffered if no start codes arrive.
-            _buffer = combined.Length > 2 * 1024 * 1024 ? [] : combined;
+            // No start code anywhere yet: only keep bytes if the buffer already began with a
+            // valid start code (continuation of an in-flight NAL); otherwise discard orphan bytes.
+            _buffer = GetStartCodeLength(combined) > 0 && combined.Length <= MaxBufferedBytes
+                ? combined
+                : [];
             return [];
+        }
+
+        if (startPositions.Count == 1)
+        {
+            // Trim any leading orphan bytes before the single start code so Flush() always sees a
+            // clean NAL boundary at offset 0.
+            var singleStart = startPositions[0];
+            var remaining = combined.Length - singleStart;
+            _buffer = remaining > MaxBufferedBytes ? [] : combined.AsSpan(singleStart).ToArray();
+
+            var earlyPackets = new List<FramePacket>();
+            TryEmitPendingPictureFromTailHeader(_buffer, earlyPackets);
+            return earlyPackets;
         }
 
         var packets = new List<FramePacket>();
@@ -45,6 +93,7 @@ public sealed class AnnexBNalParser
 
         var tailStart = startPositions[^1];
         _buffer = combined.AsSpan(tailStart).ToArray();
+        TryEmitPendingPictureFromTailHeader(_buffer, packets);
         return packets;
     }
 
@@ -56,16 +105,28 @@ public sealed class AnnexBNalParser
     /// </summary>
     public IReadOnlyList<FramePacket> Flush()
     {
-        if (_buffer.Length < 5)
+        var packets = new List<FramePacket>(2);
+        var flushedSlice = false;
+
+        if (_buffer.Length >= 5 && GetStartCodeLength(_buffer) > 0)
         {
-            return [];
+            var headerOffset = GetStartCodeLength(_buffer);
+            var nalType = _buffer[headerOffset] & 0x1F;
+            ProcessNal(_buffer, packets);
+            if (nalType is 1 or 5)
+            {
+                flushedSlice = true;
+            }
+            if (packets.Count > 0 || _hasPendingPicture || CodecString is not null || nalType is 7 or 8 or 9 or 6)
+            {
+                _buffer = [];
+            }
         }
 
-        var packets = new List<FramePacket>(1);
-        ProcessNal(_buffer, packets);
-        if (packets.Count > 0 || CodecString is not null)
+        EmitPendingPicture(packets);
+        if (flushedSlice && packets.Count > 0)
         {
-            _buffer = [];
+            _flushedSliceTail = true;
         }
         return packets;
     }
@@ -79,6 +140,7 @@ public sealed class AnnexBNalParser
         switch (nalType)
         {
             case 7: // SPS
+                EmitPendingPicture(output);
                 _sps = nalWithStart.ToArray();
                 if (headerOffset + 3 < nalWithStart.Length)
                 {
@@ -90,29 +152,100 @@ public sealed class AnnexBNalParser
                 break;
 
             case 8: // PPS
+                EmitPendingPicture(output);
                 _pps = nalWithStart.ToArray();
                 break;
 
-            case 5: // IDR Keyframe
-                if (_sps is not null && _pps is not null)
-                {
-                    var frame = new byte[_sps.Length + _pps.Length + nalWithStart.Length];
-                    Buffer.BlockCopy(_sps, 0, frame, 0, _sps.Length);
-                    Buffer.BlockCopy(_pps, 0, frame, _sps.Length, _pps.Length);
-                    nalWithStart.CopyTo(frame.AsSpan(_sps.Length + _pps.Length));
-                    _emittedKeyframe = true;
-                    output.Add(new FramePacket(true, frame));
-                }
+            case 9: // AUD (Access Unit Delimiter)
+                EmitPendingPicture(output);
                 break;
 
-            case 1: // Non-IDR Delta frame
-                if (_emittedKeyframe)
+            case 5: // IDR Keyframe slice
+                if (_sps is null || _pps is null)
                 {
-                    output.Add(new FramePacket(false, nalWithStart.ToArray()));
+                    break;
                 }
+                if (_hasPendingPicture && (!_pendingIsKeyFrame || IsFirstSliceOfPicture(nalWithStart, headerOffset)))
+                {
+                    EmitPendingPicture(output);
+                }
+                if (!_hasPendingPicture)
+                {
+                    _pendingPicture.Write(_sps);
+                    _pendingPicture.Write(_pps);
+                    _hasPendingPicture = true;
+                    _pendingIsKeyFrame = true;
+                }
+                _pendingPicture.Write(nalWithStart);
+                NeedsKeyframeResync = false;
+                _emittedKeyframe = true;
+                break;
+
+            case 1: // Non-IDR Delta slice
+                if (!_emittedKeyframe || NeedsKeyframeResync)
+                {
+                    break;
+                }
+                if (_hasPendingPicture && (_pendingIsKeyFrame || IsFirstSliceOfPicture(nalWithStart, headerOffset)))
+                {
+                    EmitPendingPicture(output);
+                }
+                if (!_hasPendingPicture)
+                {
+                    _hasPendingPicture = true;
+                    _pendingIsKeyFrame = false;
+                }
+                _pendingPicture.Write(nalWithStart);
                 break;
         }
     }
+
+    private void TryEmitPendingPictureFromTailHeader(ReadOnlySpan<byte> tail, List<FramePacket> output)
+    {
+        if (!_hasPendingPicture) return;
+        var headerOffset = GetStartCodeLength(tail);
+        if (headerOffset <= 0 || headerOffset >= tail.Length) return;
+
+        var nalType = tail[headerOffset] & 0x1F;
+        if (nalType is 6 or 7 or 8 or 9)
+        {
+            EmitPendingPicture(output);
+            return;
+        }
+
+        if (nalType is 1 or 5 && headerOffset + 1 < tail.Length)
+        {
+            var tailIsKey = nalType == 5;
+            if (tailIsKey != _pendingIsKeyFrame || IsFirstSliceOfPicture(tail, headerOffset))
+            {
+                EmitPendingPicture(output);
+            }
+        }
+    }
+
+    private void EmitPendingPicture(List<FramePacket> output)
+    {
+        if (!_hasPendingPicture) return;
+        if (_pendingPicture.WrittenCount > 0)
+        {
+            output.Add(new FramePacket(_pendingIsKeyFrame, _pendingPicture.WrittenSpan.ToArray()));
+        }
+        DiscardPendingPicture();
+    }
+
+    private void DiscardPendingPicture()
+    {
+        _pendingPicture.ResetWrittenCount();
+        _hasPendingPicture = false;
+        _pendingIsKeyFrame = false;
+    }
+
+    /// <summary>
+    /// In an H.264 slice header, <c>first_mb_in_slice</c> is the first unsigned Exp-Golomb code
+    /// immediately following the 1-byte NAL header. <c>ue(v) == 0</c> encodes as a single leading '1' bit.
+    /// </summary>
+    private static bool IsFirstSliceOfPicture(ReadOnlySpan<byte> nalWithStart, int headerOffset) =>
+        headerOffset + 1 >= nalWithStart.Length || (nalWithStart[headerOffset + 1] & 0x80) != 0;
 
     private static List<int> FindStartCodes(byte[] data)
     {

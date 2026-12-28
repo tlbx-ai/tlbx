@@ -244,6 +244,15 @@ internal static partial class TlbxMcpApiTools
         yield return Body("mods_fetch_asset", "POST", "/api/mods/{id}/fetch-asset", "Download a remote HTTPS asset (font, image, audio, ESM library) once and host it locally inside the mod pack so the browser never makes external network calls.", AppJsonContext.Default.ModFetchAssetRequest).Path("id", "modId");
         yield return Body("mods_import_path", "POST", "/api/mods/import-path", "Install a mod pack from a local directory containing mod.json or a .tlbxmod.zip archive.", AppJsonContext.Default.ModImportPathRequest);
         yield return D("mods_delete", "DELETE", "/api/mods/{id}", "Uninstall a UI mod pack and hot-unload it from connected browsers.").Path("id", "modId");
+
+        yield return D("voice_history_list", "GET", "/api/ai/voice/history", "List active and recent Voice Assistant sessions (Gemini 4 Live and OpenAI GPT-Live) with timestamps, provider/model, message/tool/error counts, and last preview.")
+            .With(Q("limit", "integer", "20"));
+        yield return D("voice_history_get", "GET", "/api/ai/voice/history/{id}", "Read the persisted transcript, tool calls (with exact arguments and results), and errors of a Voice Assistant session. Pass sessionId:'latest' for the active or most recent voice session.")
+            .Path("id", "sessionId")
+            .With(Q("limit", "integer", "150"), Q("afterSeq", "integer", "0"));
+        yield return D("voice_recordings_list", "GET", "/api/ai/recordings", "List saved meeting and Pixel Watch audio recordings with duration, source, and transcription status.");
+        yield return D("voice_recording_get", "GET", "/api/ai/recordings/{id}", "Read metadata and full transcript of a saved audio recording.")
+            .Path("id", "recordingId");
     }
 
     private static McpApiOperation D(string name, string method, string path, string description) => new(name, method, path, description);
