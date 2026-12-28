@@ -579,6 +579,133 @@ function shouldReconcileMeasuredHistory(
   return (leading?.length ?? 0) > 0 || (trailing?.length ?? 0) > 0;
 }
 
+function commitHistoryMeasurementChanges(args: {
+  sessionId: string;
+  current: SessionAppServerControlViewState;
+  viewport: HTMLDivElement;
+  measurementChanges: readonly VirtualizerMeasuredItemChange[];
+  bucketChanged: boolean;
+  browseAnchorIndex: number | null;
+  beforeScrollTop: number;
+  scheduleHistoryRender: (sessionId: string) => void;
+}): void {
+  const {
+    sessionId,
+    current,
+    viewport,
+    measurementChanges,
+    bucketChanged,
+    browseAnchorIndex,
+    beforeScrollTop,
+    scheduleHistoryRender,
+  } = args;
+  syncPositionedHistoryRows(current);
+
+  if (current.historyPendingJumpTargetIndex != null) {
+    suppressViewportWindowSync(current);
+    alignHistoryJumpTarget(viewport, current);
+    current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
+    scheduleHistoryRender(sessionId);
+    return;
+  }
+
+  const compensationDelta = resolveScrollCompensationDelta({
+    changes: measurementChanges,
+    anchorAbsoluteIndex: browseAnchorIndex ?? undefined,
+  });
+  if (current.historyAutoScrollPinned) {
+    suppressViewportWindowSync(current);
+    syncViewportScrollPosition(viewport, viewport.scrollHeight - viewport.clientHeight);
+    current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
+  } else if (compensationDelta !== 0) {
+    suppressViewportWindowSync(current);
+    syncViewportScrollPosition(viewport, beforeScrollTop + compensationDelta);
+    current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
+    confirmHistoryReaderAnchor(current);
+  }
+
+  if (shouldReconcileMeasuredHistory(current, bucketChanged)) {
+    scheduleHistoryRender(sessionId);
+  }
+}
+
+function invalidateObservedHistoryNode(
+  state: SessionAppServerControlViewState,
+  node: HTMLElement,
+): void {
+  if (state.historyObservedNodes?.delete(node)) {
+    state.historyMeasurementObserver?.unobserve(node);
+  }
+}
+
+function resolveMeasuredHistoryRowTarget(
+  current: SessionAppServerControlViewState | undefined,
+  row: HTMLElement,
+) {
+  const viewport = current?.historyViewport;
+  const entryId = row.dataset.appServerControlEntryId;
+  if (
+    !current ||
+    !viewport ||
+    !entryId ||
+    viewport.clientHeight <= 0 ||
+    viewport.clientWidth <= 0
+  ) {
+    return null;
+  }
+  const rendered = current.historyRenderedNodes.get(entryId);
+  if (!rendered || rendered.node !== row || !row.isConnected) return null;
+  const measuredHeight =
+    typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect().height : 0;
+  if (!Number.isFinite(measuredHeight) || measuredHeight <= 0) return null;
+  return { current, viewport, entryId, rendered, measuredHeight };
+}
+
+function reconcileMeasuredHistoryRowNode(args: {
+  sessionId: string;
+  row: HTMLElement;
+  getState: (sessionId: string) => SessionAppServerControlViewState | undefined;
+  scheduleHistoryRender: (sessionId: string) => void;
+}): void {
+  const target = resolveMeasuredHistoryRowTarget(args.getState(args.sessionId), args.row);
+  if (!target) return;
+
+  const { current, viewport, entryId, rendered, measuredHeight } = target;
+  const layoutWidth = resolveHistoryLayoutWidth(viewport, current);
+  const previousWidthBucket = current.historyMeasuredWidthBucket;
+  const browseAnchorIndex = resolveMeasurementBrowseAnchorIndex(current, viewport);
+  const beforeScrollTop = viewport.scrollTop;
+  const positions = historyLayout(current, layoutWidth).orders;
+  const previousSize = resolveHistoryViewportEntryHeight(rendered.entry, current, layoutWidth);
+  const sizeChanged = recordHistoryMeasuredHeight(current, entryId, measuredHeight, layoutWidth);
+  rendered.lastMeasuredWidthBucket = current.historyMeasuredWidthBucket;
+  const bucketChanged = current.historyMeasuredWidthBucket !== previousWidthBucket;
+  if (!sizeChanged && !bucketChanged) return;
+
+  const nextSize = resolveHistoryViewportEntryHeight(rendered.entry, current, layoutWidth);
+  commitHistoryMeasurementChanges({
+    sessionId: args.sessionId,
+    current,
+    viewport,
+    measurementChanges: sizeChanged
+      ? [
+          {
+            absoluteIndex: Math.max(
+              0,
+              (positions.get(entryId) ?? Math.round(rendered.entry.order)) - 1,
+            ),
+            previousSize,
+            nextSize,
+          },
+        ]
+      : [],
+    bucketChanged,
+    browseAnchorIndex,
+    beforeScrollTop,
+    scheduleHistoryRender: args.scheduleHistoryRender,
+  });
+}
+
 export function syncHistoryMeasurementObserver(args: {
   sessionId: string;
   state: SessionAppServerControlViewState;
@@ -616,34 +743,16 @@ export function syncHistoryMeasurementObserver(args: {
       if (current.historyReaderResizeMeasurementPending) args.scheduleHistoryRender(args.sessionId);
       return;
     }
-    syncPositionedHistoryRows(current);
-
-    if (current.historyPendingJumpTargetIndex != null) {
-      suppressViewportWindowSync(current);
-      alignHistoryJumpTarget(viewport, current);
-      current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
-      args.scheduleHistoryRender(args.sessionId);
-      return;
-    }
-
-    const compensationDelta = resolveScrollCompensationDelta({
-      changes: measurementChanges,
-      anchorAbsoluteIndex: browseAnchorIndex ?? undefined,
+    commitHistoryMeasurementChanges({
+      sessionId: args.sessionId,
+      current,
+      viewport,
+      measurementChanges,
+      bucketChanged,
+      browseAnchorIndex,
+      beforeScrollTop: before,
+      scheduleHistoryRender: args.scheduleHistoryRender,
     });
-    if (current.historyAutoScrollPinned) {
-      suppressViewportWindowSync(current);
-      syncViewportScrollPosition(viewport, viewport.scrollHeight - viewport.clientHeight);
-      current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
-    } else if (compensationDelta !== 0) {
-      suppressViewportWindowSync(current);
-      syncViewportScrollPosition(viewport, before + compensationDelta);
-      current.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, current);
-      confirmHistoryReaderAnchor(current);
-    }
-
-    if (shouldReconcileMeasuredHistory(current, bucketChanged)) {
-      args.scheduleHistoryRender(args.sessionId);
-    }
   });
 
   const observed = (args.state.historyObservedNodes ??= new Set());
@@ -2041,6 +2150,22 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     if (!canvas || canvas.parentElement !== container) {
       canvas = container.ownerDocument.createElement('div');
       canvas.className = 'agent-history-canvas';
+      const handleCanvasMediaSettle = (event: Event): void => {
+        const target = event.target as HTMLElement | null;
+        if (!target || target.tagName !== 'IMG' || typeof target.closest !== 'function') return;
+        const row = target.closest<HTMLElement>('[data-app-server-control-entry-id]');
+        if (!row) return;
+        reconcileMeasuredHistoryRowNode({
+          sessionId,
+          row,
+          getState: deps.getState,
+          scheduleHistoryRender: deps.scheduleHistoryRender,
+        });
+      };
+      if (typeof (canvas as Partial<EventTarget>).addEventListener === 'function') {
+        canvas.addEventListener('load', handleCanvasMediaSettle, true);
+        canvas.addEventListener('error', handleCanvasMediaSettle, true);
+      }
       state.historyCanvas = canvas;
       canvas.style.height = `${plan.contentHeightPx}px`;
       container.replaceChildren(canvas);
@@ -2203,6 +2328,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       existing.entry = visibleEntry.entry;
       existing.cluster = visibleEntry.cluster;
       existing.lastMeasuredWidthBucket = null;
+      invalidateObservedHistoryNode(state, existing.node);
       return existing.node;
     }
 
@@ -2224,6 +2350,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       existing.entry = visibleEntry.entry;
       existing.cluster = visibleEntry.cluster;
       existing.lastMeasuredWidthBucket = null;
+      invalidateObservedHistoryNode(state, existing.node);
       return existing.node;
     }
 

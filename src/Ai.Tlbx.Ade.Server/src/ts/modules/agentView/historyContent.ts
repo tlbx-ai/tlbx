@@ -843,6 +843,17 @@ function estimateFileChangeHistoryHeight(
   return 17 + Math.max(1, fileLines) * 20 + Math.min(420, errorLines * 18);
 }
 
+function estimateHistoryImageHeight(entry: AppServerControlHistoryEntry): number {
+  const imageAttachmentCount = (entry.attachments ?? []).filter(
+    (attachment) =>
+      attachment.kind.toLowerCase() === 'image' ||
+      (attachment.mimeType ?? '').toLowerCase().startsWith('image/') ||
+      /\.(png|jpe?g|gif|bmp|webp|svg|tiff?|heic|heif|avif)$/i.test(attachment.path),
+  ).length;
+  const imageCount = Math.max(imageAttachmentCount, entry.imagePreviews?.length ?? 0);
+  return imageCount > 0 ? Math.min(380, imageCount * 160) : 0;
+}
+
 export function estimateHistoryEntryHeight(
   entry: AppServerControlHistoryEntry,
   viewportWidth = 960,
@@ -876,5 +887,5 @@ export function estimateHistoryEntryHeight(
         ? 40
         : Math.min(420, 18 * textLines);
 
-  return resolveHistoryEntryBaseHeight(entry.kind) + bodyHeight;
+  return resolveHistoryEntryBaseHeight(entry.kind) + bodyHeight + estimateHistoryImageHeight(entry);
 }

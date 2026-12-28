@@ -1297,6 +1297,11 @@ if (typeof window !== 'undefined') {
   });
 }
 
+export function areFilePathsRegistered(sessionId: string, paths: readonly string[]): boolean {
+  if (!sessionId || paths.length === 0) return true;
+  return paths.every((p) => !p || registeredSessionPaths.has(`${sessionId}\0${p}`));
+}
+
 export async function registerFilePaths(
   sessionId: string,
   paths: string[],

@@ -1177,4 +1177,199 @@ describe('navigator rendering across passive layout and hydration', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('re-observes mutated image rows and repositions following assistant output when async images settle', () => {
+    const canvasListeners = new Map<string, Array<(event: Event) => void>>();
+    const observedCalls: Array<{ action: 'observe' | 'unobserve'; target: Element }> = [];
+    class FakeResizeObserver {
+      observe(target: Element): void {
+        observedCalls.push({ action: 'observe', target });
+      }
+      unobserve(target: Element): void {
+        observedCalls.push({ action: 'unobserve', target });
+      }
+      disconnect(): void {}
+    }
+
+    let userHeight = 290;
+    const assistantHeight = 110;
+    const createdNodes = new Map<string, HTMLElement>();
+    const makeRowNode = (entryId: string): HTMLElement => {
+      const node = {
+        style: { top: '' },
+        dataset: {} as Record<string, string>,
+        isConnected: true,
+        getBoundingClientRect: () => ({
+          top: 0,
+          bottom: entryId === 'user:1' ? userHeight : assistantHeight,
+          height: entryId === 'user:1' ? userHeight : assistantHeight,
+        }),
+      } as unknown as HTMLElement;
+      createdNodes.set(entryId, node);
+      return node;
+    };
+
+    const children: Node[] = [];
+    const canvas = {
+      className: '',
+      style: { height: '' },
+      clientWidth: 1000,
+      isConnected: true,
+      parentElement: null as unknown,
+      childNodes: children,
+      get firstChild() {
+        return children[0] ?? null;
+      },
+      insertBefore(node: Node, before: Node | null) {
+        const idx = before ? children.indexOf(before) : -1;
+        if (idx >= 0) children.splice(idx, 0, node);
+        else children.push(node);
+        return node;
+      },
+      removeChild(node: Node) {
+        const idx = children.indexOf(node);
+        if (idx >= 0) children.splice(idx, 1);
+        return node;
+      },
+      addEventListener(type: string, listener: (event: Event) => void) {
+        const list = canvasListeners.get(type) ?? [];
+        list.push(listener);
+        canvasListeners.set(type, list);
+      },
+    };
+    const viewport = {
+      clientWidth: 1000,
+      clientHeight: 700,
+      scrollTop: 0,
+      scrollHeight: 700,
+      ownerDocument: {
+        createElement: () => canvas,
+      },
+      replaceChildren(node: unknown) {
+        if (node === canvas) canvas.parentElement = viewport;
+      },
+      scrollTo({ top }: { top: number }) {
+        this.scrollTop = Math.max(0, top);
+      },
+      getBoundingClientRect: () => ({ top: 0, bottom: 700, height: 700, width: 1000 }),
+    } as unknown as HTMLDivElement;
+
+    const panel = {
+      querySelector: (selector: string) =>
+        selector === '[data-agent-field="history"]' ? viewport : null,
+    } as unknown as HTMLDivElement;
+
+    const userEntry = (pending: boolean) => ({
+      id: 'user:1',
+      order: 1,
+      kind: 'user',
+      tone: 'neutral',
+      title: '',
+      body: 'prompt before image\n[Image 1]\nprompt after image',
+      meta: pending ? '' : '10:17:20 PM',
+      pending,
+      estimatedHeightPx: 140,
+      attachments: [{ kind: 'image', path: 'Q:\\tmp\\image_486.png', mimeType: 'image/png' }],
+    });
+    const assistantEntry = {
+      id: 'assistant:1',
+      order: 2,
+      kind: 'assistant',
+      tone: 'neutral',
+      title: '',
+      body: 'Codex reply',
+      meta: '10:17:25 PM',
+      pending: false,
+      estimatedHeightPx: 110,
+    };
+
+    const state = {
+      panel,
+      historyViewport: viewport,
+      historyCanvas: null,
+      historyEntries: [userEntry(true), assistantEntry],
+      historyAutoScrollPinned: true,
+      historyScrollMode: 'follow',
+      historyPendingJumpTargetIndex: null,
+      pendingHistoryPrependAnchor: null,
+      pendingHistoryLayoutAnchor: null,
+      historyReaderAnchor: null,
+      historyReaderResizeMeasurementPending: false,
+      historyRenderedNodes: new Map(),
+      historyLeadingPlaceholders: [],
+      historyTrailingPlaceholders: [],
+      historyObservedHeights: new Map(),
+      historyMeasuredHeights: new Map(),
+      historyMeasuredHeightsByBucket: new Map(),
+      historyObservedHeightsByBucket: new Map(),
+      historyObservedHeightSamplesByBucket: new Map(),
+      historyMeasuredWidthBucket: 0,
+      requestBusyIds: new Set(),
+      requestQuestionIndexById: {},
+      requestDraftAnswersById: {},
+      snapshot: {
+        sessionId: 'session',
+        historyCount: 2,
+        historyWindowStart: 0,
+        historyWindowEnd: 2,
+        session: { state: 'running', stateLabel: 'Running' },
+        currentTurn: { turnId: 't1', state: 'running', stateLabel: 'Working' },
+        quickSettings: { planMode: 'off', permissionMode: 'full-access' },
+        requests: [],
+      },
+    } as unknown as SessionAppServerControlViewState;
+
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    vi.stubGlobal('window', { getSelection: () => null });
+    vi.stubGlobal('getComputedStyle', () => ({ paddingTop: '0px', paddingBottom: '0px' }));
+
+    const render = createAgentHistoryRender({
+      getState: () => state,
+      scheduleHistoryRender: vi.fn(),
+      syncAgentViewPresentation: vi.fn(),
+      createHistoryEntry: (entry) => makeRowNode(entry.id),
+      syncHistoryEntry: () => {
+        // Simulate replacing the inline <img> with an unloaded placeholder during sync.
+        userHeight = 155;
+      },
+      createRequestActionBlock: vi.fn(),
+      pruneHistoryMarkdownCache: vi.fn(),
+      renderRuntimeStats: vi.fn(),
+    });
+
+    try {
+      // 1. Initial optimistic render with loaded image (290px).
+      render.renderHistory(panel, state.historyEntries, 'session', false);
+      const userNode = createdNodes.get('user:1')!;
+      const assistantNode = createdNodes.get('assistant:1')!;
+      expect(assistantNode.style.top).toBe('290px');
+      observedCalls.length = 0;
+
+      // 2. Canonical confirmation mutates user row in place while image momentarily collapses (155px).
+      state.historyEntries = [
+        userEntry(false) as unknown as SessionAppServerControlViewState['historyEntries'][number],
+        assistantEntry as unknown as SessionAppServerControlViewState['historyEntries'][number],
+      ];
+      render.renderHistory(panel, state.historyEntries, 'session', false);
+      // Mutated row must be unobserved and freshly re-observed so ResizeObserver resets lastReportedSize.
+      expect(observedCalls).toContainEqual({ action: 'unobserve', target: userNode });
+      expect(observedCalls).toContainEqual({ action: 'observe', target: userNode });
+      expect(assistantNode.style.top).toBe('155px');
+
+      // 3. Inline image finishes loading back to 290px -> capture-phase load event repositions assistant row.
+      userHeight = 290;
+      const fakeImg = {
+        tagName: 'IMG',
+        closest: (selector: string) =>
+          selector === '[data-app-server-control-entry-id]' ? userNode : null,
+      };
+      for (const listener of canvasListeners.get('load') ?? []) {
+        listener({ target: fakeImg } as unknown as Event);
+      }
+      expect(assistantNode.style.top).toBe('290px');
+      expect(canvas.style.height).toBe('400px');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

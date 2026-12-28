@@ -10,6 +10,11 @@
   let notifPermission = window.__tlbxAndroidNotifPerm || 'default';
   const pendingPermResolvers = [];
 
+  const HYDRATE_STYLE_CSS =
+    'html[data-tlbx-hydrating="1"] #empty-state,html[data-tlbx-hydrating="1"] #touch-controller{display:none!important}' +
+    'html[data-tlbx-hydrating="1"]:not(.tlbx-app-refreshing) body::after{content:"";position:fixed;left:50%;top:50%;width:36px;height:36px;margin:-18px 0 0 -18px;border-radius:50%;border:2px solid rgba(255,255,255,.12);border-top-color:rgba(255,255,255,.78);pointer-events:none;z-index:40;animation:tlbx-hydrate-spin .85s linear infinite}' +
+    '@keyframes tlbx-hydrate-spin{to{transform:rotate(360deg)}}';
+
   if (!main) {
     const mark = () => {
       document.documentElement.dataset.tlbxAndroid = '1';
@@ -17,8 +22,7 @@
       if (!document.getElementById('tlbx-android-hydrate-style') && document.head) {
         const s = document.createElement('style');
         s.id = 'tlbx-android-hydrate-style';
-        s.textContent =
-          'html[data-tlbx-hydrating="1"] #empty-state,html[data-tlbx-hydrating="1"] #touch-controller{display:none!important}';
+        s.textContent = HYDRATE_STYLE_CSS;
         document.head.appendChild(s);
       }
     };
@@ -833,8 +837,7 @@
       if (root.dataset.tlbxHydrating !== '1' || document.getElementById('tlbx-android-hydrate-style')) return;
       const s = document.createElement('style');
       s.id = 'tlbx-android-hydrate-style';
-      s.textContent =
-        'html[data-tlbx-hydrating="1"] #empty-state,html[data-tlbx-hydrating="1"] #touch-controller{display:none!important}';
+      s.textContent = HYDRATE_STYLE_CSS;
       (document.head || root).appendChild(s);
     };
     ensureHydrateStyle();
@@ -865,6 +868,7 @@
     const detectRenderedContent = () => {
       if (document.querySelector('.agent-history-entry')) return 'acp';
       if (document.querySelector('.xterm-rows > div')) return 'terminal';
+      if (document.querySelector('#login-overlay:not(.hidden),#settings-view:not(.hidden)')) return 'ui';
       return '';
     };
     const firstContentObserver = new MutationObserver(() => {
