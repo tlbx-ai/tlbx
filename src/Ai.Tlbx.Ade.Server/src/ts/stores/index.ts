@@ -40,6 +40,9 @@ export const $sessions = map<Record<string, Session>>({});
 /** Currently active session ID */
 export const $activeSessionId = atom<string | null>(null);
 
+/** True once the first authoritative session list snapshot has arrived from the server. */
+export const $initialStateHydrated = atom(false);
+
 /** Full-fleet operator view is covering terminal surfaces. */
 export const $operatorOpen = atom(false);
 

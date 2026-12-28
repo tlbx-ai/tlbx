@@ -63,20 +63,16 @@ internal class WearSessionDetailActivity : Activity() {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
         }
+        val side = ui.roundSideInsetPx()
         feed = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(ui.dp(14), ui.dp(24), ui.dp(14), ui.dp(10))
+            setPadding(side, ui.dp(30), side, ui.dp(10))
         }
         scroll.addView(feed, MATCH_PARENT, WRAP_CONTENT)
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
-        bottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(0xFF0A0E14.toInt())
-            setPadding(ui.dp(22), ui.dp(6), ui.dp(22), ui.dp(18))
-        }
+        bottomBar = ui.bottomActionBar()
         root.addView(bottomBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         setContentView(root)
     }
@@ -186,17 +182,23 @@ internal class WearSessionDetailActivity : Activity() {
                 }
             }
 
-            // Bottom pinned Voice Prompt Bar (Voice button instead of text input box)
+            // Bottom pinned Voice Prompt Bar (round-safe inset so buttons stay strictly inside the circle)
             bottomBar.removeAllViews()
             bottomBar.addView(
-                pillButton("🎙 ${getString(R.string.prompt_short)}", fill = accentColor) {
+                pillButton(
+                    if (isActive) "🎙" else "🎙 ${getString(R.string.prompt_short)}",
+                    fill = accentColor,
+                    sizeSp = 11.5f,
+                    hPadDp = 8,
+                    minHeightDp = 34,
+                ) {
                     startVoicePrompt()
                 },
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(4) },
             )
             if (isActive) {
                 bottomBar.addView(
-                    pillButton("■", fill = dangerBgColor, textColor = dangerColor, stroke = 0xFFFF4D4F.toInt()) {
+                    iconCircleButton("■", fill = dangerBgColor, textColor = dangerColor, stroke = 0xFFFF4D4F.toInt(), sizeDp = 34) {
                         WearPhoneClient.sendInterrupt(this@WearSessionDetailActivity, sessionId, isAcp) { ok ->
                             runOnUiThread {
                                 Toast.makeText(
@@ -207,14 +209,14 @@ internal class WearSessionDetailActivity : Activity() {
                             }
                         }
                     },
-                    LinearLayout.LayoutParams(dp(42), WRAP_CONTENT).apply { marginStart = dp(2); marginEnd = dp(2) },
+                    LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(2); marginEnd = dp(2) },
                 )
             }
             bottomBar.addView(
-                pillButton("↻", fill = elevatedColor, textColor = textPrimary, stroke = borderColor) {
+                iconCircleButton("↻", fill = elevatedColor, textColor = textPrimary, stroke = borderColor, sizeDp = 34) {
                     WearPhoneClient.requestSessionHistory(this@WearSessionDetailActivity, sessionId)
                 },
-                LinearLayout.LayoutParams(dp(42), WRAP_CONTENT).apply { marginStart = dp(2) },
+                LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(2) },
             )
         }
     }

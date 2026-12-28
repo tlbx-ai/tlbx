@@ -374,6 +374,11 @@ async function init(): Promise<void> {
   // Chrome can offer installation while translations or other startup work is
   // still loading. Capture that one-shot event before the first await.
   initPwaInstall();
+  // Run the 60ms BroadcastChannel tab-identity probe in parallel with i18n loading
+  // instead of blocking initial session WebSockets serially afterward.
+  getOrCreateClientId();
+  bindTabIdentityCollisionRecovery();
+  const tabIdentityPromise = initializeTabIdentity();
   await initI18n();
   initGlobalHistoryView(selectSession, activateNewAppServerControlSession);
   initUpdateUi();
@@ -428,9 +433,7 @@ async function init(): Promise<void> {
   bindBrowserSurfaceActivityReporting();
   initAgentView();
   initFileBrowser();
-  getOrCreateClientId(); // Ensure mt-client-id cookie exists before WS upgrade
-  bindTabIdentityCollisionRecovery();
-  await initializeTabIdentity();
+  await tabIdentityPromise;
   initWindowActivityClass();
   bindTerminalVisibilitySync();
   initMobilePiP();
@@ -503,7 +506,7 @@ async function init(): Promise<void> {
       renderHubSettings();
     });
     initDiagnosticsPanel();
-  }, 350);
+  }, 1200);
 
   let serviceWorker: ServiceWorkerContainer | undefined;
   try {

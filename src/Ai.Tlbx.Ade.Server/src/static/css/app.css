@@ -9117,7 +9117,7 @@ body.tlbx-window-inactive .ag-node-live {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 10px 8px;
+  padding: 8px 6px;
   border-right: 1px solid var(--border-color);
   background: color-mix(in srgb, var(--bg-primary) 52%, var(--bg-dialog));
   overflow-y: auto;
@@ -9126,10 +9126,10 @@ body.tlbx-window-inactive .ag-node-live {
 .sl-bookmarks-heading {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 6px 8px;
+  gap: 5px;
+  padding: 1px 6px 6px;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -9144,18 +9144,20 @@ body.tlbx-window-inactive .ag-node-live {
 .sl-bookmarks-list {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .sl-bookmark-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
   transition:
     background-color 0.12s ease,
-    border-color 0.12s ease;
+    border-color 0.12s ease,
+    opacity 0.12s ease;
 }
 
 .sl-bookmark-row:hover {
@@ -9163,10 +9165,55 @@ body.tlbx-window-inactive .ag-node-live {
   background: color-mix(in srgb, var(--text-primary) 6%, transparent);
 }
 
+.sl-bookmark-row.dragging {
+  opacity: 0.42;
+}
+
+.sl-bookmark-row.drag-over-above::before,
+.sl-bookmark-row.drag-over-below::after {
+  content: '';
+  position: absolute;
+  right: 6px;
+  left: 6px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent-blue, #60a5fa);
+  pointer-events: none;
+}
+
+.sl-bookmark-row.drag-over-above::before {
+  top: -2px;
+}
+
+.sl-bookmark-row.drag-over-below::after {
+  bottom: -2px;
+}
+
+.sl-bookmark-drag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  padding-left: 3px;
+  color: var(--text-muted);
+  opacity: 0.28;
+  cursor: grab;
+  transition: opacity 0.12s ease;
+}
+
+.sl-bookmark-row:hover .sl-bookmark-drag {
+  opacity: 0.75;
+}
+
+.sl-bookmark-row.dragging .sl-bookmark-drag {
+  cursor: grabbing;
+}
+
 .sl-bookmark-launch-btn {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 6px 8px;
+  padding: 4px 4px 4px 2px;
   border: 0;
   background: transparent;
   color: var(--text-primary);
@@ -9177,7 +9224,7 @@ body.tlbx-window-inactive .ag-node-live {
 .sl-bookmark-title-line {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -9185,21 +9232,26 @@ body.tlbx-window-inactive .ag-node-live {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
+  line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .sl-bookmark-origin {
-  flex: 0 0 auto;
-  padding: 1px 6px;
+  flex: 0 1 auto;
+  max-width: 118px;
+  overflow: hidden;
+  padding: 0 5px;
   border: 1px solid color-mix(in srgb, var(--border-color) 85%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--text-primary) 6%, transparent);
   color: var(--text-secondary);
-  font-size: 10px;
-  line-height: 1.3;
+  font-size: 9.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sl-bookmark-origin.active {
@@ -9208,32 +9260,47 @@ body.tlbx-window-inactive .ag-node-live {
   color: var(--text-primary);
 }
 
+.sl-bookmark-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 1px;
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+
 .sl-bookmark-mode {
-  margin-top: 2px;
+  flex: 0 0 auto;
   color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.sl-bookmark-sep {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  opacity: 0.6;
 }
 
 .sl-bookmark-dir {
-  margin-top: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--text-muted);
-  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .sl-bookmark-delete-btn {
   flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  margin-right: 4px;
+  width: 20px;
+  height: 20px;
+  margin-right: 3px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 4px;
   background: transparent;
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1;
   cursor: pointer;
   opacity: 0;
@@ -9273,6 +9340,77 @@ body.tlbx-window-inactive .ag-node-live {
   align-items: center;
   gap: 12px;
   min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sl-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.sl-cloud-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-dialog-muted, var(--bg-primary));
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.sl-cloud-toggle[hidden] {
+  display: none !important;
+}
+
+.sl-cloud-toggle:hover {
+  border-color: color-mix(in srgb, var(--accent-blue) 45%, var(--border-color));
+  color: var(--text-primary);
+}
+
+.sl-cloud-toggle.active {
+  border-color: color-mix(in srgb, var(--accent-blue) 55%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-blue) 16%, var(--bg-dialog-muted, var(--bg-primary)));
+  color: var(--text-primary);
+}
+
+.sl-cloud-toggle-track {
+  position: relative;
+  display: inline-block;
+  width: 24px;
+  height: 13px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 35%, transparent);
+  transition: background-color 0.14s ease;
+}
+
+.sl-cloud-toggle.active .sl-cloud-toggle-track {
+  background: var(--accent-blue, #3b82f6);
+}
+
+.sl-cloud-toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  transition: transform 0.14s ease;
+}
+
+.sl-cloud-toggle.active .sl-cloud-toggle-thumb {
+  transform: translateX(11px);
 }
 
 .sl-header h3 {
@@ -28897,7 +29035,7 @@ button.tree-expand {
   width: fit-content;
   margin: 3px 6px 3px 0;
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
   border-radius: 7px;
 }
 .rich-composer-attachment[data-uploading='true'] img {
@@ -28944,7 +29082,7 @@ button.tree-expand {
   border: 1px solid color-mix(in srgb, var(--border-color) 80%, transparent);
   border-radius: 7px;
   background: var(--bg-tertiary);
-  overflow: hidden;
+  overflow: visible;
   cursor: pointer;
 }
 
@@ -28954,25 +29092,39 @@ button.tree-expand {
 
 .agent-history-inline-image-el {
   display: block;
-  max-width: min(260px, 68vw);
-  max-height: 112px;
-  min-height: 28px;
+  max-width: min(320px, 76vw);
+  max-height: 180px;
+  min-height: 48px;
   width: auto;
   height: auto;
   object-fit: contain;
+  border-radius: 6px;
 }
 
 .agent-history-inline-image-label {
   position: absolute;
   left: 4px;
   bottom: 4px;
-  padding: 1px 5px;
+  width: max-content;
+  max-width: 180px;
+  padding: 2px 6px;
   border-radius: 4px;
-  background: rgb(0 0 0 / 78%);
+  background: rgb(0 0 0 / 82%);
   color: #fff;
   font-size: 10.5px;
   line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+  z-index: 3;
   pointer-events: none;
+}
+
+.agent-history-inline-image:hover .agent-history-inline-image-label,
+.agent-history-inline-image:focus-visible .agent-history-inline-image-label {
+  opacity: 1;
 }
 .rich-composer-attachment-preview {
   display: inline-flex;
@@ -28991,9 +29143,9 @@ button.tree-expand {
 }
 .rich-composer-attachment img {
   display: block;
-  max-width: min(260px, 68vw);
-  max-height: 112px;
-  min-height: 28px;
+  max-width: min(320px, 76vw);
+  max-height: 180px;
+  min-height: 48px;
   width: auto;
   height: auto;
   object-fit: contain;
@@ -29031,19 +29183,35 @@ button.tree-expand {
   max-width: 18ch;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .rich-composer-attachment[data-attachment-kind='image'] .rich-composer-attachment-preview span {
   position: absolute;
   bottom: 4px;
   left: 4px;
-  max-width: calc(100% - 28px);
-  padding: 1px 6px;
+  width: max-content;
+  max-width: 180px;
+  padding: 2px 6px;
   border-radius: 4px;
-  background: rgb(0 0 0 / 78%);
+  background: rgb(0 0 0 / 82%);
   color: #fff;
-  font-size: 10px;
-  line-height: 1.35;
+  font-size: 10.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+  z-index: 3;
   pointer-events: none;
+}
+.rich-composer-attachment[data-attachment-kind='image']:hover
+  .rich-composer-attachment-preview
+  span,
+.rich-composer-attachment[data-attachment-kind='image']:focus-within
+  .rich-composer-attachment-preview
+  span {
+  opacity: 1;
 }
 @media (max-width: 640px), (pointer: coarse) {
   .rich-composer-menu button {

@@ -5,13 +5,13 @@ import { bindAddressBar } from '../fileAddress';
 import { escapeHtml } from '../../utils/dom';
 import type { AgentControllerInstallation } from '../../api/types';
 import { showTextPrompt } from '../../utils/dialog';
-import { $activeSessionId, $sessionList } from '../../stores';
+import { $activeSessionId, $serverHostname, $sessionList } from '../../stores';
 import { t } from '../i18n';
 import { registerBackButtonLayer } from '../navigation/backButtonGuard';
 import { getLaunchableHubMachines, refreshHubState, subscribeHubState } from '../hub/runtime';
 import type { LaunchEntry } from '../history/historyDropdown';
-import { removeHistoryEntry } from '../history/historyApi';
 import { openProviderResumePicker } from '../providerResume';
+import { bindLauncherBookmarksPane } from './launcherBookmarks';
 import {
   applyLauncherBrowserDefaults,
   commitLauncherPathForAction,
@@ -24,10 +24,13 @@ import {
   getCachedHomeDefaults,
   getCachedInstallations,
   getCachedTargetRoots,
+  getRememberedBookmarkOrder,
   getRememberedLauncherRecentPaths,
+  getRememberedShowCloudTargets,
   getRememberedSurfaceMode,
   invalidateCachedDirectoryListing,
   rememberLauncherRecentPath,
+  rememberShowCloudTargets,
   rememberSurfaceMode,
   setCachedConversationDirs,
   setCachedDirectoryListing,
@@ -40,7 +43,6 @@ import {
 import {
   cloneLauncherRepository,
   createLauncherFolder,
-  deletePeerHistoryEntry,
   fetchAgentControllerInstallations,
   fetchDirectories,
   fetchHomePath,
@@ -240,6 +242,7 @@ async function openSessionLauncherInternal(
 
     const bookmarksPaneEl = requireEl('[data-role="bookmarks-pane"]');
     const targetsEl = requireEl('[data-role="targets"]');
+    const cloudToggleBtn = requireEl('[data-role="cloud-toggle"]') as HTMLButtonElement;
     const providersEl = requireEl('[data-role="providers"]');
     const agyAgentPicker = createAntigravityAgentPicker(providersEl);
     const providerHintEl = requireEl('[data-role="provider-hint"]');
@@ -305,10 +308,19 @@ async function openSessionLauncherInternal(
 
     let scopeBoxPeers: ScopeBoxPeerInfo[] = initialPeers;
     let cloudDevices: SidebarCloudDevice[] = initialCloudDevices;
+    let showCloudTargets = isInitialCloud || getRememberedShowCloudTargets();
+    let savedBookmarkOrder: string[] = getRememberedBookmarkOrder();
     const remoteBookmarksByPeer = new Map<string, LaunchEntry[]>();
 
+    function getLocalTargetLabel(): string {
+      const hostname = $serverHostname.get().trim();
+      return hostname
+        ? `${hostname} (${t('sessionLauncher.localHereSuffix')})`
+        : t('sessionLauncher.localTargetTitle');
+    }
+
     function collectAllBookmarkItems(): LauncherBookmarkItem[] {
-      const localLabel = t('sessionLauncher.localTargetTitle');
+      const localLabel = getLocalTargetLabel();
       const items: LauncherBookmarkItem[] = state.historyEntries.map((entry) => ({
         entry,
         originTargetId: LOCAL_TARGET_ID,
@@ -330,31 +342,40 @@ async function openSessionLauncherInternal(
     }
 
     function renderTargets(): void {
-      state.targets = buildSessionLauncherTargets(
+      const allTargets = buildSessionLauncherTargets(
         getLaunchableHubMachines(),
         scopeBoxPeers,
         cloudDevices,
       );
+      const hasCloudTargets = allTargets.some((target) => target.kind === 'cloud');
+      cloudToggleBtn.hidden = !hasCloudTargets;
+      cloudToggleBtn.classList.toggle('active', showCloudTargets);
+      cloudToggleBtn.setAttribute('aria-checked', showCloudTargets ? 'true' : 'false');
+
+      state.targets = showCloudTargets
+        ? allTargets
+        : allTargets.filter((target) => target.kind !== 'cloud');
+
       if (!state.targets.some((target) => target.id === state.selectedTargetId)) {
         invalidateTargetRequests();
         state.selectedTargetId = LOCAL_TARGET_ID;
         loadInstallationsForTarget(getSelectedTarget());
         void loadSelectedTargetBrowser(getSelectedTarget());
       }
-      const show = state.targets.length > 1;
+      const show = state.targets.length > 1 || hasCloudTargets;
       targetsEl.hidden = !show;
       if (!show) {
         targetsEl.innerHTML = '';
         return;
       }
+      const localLabel = getLocalTargetLabel();
       targetsEl.innerHTML = state.targets
         .map((target) => {
           const active = state.selectedTargetId === target.id ? ' active' : '';
           if (target.kind === 'cloud') {
             return `<button type="button" class="sl-target-pill sl-target-pill-cloud${active}" data-target-id="${escapeHtml(target.id)}">${escapeHtml(target.cloudDevice.name)}<span class="sl-target-cloud-tag">${escapeHtml(target.cloudDevice.badge)}</span></button>`;
           }
-          const label =
-            target.kind === 'local' ? t('sessionLauncher.localTargetTitle') : target.machineName;
+          const label = target.kind === 'local' ? localLabel : target.machineName;
           return `<button type="button" class="sl-target-pill${active}" data-target-id="${escapeHtml(target.id)}">${escapeHtml(label)}</button>`;
         })
         .join('');
@@ -446,6 +467,7 @@ async function openSessionLauncherInternal(
       bookmarksPaneEl.innerHTML = buildBookmarksPaneHtml(
         collectAllBookmarkItems(),
         state.selectedTargetId,
+        savedBookmarkOrder,
       );
       const target = getSelectedTarget();
       const { recent } = collectPickerPlaces(state.historyEntries, state.conversationDirs);
@@ -1001,6 +1023,13 @@ async function openSessionLauncherInternal(
         });
     }
 
+    cloudToggleBtn.addEventListener('click', () => {
+      showCloudTargets = !showCloudTargets;
+      rememberShowCloudTargets(showCloudTargets);
+      renderTargets();
+      renderProvidersAndFooter();
+    });
+
     targetsEl.addEventListener('click', (event) => {
       const targetId = (event.target as HTMLElement | null)?.closest<HTMLElement>(
         '[data-target-id]',
@@ -1106,55 +1135,33 @@ async function openSessionLauncherInternal(
       );
     }
 
-    bookmarksPaneEl.addEventListener('click', (event) => {
-      const target = event.target as HTMLElement | null;
-      const deleteBtn = target?.closest<HTMLElement>('[data-delete-bookmark-key]');
-      const deleteKey = deleteBtn?.dataset.deleteBookmarkKey;
-      if (deleteKey) {
-        event.stopPropagation();
-        const item = collectAllBookmarkItems().find(
-          (candidate) => `${candidate.originTargetId}:${candidate.entry.id}` === deleteKey,
-        );
-        if (!item) return;
-        const removePromise = item.peerNodeId
-          ? deletePeerHistoryEntry(item.peerNodeId, item.entry.id)
-          : removeHistoryEntry(item.entry.id);
-        void removePromise
-          .then(() => {
-            if (item.peerNodeId) {
-              const prev = remoteBookmarksByPeer.get(item.peerNodeId) ?? [];
-              remoteBookmarksByPeer.set(
-                item.peerNodeId,
-                prev.filter((entry) => entry.id !== item.entry.id),
-              );
-            } else {
-              state.historyEntries = state.historyEntries.filter(
-                (entry) => entry.id !== item.entry.id,
-              );
-              setCachedHistoryEntries(state.historyEntries);
-            }
-            renderPlaces();
-          })
-          .catch(() => {});
-        return;
-      }
-
-      const launchBtnEl = target?.closest<HTMLElement>('[data-launch-bookmark-key]');
-      const bookmarkKey = launchBtnEl?.dataset.launchBookmarkKey;
-      if (!bookmarkKey) return;
-      const item = collectAllBookmarkItems().find(
-        (candidate) => `${candidate.originTargetId}:${candidate.entry.id}` === bookmarkKey,
-      );
-      if (!item) return;
-      close({
-        provider: 'terminal',
-        launchMode: 'new',
-        workingDirectory: item.entry.workingDirectory || null,
-        target: getSelectedTarget(),
-        bookmarkEntry: item.entry,
-        bookmarkPeerNodeId: item.peerNodeId,
-        bookmarkPeerName: item.originLabel,
-      });
+    bindLauncherBookmarksPane({
+      bookmarksPaneEl,
+      collectAllBookmarkItems,
+      getLocalHistoryEntries: () => state.historyEntries,
+      setLocalHistoryEntries: (entries) => {
+        state.historyEntries = entries;
+        setCachedHistoryEntries(entries);
+      },
+      getScopeBoxPeers: () => scopeBoxPeers,
+      remoteBookmarksByPeer,
+      onOrderChanged: (orderedKeys) => {
+        savedBookmarkOrder = orderedKeys;
+      },
+      onRenderBookmarks: () => {
+        renderPlaces();
+      },
+      onLaunchBookmark: (item) => {
+        close({
+          provider: 'terminal',
+          launchMode: 'new',
+          workingDirectory: item.entry.workingDirectory || null,
+          target: getSelectedTarget(),
+          bookmarkEntry: item.entry,
+          bookmarkPeerNodeId: item.peerNodeId,
+          bookmarkPeerName: item.originLabel,
+        });
+      },
     });
 
     launchBtn.addEventListener('click', () => {

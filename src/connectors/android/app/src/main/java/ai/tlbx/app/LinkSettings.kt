@@ -76,6 +76,17 @@ internal class LinkSettings(private val host: MainActivity) : AppViews(host) {
                     else WearBridge.republishCached(ctx)
                     host.toast(R.string.watch_synced)
                 }, 8)
+                item(Switch(ctx).apply {
+                    setText(R.string.watch_bg_wake)
+                    textSize = 15f
+                    minHeight = dp(48)
+                    isChecked = host.store.watchBackgroundWake
+                    setOnCheckedChangeListener { _, checked ->
+                        host.store.watchBackgroundWake = checked
+                        if (!checked) HeadlessBrowserPool.shutdownHeadless(ctx)
+                    }
+                }, 4)
+                item(text(R.string.watch_bg_wake_detail, 13, secondary))
             })
             item(card().apply {
                 item(text(R.string.link_server, 18, primary, true))

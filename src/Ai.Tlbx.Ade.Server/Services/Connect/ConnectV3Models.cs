@@ -74,7 +74,8 @@ internal sealed record ConnectV3PresenceSummary(
     string? Version,
     string? Os,
     long UpdatedAt,
-    string? PqKem = null);
+    string? PqKem = null,
+    int? LocalPort = null);
 
 internal sealed record ConnectV3ResponderTranscript(
     string Kind,

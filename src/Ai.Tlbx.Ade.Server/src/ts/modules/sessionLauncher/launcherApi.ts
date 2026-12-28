@@ -206,6 +206,25 @@ export async function deletePeerHistoryEntry(peerNodeId: string, entryId: string
   }
 }
 
+export async function reorderPeerHistoryEntries(
+  peerNodeId: string,
+  orderedIds: string[],
+): Promise<boolean> {
+  try {
+    const response = await fetch(
+      `/api/connect/v3/peer-proxy/${encodeURIComponent(peerNodeId)}/api/history/reorder`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderedIds }),
+      },
+    );
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchLauncherConversationDirs(): Promise<
   Array<{ path: string; providerHint?: string | null }>
 > {

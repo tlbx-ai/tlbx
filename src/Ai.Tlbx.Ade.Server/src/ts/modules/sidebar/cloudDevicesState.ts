@@ -79,6 +79,7 @@ let failureBackoffUntil = 0;
 let pollTimer: number | null = null;
 let visibilityHandler: (() => void) | null = null;
 let initialized = false;
+let initialRefreshTimer: number | null = null;
 let refreshRevision = 0;
 let onChangeCallback: (() => void) | null = null;
 
@@ -255,11 +256,30 @@ export function initSidebarCloudDevices(onChange: () => void): void {
     };
     document.addEventListener('visibilitychange', visibilityHandler);
   }
-  void refreshSidebarCloudDevices();
+  // Defer initial cloud device discovery briefly so cold-start session and
+  // agent-history requests never queue behind 5-8s cloud CLI probes.
+  if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+    if (initialRefreshTimer !== null) window.clearTimeout(initialRefreshTimer);
+    initialRefreshTimer = window.setTimeout(() => {
+      initialRefreshTimer = null;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void refreshSidebarCloudDevices();
+    }, 2000);
+  } else {
+    void refreshSidebarCloudDevices();
+  }
   syncPollTimer();
 }
 
 export function resetSidebarCloudDevicesForTests(): void {
+  if (
+    initialRefreshTimer !== null &&
+    typeof window !== 'undefined' &&
+    typeof window.clearTimeout === 'function'
+  ) {
+    window.clearTimeout(initialRefreshTimer);
+    initialRefreshTimer = null;
+  }
   if (pollTimer !== null) {
     window.clearInterval(pollTimer);
     pollTimer = null;

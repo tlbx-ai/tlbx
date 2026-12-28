@@ -120,11 +120,12 @@ internal class WearRecorderActivity : Activity() {
                 handler.postDelayed(tickRunnable, 500L)
 
                 content.addItem(
-                    pillButton("⏹ ${getString(R.string.rec_stop_save_btn)}", fill = 0xFF1F5D2B.toInt()) {
+                    pillButton("⏹ ${getString(R.string.rec_stop_save_btn)}", fill = 0xFF1F5D2B.toInt(), sizeSp = 12f, hPadDp = 10) {
                         WearMeetingRecorderService.stopAndSave(this@WearRecorderActivity)
                         Toast.makeText(this@WearRecorderActivity, R.string.rec_saved_syncing, Toast.LENGTH_SHORT).show()
                     },
-                    topDp = 10,
+                    topDp = 8,
+                    sideInsetDp = 8,
                 )
 
                 val row = LinearLayout(this@WearRecorderActivity).apply {
@@ -136,6 +137,9 @@ internal class WearRecorderActivity : Activity() {
                         fill = elevatedColor,
                         textColor = textPrimary,
                         stroke = borderColor,
+                        sizeSp = 11f,
+                        hPadDp = 6,
+                        minHeightDp = 34,
                     ) {
                         if (state.paused) WearMeetingRecorderService.resume(this@WearRecorderActivity)
                         else WearMeetingRecorderService.pause(this@WearRecorderActivity)
@@ -143,18 +147,26 @@ internal class WearRecorderActivity : Activity() {
                     LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(4) },
                 )
                 row.addView(
-                    pillButton(getString(R.string.rec_discard_btn), fill = dangerBgColor, textColor = dangerColor) {
+                    pillButton(
+                        getString(R.string.rec_discard_btn),
+                        fill = dangerBgColor,
+                        textColor = dangerColor,
+                        sizeSp = 11f,
+                        hPadDp = 6,
+                        minHeightDp = 34,
+                    ) {
                         WearMeetingRecorderService.discard(this@WearRecorderActivity)
                     },
                     LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(4) },
                 )
-                content.addItem(row, topDp = 8)
+                content.addItem(row, topDp = 8, sideInsetDp = 14)
             } else {
                 content.addItem(
-                    pillButton("⏺ ${getString(R.string.rec_start_btn)}", fill = 0xFFC92A2A.toInt()) {
+                    pillButton("⏺ ${getString(R.string.rec_start_btn)}", fill = 0xFFC92A2A.toInt(), sizeSp = 12f, hPadDp = 10) {
                         ensureMicAndStart()
                     },
                     topDp = 10,
+                    sideInsetDp = 10,
                 )
             }
 

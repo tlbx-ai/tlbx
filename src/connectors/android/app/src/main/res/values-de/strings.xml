@@ -96,4 +96,9 @@
     <string name="watch_disconnected">Keine gekoppelte Wear-OS-Uhr erkannt.</string>
     <string name="watch_sync_now">Watch jetzt synchronisieren</string>
     <string name="watch_synced">Watch-Status synchronisiert</string>
+    <string name="watch_bg_wake">Im Hintergrund für Watch aufwecken</string>
+    <string name="watch_bg_wake_detail">Verbindet im Hintergrund ohne Display, wenn die Pixel Watch Voice, Instant-Session oder Sync auslöst, und übergibt nahtlos beim Öffnen der App.</string>
+    <string name="watch_bg_channel">Pixel Watch Hintergrundverbindung</string>
+    <string name="watch_bg_notif_title">tlbx Watch-Verbindung</string>
+    <string name="watch_bg_notif_text">Verarbeitet Pixel-Watch-Anfrage im Hintergrund</string>
 </resources>

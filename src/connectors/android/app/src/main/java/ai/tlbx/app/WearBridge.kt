@@ -9,13 +9,15 @@ import com.google.android.gms.wearable.Wearable
 import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Bridges live tlbx workspace state from the phone WebView to a paired Wear OS watch
- * over the Wearable Data Layer, and dispatches incoming watch commands back into LinkBridge.
+ * Bridges live tlbx workspace state from the phone WebView (foreground MainActivity OR
+ * on-demand headless WearHeadlessBridgeService) to a paired Wear OS watch over the
+ * Wearable Data Layer, and dispatches incoming watch commands back into LinkBridge.
  */
 internal object WearBridge {
     const val PATH_STATE = "/tlbx/state"
@@ -39,15 +41,18 @@ internal object WearBridge {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val workspaceWaiters = CopyOnWriteArrayList<CountDownLatch>()
+    private val pendingCommands = ConcurrentLinkedQueue<Pair<String, String>>()
     @Volatile
     private var activeHost: WeakReference<MainActivity>? = null
-    private var pendingCommand: Pair<String, String>? = null
+    @Volatile
+    private var headlessBrowser: LinkBrowser? = null
     @Volatile
     private var lastSentFingerprint: String? = null
 
     fun attach(activity: MainActivity) {
         activeHost = WeakReference(activity)
-        flushPending(activity)
+        headlessBrowser = null
+        flushPending(activity.browser)
     }
 
     fun detach(activity: MainActivity) {
@@ -55,6 +60,32 @@ internal object WearBridge {
             activeHost = null
         }
     }
+
+    fun attachHeadless(browser: LinkBrowser) {
+        headlessBrowser = browser
+        if (browser.bridge.workspaceReady) {
+            flushPending(browser)
+        }
+    }
+
+    fun detachHeadless(browser: LinkBrowser) {
+        if (headlessBrowser === browser) {
+            headlessBrowser = null
+        }
+    }
+
+    fun currentActiveBrowser(): LinkBrowser? {
+        val host = activeHost?.get()?.takeIf { !it.isDestroyed && !it.isFinishing }
+        if (host != null) return host.browser
+        return headlessBrowser
+    }
+
+    fun currentReadyBrowser(): LinkBrowser? {
+        val browser = currentActiveBrowser() ?: return null
+        return if (browser.bridge.workspaceReady) browser else null
+    }
+
+    fun isWorkspaceReady(): Boolean = currentReadyBrowser() != null
 
     fun publishWorkspaceState(context: Context, state: JSONObject) {
         val app = context.applicationContext
@@ -152,12 +183,14 @@ internal object WearBridge {
     private fun publishRaw(appContext: Context, json: String, urgent: Boolean = false) {
         appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_LAST_JSON, json).apply()
-        runCatching {
+        try {
             val put = PutDataMapRequest.create(PATH_STATE).apply {
                 dataMap.putString("json", json)
             }.asPutDataRequest()
             if (urgent) put.setUrgent()
             Wearable.getDataClient(appContext).putDataItem(put)
+        } catch (_: Throwable) {
+            // ignore DataClient failure
         }
     }
 
@@ -169,75 +202,75 @@ internal object WearBridge {
         mainHandler.post(block)
     }
 
-    fun currentReadyHost(): MainActivity? {
-        val host = activeHost?.get()?.takeIf { !it.isDestroyed && !it.isFinishing } ?: return null
-        return if (host.bridge.workspaceReady) host else null
-    }
-
-    fun isWorkspaceReady(): Boolean = currentReadyHost() != null
-
-    fun awaitWorkspaceHost(context: Context, timeoutMs: Long): MainActivity? {
-        currentReadyHost()?.let { host ->
-            postToMain { host.ensureWebViewRunningForWatch() }
-            return host
+    fun awaitWorkspaceBrowser(context: Context, timeoutMs: Long): LinkBrowser? {
+        val app = context.applicationContext
+        currentReadyBrowser()?.let { browser ->
+            postToMain {
+                browser.host?.ensureWebViewRunningForWatch() ?: run {
+                    browser.onResume()
+                    browser.resumeTimers()
+                }
+            }
+            HeadlessBrowserPool.touchActivity(app)
+            return browser
         }
         val latch = CountDownLatch(1)
         workspaceWaiters.add(latch)
         try {
-            currentReadyHost()?.let { host ->
-                postToMain { host.ensureWebViewRunningForWatch() }
-                return host
+            currentReadyBrowser()?.let { browser ->
+                postToMain { browser.host?.ensureWebViewRunningForWatch() }
+                return browser
             }
-            postToMain {
-                val existing = activeHost?.get()?.takeIf { !it.isDestroyed && !it.isFinishing }
-                if (existing != null) {
-                    existing.ensureWebViewRunningForWatch()
-                } else {
-                    launchHost(context, "", "")
-                }
-            }
+            HeadlessBrowserPool.wakeForWatch(app)
             latch.await(timeoutMs, TimeUnit.MILLISECONDS)
-            return currentReadyHost()?.also { host ->
-                postToMain { host.ensureWebViewRunningForWatch() }
+            return currentReadyBrowser()?.also { browser ->
+                postToMain {
+                    browser.host?.ensureWebViewRunningForWatch() ?: run {
+                        browser.onResume()
+                        browser.resumeTimers()
+                    }
+                }
+                HeadlessBrowserPool.touchActivity(app)
             }
         } finally {
             workspaceWaiters.remove(latch)
         }
     }
 
-    fun startWatchVoice(host: MainActivity, voice: String) {
+    fun onHeadlessLoadFailed() {
+        for (latch in workspaceWaiters) latch.countDown()
+    }
+
+    fun startWatchVoice(browser: LinkBrowser, voice: String) {
         postToMain {
-            if (!host.isDestroyed && !host.isFinishing) {
-                host.ensureWebViewRunningForWatch()
-                host.bridge.watchVoiceStart(voice)
+            browser.host?.ensureWebViewRunningForWatch() ?: run {
+                browser.onResume()
+                browser.resumeTimers()
             }
+            browser.bridge.watchVoiceStart(voice)
         }
     }
 
     fun sendWatchVoiceAudio(base64Pcm: String) {
-        val host = currentReadyHost() ?: return
+        val browser = currentReadyBrowser() ?: return
         postToMain {
-            if (!host.isDestroyed && !host.isFinishing) {
-                host.bridge.watchVoiceAudio(base64Pcm)
-            }
+            browser.host?.ensureWebViewRunningForWatch()
+            browser.bridge.watchVoiceAudio(base64Pcm)
         }
     }
 
     fun confirmWatchVoiceTool(requestId: String, approved: Boolean) {
-        val host = currentReadyHost() ?: return
+        val browser = currentReadyBrowser() ?: return
         postToMain {
-            if (!host.isDestroyed && !host.isFinishing) {
-                host.bridge.watchVoiceConfirm(requestId, approved)
-            }
+            browser.host?.ensureWebViewRunningForWatch()
+            browser.bridge.watchVoiceConfirm(requestId, approved)
         }
     }
 
     fun stopWatchVoice() {
-        val host = currentReadyHost() ?: return
+        val browser = currentReadyBrowser() ?: return
         postToMain {
-            if (!host.isDestroyed && !host.isFinishing) {
-                host.bridge.watchVoiceStop()
-            }
+            browser.bridge.watchVoiceStop()
         }
     }
 
@@ -245,50 +278,76 @@ internal object WearBridge {
         val app = context.applicationContext
         val bytes = payload.toByteArray(Charsets.UTF_8)
         if (!nodeId.isNullOrBlank()) {
-            runCatching { Wearable.getMessageClient(app).sendMessage(nodeId, path, bytes) }
+            try {
+                Wearable.getMessageClient(app).sendMessage(nodeId, path, bytes)
+            } catch (_: Throwable) {
+                // ignore
+            }
             return
         }
-        runCatching {
+        try {
             Wearable.getNodeClient(app).connectedNodes.addOnSuccessListener { nodes ->
                 val target = nodes.firstOrNull { it.isNearby } ?: nodes.firstOrNull() ?: return@addOnSuccessListener
-                runCatching { Wearable.getMessageClient(app).sendMessage(target.id, path, bytes) }
+                try {
+                    Wearable.getMessageClient(app).sendMessage(target.id, path, bytes)
+                } catch (_: Throwable) {
+                    // ignore
+                }
             }
+        } catch (_: Throwable) {
+            // ignore
         }
     }
 
     fun handleWatchCommand(context: Context, path: String, payload: String) {
+        val app = context.applicationContext
         mainHandler.post {
-            val host = activeHost?.get()?.takeIf { !it.isDestroyed && !it.isFinishing }
             if (path == PATH_CMD_OPEN_PHONE) {
-                launchHost(context, path, payload)
+                launchHost(app, path, payload)
                 return@post
             }
-            if (host != null && host.bridge.workspaceReady) {
-                host.ensureWebViewRunningForWatch()
-                executeOnHost(host, path, payload)
+            val ready = currentReadyBrowser()
+            if (ready != null) {
+                ready.host?.ensureWebViewRunningForWatch() ?: run {
+                    ready.onResume()
+                    ready.resumeTimers()
+                }
+                HeadlessBrowserPool.touchActivity(app)
+                executeOnBrowser(ready, path, payload)
             } else {
-                pendingCommand = path to payload
-                if (path == PATH_CMD_APPROVAL || path == PATH_CMD_SEND_PROMPT || path == PATH_CMD_INSTANT_SESSION || path == PATH_CMD_INTERRUPT) {
-                    launchHost(context, path, payload)
-                } else if (host != null) {
-                    host.ensureWebViewRunningForWatch()
-                    host.bridge.watchRefresh()
-                    republishCached(context)
+                // Keep queue bounded while waiting for headless WebView connection.
+                while (pendingCommands.size >= 8) pendingCommands.poll()
+                pendingCommands.offer(path to payload)
+                val existing = currentActiveBrowser()
+                if (existing != null) {
+                    existing.host?.ensureWebViewRunningForWatch() ?: run {
+                        existing.onResume()
+                        existing.resumeTimers()
+                    }
+                    HeadlessBrowserPool.touchActivity(app)
                 } else {
-                    republishCached(context)
+                    HeadlessBrowserPool.wakeForWatch(app)
+                }
+                if (path == PATH_CMD_REFRESH) {
+                    republishCached(app)
                 }
             }
         }
     }
 
-    fun onWorkspaceConnected(host: MainActivity) {
+    fun onWorkspaceConnected(context: Context, browser: LinkBrowser) {
+        val app = context.applicationContext
         for (latch in workspaceWaiters) latch.countDown()
-        flushPending(host)
-        SleepSync.refreshAsync(host.applicationContext, force = true) { minutes ->
-            updateSleepMinutes(host.applicationContext, minutes)
+        flushPending(browser)
+        SleepSync.refreshAsync(app, force = true) { minutes ->
+            updateSleepMinutes(app, minutes)
         }
-        host.bridge.watchRefresh()
-        PhoneRecordingUploader.uploadPendingAsync(host.applicationContext)
+        // On foreground phone launches, let link.js trigger the first watch sync right after
+        // the active session renders so watch background fetches never compete with cold start.
+        if (browser.host == null) {
+            browser.bridge.watchRefresh()
+        }
+        PhoneRecordingUploader.uploadPendingAsync(app)
     }
 
     fun onWorkspaceDisconnected(context: Context) {
@@ -302,43 +361,45 @@ internal object WearBridge {
         val payload = intent?.getStringExtra(EXTRA_WATCH_PAYLOAD).orEmpty()
         intent?.removeExtra(EXTRA_WATCH_CMD)
         intent?.removeExtra(EXTRA_WATCH_PAYLOAD)
-        pendingCommand = cmd to payload
-        flushPending(host)
+        pendingCommands.offer(cmd to payload)
+        flushPending(host.browser)
     }
 
-    private fun flushPending(host: MainActivity) {
-        val next = pendingCommand ?: return
-        if (!host.bridge.workspaceReady) return
-        pendingCommand = null
-        executeOnHost(host, next.first, next.second)
+    private fun flushPending(browser: LinkBrowser) {
+        if (!browser.bridge.workspaceReady) return
+        while (true) {
+            val next = pendingCommands.poll() ?: break
+            executeOnBrowser(browser, next.first, next.second)
+        }
     }
 
-    private fun executeOnHost(host: MainActivity, path: String, payload: String) {
+    private fun executeOnBrowser(browser: LinkBrowser, path: String, payload: String) {
+        val bridge = browser.bridge
         when (path) {
-            PATH_CMD_REFRESH -> host.bridge.watchRefresh()
+            PATH_CMD_REFRESH -> bridge.watchRefresh()
             PATH_CMD_APPROVAL -> {
                 val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
-                host.bridge.decideApproval(json)
+                bridge.decideApproval(json)
             }
             PATH_CMD_SEND_PROMPT -> {
                 val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
-                host.bridge.sendPrompt(json.optString("sessionId"), json.optString("text"))
+                bridge.sendPrompt(json.optString("sessionId"), json.optString("text"))
             }
             PATH_CMD_INSTANT_SESSION -> {
                 val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
-                host.bridge.createInstantSession(json.optString("text"))
+                bridge.createInstantSession(json.optString("text"))
             }
             PATH_CMD_CTRL_C -> {
                 val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
-                host.bridge.sendCtrlC(json.optString("sessionId"))
+                bridge.sendCtrlC(json.optString("sessionId"))
             }
             PATH_CMD_INTERRUPT -> {
                 val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
-                host.bridge.sendInterrupt(json.optString("sessionId"), json.optBoolean("isAcp", true))
+                bridge.sendInterrupt(json.optString("sessionId"), json.optBoolean("isAcp", true))
             }
             PATH_CMD_SESSION_HISTORY -> {
                 val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
-                host.bridge.requestSessionHistory(json.optString("sessionId"))
+                bridge.requestSessionHistory(json.optString("sessionId"))
             }
         }
     }
@@ -349,17 +410,23 @@ internal object WearBridge {
             putExtra(EXTRA_WATCH_CMD, cmd)
             putExtra(EXTRA_WATCH_PAYLOAD, payload)
         }
-        runCatching { context.applicationContext.startActivity(launch) }
+        try {
+            context.applicationContext.startActivity(launch)
+        } catch (_: Throwable) {
+            // ignore BAL restriction when explicitly opening phone UI from background
+        }
     }
 
     fun queryConnectedWatch(context: Context, onResult: (String?) -> Unit) {
-        runCatching {
+        try {
             Wearable.getNodeClient(context.applicationContext).connectedNodes
                 .addOnSuccessListener { nodes ->
                     val watch = nodes.firstOrNull { it.isNearby } ?: nodes.firstOrNull()
                     onResult(watch?.displayName)
                 }
                 .addOnFailureListener { onResult(null) }
-        }.onFailure { onResult(null) }
+        } catch (_: Throwable) {
+            onResult(null)
+        }
     }
 }

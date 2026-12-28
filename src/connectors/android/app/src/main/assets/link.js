@@ -11,7 +11,17 @@
   const pendingPermResolvers = [];
 
   if (!main) {
-    const mark = () => { document.documentElement.dataset.tlbxAndroid = '1'; };
+    const mark = () => {
+      document.documentElement.dataset.tlbxAndroid = '1';
+      document.documentElement.dataset.tlbxHydrating = '1';
+      if (!document.getElementById('tlbx-android-hydrate-style') && document.head) {
+        const s = document.createElement('style');
+        s.id = 'tlbx-android-hydrate-style';
+        s.textContent =
+          'html[data-tlbx-hydrating="1"] #empty-state,html[data-tlbx-hydrating="1"] #touch-controller{display:none!important}';
+        document.head.appendChild(s);
+      }
+    };
     if (document.documentElement) mark();
     else {
       const observer = new MutationObserver(() => {
@@ -204,6 +214,8 @@
     let lastWatchJson = '';
     let watchTimer = null;
     let watchSyncInFlight = false;
+    let watchSyncQueuedForce = false;
+    let watchSyncQueued = false;
     let watchPollInterval = null;
 
     function trimText(value, maxLen = 140) {
@@ -314,48 +326,12 @@
       }
     }
 
-    const acpOutputCache = new Map();
-
-    async function fetchAcpLastOutput(session, force = false) {
-      if (!session || !session.id || !isAcpSession(session)) return '';
-      const idStr = String(session.id);
-      const ts = sessionLastTimestamp(session);
-      const active = isSessionActive(session);
-      const cached = acpOutputCache.get(idStr);
-      if (!force && cached && cached.ts === ts && !active && (Date.now() - cached.fetchedAt) < 120000) {
-        return cached.output;
-      }
-
-      const id = encodeURIComponent(idStr);
-      let output = '';
-      const history = await fetchJsonSafe(
-        `/api/sessions/${id}/agent-control/history?count=6&includeMetadata=false&order=newestFirst&kind=assistant`,
-      );
-      const streamText = typeof history?.streams?.assistantText === 'string' ? history.streams.assistantText.trim() : '';
-      const turnState = String(history?.currentTurn?.state || '').toLowerCase();
-      if (streamText && (turnState === 'running' || turnState === 'starting' || turnState === 'in_progress')) {
-        output = trimText(stripMarkdown(streamText), 150);
-      }
-      if (!output) {
-        const entries = Array.isArray(history?.history) ? history.history : [];
-        const latest = entries.find(entry => entry && typeof entry.body === 'string' && entry.body.trim().length > 0);
-        if (latest) {
-          output = trimText(stripMarkdown(latest.body), 150);
-        }
-      }
-      if (!output && streamText) {
-        output = trimText(stripMarkdown(streamText), 150);
-      }
-      if (!output) {
-        output = trimText(stripMarkdown(session.supervisor?.programMessage || ''), 150);
-      }
-
-      acpOutputCache.set(idStr, { ts, output, fetchedAt: Date.now() });
-      return output;
-    }
-
     async function emitWatchState(force = false) {
-      if (watchSyncInFlight && !force) return;
+      if (watchSyncInFlight) {
+        watchSyncQueued = true;
+        if (force) watchSyncQueuedForce = true;
+        return;
+      }
       watchSyncInFlight = true;
       try {
         const [sessionsPayload, elevatedPayload] = await Promise.all([
@@ -409,18 +385,14 @@
         }
 
         const topSessions = allSessions.slice(0, 8);
-        const topOutputs = await Promise.all(
-          topSessions.map((s, idx) => (idx < 5 && isAcpSession(s) ? fetchAcpLastOutput(s, force) : Promise.resolve(''))),
-        );
-
-        const compactSessions = topSessions.map((s, idx) => ({
+        const compactSessions = topSessions.map(s => ({
           id: String(s.id || ''),
           topic: sessionTitle(s),
           active: isSessionActive(s),
           needsAttention: s.supervisor?.needsAttention === true,
           profile: sessionProfile(s),
           isAcp: isAcpSession(s),
-          output: topOutputs[idx] || '',
+          output: trimText(stripMarkdown(s.supervisor?.programMessage || ''), 150),
         }));
 
         const attentionSession = allSessions.find(s => s.supervisor?.needsAttention) || null;
@@ -434,10 +406,7 @@
               : activeList.length > 0
                 ? 'working'
                 : 'idle';
-        const focusIdx = focusSession ? topSessions.indexOf(focusSession) : -1;
-        const focusOutput = focusIdx >= 0 && topOutputs[focusIdx]
-          ? topOutputs[focusIdx]
-          : (focusSession && isAcpSession(focusSession) ? await fetchAcpLastOutput(focusSession, force) : '');
+        const focusOutput = trimText(stripMarkdown(focusSession?.supervisor?.programMessage || ''), 150);
 
         const payload = {
           connected: true,
@@ -465,6 +434,12 @@
         }
       } finally {
         watchSyncInFlight = false;
+        if (watchSyncQueued) {
+          const nextForce = watchSyncQueuedForce;
+          watchSyncQueued = false;
+          watchSyncQueuedForce = false;
+          void emitWatchState(nextForce);
+        }
       }
     }
 
@@ -850,24 +825,74 @@
         else delete root.dataset.tlbxFold;
       }
     };
-    const ready = () => {
-      send('workspace');
-      syncFocus();
-      previous = '';
-      syncTheme();
+    const clearHydrating = () => {
+      delete root.dataset.tlbxHydrating;
+      document.getElementById('tlbx-android-hydrate-style')?.remove();
+    };
+    const ensureHydrateStyle = () => {
+      if (root.dataset.tlbxHydrating !== '1' || document.getElementById('tlbx-android-hydrate-style')) return;
+      const s = document.createElement('style');
+      s.id = 'tlbx-android-hydrate-style';
+      s.textContent =
+        'html[data-tlbx-hydrating="1"] #empty-state,html[data-tlbx-hydrating="1"] #touch-controller{display:none!important}';
+      (document.head || root).appendChild(s);
+    };
+    ensureHydrateStyle();
+
+    let firstContentReported = false;
+    let watchBootFallback = null;
+    const startWatchBackgroundSync = (delayMs = 300) => {
+      if (watchBootFallback) {
+        clearTimeout(watchBootFallback);
+        watchBootFallback = null;
+      }
+      if (watchStartupReady) return;
+      watchStartupReady = true;
+      observeIfPresent('#elevated-approval-bar');
+      observeIfPresent('#session-list');
       setTimeout(() => {
-        watchStartupReady = true;
-        observeIfPresent('#elevated-approval-bar');
-        observeIfPresent('#session-list');
         watchLastEmitAt = Date.now();
-        void emitWatchState(true);
+        void emitWatchState(true).finally(() => clearHydrating());
         if (!watchPollInterval) {
           watchPollInterval = setInterval(() => {
             watchLastEmitAt = Date.now();
             void emitWatchState(false);
           }, 30000);
         }
-      }, 2500);
+      }, delayMs);
+    };
+
+    const detectRenderedContent = () => {
+      if (document.querySelector('.agent-history-entry')) return 'acp';
+      if (document.querySelector('.xterm-rows > div')) return 'terminal';
+      return '';
+    };
+    const firstContentObserver = new MutationObserver(() => {
+      if (firstContentReported) return;
+      const kind = detectRenderedContent();
+      if (!kind) return;
+      firstContentReported = true;
+      firstContentObserver.disconnect();
+      clearHydrating();
+      send('perf', { milestone: 'firstContent', detail: kind });
+      startWatchBackgroundSync(250);
+    });
+
+    const ready = () => {
+      send('workspace');
+      syncFocus();
+      previous = '';
+      syncTheme();
+      const initialKind = detectRenderedContent();
+      if (initialKind) {
+        firstContentReported = true;
+        clearHydrating();
+        send('perf', { milestone: 'firstContent', detail: initialKind });
+        startWatchBackgroundSync(250);
+      } else {
+        firstContentObserver.observe(app, { childList: true, subtree: true });
+        watchBootFallback = setTimeout(() => startWatchBackgroundSync(0), 4000);
+      }
     };
     window.addEventListener('pagehide', () => {
       if (watchPollInterval) {

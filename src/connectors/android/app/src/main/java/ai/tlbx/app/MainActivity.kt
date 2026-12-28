@@ -169,7 +169,22 @@ internal class MainActivity : Activity() {
     }
 
     private fun installBrowser() {
-        browser = LinkBrowser(this)
+        val adopted = HeadlessBrowserPool.takeForActivity(this, store.serverOrigin)
+        if (adopted != null) {
+            browser = adopted
+            browserPaused = false
+            workspace.attach(browser)
+            started = true
+            managing = false
+            viewing = adopted.bridge.workspaceReady || adopted.bridge.lastPortalActive || store.targetUrl != store.overviewUrl
+            adopted.bridge.lastTheme?.let { (top, bottom) -> workspace.theme(top, bottom) }
+            Log.i("TlbxPerf", "Adopted live headless WebView at +${SystemClock.elapsedRealtime() - launchStartMs}ms (workspaceReady=${adopted.bridge.workspaceReady})")
+            if (!viewing && adopted.bridge.ready) {
+                home.update(adopted.bridge.lastConnections, false)
+            }
+            return
+        }
+        browser = LinkBrowser.create(applicationContext, store).apply { attachHost(this@MainActivity) }
         browserPaused = false
         workspace.attach(browser)
     }
@@ -214,6 +229,9 @@ internal class MainActivity : Activity() {
             retry()
         } else if (wasPaused || bgMs > 3000L) {
             browser.evaluateJavascript("window.dispatchEvent(new Event('focus'));", null)
+        } else if (browser.bridge.workspaceReady) {
+            WearBridge.attach(this)
+            browser.bridge.sendNotificationPermission(SessionNotifier.hasPermission(this))
         }
         if (launch?.action == "ai.tlbx.app.ACTION_TUNNEL_SETUP" ||
             launch?.getBooleanExtra("open_setup", false) == true) settings()
@@ -409,6 +427,7 @@ internal class MainActivity : Activity() {
         resetting = true
         root.removeCallbacks(timeout)
         SessionNotifier.cancelAll(this)
+        HeadlessBrowserPool.shutdownHeadless(this)
         clearPages()
         disposeBrowser()
         home.update(emptyList(), false)
@@ -438,7 +457,6 @@ internal class MainActivity : Activity() {
             pendingNotifClick = null
             bridge.sendNotificationClick(id, tag)
         }
-        WearBridge.onWorkspaceConnected(this)
         if (!SessionNotifier.hasPermission(this) && !notifPermissionAsked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notifPermissionAsked = true
             root.postDelayed({
@@ -447,6 +465,10 @@ internal class MainActivity : Activity() {
                 }
             }, 1500L)
         }
+    }
+    fun perfMilestone(milestone: String, detail: String) {
+        if (milestone.isBlank()) return
+        Log.i("TlbxPerf", "$milestone($detail) at +${SystemClock.elapsedRealtime() - launchStartMs}ms")
     }
     fun showSessionNotification(id: String, tag: String, title: String, body: String, important: Boolean) {
         SessionNotifier.show(this, id, tag, title, body, important)
@@ -580,7 +602,12 @@ internal class MainActivity : Activity() {
                 onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
             }
         }
-        if (!resetting) disposeBrowser()
+        if (!resetting) {
+            workspace.detach(browser)
+            if (!HeadlessBrowserPool.adoptFromActivity(this, browser)) {
+                disposeBrowser()
+            }
+        }
         super.onDestroy()
     }
 

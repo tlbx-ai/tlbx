@@ -1143,21 +1143,49 @@ async function activateAgentViewCore(sessionId: string, alreadyAttached: boolean
   );
   renderCurrentAgentView(sessionId);
 
-  if (!alreadyAttached) {
-    const restoredReadonlyHistory = await tryRestoreExistingAppServerControlHistory(
-      sessionId,
-      state,
-      activationRunId,
-    );
-    ensureAppServerControlActivationIsCurrent(state, activationRunId);
-    if (restoredReadonlyHistory) {
-      renderCurrentAgentView(sessionId);
-      await resumeAppServerControlFromHistory(sessionId, state, activationRunId);
-      return;
-    }
+  if (
+    !alreadyAttached &&
+    (await tryActivateWithExistingHistory(sessionId, state, activationRunId))
+  ) {
+    return;
   }
 
   await connectAppServerControlHistory(sessionId, state, activationRunId, alreadyAttached);
+}
+
+async function tryActivateWithExistingHistory(
+  sessionId: string,
+  state: SessionAppServerControlViewState,
+  activationRunId: number,
+): Promise<boolean> {
+  const session = getSession(sessionId);
+  if (!session?.hasAppServerControlHistory && !session?.appServerControlResumeThreadId) {
+    return false;
+  }
+  // Overlap backend attach with the initial readonly history window fetch
+  // so messages render immediately and live stream opens without a second full fetch.
+  const attachPromise = attachSessionAppServerControl(sessionId).then(
+    () => ({ ok: true as const }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+  const restoredReadonlyHistory = await tryRestoreExistingAppServerControlHistory(
+    sessionId,
+    state,
+    activationRunId,
+  );
+  ensureAppServerControlActivationIsCurrent(state, activationRunId);
+  if (restoredReadonlyHistory) {
+    renderCurrentAgentView(sessionId, { immediate: true });
+    await resumeAppServerControlFromHistory(sessionId, state, activationRunId, attachPromise);
+    return true;
+  }
+  const attachOutcome = await attachPromise;
+  ensureAppServerControlActivationIsCurrent(state, activationRunId);
+  if (attachOutcome.ok) {
+    await connectAppServerControlHistory(sessionId, state, activationRunId, true);
+    return true;
+  }
+  return false;
 }
 
 async function connectAppServerControlHistory(
@@ -1276,6 +1304,7 @@ async function resumeAppServerControlFromHistory(
   sessionId: string,
   state: SessionAppServerControlViewState,
   activationRunId: number,
+  inFlightAttach?: Promise<{ ok: true } | { ok: false; error: unknown }>,
 ): Promise<void> {
   ensureAppServerControlActivationIsCurrent(state, activationRunId);
   closeAppServerControlStream(sessionId);
@@ -1291,12 +1320,19 @@ async function resumeAppServerControlFromHistory(
   renderCurrentAgentView(sessionId);
 
   try {
-    await attachSessionAppServerControl(sessionId);
+    if (inFlightAttach) {
+      const outcome = await inFlightAttach;
+      if (!outcome.ok) throw outcome.error;
+    } else {
+      await attachSessionAppServerControl(sessionId);
+    }
     ensureAppServerControlActivationIsCurrent(state, activationRunId);
-    await refreshAppServerControlSnapshot(sessionId, {
-      latestWindow: state.historyAutoScrollPinned,
-    });
-    ensureAppServerControlActivationIsCurrent(state, activationRunId);
+    if (!inFlightAttach || !state.snapshot) {
+      await refreshAppServerControlSnapshot(sessionId, {
+        latestWindow: state.historyAutoScrollPinned,
+      });
+      ensureAppServerControlActivationIsCurrent(state, activationRunId);
+    }
     openLiveAppServerControlStream(sessionId, state.snapshot?.latestSequence ?? 0);
   } catch (error) {
     if (isStaleAppServerControlActivationError(error)) {

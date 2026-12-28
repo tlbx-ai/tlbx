@@ -26,6 +26,8 @@ export interface CachedHomeDefaults {
 
 const RECENT_PATHS_STORAGE_KEY = 'tlbx.sessionLauncher.recentPaths';
 const SURFACE_MODES_STORAGE_KEY = 'tlbx.sessionLauncher.surfaceModes';
+const SHOW_CLOUD_TARGETS_STORAGE_KEY = 'tlbx.sessionLauncher.showCloudTargets';
+const BOOKMARK_ORDER_STORAGE_KEY = 'tlbx.sessionLauncher.bookmarkOrder';
 const MAX_RECENT_PATHS = 12;
 const DIRECTORY_CACHE_MAX_ENTRIES = 64;
 
@@ -175,6 +177,55 @@ export function rememberSurfaceMode(provider: string, mode: LauncherSurfaceMode)
     const parsed = raw ? (JSON.parse(raw) as Record<string, string>) : {};
     parsed[key] = mode;
     localStorage.setItem(SURFACE_MODES_STORAGE_KEY, JSON.stringify(parsed));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function getRememberedShowCloudTargets(): boolean {
+  if (typeof localStorage === 'undefined') {
+    return false;
+  }
+  try {
+    return localStorage.getItem(SHOW_CLOUD_TARGETS_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function rememberShowCloudTargets(show: boolean): void {
+  if (typeof localStorage === 'undefined') {
+    return;
+  }
+  try {
+    localStorage.setItem(SHOW_CLOUD_TARGETS_STORAGE_KEY, show ? '1' : '0');
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function getRememberedBookmarkOrder(): string[] {
+  if (typeof localStorage === 'undefined') {
+    return [];
+  }
+  try {
+    const raw = localStorage.getItem(BOOKMARK_ORDER_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rememberBookmarkOrder(orderedKeys: ReadonlyArray<string>): void {
+  if (typeof localStorage === 'undefined') {
+    return;
+  }
+  try {
+    localStorage.setItem(BOOKMARK_ORDER_STORAGE_KEY, JSON.stringify([...orderedKeys]));
   } catch {
     // Ignore storage errors.
   }
