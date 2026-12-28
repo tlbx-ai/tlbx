@@ -30,8 +30,20 @@ internal open class WearUi(protected val activity: Activity) {
     val dangerColor = 0xFFFF9292.toInt()
     val dangerBgColor = 0xFF4A1D1D.toInt()
 
+    private val isRound: Boolean get() = activity.resources.configuration.isScreenRound
+    private val screenWidthPx: Int get() = activity.resources.displayMetrics.widthPixels
+
     fun dp(value: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), activity.resources.displayMetrics).toInt()
+
+    /** Safe horizontal inset for scrollable lists on round screens (~10.5% of diameter). */
+    fun roundSideInsetPx(): Int = if (isRound) maxOf(dp(22), (screenWidthPx * 0.105f).toInt()) else dp(12)
+
+    /** Safe horizontal inset for pinned bottom action bars (~17% of diameter so pill corners stay inside the circle). */
+    fun bottomBarSideInsetPx(): Int = if (isRound) maxOf(dp(36), (screenWidthPx * 0.17f).toInt()) else dp(14)
+
+    /** Safe bottom inset for pinned bottom action bars (~10.5% of diameter). */
+    fun bottomBarBottomInsetPx(): Int = if (isRound) maxOf(dp(22), (screenWidthPx * 0.105f).toInt()) else dp(10)
 
     fun scrollContainer(): Pair<ScrollView, LinearLayout> {
         val scroll = ScrollView(activity).apply {
@@ -39,20 +51,33 @@ internal open class WearUi(protected val activity: Activity) {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
         }
+        val side = roundSideInsetPx()
+        val top = if (isRound) maxOf(dp(32), (screenWidthPx * 0.15f).toInt()) else dp(16)
+        val bottom = if (isRound) maxOf(dp(54), (screenWidthPx * 0.25f).toInt()) else dp(24)
         val list = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            // Generous vertical insets keep top & bottom items comfortably inside round bezels.
-            setPadding(dp(18), dp(28), dp(18), dp(40))
+            // Generous round-safe insets keep top & bottom controls well inside circular bezels.
+            setPadding(side, top, side, bottom)
         }
         scroll.addView(list, MATCH_PARENT, WRAP_CONTENT)
         return scroll to list
     }
 
+    /** Round-safe pinned bottom action bar whose left/right pill corners never clip the circular bezel. */
+    fun bottomActionBar(): LinearLayout = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+        setBackgroundColor(0xFF0A0E14.toInt())
+        val side = bottomBarSideInsetPx()
+        val bottom = bottomBarBottomInsetPx()
+        setPadding(side, dp(6), side, bottom)
+    }
+
     fun card(bg: Int = surfaceColor, stroke: Int = borderColor): LinearLayout = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         background = roundedRect(bg, stroke, dp(14))
-        setPadding(dp(12), dp(10), dp(12), dp(10))
+        setPadding(dp(11), dp(9), dp(11), dp(9))
     }
 
     fun roundedRect(fill: Int, stroke: Int? = null, radiusPx: Int = dp(14)): GradientDrawable =
@@ -84,23 +109,61 @@ internal open class WearUi(protected val activity: Activity) {
         fill: Int = accentColor,
         textColor: Int = 0xFFFFFFFF.toInt(),
         stroke: Int? = null,
+        sizeSp: Float = 12f,
+        hPadDp: Int = 10,
+        minHeightDp: Int = 36,
         onClick: () -> Unit,
     ): Button = Button(activity).apply {
         this.text = text
         isAllCaps = false
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setSingleLine(true)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
         setTextColor(textColor)
         typeface = Typeface.DEFAULT_BOLD
-        background = roundedRect(fill, stroke, dp(22))
-        minHeight = dp(38)
-        minimumHeight = dp(38)
-        setPadding(dp(14), dp(8), dp(14), dp(8))
+        background = roundedRect(fill, stroke, dp(minHeightDp / 2 + 2))
+        minHeight = dp(minHeightDp)
+        minimumHeight = dp(minHeightDp)
+        minWidth = dp(minHeightDp)
+        minimumWidth = dp(minHeightDp)
+        setPadding(dp(hPadDp), dp(6), dp(hPadDp), dp(6))
         setOnClickListener { onClick() }
     }
 
-    fun LinearLayout.addItem(view: View, topDp: Int = 0, width: Int = MATCH_PARENT, weight: Float = 0f) {
+    /** Compact circular icon-only button for pinned round bottom bars (Stop, Refresh, etc.). */
+    fun iconCircleButton(
+        glyph: CharSequence,
+        fill: Int = elevatedColor,
+        textColor: Int = textPrimary,
+        stroke: Int? = borderColor,
+        sizeDp: Int = 36,
+        onClick: () -> Unit,
+    ): Button = pillButton(
+        text = glyph,
+        fill = fill,
+        textColor = textColor,
+        stroke = stroke,
+        sizeSp = 14f,
+        hPadDp = 0,
+        minHeightDp = sizeDp,
+        onClick = onClick,
+    )
+
+    fun LinearLayout.addItem(
+        view: View,
+        topDp: Int = 0,
+        width: Int = MATCH_PARENT,
+        weight: Float = 0f,
+        sideInsetDp: Int = 0,
+    ) {
         val lp = LinearLayout.LayoutParams(width, WRAP_CONTENT, weight).apply {
             topMargin = dp(topDp)
+            if (sideInsetDp > 0) {
+                marginStart = dp(sideInsetDp)
+                marginEnd = dp(sideInsetDp)
+            }
         }
         addView(view, lp)
     }

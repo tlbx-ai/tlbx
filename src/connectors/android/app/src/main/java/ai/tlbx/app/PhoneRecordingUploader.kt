@@ -33,6 +33,7 @@ internal object PhoneRecordingUploader {
     private val receiverExec = Executors.newSingleThreadExecutor { r -> Thread(r, "tlbx-phone-rec-rx") }
     private val uploadExec = Executors.newSingleThreadExecutor { r -> Thread(r, "tlbx-phone-rec-tx") }
     private val uploading = AtomicBoolean(false)
+    val isUploading: Boolean get() = uploading.get()
     private val pendingRpcs = ConcurrentHashMap<String, CompletableFuture<JSONObject>>()
     private val safeIdRegex = Regex("^[A-Za-z0-9_-]{3,80}$")
 
@@ -111,7 +112,13 @@ internal object PhoneRecordingUploader {
 
         if (ok) {
             WearBridge.sendWatchMessage(app, WearBridge.PATH_ACK_RECORDING, id, channel.nodeId)
-            uploadPendingAsync(app)
+            if (WearBridge.isWorkspaceReady()) {
+                uploadPendingAsync(app)
+            } else {
+                // Wake headless WebView in background so the meeting recording uploads immediately
+                // even while the phone stays locked in the user's pocket.
+                HeadlessBrowserPool.wakeForWatch(app)
+            }
         }
     }
 
@@ -132,7 +139,8 @@ internal object PhoneRecordingUploader {
                     ?.sortedBy { it.lastModified() }
                     ?: return@execute
                 for (metaFile in metas) {
-                    val host = WearBridge.currentReadyHost() ?: break
+                    val browser = WearBridge.currentReadyBrowser() ?: break
+                    HeadlessBrowserPool.touchActivity(app)
                     val meta = runCatching { JSONObject(metaFile.readText()) }.getOrNull()
                     if (meta == null) {
                         runCatching { metaFile.delete() }
@@ -145,7 +153,7 @@ internal object PhoneRecordingUploader {
                         runCatching { audioFile.delete() }
                         continue
                     }
-                    if (uploadSingle(host, meta, audioFile)) {
+                    if (uploadSingle(browser, meta, audioFile)) {
                         runCatching { audioFile.delete() }
                         runCatching { metaFile.delete() }
                         Log.i(TAG, "Uploaded watch recording $id to tlbx server")
@@ -159,9 +167,9 @@ internal object PhoneRecordingUploader {
         }
     }
 
-    private fun uploadSingle(host: MainActivity, meta: JSONObject, audioFile: File): Boolean {
+    private fun uploadSingle(browser: LinkBrowser, meta: JSONObject, audioFile: File): Boolean {
         val startRes = awaitRpc { reqId ->
-            WearBridge.postToMain { host.bridge.recordingUploadStart(reqId, meta) }
+            WearBridge.postToMain { browser.bridge.recordingUploadStart(reqId, meta) }
         } ?: return false
         if (!startRes.optBoolean("ok", false)) return false
         if (startRes.optBoolean("alreadyExists", false)) return true
@@ -175,14 +183,14 @@ internal object PhoneRecordingUploader {
                 if (read <= 0) break
                 val b64 = Base64.encodeToString(buf, 0, read, Base64.NO_WRAP)
                 val chunkRes = awaitRpc { reqId ->
-                    WearBridge.postToMain { host.bridge.recordingUploadChunk(reqId, uploadId, b64) }
+                    WearBridge.postToMain { browser.bridge.recordingUploadChunk(reqId, uploadId, b64) }
                 } ?: return false
                 if (!chunkRes.optBoolean("ok", false)) return false
             }
         }
 
         val doneRes = awaitRpc { reqId ->
-            WearBridge.postToMain { host.bridge.recordingUploadComplete(reqId, uploadId) }
+            WearBridge.postToMain { browser.bridge.recordingUploadComplete(reqId, uploadId) }
         } ?: return false
         return doneRes.optBoolean("ok", false)
     }

@@ -15,6 +15,7 @@ import {
 import {
   $activeSessionId,
   $currentSettings,
+  $initialStateHydrated,
   $sessionList,
   $settingsOpen,
   $terminalSizeControls,
@@ -246,6 +247,10 @@ export function updateEmptyState(): void {
   }
 
   const hasSessions = getAllSidebarSessions().length > 0;
+  if (!hasSessions && !$initialStateHydrated.get()) {
+    dom.emptyState.classList.add('hidden');
+    return;
+  }
   dom.emptyState.classList.toggle('hidden', hasSessions);
 }
 

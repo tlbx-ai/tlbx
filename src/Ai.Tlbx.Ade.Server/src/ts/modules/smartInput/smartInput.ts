@@ -2872,7 +2872,9 @@ function syncStatusRow(layoutState: AdaptiveFooterLayoutState): void {
       )
         ? 'true'
         : 'false';
-      footerStatusHost.appendChild(createAgentStartupStatus(startupState));
+      footerStatusHost.appendChild(
+        createAgentStartupStatus(startupState, layoutState.activeSessionId),
+      );
       return;
     }
     const optimistic = canUseOptimisticAppServerControlSurface(
@@ -2904,29 +2906,40 @@ function syncStatusRow(layoutState: AdaptiveFooterLayoutState): void {
   footerStatusHost.toggleAttribute('hidden', !renderedTerminalStatus);
 }
 
-function createAgentStartupStatus(state: 'loading' | 'resuming' | 'failed'): HTMLElement {
+function resolveAgentStartupLabelKey(
+  state: 'loading' | 'resuming' | 'failed',
+  sessionId?: string | null,
+): string {
+  if (state === 'failed') return 'smartInput.agentStartupFailed';
+  if (state === 'resuming') return 'smartInput.agentResuming';
+  const session = sessionId ? getSession(sessionId) : null;
+  if (session?.hasAppServerControlHistory || session?.appServerControlResumeThreadId) {
+    return 'smartInput.agentResuming';
+  }
+  return 'smartInput.agentStarting';
+}
+
+function createAgentStartupStatus(
+  state: 'loading' | 'resuming' | 'failed',
+  sessionId?: string | null,
+): HTMLElement {
   const status = document.createElement('span');
   status.className = 'adaptive-footer-agent-startup';
   status.dataset.state = state;
   status.setAttribute('role', 'status');
-  status.textContent = t(
-    state === 'resuming'
-      ? 'smartInput.agentResuming'
-      : state === 'loading'
-        ? 'smartInput.agentStarting'
-        : 'smartInput.agentStartupFailed',
-  );
+  status.textContent = t(resolveAgentStartupLabelKey(state, sessionId));
   return status;
 }
 
-function createInlineAgentStartupIndicator(state: 'loading' | 'resuming'): HTMLElement {
+function createInlineAgentStartupIndicator(
+  state: 'loading' | 'resuming',
+  sessionId?: string | null,
+): HTMLElement {
   const status = document.createElement('span');
   status.className = 'agent-startup-inline-status';
   status.dataset.state = state;
   status.setAttribute('role', 'status');
-  status.textContent = t(
-    state === 'resuming' ? 'smartInput.agentResuming' : 'smartInput.agentStarting',
-  );
+  status.textContent = t(resolveAgentStartupLabelKey(state, sessionId));
   return status;
 }
 
@@ -2940,7 +2953,7 @@ function attachAgentSessionInfoToQuickSettingsRow(
   if (startupState === 'ready') {
     row.appendChild(createAgentSessionInfoButton(sessionId));
   } else if (startupState === 'loading' || startupState === 'resuming') {
-    row.appendChild(createInlineAgentStartupIndicator(startupState));
+    row.appendChild(createInlineAgentStartupIndicator(startupState, sessionId));
   }
 }
 
@@ -2952,7 +2965,7 @@ function appendAgentSessionInfoOrStartup(
   if (startupState === 'ready') {
     host.appendChild(createAgentSessionInfoButton(sessionId));
   } else if (startupState === 'loading' || startupState === 'resuming') {
-    host.appendChild(createInlineAgentStartupIndicator(startupState));
+    host.appendChild(createInlineAgentStartupIndicator(startupState, sessionId));
   }
 }
 

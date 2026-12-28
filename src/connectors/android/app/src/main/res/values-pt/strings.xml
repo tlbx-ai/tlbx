@@ -96,4 +96,9 @@
     <string name="watch_disconnected">Nenhum relógio Wear OS pareado detectado.</string>
     <string name="watch_sync_now">Sincronizar relógio agora</string>
     <string name="watch_synced">Estado do relógio sincronizado</string>
+    <string name="watch_bg_wake">Wake in background for watch</string>
+    <string name="watch_bg_wake_detail">Connects headlessly when your Pixel Watch triggers Voice, Instant Session, or sync, and hands off seamlessly if you open tlbx.</string>
+    <string name="watch_bg_channel">Pixel Watch background connection</string>
+    <string name="watch_bg_notif_title">tlbx Watch connection</string>
+    <string name="watch_bg_notif_text">Handling Pixel Watch request in background</string>
 </resources>

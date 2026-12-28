@@ -104,7 +104,7 @@ internal class WearMainActivity : Activity() {
                 metricBox("${state.inactiveSessions}", getString(R.string.metric_ready), dangerColor),
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(3) },
             )
-            content.addItem(metricsRow, topDp = 6)
+            content.addItem(metricsRow, topDp = 6, sideInsetDp = 6)
 
             // Quick action row: Voice Session | Audio Record | Sync
             val quickRow = LinearLayout(this@WearMainActivity).apply {
@@ -115,10 +115,12 @@ internal class WearMainActivity : Activity() {
             val recActive = WearMeetingRecorderService.isRecording
             quickRow.addView(
                 pillButton(
-                    if (voiceLive) "🎙 Live" else "🎙",
+                    if (voiceLive) "Live" else getString(R.string.voice_btn_idle),
                     fill = if (voiceLive) 0xFF0E2A1A.toInt() else 0xFF0E1D33.toInt(),
                     textColor = if (voiceLive) onlineColor else actionColor,
                     stroke = if (voiceLive) onlineColor else accentColor,
+                    sizeSp = 11.5f,
+                    hPadDp = 8,
                 ) {
                     startActivity(
                         Intent(this@WearMainActivity, WearVoiceSessionActivity::class.java).apply {
@@ -134,6 +136,8 @@ internal class WearMainActivity : Activity() {
                     fill = if (recActive) 0xFF3A0F14.toInt() else 0xFF241115.toInt(),
                     textColor = dangerColor,
                     stroke = if (recActive) 0xFFFF4D4F.toInt() else 0xFFA63A42.toInt(),
+                    sizeSp = 11.5f,
+                    hPadDp = 8,
                 ) {
                     startActivity(
                         Intent(this@WearMainActivity, WearRecorderActivity::class.java).apply {
@@ -144,7 +148,7 @@ internal class WearMainActivity : Activity() {
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(2); marginEnd = dp(2) },
             )
             quickRow.addView(
-                pillButton("↻", fill = elevatedColor, textColor = textPrimary, stroke = borderColor) {
+                iconCircleButton("↻", fill = elevatedColor, textColor = textPrimary, stroke = borderColor, sizeDp = 36) {
                     WearPhoneClient.requestRefresh(this@WearMainActivity) { ok ->
                         runOnUiThread {
                             Toast.makeText(
@@ -155,7 +159,7 @@ internal class WearMainActivity : Activity() {
                         }
                     }
                 },
-                LinearLayout.LayoutParams(dp(44), WRAP_CONTENT).apply { marginStart = dp(4) },
+                LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(4) },
             )
             content.addItem(quickRow, topDp = 8)
 
@@ -256,7 +260,7 @@ internal class WearMainActivity : Activity() {
                 )
             }
 
-            // Footer: open on phone
+            // Footer: open on phone (extra horizontal inset to stay clear of the round bottom bezel)
             content.addItem(
                 pillButton(getString(R.string.open_on_phone), fill = elevatedColor, textColor = textSecondary, stroke = borderColor) {
                     WearPhoneClient.openOnPhone(this@WearMainActivity) { ok ->
@@ -270,6 +274,7 @@ internal class WearMainActivity : Activity() {
                     }
                 },
                 topDp = 10,
+                sideInsetDp = 14,
             )
         }
     }

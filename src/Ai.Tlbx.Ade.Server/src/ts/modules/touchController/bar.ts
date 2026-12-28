@@ -120,7 +120,12 @@ export function updateVisibility(): void {
   if (controllerElement?.classList.contains('embedded')) {
     return;
   }
-  const mode = $currentSettings.get()?.inputMode;
+  const settings = $currentSettings.get();
+  if (!settings) {
+    hideTouchController();
+    return;
+  }
+  const mode = settings.inputMode;
   if (mode === 'smartinput' || mode === 'both') {
     return;
   }

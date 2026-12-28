@@ -71,6 +71,15 @@ internal sealed class ConnectV3PeerAuthentication : IDisposable
         _responderFingerprint = Fingerprint(sdp);
     }
 
+    /// <summary>Binds the transcript to a verified loopback WebSocket transport (distinct from WebRTC DTLS).</summary>
+    public void SetLoopbackTransport()
+    {
+        if (_initiatorFingerprint is not null || _responderFingerprint is not null)
+            throw new InvalidDataException("Connect transport binding cannot be replaced.");
+        _initiatorFingerprint = $"loopback:initiator:{_connectionId}";
+        _responderFingerprint = $"loopback:responder:{_connectionId}";
+    }
+
     internal static string Fingerprint(string sdp)
     {
         var fingerprints = new HashSet<string>(StringComparer.Ordinal);

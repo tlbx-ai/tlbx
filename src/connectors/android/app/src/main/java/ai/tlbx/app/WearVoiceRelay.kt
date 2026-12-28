@@ -75,8 +75,8 @@ internal object WearVoiceRelay {
                         when (obj.optString("type")) {
                             "start" -> {
                                 val voice = obj.optString("voice", "")
-                                val host = WearBridge.awaitWorkspaceHost(app, 12_000L)
-                                if (host == null) {
+                                val browser = WearBridge.awaitWorkspaceBrowser(app, 15_000L)
+                                if (browser == null) {
                                     writeJsonSync(
                                         JSONObject()
                                             .put("type", "error")
@@ -84,7 +84,7 @@ internal object WearVoiceRelay {
                                     )
                                     break
                                 }
-                                WearBridge.startWatchVoice(host, voice)
+                                WearBridge.startWatchVoice(browser, voice)
                             }
                             "tool_confirm_reply" -> {
                                 val reqId = obj.optString("requestId")
@@ -179,5 +179,6 @@ internal object WearVoiceRelay {
         if (notifyWeb && wasActive) {
             WearBridge.stopWatchVoice()
         }
+        appContext?.let { HeadlessBrowserPool.touchActivity(it) }
     }
 }

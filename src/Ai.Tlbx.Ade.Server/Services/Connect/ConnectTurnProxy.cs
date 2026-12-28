@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
@@ -21,6 +22,9 @@ internal sealed class ConnectTurnProxy : IAsyncDisposable
     internal const int MaximumHeaderBytes = 8192;
     internal const int MaximumConnections = 16;
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan DnsCacheTtl = TimeSpan.FromMinutes(5);
+    private static readonly ConcurrentDictionary<string, (IPAddress[] Addresses, long ExpiresAtMs)> DnsCache =
+        new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _sync = new();
     private readonly CancellationTokenSource _lifetime;
     private readonly Dictionary<IPEndPoint, Target> _targets;
@@ -116,13 +120,24 @@ internal sealed class ConnectTurnProxy : IAsyncDisposable
                 {
                     addresses = [literal];
                 }
+                else if (DnsCache.TryGetValue(host, out var cached) && Environment.TickCount64 < cached.ExpiresAtMs)
+                {
+                    addresses = cached.Addresses;
+                }
                 else
                 {
                     // A failed optional relay must not prevent host/STUN/UDP
                     // connectivity. One shared deadline bounds all DNS work;
                     // literal targets and other ICE options remain usable.
                     if (resolution.IsCancellationRequested) continue;
-                    try { addresses = await Dns.GetHostAddressesAsync(host, resolution.Token); }
+                    try
+                    {
+                        addresses = await Dns.GetHostAddressesAsync(host, resolution.Token);
+                        if (addresses.Length > 0)
+                        {
+                            DnsCache[host] = (addresses, Environment.TickCount64 + (long)DnsCacheTtl.TotalMilliseconds);
+                        }
+                    }
                     catch (SocketException) { continue; }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested) { continue; }
                 }

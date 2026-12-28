@@ -35,20 +35,16 @@ internal class WearVoiceSessionActivity : Activity() {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
         }
+        val side = ui.roundSideInsetPx()
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(ui.dp(16), ui.dp(24), ui.dp(16), ui.dp(10))
+            setPadding(side, ui.dp(30), side, ui.dp(10))
         }
         scroll.addView(content, MATCH_PARENT, WRAP_CONTENT)
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
-        controls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(0xFF0A0E14.toInt())
-            setPadding(ui.dp(20), ui.dp(6), ui.dp(20), ui.dp(18))
-        }
+        controls = ui.bottomActionBar()
         root.addView(controls, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         setContentView(root)
 
@@ -160,7 +156,7 @@ internal class WearVoiceSessionActivity : Activity() {
                 scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
             }
 
-            // Bottom controls
+            // Bottom controls (round-safe inset bar, single-line labels)
             if (state.active) {
                 controls.addView(
                     pillButton(
@@ -168,13 +164,24 @@ internal class WearVoiceSessionActivity : Activity() {
                         fill = if (state.muted) amberBgColor else elevatedColor,
                         textColor = if (state.muted) amberColor else textPrimary,
                         stroke = if (state.muted) amberColor else borderColor,
+                        sizeSp = 11f,
+                        hPadDp = 6,
+                        minHeightDp = 34,
                     ) {
                         WearVoiceService.toggleMute(this@WearVoiceSessionActivity)
                     },
                     LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(4) },
                 )
                 controls.addView(
-                    pillButton(getString(R.string.voice_end_btn), fill = dangerBgColor, textColor = dangerColor, stroke = 0xFFFF4D4F.toInt()) {
+                    pillButton(
+                        getString(R.string.voice_end_btn),
+                        fill = dangerBgColor,
+                        textColor = dangerColor,
+                        stroke = 0xFFFF4D4F.toInt(),
+                        sizeSp = 11f,
+                        hPadDp = 6,
+                        minHeightDp = 34,
+                    ) {
                         WearVoiceService.stop(this@WearVoiceSessionActivity)
                         finish()
                     },
@@ -182,7 +189,13 @@ internal class WearVoiceSessionActivity : Activity() {
                 )
             } else {
                 controls.addView(
-                    pillButton("🎙 ${getString(R.string.voice_start_btn)}", fill = accentColor) {
+                    pillButton(
+                        "🎙 ${getString(R.string.voice_start_btn)}",
+                        fill = accentColor,
+                        sizeSp = 12f,
+                        hPadDp = 10,
+                        minHeightDp = 36,
+                    ) {
                         ensureMicAndStart()
                     },
                     LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),

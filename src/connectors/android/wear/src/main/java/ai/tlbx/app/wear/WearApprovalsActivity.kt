@@ -89,6 +89,9 @@ internal class WearApprovalsActivity : Activity() {
                                         getString(R.string.approve_btn),
                                         fill = onlineColor,
                                         textColor = 0xFF06160B.toInt(),
+                                        sizeSp = 11f,
+                                        hPadDp = 6,
+                                        minHeightDp = 34,
                                     ) {
                                         WearPhoneClient.decideApproval(this@WearApprovalsActivity, item, true) { ok ->
                                             toast(if (ok) R.string.approved_sent else R.string.phone_unreachable)
@@ -102,6 +105,9 @@ internal class WearApprovalsActivity : Activity() {
                                         fill = dangerBgColor,
                                         textColor = dangerColor,
                                         stroke = dangerColor,
+                                        sizeSp = 11f,
+                                        hPadDp = 6,
+                                        minHeightDp = 34,
                                     ) {
                                         WearPhoneClient.decideApproval(this@WearApprovalsActivity, item, false) { ok ->
                                             toast(if (ok) R.string.denied_sent else R.string.phone_unreachable)
@@ -124,6 +130,7 @@ internal class WearApprovalsActivity : Activity() {
                     stroke = borderColor,
                 ) { WearPhoneClient.requestRefresh(this@WearApprovalsActivity) },
                 topDp = 10,
+                sideInsetDp = 14,
             )
         }
     }

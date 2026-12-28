@@ -34,14 +34,19 @@ internal sealed class ConnectResponderStandby(string settingsDirectory, Cancella
 
     public Process? TryTake()
     {
+        Process? claimed = null;
         lock (_gate)
         {
             if (_disposed || _next is not { Child: { } child } reservation) return null;
             reservation.Claimed = !child.HasExited && !lifetime.IsCancellationRequested;
             _next = null;
             reservation.Finished.TrySetResult();
-            return reservation.Claimed ? child : null;
+            if (reservation.Claimed) claimed = child;
         }
+        // Immediately replenish the warm standby worker in the background so retries
+        // or back-to-back reconnects never pay a cold .NET + native DLL startup stall.
+        if (claimed is not null) Prepare();
+        return claimed;
     }
 
     private async Task PrepareAsync(Reservation reservation)

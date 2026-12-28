@@ -109,6 +109,7 @@ function rejectPendingCommands(reason: string): void {
 import {
   $settingsOpen,
   $stateWsConnected,
+  $initialStateHydrated,
   $activeSessionId,
   $browserSessions,
   $sessionList,
@@ -586,7 +587,12 @@ export function handleStateUpdate(
   validSessions.forEach(syncSessionTerminalState);
   const sessionsChanged = setSessions(validSessions);
   reconcileComputerUseSessions(serverSessionIds, sessionsChanged);
-  if (sessionsChanged) {
+  const wasHydrated = initialStateHydrated;
+  if (!initialStateHydrated) {
+    initialStateHydrated = true;
+    $initialStateHydrated.set(true);
+  }
+  if (sessionsChanged || !wasHydrated) {
     updateEmptyState();
   }
   applyPendingDocks();
@@ -595,8 +601,7 @@ export function handleStateUpdate(
     syncActiveSessionSelection();
     updateMobileTitle();
   }
-  if (!initialStateHydrated) {
-    initialStateHydrated = true;
+  if (!wasHydrated) {
     handleInitialStateHydrated?.();
   }
 }
