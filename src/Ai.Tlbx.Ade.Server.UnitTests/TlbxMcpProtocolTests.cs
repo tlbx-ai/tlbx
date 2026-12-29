@@ -1,8 +1,16 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
 using System.Net;
+using System.Reflection;
 using System.Text.Json;
+using Ai.Tlbx.Ade.Common.Protocol;
+using Ai.Tlbx.Ade.Server.Services.Git;
 using Ai.Tlbx.Ade.Server.Services.Mcp;
 using Ai.Tlbx.Ade.Server.Services.Connect;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
+using Ai.Tlbx.Ade.Server.Settings;
 using Ai.Tlbx.Ade.Server.Startup;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -273,6 +281,248 @@ public sealed class TlbxMcpProtocolTests
         Assert.True(TlbxMcpTool.Screenshot("data:image/png;base64,aGVsbG8=").IsError);
         Assert.True(TlbxMcpTool.Screenshot("Q:\\untrusted.png").IsError);
         Assert.True(TlbxMcpTool.Screenshot("data:image/png;base64," + new string('A', 16_000_000)).IsError);
+    }
+
+    [Fact]
+    public async Task SessionsListIncludeReposExposesSharedTargetBindingsAcrossLiveSessions()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "tlbx-mcp-repos-" + Guid.NewGuid().ToString("N"));
+        var commonRepo = Path.Combine(tempRoot, "common-cwd");
+        var sharedTarget = Path.Combine(tempRoot, "shared-target");
+        var settingsDir = Path.Combine(tempRoot, "settings");
+        Directory.CreateDirectory(commonRepo);
+        Directory.CreateDirectory(sharedTarget);
+        Directory.CreateDirectory(settingsDir);
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            await InitGitRepoAsync(commonRepo, ct);
+            await InitGitRepoAsync(sharedTarget, ct);
+            var expectedCommonRoot = Path.GetFullPath(commonRepo).TrimEnd(Path.DirectorySeparatorChar);
+            var expectedTargetRoot = Path.GetFullPath(sharedTarget).TrimEnd(Path.DirectorySeparatorChar);
+
+            using var leases = CreateLeases();
+            var token = leases.CreateHostLease("sess0001", 501).Split(':')[1];
+            await using var sessionManager = new TtyHostSessionManager(isServiceMode: false);
+            var settingsService = new SettingsService(settingsDir);
+            var profileService = new AiCliProfileService();
+            var heatService = new SessionHeatService(new SessionTelemetryService(), new EmptyHeatSource());
+            await using var hostRuntime = new SessionAppServerControlHostRuntimeService(settingsService);
+            await using var appControlRuntime = new SessionAppServerControlRuntimeService(sessionManager, profileService, hostRuntime, settingsService);
+            var supervisor = new SessionSupervisorService(heatService, profileService, hostRuntime);
+            using var gitWatcher = new GitWatcherService();
+
+            AddLiveSession(sessionManager, "sess0001", expectedCommonRoot);
+            AddLiveSession(sessionManager, "sess0002", expectedCommonRoot);
+            await gitWatcher.RegisterSessionAsync("sess0001", expectedCommonRoot);
+            await gitWatcher.RegisterSessionAsync("sess0002", expectedCommonRoot);
+            Assert.NotNull(await gitWatcher.AddSessionRepoAsync("sess0001", expectedTargetRoot, label: "shared-target", role: "target", source: "manual"));
+            Assert.NotNull(await gitWatcher.AddSessionRepoAsync("sess0002", expectedTargetRoot, label: "shared-target", role: "target", source: "manual"));
+
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
+            TlbxMcpEndpoints.AddServices(builder.Services);
+            builder.Services.AddSingleton(leases);
+            builder.Services.AddSingleton(sessionManager);
+            builder.Services.AddSingleton(supervisor);
+            builder.Services.AddSingleton(appControlRuntime);
+            builder.Services.AddSingleton(gitWatcher);
+            await using var app = builder.Build();
+            app.Use(async (context, next) =>
+            {
+                Ai.Tlbx.Ade.Server.Services.RequestAccessContext.SetFullUser(context, true);
+                await next(context);
+            });
+            TlbxMcpEndpoints.Map(app);
+            await app.StartAsync(ct);
+            try
+            {
+                var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                await using var transport = new HttpClientTransport(new()
+                {
+                    Endpoint = new Uri(address + TlbxMcpEndpoints.Path),
+                    AdditionalHeaders = new Dictionary<string, string>(StringComparer.Ordinal) { [SessionCliContextService.LeaseHeader] = token }
+                });
+                await using var client = await McpClient.CreateAsync(transport, cancellationToken: ct);
+
+                // Default sessions_list remains compact and omits repos.
+                var defaultResult = await client.CallToolAsync("sessions_list", cancellationToken: ct);
+                Assert.NotEqual(true, defaultResult.IsError);
+                var defaultSessions = defaultResult.StructuredContent!.Value.GetProperty("sessions");
+                for (var i = 0; i < defaultSessions.GetArrayLength(); i++)
+                {
+                    Assert.False(defaultSessions[i].TryGetProperty("repos", out _));
+                }
+
+                // includeRepos:true exposes both sessions' cwd and shared target bindings in one call.
+                var withRepos = await client.CallToolAsync("sessions_list", new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["includeRepos"] = true
+                }, cancellationToken: ct);
+                Assert.NotEqual(true, withRepos.IsError);
+                var sessionsWithRepos = withRepos.StructuredContent!.Value.GetProperty("sessions");
+                Assert.Equal(2, sessionsWithRepos.GetArrayLength());
+                for (var i = 0; i < sessionsWithRepos.GetArrayLength(); i++)
+                {
+                    var reposEl = sessionsWithRepos[i].GetProperty("repos");
+                    Assert.Equal(2, reposEl.GetArrayLength());
+                    var repos = new[] { reposEl[0], reposEl[1] };
+                    var primary = repos.Single(r => r.GetProperty("isPrimary").GetBoolean());
+                    Assert.Equal(expectedCommonRoot, primary.GetProperty("repoRoot").GetString(), ignoreCase: true);
+                    Assert.Equal("cwd", primary.GetProperty("role").GetString());
+                    Assert.False(primary.TryGetProperty("label", out _));
+
+                    var target = repos.Single(r => !r.GetProperty("isPrimary").GetBoolean());
+                    Assert.Equal(expectedTargetRoot, target.GetProperty("repoRoot").GetString(), ignoreCase: true);
+                    Assert.Equal("target", target.GetProperty("role").GetString());
+                    Assert.False(target.TryGetProperty("source", out _));
+                }
+
+                // details:true + includeRepos:true retains full session fields and adds label/source metadata.
+                var detailedWithRepos = await client.CallToolAsync("sessions_list", new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["details"] = true,
+                    ["includeRepos"] = true
+                }, cancellationToken: ct);
+                Assert.NotEqual(true, detailedWithRepos.IsError);
+                var detailedFirst = detailedWithRepos.StructuredContent!.Value.GetProperty("sessions")[0];
+                Assert.True(detailedFirst.TryGetProperty("pid", out _));
+                var detailedReposEl = detailedFirst.GetProperty("repos");
+                var detailedTarget = new[] { detailedReposEl[0], detailedReposEl[1] }.Single(r => !r.GetProperty("isPrimary").GetBoolean());
+                Assert.Equal("shared-target", detailedTarget.GetProperty("label").GetString());
+                Assert.Equal("manual", detailedTarget.GetProperty("source").GetString());
+
+                // Non-boolean includeRepos is rejected.
+                var invalidArg = await client.CallToolAsync("sessions_list", new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["includeRepos"] = "yes"
+                }, cancellationToken: ct);
+                Assert.True(invalidArg.IsError);
+                Assert.Contains("TLBX_MCP_INVALID_ARGUMENT", ((TextContentBlock)Assert.Single(invalidArg.Content)).Text, StringComparison.Ordinal);
+            }
+            finally { await app.StopAsync(ct); }
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { /* Windows git file locks */ }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SessionsListIncludeReposRespectsPolicyBlockingReposList()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "tlbx-mcp-policy-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            using var leases = CreateLeases();
+            var token = leases.CreateHostLease("sess0001", 502).Split(':')[1];
+            await using var sessionManager = new TtyHostSessionManager(isServiceMode: false);
+            var settingsService = new SettingsService(tempRoot);
+            var profileService = new AiCliProfileService();
+            var heatService = new SessionHeatService(new SessionTelemetryService(), new EmptyHeatSource());
+            await using var hostRuntime = new SessionAppServerControlHostRuntimeService(settingsService);
+            await using var appControlRuntime = new SessionAppServerControlRuntimeService(sessionManager, profileService, hostRuntime, settingsService);
+            var supervisor = new SessionSupervisorService(heatService, profileService, hostRuntime);
+            using var gitWatcher = new GitWatcherService();
+            var policy = EffectivePolicyService.CreateFromPolicy(new EnterprisePolicy
+            {
+                Enforced = true,
+                Mcp = new McpPolicy { Enabled = true, DisabledTools = ["repos_list"] }
+            });
+
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
+            TlbxMcpEndpoints.AddServices(builder.Services);
+            builder.Services.AddSingleton(leases);
+            builder.Services.AddSingleton(sessionManager);
+            builder.Services.AddSingleton(supervisor);
+            builder.Services.AddSingleton(appControlRuntime);
+            builder.Services.AddSingleton(gitWatcher);
+            builder.Services.AddSingleton(policy);
+            await using var app = builder.Build();
+            app.Use(async (context, next) =>
+            {
+                Ai.Tlbx.Ade.Server.Services.RequestAccessContext.SetFullUser(context, true);
+                await next(context);
+            });
+            TlbxMcpEndpoints.Map(app);
+            await app.StartAsync(ct);
+            try
+            {
+                var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                await using var transport = new HttpClientTransport(new()
+                {
+                    Endpoint = new Uri(address + TlbxMcpEndpoints.Path),
+                    AdditionalHeaders = new Dictionary<string, string>(StringComparer.Ordinal) { [SessionCliContextService.LeaseHeader] = token }
+                });
+                await using var client = await McpClient.CreateAsync(transport, cancellationToken: ct);
+
+                // Plain sessions_list remains allowed.
+                var allowed = await client.CallToolAsync("sessions_list", cancellationToken: ct);
+                Assert.NotEqual(true, allowed.IsError);
+
+                // includeRepos:true is denied because repos_list is blocked by enterprise policy.
+                var denied = await client.CallToolAsync("sessions_list", new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["includeRepos"] = true
+                }, cancellationToken: ct);
+                Assert.True(denied.IsError);
+                Assert.Contains("TLBX_POLICY_DENIED", ((TextContentBlock)Assert.Single(denied.Content)).Text, StringComparison.Ordinal);
+            }
+            finally { await app.StopAsync(ct); }
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { /* ignore cleanup races */ }
+            }
+        }
+    }
+
+    private static void AddLiveSession(TtyHostSessionManager manager, string sessionId, string cwd)
+    {
+        var cacheField = typeof(TtyHostSessionManager).GetField("_sessionCache", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var cache = (ConcurrentDictionary<string, SessionInfo>)cacheField.GetValue(manager)!;
+        cache[sessionId] = new SessionInfo
+        {
+            Id = sessionId,
+            Pid = 100,
+            HostPid = 101,
+            ShellType = "Pwsh",
+            CurrentDirectory = cwd,
+            CreatedAt = DateTime.UtcNow,
+            IsRunning = true
+        };
+    }
+
+    private static async Task InitGitRepoAsync(string directory, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo("git", "init --quiet")
+        {
+            WorkingDirectory = directory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        using var process = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start git init.");
+        await process.WaitForExitAsync(ct);
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"git init failed with exit code {process.ExitCode}."));
+        }
+    }
+
+    private sealed class EmptyHeatSource : ISessionAppServerControlHeatSource
+    {
+        public event Action<string>? TextActivity { add { } remove { } }
+        public SessionAppServerControlHeatSnapshot GetHeatSnapshot(string sessionId) => new();
     }
 
     private static SessionCliContextService CreateLeases(Func<bool>? live = null) => new(
