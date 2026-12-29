@@ -268,13 +268,28 @@ function resolveAgentHistoryAnchorResidual(
   before: AgentHistoryWheelMetrics,
   after: AgentHistoryWheelMetrics,
   requestedDeltaY: number,
+  viewport: HTMLDivElement,
+  state: SessionAppServerControlViewState,
 ): number | null {
-  if (
-    before.anchorKey === null ||
-    before.anchorKey !== after.anchorKey ||
-    before.anchorTopOffsetPx === null ||
-    after.anchorTopOffsetPx === null
-  ) {
+  if (before.anchorKey === null || before.anchorTopOffsetPx === null) {
+    return null;
+  }
+
+  let afterAnchorTopOffsetPx =
+    before.anchorKey === after.anchorKey ? after.anchorTopOffsetPx : null;
+  if (afterAnchorTopOffsetPx === null) {
+    const previousNode = state.historyRenderedNodes.get(before.anchorKey)?.node;
+    if (
+      previousNode &&
+      previousNode.isConnected &&
+      typeof previousNode.getBoundingClientRect === 'function' &&
+      typeof viewport.getBoundingClientRect === 'function'
+    ) {
+      afterAnchorTopOffsetPx =
+        previousNode.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    }
+  }
+  if (afterAnchorTopOffsetPx === null) {
     return null;
   }
 
@@ -282,7 +297,7 @@ function resolveAgentHistoryAnchorResidual(
   // window moves. Compare the concrete row's visual motion with the requested
   // wheel motion; local scrollTop deltas are an implementation detail and may
   // legitimately jump by thousands of pixels during that rebase.
-  return after.anchorTopOffsetPx - before.anchorTopOffsetPx + requestedDeltaY;
+  return afterAnchorTopOffsetPx - before.anchorTopOffsetPx + requestedDeltaY;
 }
 
 function waitForAgentHistoryWheelFrame(): Promise<void> {
@@ -337,7 +352,13 @@ export async function wheelAgentHistory(args: {
     }
     await waitForAgentHistoryWheelFrame();
     const sample = readAgentHistoryWheelMetrics(viewport, navigator, state);
-    sample.anchorResidualPx = resolveAgentHistoryAnchorResidual(stepBefore, sample, args.deltaY);
+    sample.anchorResidualPx = resolveAgentHistoryAnchorResidual(
+      stepBefore,
+      sample,
+      args.deltaY,
+      viewport,
+      state,
+    );
     samples.push(sample);
   }
 

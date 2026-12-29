@@ -1372,4 +1372,446 @@ describe('navigator rendering across passive layout and hydration', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('compensates newly measured tall rows entering from the top during upward wheel scrolling', () => {
+    let observerCallback: ResizeObserverCallback | null = null;
+    class CapturingResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observerCallback = cb;
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+
+    const rowHeights: Record<string, number> = {
+      'row-0': 160,
+      'row-1': 740,
+      'row-2': 400,
+    };
+    const createdNodes = new Map<string, HTMLElement>();
+    const makeRowNode = (entryId: string): HTMLElement => {
+      const node = {
+        style: { top: '' },
+        dataset: { appServerControlEntryId: entryId } as Record<string, string>,
+        isConnected: true,
+        getBoundingClientRect: () => ({
+          top: 0,
+          bottom: rowHeights[entryId] ?? 100,
+          height: rowHeights[entryId] ?? 100,
+        }),
+      } as unknown as HTMLElement;
+      createdNodes.set(entryId, node);
+      return node;
+    };
+
+    const children: Node[] = [];
+    const canvas = {
+      className: 'agent-history-canvas',
+      style: { height: '700px' },
+      clientWidth: 864,
+      isConnected: true,
+      parentElement: null as unknown,
+      childNodes: children,
+      get firstChild() {
+        return children[0] ?? null;
+      },
+      insertBefore(node: Node, before: Node | null) {
+        const idx = before ? children.indexOf(before) : -1;
+        if (idx >= 0) children.splice(idx, 0, node);
+        else children.push(node);
+        return node;
+      },
+      removeChild(node: Node) {
+        const idx = children.indexOf(node);
+        if (idx >= 0) children.splice(idx, 1);
+        return node;
+      },
+    };
+    const viewport = {
+      clientWidth: 1000,
+      clientHeight: 500,
+      scrollTop: 200,
+      get scrollHeight() {
+        return Math.max(500, Number.parseFloat(canvas.style.height) || 0);
+      },
+      ownerDocument: { createElement: () => canvas },
+      replaceChildren(node: unknown) {
+        if (node === canvas) canvas.parentElement = viewport;
+      },
+      getBoundingClientRect: () => ({ top: 0, bottom: 500 }),
+    } as unknown as HTMLDivElement;
+    canvas.parentElement = viewport;
+
+    const entries = [
+      { id: 'row-0', order: 1, kind: 'assistant', body: '', estimatedHeightPx: 160 },
+      { id: 'row-1', order: 2, kind: 'assistant', body: '', estimatedHeightPx: 140 },
+      { id: 'row-2', order: 3, kind: 'assistant', body: '', estimatedHeightPx: 400 },
+    ] as unknown as SessionAppServerControlViewState['historyEntries'];
+
+    const measuredHeights = new Map<string, number>([['row-2', 400]]);
+    const observedHeights = new Map<string, number>([['row-2', 400]]);
+    const row0Node = makeRowNode('row-0');
+    const row1Node = makeRowNode('row-1');
+    const row2Node = makeRowNode('row-2');
+    row0Node.style.top = '0px';
+    row1Node.style.top = '160px';
+    row2Node.style.top = '300px';
+
+    const state = {
+      panel: {
+        querySelector: (selector: string) =>
+          selector === '[data-agent-field="history"]' ? viewport : null,
+      },
+      historyViewport: viewport,
+      historyCanvas: canvas,
+      historyEntries: entries,
+      historyViewportSize: { width: 1000, height: 500 },
+      historyAutoScrollPinned: false,
+      historyScrollMode: 'browse',
+      historyLastUserScrollDirection: -1,
+      historyPendingJumpTargetIndex: null,
+      pendingHistoryPrependAnchor: null,
+      pendingHistoryLayoutAnchor: null,
+      historyReaderAnchor: null,
+      historyReaderResizeMeasurementPending: false,
+      historyRenderedNodes: new Map([
+        ['row-0', { node: row0Node, entry: entries[0], signature: '0', lastMeasuredWidthBucket: null }],
+        ['row-1', { node: row1Node, entry: entries[1], signature: '1', lastMeasuredWidthBucket: null }],
+        ['row-2', { node: row2Node, entry: entries[2], signature: '2', lastMeasuredWidthBucket: 880 }],
+      ]),
+      historyLeadingPlaceholders: [],
+      historyTrailingPlaceholders: [],
+      historyMeasuredHeights: measuredHeights,
+      historyObservedHeights: observedHeights,
+      historyMeasuredHeightsByBucket: new Map([[880, measuredHeights]]),
+      historyObservedHeightsByBucket: new Map([[880, observedHeights]]),
+      historyObservedHeightSamplesByBucket: new Map([[880, new Map([['row-2', [400]]])]]),
+      historyMeasuredWidthBucket: 880,
+      historyLastVirtualWindowKey: null,
+      snapshot: {
+        sessionId: 'session',
+        historyCount: 3,
+        historyWindowStart: 0,
+        historyWindowEnd: 3,
+        history: [
+          { entryId: 'row-0', order: 1 },
+          { entryId: 'row-1', order: 2 },
+          { entryId: 'row-2', order: 3 },
+        ],
+      },
+    } as unknown as SessionAppServerControlViewState;
+
+    vi.stubGlobal('ResizeObserver', CapturingResizeObserver);
+    vi.stubGlobal('getComputedStyle', () => ({ paddingTop: '0px', paddingBottom: '0px' }));
+
+    try {
+      syncHistoryMeasurementObserver({
+        sessionId: 'session',
+        state,
+        visibleEntries: [
+          { key: 'row-0', offsetTopPx: 0, entry: entries[0]!, cluster: null, showAssistantBadge: false, signature: '0' },
+          { key: 'row-1', offsetTopPx: 160, entry: entries[1]!, cluster: null, showAssistantBadge: false, signature: '1' },
+          { key: 'row-2', offsetTopPx: 300, entry: entries[2]!, cluster: null, showAssistantBadge: false, signature: '2' },
+        ],
+        getState: () => state,
+        scheduleHistoryRender: vi.fn(),
+      });
+
+      // Before measurement, user scrolled up -100px from scrollTop=300 to 200:
+      // row-1 (estimated 140px) sits at [-40..+100], row-2 (measured) sits at +100px.
+      const row2VisualBefore = Number.parseFloat(row2Node.style.top) - viewport.scrollTop;
+      expect(row2VisualBefore).toBe(100);
+
+      // ResizeObserver delivers row-1's real height (740px, +600px above estimate).
+      observerCallback?.(
+        [
+          {
+            target: row1Node,
+            borderBoxSize: [{ blockSize: 740, inlineSize: 864 }],
+            contentRect: { height: 740, width: 864 },
+          } as unknown as ResizeObserverEntry,
+        ],
+        state.historyMeasurementObserver!,
+      );
+
+      // row-1 expanded by +600px, so scrollTop must advance by +600px (200 -> 800)
+      // to keep row-2 visually stationary at +100px (0px jump on that wheel click).
+      expect(viewport.scrollTop).toBe(800);
+      expect(Number.parseFloat(row2Node.style.top)).toBe(900);
+      expect(Number.parseFloat(row2Node.style.top) - viewport.scrollTop).toBe(100);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('does not shift scrollTop when scrolling downward reveals a tall unmeasured row at the bottom', () => {
+    let observerCallback: ResizeObserverCallback | null = null;
+    class CapturingResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observerCallback = cb;
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+
+    const row0Node = {
+      style: { top: '0px' },
+      dataset: { appServerControlEntryId: 'row-0' },
+      isConnected: true,
+      getBoundingClientRect: () => ({ top: 0, bottom: 300, height: 300 }),
+    } as unknown as HTMLElement;
+    const row1Node = {
+      style: { top: '300px' },
+      dataset: { appServerControlEntryId: 'row-1' },
+      isConnected: true,
+      getBoundingClientRect: () => ({ top: 300, bottom: 1100, height: 800 }),
+    } as unknown as HTMLElement;
+    const canvas = {
+      className: 'agent-history-canvas',
+      style: { height: '500px' },
+      clientWidth: 864,
+      isConnected: true,
+      parentElement: null as unknown,
+    };
+    const viewport = {
+      clientWidth: 1000,
+      clientHeight: 500,
+      scrollTop: 100,
+      get scrollHeight() {
+        return Math.max(500, Number.parseFloat(canvas.style.height) || 0);
+      },
+      getBoundingClientRect: () => ({ top: 0, bottom: 500 }),
+    } as unknown as HTMLDivElement;
+    canvas.parentElement = viewport;
+
+    const entries = [
+      { id: 'row-0', order: 1, kind: 'assistant', body: '', estimatedHeightPx: 300 },
+      { id: 'row-1', order: 2, kind: 'assistant', body: '', estimatedHeightPx: 200 },
+    ] as unknown as SessionAppServerControlViewState['historyEntries'];
+    const measuredHeights = new Map<string, number>([['row-0', 300]]);
+    const observedHeights = new Map<string, number>([['row-0', 300]]);
+
+    const state = {
+      historyViewport: viewport,
+      historyCanvas: canvas,
+      historyEntries: entries,
+      historyViewportSize: { width: 1000, height: 500 },
+      historyAutoScrollPinned: false,
+      historyScrollMode: 'browse',
+      historyLastUserScrollDirection: 1,
+      historyPendingJumpTargetIndex: null,
+      pendingHistoryPrependAnchor: null,
+      pendingHistoryLayoutAnchor: null,
+      historyReaderAnchor: null,
+      historyReaderResizeMeasurementPending: false,
+      historyRenderedNodes: new Map([
+        ['row-0', { node: row0Node, entry: entries[0], signature: '0', lastMeasuredWidthBucket: 880 }],
+        ['row-1', { node: row1Node, entry: entries[1], signature: '1', lastMeasuredWidthBucket: null }],
+      ]),
+      historyLeadingPlaceholders: [],
+      historyTrailingPlaceholders: [],
+      historyMeasuredHeights: measuredHeights,
+      historyObservedHeights: observedHeights,
+      historyMeasuredHeightsByBucket: new Map([[880, measuredHeights]]),
+      historyObservedHeightsByBucket: new Map([[880, observedHeights]]),
+      historyObservedHeightSamplesByBucket: new Map([[880, new Map([['row-0', [300]]])]]),
+      historyMeasuredWidthBucket: 880,
+      snapshot: {
+        sessionId: 'session',
+        historyCount: 2,
+        historyWindowStart: 0,
+        historyWindowEnd: 2,
+        history: [
+          { entryId: 'row-0', order: 1 },
+          { entryId: 'row-1', order: 2 },
+        ],
+      },
+    } as unknown as SessionAppServerControlViewState;
+
+    vi.stubGlobal('ResizeObserver', CapturingResizeObserver);
+    vi.stubGlobal('getComputedStyle', () => ({ paddingTop: '0px', paddingBottom: '0px' }));
+
+    try {
+      syncHistoryMeasurementObserver({
+        sessionId: 'session',
+        state,
+        visibleEntries: [
+          { key: 'row-0', offsetTopPx: 0, entry: entries[0]!, cluster: null, showAssistantBadge: false, signature: '0' },
+          { key: 'row-1', offsetTopPx: 300, entry: entries[1]!, cluster: null, showAssistantBadge: false, signature: '1' },
+        ],
+        getState: () => state,
+        scheduleHistoryRender: vi.fn(),
+      });
+
+      observerCallback?.(
+        [
+          {
+            target: row1Node,
+            borderBoxSize: [{ blockSize: 800, inlineSize: 864 }],
+            contentRect: { height: 800, width: 864 },
+          } as unknown as ResizeObserverEntry,
+        ],
+        state.historyMeasurementObserver!,
+      );
+
+      expect(viewport.scrollTop).toBe(100);
+      expect(canvas.style.height).toBe('1100px');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('compensates synchronous measurement reflow when scrolling upward into unmeasured rows', () => {
+    const rowHeights: Record<string, number> = {
+      'row-0': 160,
+      'row-1': 680,
+      'row-2': 400,
+    };
+    const createdNodes = new Map<string, HTMLElement>();
+    const makeRowNode = (entryId: string): HTMLElement => {
+      const node = {
+        style: { top: '' },
+        dataset: { appServerControlEntryId: entryId } as Record<string, string>,
+        isConnected: true,
+        getBoundingClientRect: () => ({
+          top: 0,
+          bottom: rowHeights[entryId] ?? 100,
+          height: rowHeights[entryId] ?? 100,
+        }),
+      } as unknown as HTMLElement;
+      createdNodes.set(entryId, node);
+      return node;
+    };
+
+    const children: Node[] = [];
+    const canvas = {
+      className: 'agent-history-canvas',
+      style: { height: '700px' },
+      clientWidth: 864,
+      isConnected: true,
+      parentElement: null as unknown,
+      childNodes: children,
+      get firstChild() {
+        return children[0] ?? null;
+      },
+      insertBefore(node: Node, before: Node | null) {
+        const idx = before ? children.indexOf(before) : -1;
+        if (idx >= 0) children.splice(idx, 0, node);
+        else children.push(node);
+        return node;
+      },
+      removeChild(node: Node) {
+        const idx = children.indexOf(node);
+        if (idx >= 0) children.splice(idx, 1);
+        return node;
+      },
+    };
+    const viewport = {
+      clientWidth: 1000,
+      clientHeight: 500,
+      scrollTop: 200,
+      get scrollHeight() {
+        return Math.max(500, Number.parseFloat(canvas.style.height) || 0);
+      },
+      ownerDocument: { createElement: () => canvas },
+      replaceChildren(node: unknown) {
+        if (node === canvas) canvas.parentElement = viewport;
+      },
+      getBoundingClientRect: () => ({ top: 0, bottom: 500 }),
+    } as unknown as HTMLDivElement;
+    canvas.parentElement = viewport;
+
+    const entries = [
+      { id: 'row-0', order: 1, kind: 'assistant', tone: 'neutral', title: '', body: '', meta: '', estimatedHeightPx: 160 },
+      { id: 'row-1', order: 2, kind: 'assistant', tone: 'neutral', title: '', body: '', meta: '', estimatedHeightPx: 140 },
+      { id: 'row-2', order: 3, kind: 'assistant', tone: 'neutral', title: '', body: '', meta: '', estimatedHeightPx: 400 },
+    ] as unknown as SessionAppServerControlViewState['historyEntries'];
+
+    const row0Node = makeRowNode('row-0');
+    const row1Node = makeRowNode('row-1');
+    const row2Node = makeRowNode('row-2');
+    const measuredHeights = new Map<string, number>([['row-2', 400]]);
+    const observedHeights = new Map<string, number>([['row-2', 400]]);
+    const panel = {
+      querySelector: (selector: string) =>
+        selector === '[data-agent-field="history"]' ? viewport : null,
+    } as unknown as HTMLDivElement;
+
+    const state = {
+      panel,
+      historyViewport: viewport,
+      historyCanvas: canvas,
+      historyEntries: entries,
+      historyViewportSize: { width: 1000, height: 500 },
+      historyAutoScrollPinned: false,
+      historyScrollMode: 'browse',
+      historyLastUserScrollDirection: -1,
+      historyPendingJumpTargetIndex: null,
+      pendingHistoryPrependAnchor: null,
+      pendingHistoryLayoutAnchor: null,
+      historyReaderAnchor: null,
+      historyReaderResizeMeasurementPending: false,
+      historyRenderedNodes: new Map([
+        ['row-0', { node: row0Node, entry: entries[0], signature: '0', lastMeasuredWidthBucket: null }],
+        ['row-1', { node: row1Node, entry: entries[1], signature: '1', lastMeasuredWidthBucket: null }],
+        ['row-2', { node: row2Node, entry: entries[2], signature: '2', lastMeasuredWidthBucket: 880 }],
+      ]),
+      // Mark row-1 as observed-but-stale so viewportOnly render measures synchronously.
+      historyObservedNodes: new Set([row1Node, row2Node]),
+      historyLeadingPlaceholders: [],
+      historyTrailingPlaceholders: [],
+      historyMeasuredHeights: measuredHeights,
+      historyObservedHeights: observedHeights,
+      historyMeasuredHeightsByBucket: new Map([[880, measuredHeights]]),
+      historyObservedHeightsByBucket: new Map([[880, observedHeights]]),
+      historyObservedHeightSamplesByBucket: new Map([[880, new Map([['row-2', [400]]])]]),
+      historyMeasuredWidthBucket: 880,
+      historyLastVirtualWindowKey: null,
+      requestBusyIds: new Set(),
+      requestQuestionIndexById: {},
+      requestDraftAnswersById: {},
+      snapshot: {
+        sessionId: 'session',
+        historyCount: 3,
+        historyWindowStart: 0,
+        historyWindowEnd: 3,
+        history: [
+          { entryId: 'row-0', order: 1 },
+          { entryId: 'row-1', order: 2 },
+          { entryId: 'row-2', order: 3 },
+        ],
+        session: { state: 'running', stateLabel: 'Running' },
+        currentTurn: { turnId: null, state: 'completed', stateLabel: 'Completed' },
+        quickSettings: { planMode: 'off', permissionMode: 'full-access' },
+        requests: [],
+      },
+    } as unknown as SessionAppServerControlViewState;
+
+    vi.stubGlobal('window', { getSelection: () => null });
+    vi.stubGlobal('getComputedStyle', () => ({ paddingTop: '0px', paddingBottom: '0px' }));
+    vi.stubGlobal('ResizeObserver', undefined);
+
+    const render = createAgentHistoryRender({
+      getState: () => state,
+      scheduleHistoryRender: vi.fn(),
+      syncAgentViewPresentation: vi.fn(),
+      createHistoryEntry: (entry) => createdNodes.get(entry.id) ?? makeRowNode(entry.id),
+      createRequestActionBlock: vi.fn(),
+      pruneHistoryMarkdownCache: vi.fn(),
+      renderRuntimeStats: vi.fn(),
+    });
+
+    try {
+      render.renderHistory(panel, entries, 'session', true);
+
+      // row-1 grew from 140 -> 680 (+540px); row-2 must remain at +100px visually.
+      expect(viewport.scrollTop).toBe(740);
+      expect(Number.parseFloat(row2Node.style.top)).toBe(840);
+      expect(Number.parseFloat(row2Node.style.top) - viewport.scrollTop).toBe(100);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

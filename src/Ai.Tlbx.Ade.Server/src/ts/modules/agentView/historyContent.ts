@@ -851,7 +851,64 @@ function estimateHistoryImageHeight(entry: AppServerControlHistoryEntry): number
       /\.(png|jpe?g|gif|bmp|webp|svg|tiff?|heic|heif|avif)$/i.test(attachment.path),
   ).length;
   const imageCount = Math.max(imageAttachmentCount, entry.imagePreviews?.length ?? 0);
-  return imageCount > 0 ? Math.min(380, imageCount * 160) : 0;
+  return imageCount > 0 ? Math.min(540, Math.ceil(imageCount / 2) * 188) : 0;
+}
+
+function estimateProseBodyHeight(body: string | null | undefined, charsPerLine: number): number {
+  const normalized = (body ?? '').replace(/\r\n/g, '\n');
+  if (!normalized) {
+    return 26;
+  }
+
+  let height = 0;
+  let inCodeFence = false;
+  for (const rawLine of normalized.split('\n')) {
+    const trimmed = rawLine.trim();
+    if (trimmed.startsWith('```')) {
+      inCodeFence = !inCodeFence;
+      height += inCodeFence ? 20 : 16;
+      continue;
+    }
+    if (trimmed.length === 0) {
+      height += 12;
+      continue;
+    }
+
+    const lineChars = inCodeFence ? Math.max(18, Math.floor(charsPerLine * 0.9)) : charsPerLine;
+    const wrapped = Math.max(1, Math.ceil(rawLine.length / lineChars));
+    if (inCodeFence) {
+      height += wrapped * 20;
+    } else if (/^#{1,6}\s/.test(trimmed)) {
+      height += wrapped * 30 + 12;
+    } else if (/^(?:[-*+]|\d+\.)\s/.test(trimmed)) {
+      height += wrapped * 26 + 4;
+    } else {
+      height += wrapped * 26;
+    }
+  }
+
+  return Math.max(26, Math.min(6000, Math.round(height)));
+}
+
+function estimateHistoryBodyHeight(
+  entry: AppServerControlHistoryEntry,
+  charsPerLine: number,
+): number {
+  const presentation = resolveHistoryBodyPresentation(entry);
+  if (presentation.mode === 'command') {
+    return 24 + Math.min(MAX_TOOL_CALL_OUTPUT_LINES, entry.commandOutputTail?.length ?? 0) * 15;
+  }
+  if (presentation.collapsedByDefault) {
+    return 40;
+  }
+  if (entry.kind === 'user' || entry.kind === 'assistant') {
+    return estimateProseBodyHeight(entry.body, charsPerLine);
+  }
+  const textLines =
+    entry.kind === 'diff'
+      ? Math.max(1, buildRenderedDiffLines(entry.body).length)
+      : estimateWrappedTextLines(entry.body, charsPerLine);
+  return Math.min(420, 18 * textLines);
 }
 
 export function estimateHistoryEntryHeight(
@@ -876,16 +933,10 @@ export function estimateHistoryEntryHeight(
   if (presentation.collapsedByDefault && entry.kind === 'tool') {
     return 40;
   }
-  const textLines =
-    entry.kind === 'diff'
-      ? Math.max(1, buildRenderedDiffLines(entry.body).length)
-      : estimateWrappedTextLines(entry.body, charsPerLine);
-  const bodyHeight =
-    presentation.mode === 'command'
-      ? 24 + Math.min(MAX_TOOL_CALL_OUTPUT_LINES, entry.commandOutputTail?.length ?? 0) * 15
-      : presentation.collapsedByDefault
-        ? 40
-        : Math.min(420, 18 * textLines);
 
-  return resolveHistoryEntryBaseHeight(entry.kind) + bodyHeight + estimateHistoryImageHeight(entry);
+  return (
+    resolveHistoryEntryBaseHeight(entry.kind) +
+    estimateHistoryBodyHeight(entry, charsPerLine) +
+    estimateHistoryImageHeight(entry)
+  );
 }
