@@ -184,22 +184,39 @@ export function retainHistoryMeasurementsAcrossWindowShift(
   // measurement state is released when the Agent surface becomes inactive.
 }
 
+function usesCompactLocalHistoryEstimate(entry: AppServerControlHistoryEntry): boolean {
+  return Boolean(
+    entry.toolPresentation?.mcp ||
+    entry.toolActivityCount != null ||
+    isFileChangeHistoryEntry(entry) ||
+    (entry.kind === 'tool' && resolveHistoryBodyPresentation(entry).collapsedByDefault),
+  );
+}
+
+function hasLocalProseContent(entry: AppServerControlHistoryEntry): boolean {
+  if (entry.kind !== 'user' && entry.kind !== 'assistant') {
+    return false;
+  }
+  return (
+    entry.body.length > 0 ||
+    (entry.imagePreviews?.length ?? 0) > 0 ||
+    (entry.attachments?.length ?? 0) > 0
+  );
+}
+
 export function resolveHistoryEstimatedEntryHeight(
   entry: AppServerControlHistoryEntry,
   clientWidth: number,
 ): number {
-  if (
-    entry.toolPresentation?.mcp ||
-    entry.toolActivityCount != null ||
-    isFileChangeHistoryEntry(entry) ||
-    (entry.kind === 'tool' && resolveHistoryBodyPresentation(entry).collapsedByDefault)
-  ) {
+  if (usesCompactLocalHistoryEstimate(entry)) {
     return estimateHistoryEntryHeight(entry, clientWidth);
   }
-  return (
-    normalizeEstimatedHeight(entry.estimatedHeightPx) ??
-    estimateHistoryEntryHeight(entry, clientWidth)
-  );
+  const serverEstimate = normalizeEstimatedHeight(entry.estimatedHeightPx);
+  if (hasLocalProseContent(entry)) {
+    const localEstimate = estimateHistoryEntryHeight(entry, clientWidth);
+    return serverEstimate !== null ? Math.max(serverEstimate, localEstimate) : localEstimate;
+  }
+  return serverEstimate ?? estimateHistoryEntryHeight(entry, clientWidth);
 }
 
 export function resolveHistoryViewportEntryHeight(

@@ -243,6 +243,14 @@ describe('ACP UI and markdown regressions', () => {
       },
     } as unknown as AppServerControlHistoryEntry;
     expect(resolveHistoryEstimatedEntryHeight(fileChangeEntry, 954)).toBeLessThan(60);
+
+    const longAssistantEntry = {
+      id: 'assistant-long',
+      kind: 'assistant',
+      body: Array.from({ length: 40 }, (_, i) => `Line ${i + 1}: Detailed prose response explaining the implementation.`).join('\n'),
+      estimatedHeightPx: 472,
+    } as unknown as AppServerControlHistoryEntry;
+    expect(resolveHistoryEstimatedEntryHeight(longAssistantEntry, 864)).toBeGreaterThan(950);
   });
 
   it('extracts Antigravity edit paths from toolName, normalizes /Q:/ prefixes, and coalesces consecutive Changed files', () => {
