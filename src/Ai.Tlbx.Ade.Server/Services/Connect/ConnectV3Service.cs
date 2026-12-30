@@ -25,7 +25,9 @@ public sealed class ConnectV3Service : BackgroundService
 {
     private const string SecretKey = "connect.scope.v3";
     internal const string PeerSessionsSecretKey = "connect.scope.v3.peer-sessions";
-    private const int MaximumIncomingTunnels = 16;
+    private const int MaximumIncomingTunnels = ConnectV3IncomingAdmissionGate.DefaultMaximumTotalTunnels;
+    private static readonly TimeSpan WebRtcHandshakeTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan LoopbackHandshakeTimeout = TimeSpan.FromSeconds(10);
     private readonly SettingsService _settings;
     private readonly AuthService _auth;
     private readonly ServerBindingInfo _binding;
@@ -42,6 +44,7 @@ public sealed class ConnectV3Service : BackgroundService
     private readonly SemaphoreSlim _signalWriter = new(1, 1);
     private volatile ConcurrentDictionary<string, PeerState> _peers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IncomingTunnelOwner> _incoming = new(StringComparer.Ordinal);
+    private readonly ConnectV3IncomingAdmissionGate _incomingGate = new(MaximumIncomingTunnels);
     private readonly ConnectResumeRegistry _resumable = new();
     private readonly ConcurrentDictionary<string, OutgoingTunnelOwner> _outgoingByConnId = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, OutgoingTunnelOwner> _outgoingByPeer = new(StringComparer.Ordinal);
@@ -585,11 +588,16 @@ public sealed class ConnectV3Service : BackgroundService
                     _signalingConnected = false;
                 }
                 // Preserve healthy live P2P WebRTC tunnels across transient signaling WS reconnects;
-                // only tear them down when this scope generation is shutting down or unenrolling.
+                // tear down unauthenticated handshakes that can no longer finish signaling, and tear
+                // everything down when this scope generation is shutting down or unenrolling.
                 if (genCts.IsCancellationRequested)
                 {
                     await CloseAllIncomingAsync();
                     await CloseAllOutgoingAsync();
+                }
+                else
+                {
+                    await CloseUnauthenticatedIncomingAsync();
                 }
             }
 
@@ -936,8 +944,8 @@ public sealed class ConnectV3Service : BackgroundService
         }
         foreach (var kv in _incoming.ToArray())
         {
-            if (revokedSet.Contains(kv.Value.PeerNodeId) && _incoming.TryRemove(kv.Key, out var owner))
-                await owner.DisposeAsync();
+            if (revokedSet.Contains(kv.Value.PeerNodeId))
+                await RemoveIncomingAsync(kv.Key);
         }
         await _resumable.EndPeersAsync(revokedSet.Contains);
     }
@@ -958,14 +966,25 @@ public sealed class ConnectV3Service : BackgroundService
         var peerNodeId = root.TryGetProperty("peerNodeId", out var pEl) ? pEl.GetString() : null;
         if (string.IsNullOrEmpty(connId) || string.IsNullOrEmpty(peerNodeId)) return;
 
-        if (_incoming.Count >= MaximumIncomingTunnels
-            || !_peers.TryGetValue(peerNodeId, out var peer)
+        if (!_peers.TryGetValue(peerNodeId, out var peer)
             || !peer.CertVerified
             || peer.Revoked
             || IsNodeRevoked(peerNodeId) || IsNodeRevoked(cfg.NodeId))
         {
             await SendSocketJsonAsync(ws, new ConnectV3WsCloseMessage("close", connId), ConnectV3JsonContext.Default.ConnectV3WsCloseMessage, ct);
             return;
+        }
+
+        if (!_incomingGate.TryReserve(peerNodeId, connId, DateTimeOffset.UtcNow, out var evictIds, out var rejectReason))
+        {
+            Log.Warn(() => $"[Link] Rejected WebRTC peer {peerNodeId[..Math.Min(8, peerNodeId.Length)]}: {rejectReason}");
+            await SendSocketJsonAsync(ws, new ConnectV3WsCloseMessage("close", connId), ConnectV3JsonContext.Default.ConnectV3WsCloseMessage, ct);
+            return;
+        }
+
+        foreach (var oldId in evictIds)
+        {
+            await RemoveIncomingAsync(oldId);
         }
 
         var iceServers = root.TryGetProperty("iceServers", out var iceEl)
@@ -988,9 +1007,13 @@ public sealed class ConnectV3Service : BackgroundService
 
         ConnectWebRtcTransport? transport = null;
         ConnectTunnel? tunnel = null;
+        CancellationTokenSource? handshakeDeadline = null;
+        var owned = false;
         var excludedHostIps = NetworkInterfaceFilter.GetExcludedVirtualAddresses();
         try
         {
+            handshakeDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var deadlineToken = handshakeDeadline.Token;
             transport = await ConnectWebRtcTransport.CreateAsync(
                 _settings.SettingsDirectory,
                 signalCfg,
@@ -1010,7 +1033,16 @@ public sealed class ConnectV3Service : BackgroundService
                         sig.SdpMLineIndex,
                         sig.State), ConnectV3JsonContext.Default.ConnectV3WsSignalMessage, ct);
                 },
-                onFrame: frame => tunnel is not null ? tunnel.ReceiveFrameAsync(auth.OpenIncoming(frame)) : Task.CompletedTask,
+                onFrame: async frame =>
+                {
+                    if (tunnel is null) return;
+                    await tunnel.ReceiveFrameAsync(auth.OpenIncoming(frame));
+                    if (auth.Authenticated)
+                    {
+                        _incomingGate.MarkAuthenticated(connId);
+                        CancelAuthDeadlineSafely(handshakeDeadline);
+                    }
+                },
                 onOpen: () => tunnel is not null ? tunnel.BeginAuthenticationAsync() : Task.CompletedTask,
                 onFailure: () => { _ = RemoveIncomingAsync(connId); },
                 ct, peer.Kind == "browser" ? standby : null);
@@ -1032,17 +1064,28 @@ public sealed class ConnectV3Service : BackgroundService
                 onDetached: _resumable.Detached,
                 onEnded: token => _ = _resumable.EndAsync(token));
 
-            var owner = new IncomingTunnelOwner(peerNodeId, transport, transport, tunnel, auth, identity);
+            var owner = new IncomingTunnelOwner(peerNodeId, transport, transport, tunnel, auth, identity, handshakeDeadline);
             if (!_incoming.TryAdd(connId, owner))
+            {
                 await owner.DisposeAsync();
+                _incomingGate.Release(connId);
+                return;
+            }
+            owned = true;
+            ArmIncomingHandshakeDeadline(connId, auth, WebRtcHandshakeTimeout, deadlineToken);
         }
         catch (Exception ex)
         {
             Log.Warn(() => $"Link v3 incoming peer {peerNodeId[..8]} failed: {ex.Message}");
-            if (tunnel is not null) await tunnel.DisposeAsync();
-            if (transport is not null) await transport.DisposeAsync();
-            auth.Dispose();
-            identity.Dispose();
+            if (!owned)
+            {
+                _incomingGate.Release(connId);
+                CancelAndDisposeCtsSafely(handshakeDeadline);
+                if (tunnel is not null) await tunnel.DisposeAsync();
+                if (transport is not null) await transport.DisposeAsync();
+                auth.Dispose();
+                identity.Dispose();
+            }
             await SendSocketJsonAsync(ws, new ConnectV3WsCloseMessage("close", connId), ConnectV3JsonContext.Default.ConnectV3WsCloseMessage, ct);
         }
     }
@@ -1058,13 +1101,22 @@ public sealed class ConnectV3Service : BackgroundService
         CancellationToken ct)
     {
         if (!string.Equals(scopeId, cfg.ScopeId, StringComparison.Ordinal)
-            || _incoming.Count >= MaximumIncomingTunnels
             || !_peers.TryGetValue(peerNodeId, out var peer)
             || !peer.CertVerified
             || peer.Revoked
             || IsNodeRevoked(peerNodeId) || IsNodeRevoked(cfg.NodeId))
         {
             return;
+        }
+
+        if (!_incomingGate.TryReserve(peerNodeId, connId, DateTimeOffset.UtcNow, out var evictIds, out _))
+        {
+            return;
+        }
+
+        foreach (var oldId in evictIds)
+        {
+            await RemoveIncomingAsync(oldId);
         }
 
         var nodePrivD = ConnectLinkCrypto.Decode(cfg.NodePrivD, 64);
@@ -1082,6 +1134,8 @@ public sealed class ConnectV3Service : BackgroundService
 
         var transport = new ConnectLoopbackTransport(socket);
         ConnectTunnel? tunnel = null;
+        var authDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var deadlineToken = authDeadline.Token;
         var registered = false;
         try
         {
@@ -1099,31 +1153,27 @@ public sealed class ConnectV3Service : BackgroundService
                 onDetached: _resumable.Detached,
                 onEnded: token => _ = _resumable.EndAsync(token));
 
-            var owner = new IncomingTunnelOwner(peerNodeId, transport, webRtcTransport: null, tunnel, auth, identity);
+            var owner = new IncomingTunnelOwner(peerNodeId, transport, webRtcTransport: null, tunnel, auth, identity, authDeadline);
             if (!_incoming.TryAdd(connId, owner))
             {
                 await owner.DisposeAsync();
+                _incomingGate.Release(connId);
                 return;
             }
             registered = true;
 
             await tunnel.BeginAuthenticationAsync();
-            using var authDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(10), authDeadline.Token);
-                    if (!auth.Authenticated) await RemoveIncomingAsync(connId);
-                }
-                catch (OperationCanceledException) { }
-            }, CancellationToken.None);
+            ArmIncomingHandshakeDeadline(connId, auth, LoopbackHandshakeTimeout, deadlineToken);
 
             await transport.ReceiveLoopAsync(
                 async frame =>
                 {
                     await tunnel.ReceiveFrameAsync(auth.OpenIncoming(frame));
-                    if (auth.Authenticated) await authDeadline.CancelAsync();
+                    if (auth.Authenticated)
+                    {
+                        _incomingGate.MarkAuthenticated(connId);
+                        CancelAuthDeadlineSafely(authDeadline);
+                    }
                 },
                 ct);
         }
@@ -1139,12 +1189,51 @@ public sealed class ConnectV3Service : BackgroundService
             }
             else
             {
+                _incomingGate.Release(connId);
+                CancelAndDisposeCtsSafely(authDeadline);
                 if (tunnel is not null) await tunnel.DisposeAsync();
                 await transport.DisposeAsync();
                 auth.Dispose();
                 identity.Dispose();
             }
         }
+    }
+
+    private void ArmIncomingHandshakeDeadline(string connId, ConnectV3PeerAuthentication auth, TimeSpan timeout, CancellationToken deadlineToken)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(timeout, deadlineToken).ConfigureAwait(false);
+                if (!auth.Authenticated)
+                {
+                    Log.Info(() => string.Create(CultureInfo.InvariantCulture, $"[Link] Evicting unauthenticated incoming tunnel {connId[..Math.Min(8, connId.Length)]} after {timeout.TotalSeconds:0}s handshake timeout."));
+                    await RemoveIncomingAsync(connId).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+            {
+                // Expected once authenticated or disposed.
+            }
+        }, CancellationToken.None);
+    }
+
+    private static void CancelAuthDeadlineSafely(CancellationTokenSource? cts)
+    {
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    [SuppressMessage("IDisposableAnalyzers.Correctness", "IDISP007:Don't dispose injected", Justification = "Helper disposes caller-owned handshake deadline CTS.")]
+    private static void CancelAndDisposeCtsSafely(CancellationTokenSource? cts)
+    {
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+        try { cts.Dispose(); }
+        catch (ObjectDisposedException) { }
     }
 
     private async Task RoutePeerSignalAsync(JsonElement root, string type, CancellationToken ct)
@@ -1630,8 +1719,20 @@ public sealed class ConnectV3Service : BackgroundService
 
     private async Task RemoveIncomingAsync(string connId)
     {
+        _incomingGate.Release(connId);
         if (_incoming.TryRemove(connId, out var owner))
             await owner.DisposeAsync();
+    }
+
+    private async Task CloseUnauthenticatedIncomingAsync()
+    {
+        foreach (var key in _incomingGate.GetUnauthenticatedConnectionIds())
+            await RemoveIncomingAsync(key);
+        foreach (var kv in _incoming.ToArray())
+        {
+            if (!kv.Value.Auth.Authenticated)
+                await RemoveIncomingAsync(kv.Key);
+        }
     }
 
     private async Task CloseAllIncomingAsync()
@@ -1917,7 +2018,8 @@ public sealed class ConnectV3Service : BackgroundService
         ConnectWebRtcTransport? webRtcTransport,
         ConnectTunnel tunnel,
         ConnectV3PeerAuthentication auth,
-        ECDsa identity) : IAsyncDisposable
+        ECDsa identity,
+        CancellationTokenSource? handshakeDeadline = null) : IAsyncDisposable
     {
         public string PeerNodeId { get; } = peerNodeId;
         public ConnectWebRtcTransport? WebRtcTransport { get; } = webRtcTransport;
@@ -1926,6 +2028,7 @@ public sealed class ConnectV3Service : BackgroundService
         [SuppressMessage("IDisposableAnalyzers.Correctness", "IDISP007:Don't dispose injected", Justification = "IncomingTunnelOwner explicitly takes ownership of per-connection resources.")]
         public async ValueTask DisposeAsync()
         {
+            CancelAndDisposeCtsSafely(handshakeDeadline);
             await tunnel.CloseLinkAsync();
             await transport.DisposeAsync();
             Auth.Dispose();

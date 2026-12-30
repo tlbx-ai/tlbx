@@ -285,4 +285,101 @@ public sealed class ConnectV3ProtocolTests
         Assert.Equal("hello-loopback-e2ee", decrypted);
         Assert.True(respAuth.Authenticated);
     }
+
+    [Fact]
+    public void AdmissionGateEvictsStaleUnauthenticatedHandshakeForSamePeerInsteadOfLeakingSlots()
+    {
+        var gate = new ConnectV3IncomingAdmissionGate(
+            maxTotalTunnels: 16,
+            maxTunnelsPerPeer: 3,
+            maxUnauthenticatedPerPeer: 1,
+            maxStartsPerPeerInWindow: 8,
+            rateLimitWindow: TimeSpan.FromSeconds(10));
+        var now = DateTimeOffset.UtcNow;
+
+        Assert.True(gate.TryReserve("peer-a", "conn-1", now, out var evict1, out _));
+        Assert.Empty(evict1);
+        Assert.Equal(1, gate.ReservedCount);
+
+        // Same peer reconnects before conn-1 finishes auth: conn-1 must be evicted immediately.
+        Assert.True(gate.TryReserve("peer-a", "conn-2", now.AddMilliseconds(200), out var evict2, out _));
+        Assert.Equal(["conn-1"], evict2);
+        Assert.Equal(1, gate.ReservedCount);
+
+        // Even after several rapid retries, peer-a still holds at most 1 unauthenticated slot.
+        Assert.True(gate.TryReserve("peer-a", "conn-3", now.AddMilliseconds(400), out var evict3, out _));
+        Assert.Equal(["conn-2"], evict3);
+        Assert.Equal(1, gate.ReservedCount);
+    }
+
+    [Fact]
+    public void AdmissionGatePerPeerCapProtectsGlobalSlotsForOtherPeers()
+    {
+        var gate = new ConnectV3IncomingAdmissionGate(
+            maxTotalTunnels: 6,
+            maxTunnelsPerPeer: 3,
+            maxUnauthenticatedPerPeer: 1,
+            maxStartsPerPeerInWindow: 20);
+        var now = DateTimeOffset.UtcNow;
+
+        for (var i = 1; i <= 3; i++)
+        {
+            var connId = string.Create(CultureInfo.InvariantCulture, $"a-{i}");
+            Assert.True(gate.TryReserve("peer-a", connId, now.AddMilliseconds(i * 10), out var evict, out _));
+            Assert.Empty(evict);
+            gate.MarkAuthenticated(connId);
+        }
+
+        // 4th tunnel from peer-a is rejected so peer-b can still connect.
+        Assert.False(gate.TryReserve("peer-a", "a-4", now.AddMilliseconds(40), out _, out var reason));
+        Assert.Equal("peer-limit", reason);
+        Assert.Equal(3, gate.ReservedCount);
+
+        Assert.True(gate.TryReserve("peer-b", "b-1", now.AddMilliseconds(50), out _, out _));
+        Assert.Equal(4, gate.ReservedCount);
+    }
+
+    [Fact]
+    public void AdmissionGateRateLimitsReconnectStormAndRecoversAfterWindow()
+    {
+        var gate = new ConnectV3IncomingAdmissionGate(
+            maxTotalTunnels: 16,
+            maxTunnelsPerPeer: 3,
+            maxUnauthenticatedPerPeer: 1,
+            maxStartsPerPeerInWindow: 4,
+            rateLimitWindow: TimeSpan.FromSeconds(10));
+        var t0 = new DateTimeOffset(2026, 12, 30, 3, 46, 10, TimeSpan.Zero);
+
+        for (var i = 1; i <= 4; i++)
+        {
+            Assert.True(gate.TryReserve("peer-a", string.Create(CultureInfo.InvariantCulture, $"c-{i}"), t0.AddMilliseconds(i * 100), out _, out _));
+        }
+
+        Assert.False(gate.TryReserve("peer-a", "c-5", t0.AddSeconds(1), out _, out var reason));
+        Assert.Equal("peer-rate-limited", reason);
+
+        // Another peer is unaffected by peer-a's storm.
+        Assert.True(gate.TryReserve("peer-b", "b-1", t0.AddSeconds(1), out _, out _));
+
+        // After the 10-second sliding window passes, peer-a can connect again.
+        Assert.True(gate.TryReserve("peer-a", "c-6", t0.AddSeconds(11), out var evicted, out _));
+        Assert.Equal(["c-4"], evicted);
+    }
+
+    [Fact]
+    public void AdmissionGateTracksUnauthenticatedConnectionsSeparatelyFromAuthenticatedOnes()
+    {
+        var gate = new ConnectV3IncomingAdmissionGate();
+        var now = DateTimeOffset.UtcNow;
+
+        Assert.True(gate.TryReserve("peer-a", "live-1", now, out _, out _));
+        gate.MarkAuthenticated("live-1");
+        Assert.True(gate.TryReserve("peer-b", "pending-1", now.AddMilliseconds(10), out _, out _));
+
+        Assert.Equal(["pending-1"], gate.GetUnauthenticatedConnectionIds());
+
+        gate.Release("pending-1");
+        Assert.Empty(gate.GetUnauthenticatedConnectionIds());
+        Assert.Equal(1, gate.ReservedCount);
+    }
 }
