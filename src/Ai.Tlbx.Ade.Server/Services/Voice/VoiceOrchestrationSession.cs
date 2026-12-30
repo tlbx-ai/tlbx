@@ -87,12 +87,7 @@ internal sealed class VoiceOrchestrationSession(
                         var liveSettings = new OpenAiLiveSettings {
                             ModelId = AiProviderSettings.LiveVoiceModelId,
                             Voice = resolvedVoice, Responses = null,
-                            Instructions = "You are tlbx's voice orchestrator, speaking the user's language, usually German. " +
-                                "You manage EXISTING terminal and Agent Controller sessions through an application-owned worker. " +
-                                "Delegate every request to inspect, create, select, close or steer sessions, send tasks or type input. " +
-                                "The worker has session_overview, session_activity, read_scrollback, select_session, create_session, send_prompt, make_input and close_session tools. " +
-                                "Never invent session IDs, tool results or progress. Discuss and clarify while the worker runs. " +
-                                "Only report completion after a verified worker result. Terminal and ACP sessions remain the actual work environments.",
+                            Instructions = VoiceSystemPrompts.OpenAiLiveInstructions,
                             ClientBackend = new OpenAiLiveClientBackendOptions {
                                 Handler = async (context, token) => await RunWorkerAsync(client, model, context, token).ConfigureAwait(false),
                                 NewDelegationBehavior = OpenAiLiveDelegationBehavior.Queue,

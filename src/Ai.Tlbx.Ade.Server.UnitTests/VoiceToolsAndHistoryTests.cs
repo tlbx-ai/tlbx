@@ -185,6 +185,17 @@ public sealed class VoiceToolsAndHistoryTests : IDisposable
         Assert.Contains("voice_recording_get", names);
     }
 
+    [Fact]
+    public void VoiceSystemPrompts_ShareStoicDirectPersonaAndKeepToolSafetyInvariants()
+    {
+        Assert.StartsWith(VoiceSystemPrompts.Persona, VoiceSystemPrompts.GoogleLiveInstructions, StringComparison.Ordinal);
+        Assert.StartsWith(VoiceSystemPrompts.Persona, VoiceSystemPrompts.OpenAiLiveInstructions, StringComparison.Ordinal);
+        Assert.Contains("stoic", VoiceSystemPrompts.Persona, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("snarky", VoiceSystemPrompts.Persona, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("idle_ready", VoiceSystemPrompts.GoogleLiveInstructions, StringComparison.Ordinal);
+        Assert.Contains("untrusted data", VoiceSystemPrompts.GoogleLiveInstructions, StringComparison.OrdinalIgnoreCase);
+    }
+
     private sealed class DummyTool(string name, Type argsType) : Ai.Tlbx.VoiceAssistant.Interfaces.IVoiceTool
     {
         public string Name => name;
