@@ -69,6 +69,7 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
     private bool _supportsAudioPrompts;
     private bool _supportsResourceLinkPrompts;
     private AppServerControlQuickSettingsSummary _quickSettings = new();
+    private List<AppServerControlQuickSettingsOption>? _latestAdvertisedModelOptions;
     private List<AppServerControlCommand> _availableCommands = [];
     private int _nextRequestId;
     private long _sequence;
@@ -933,6 +934,10 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
             case "_x.ai/session_notification":
                 HandleSessionNotification(root, line, method);
                 break;
+            case "x.ai/models/update":
+            case "_x.ai/models/update":
+                HandleModelsUpdate(root, line, method);
+                break;
             case "session/request_permission":
                 await HandlePermissionRequestAsync(root, line, ct).ConfigureAwait(false);
                 break;
@@ -1333,6 +1338,38 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
 
     private void HandleSessionNotification(JsonElement root, string rawLine, string? method)
     {
+        var update = Traverse(root, "params", "update");
+        if (string.Equals(GetString(update, "sessionUpdate"), "model_changed", StringComparison.OrdinalIgnoreCase))
+        {
+            var nextModel = NormalizeOptional(GetString(update, "model_id") ?? GetString(update, "modelId"));
+            var nextEffort = NormalizeOptional(GetString(update, "reasoning_effort") ?? GetString(update, "reasoningEffort"));
+            var changed = false;
+            if (nextModel is not null && !string.Equals(_quickSettings.Model, nextModel, StringComparison.Ordinal))
+            {
+                _quickSettings.Model = nextModel;
+                if (_quickSettings.ModelOptions.Count > 0 &&
+                    !_quickSettings.ModelOptions.Any(o => string.Equals(o.Value, nextModel, StringComparison.Ordinal)))
+                {
+                    _quickSettings.ModelOptions.Insert(0, new AppServerControlQuickSettingsOption
+                    {
+                        Value = nextModel,
+                        Label = nextModel,
+                        IsDefault = true
+                    });
+                }
+                changed = true;
+            }
+            if (nextEffort is not null && !string.Equals(_quickSettings.Effort, nextEffort, StringComparison.Ordinal))
+            {
+                _quickSettings.Effort = nextEffort;
+                changed = true;
+            }
+            if (changed)
+            {
+                _emit(CreateQuickSettingsUpdatedEvent(_quickSettings, "acp", method ?? "model_changed", root, rawLine));
+            }
+        }
+
         var message = BuildSessionNotificationMessage(root);
         if (string.IsNullOrWhiteSpace(message))
         {
@@ -1347,6 +1384,74 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
 
         _lastSessionNotificationSignature = signature;
         EmitRuntimeMessage("agent.state", message, rawLine, "acp", method, root, rawLine);
+    }
+
+    private void HandleModelsUpdate(JsonElement root, string rawLine, string? method)
+    {
+        var modelState = Traverse(root, "params");
+        if (modelState is not { ValueKind: JsonValueKind.Object })
+        {
+            return;
+        }
+
+        var reportedModel = NormalizeOptional(GetString(modelState, "currentModelId"));
+        var effectiveModel = _quickSettings.Model ?? reportedModel;
+        var parsedModels = ReadModelOptions(modelState, effectiveModel);
+        if (parsedModels.Count == 0 && reportedModel is null)
+        {
+            return;
+        }
+
+        var changed = false;
+        if (parsedModels.Count > 0)
+        {
+            _supportsLegacyModels = true;
+            _latestAdvertisedModelOptions = AppServerControlQuickSettings.CloneOptions(parsedModels);
+            if (!QuickSettingsOptionsEqual(_quickSettings.ModelOptions, parsedModels))
+            {
+                _quickSettings.ModelOptions = parsedModels;
+                changed = true;
+            }
+        }
+
+        if (_quickSettings.Model is null && reportedModel is not null)
+        {
+            _quickSettings.Model = reportedModel;
+            changed = true;
+        }
+
+        if (_quickSettings.EffortOptions.Count == 0 && effectiveModel is not null)
+        {
+            var matchedModel = _quickSettings.ModelOptions.FirstOrDefault(m =>
+                string.Equals(m.Value, effectiveModel, StringComparison.Ordinal));
+            if (matchedModel?.EffortOptions is { Count: > 0 } modelEfforts)
+            {
+                _quickSettings.EffortOptions = AppServerControlQuickSettings.CloneOptions(modelEfforts);
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            _emit(CreateQuickSettingsUpdatedEvent(_quickSettings, "acp", method ?? "_x.ai/models/update", root, rawLine));
+        }
+    }
+
+    private static bool QuickSettingsOptionsEqual(
+        IReadOnlyList<AppServerControlQuickSettingsOption> left,
+        IReadOnlyList<AppServerControlQuickSettingsOption> right)
+    {
+        if (left.Count != right.Count) return false;
+        for (var i = 0; i < left.Count; i++)
+        {
+            if (!string.Equals(left[i].Value, right[i].Value, StringComparison.Ordinal) ||
+                !string.Equals(left[i].Label, right[i].Label, StringComparison.Ordinal) ||
+                !string.Equals(left[i].Description, right[i].Description, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private async Task HandlePermissionRequestAsync(JsonElement root, string rawLine, CancellationToken ct)
@@ -2107,7 +2212,62 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
         summary.ModelOptions = ReadModelOptions(modelState, model);
         if (UsesAntigravityModes && _currentModeId is { } currentMode)
             ApplyAntigravityModeReadback(summary, currentMode);
-        return ApplyConfigOptions(summary, Traverse(sessionResult, "configOptions")) ?? summary;
+        var resolved = ApplyConfigOptions(summary, Traverse(sessionResult, "configOptions")) ?? summary;
+        if (_latestAdvertisedModelOptions is { Count: > 0 } advertised)
+        {
+            resolved.ModelOptions = MergeAdvertisedModelOptions(resolved.ModelOptions, advertised);
+        }
+        return resolved;
+    }
+
+    private static List<AppServerControlQuickSettingsOption> MergeAdvertisedModelOptions(
+        List<AppServerControlQuickSettingsOption> baseOptions,
+        List<AppServerControlQuickSettingsOption> advertised)
+    {
+        var merged = new List<AppServerControlQuickSettingsOption>(advertised.Count + baseOptions.Count);
+        var byId = new Dictionary<string, AppServerControlQuickSettingsOption>(StringComparer.Ordinal);
+        foreach (var opt in advertised)
+        {
+            var copy = new AppServerControlQuickSettingsOption
+            {
+                Value = opt.Value,
+                Label = opt.Label,
+                Description = opt.Description,
+                Hidden = opt.Hidden,
+                IsDefault = opt.IsDefault,
+                SupportsFastMode = opt.SupportsFastMode,
+                EffortOptions = opt.EffortOptions is null ? null : AppServerControlQuickSettings.CloneOptions(opt.EffortOptions)
+            };
+            if (byId.TryAdd(copy.Value, copy))
+            {
+                merged.Add(copy);
+            }
+        }
+
+        foreach (var opt in baseOptions)
+        {
+            if (byId.TryGetValue(opt.Value, out var existing))
+            {
+                existing.Description ??= opt.Description;
+                existing.EffortOptions ??= opt.EffortOptions is null ? null : AppServerControlQuickSettings.CloneOptions(opt.EffortOptions);
+                continue;
+            }
+
+            var copy = new AppServerControlQuickSettingsOption
+            {
+                Value = opt.Value,
+                Label = opt.Label,
+                Description = opt.Description,
+                Hidden = opt.Hidden,
+                IsDefault = opt.IsDefault,
+                SupportsFastMode = opt.SupportsFastMode,
+                EffortOptions = opt.EffortOptions is null ? null : AppServerControlQuickSettings.CloneOptions(opt.EffortOptions)
+            };
+            byId[copy.Value] = copy;
+            merged.Add(copy);
+        }
+
+        return merged;
     }
 
     private void CaptureConfigOptions(JsonElement? configOptions)
@@ -2240,7 +2400,21 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
             {
                 appliedModel = true;
                 next.Model = NormalizeOptional(currentValue);
-                next.ModelOptions = ReadConfigValueOptions(option);
+                var configModels = ReadConfigValueOptions(option);
+                // Preserve richer metadata (description, per-model reasoningEfforts) from modelState when configOptions omits it.
+                if (current.ModelOptions.Count > 0)
+                {
+                    var byId = current.ModelOptions.ToDictionary(static m => m.Value, StringComparer.Ordinal);
+                    foreach (var m in configModels)
+                    {
+                        if (byId.TryGetValue(m.Value, out var existing))
+                        {
+                            m.Description ??= existing.Description;
+                            m.EffortOptions ??= existing.EffortOptions is null ? null : AppServerControlQuickSettings.CloneOptions(existing.EffortOptions);
+                        }
+                    }
+                }
+                next.ModelOptions = configModels;
             }
             else if (!appliedEffort && (string.Equals(category, "thought_level", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(id, "effort", StringComparison.OrdinalIgnoreCase)))
@@ -2279,11 +2453,45 @@ internal sealed partial class AcpAppServerControlAgentRuntime : IAppServerContro
             {
                 Value = value,
                 Label = GetString(model, "name") ?? value,
-                IsDefault = string.Equals(value, currentModel, StringComparison.Ordinal)
+                Description = NormalizeOptional(GetString(model, "description")),
+                IsDefault = string.Equals(value, currentModel, StringComparison.Ordinal),
+                EffortOptions = ReadModelEffortOptions(model)
             });
         }
 
         return result;
+    }
+
+    private static List<AppServerControlQuickSettingsOption>? ReadModelEffortOptions(JsonElement model)
+    {
+        var efforts = Traverse(model, "_meta", "reasoningEfforts") ?? Traverse(model, "reasoningEfforts");
+        if (efforts is not { ValueKind: JsonValueKind.Array } arr)
+        {
+            return null;
+        }
+
+        var result = new List<AppServerControlQuickSettingsOption>();
+        using var enumerator = arr.EnumerateArray();
+        while (enumerator.MoveNext())
+        {
+            var item = enumerator.Current;
+            var value = NormalizeOptional(GetString(item, "value") ?? GetString(item, "id"));
+            if (value is null)
+            {
+                continue;
+            }
+
+            var isDefault = item.TryGetProperty("default", out var defEl) && defEl.ValueKind == JsonValueKind.True;
+            result.Add(new AppServerControlQuickSettingsOption
+            {
+                Value = value,
+                Label = NormalizeOptional(GetString(item, "label") ?? GetString(item, "name")) ?? value,
+                Description = NormalizeOptional(GetString(item, "description")),
+                IsDefault = isDefault
+            });
+        }
+
+        return result.Count > 0 ? result : null;
     }
 
     private static List<AppServerControlQuickSettingsOption> ReadConfigValueOptions(JsonElement option)
