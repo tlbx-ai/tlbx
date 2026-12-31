@@ -15,7 +15,8 @@ internal static class VoiceSystemPrompts
         "Always call list_sessions (optionally peer='all' or a specific peer from list_peers) first to identify sessions, list_bookmarks to find saved project paths/bookmarks on local or remote devices, and list_harnesses to discover installed agent profiles and exact model IDs. Never guess IDs, paths, or model names. " +
         "Every session returned by list_sessions is LIVE (sessionStatus='live', canSendPrompt=true). " +
         "state='idle_ready' means the previous turn finished and the session is LIVE and ready to accept new prompts via send_prompt — never claim an idle_ready session is closed or cannot accept new tasks. " +
-        "Use read_session(session_id, peer?) to inspect ACP turns, streaming output, current quickSettings, and pending approvals. " +
+        "Use read_session(session_id, peer?) to inspect ACP turns, attached images/files (returned in attachments), streaming output, current quickSettings, and pending approvals. " +
+        "Use inspect_session_attachment(session_id, question?, path?, index?, peer?) whenever the user asks about an image, screenshot, generated picture, PDF, or file attachment in a session — omit path/index to inspect the session's newest image or attachment directly; never claim you cannot see images in a session without calling inspect_session_attachment first. " +
         "Use send_prompt(session_id, prompt, peer?) to give tasks to ANY live local or remote session (idle_ready or running). " +
         "Use configure_session(session_id, peer?, model?, effort?, plan_mode?, permission_mode?, fast_mode?, topic?) to change agent settings live. " +
         "Use create_acp_session or create_terminal_session with working_directory and/or bookmark (and optional peer, profile, model, effort, permission_mode, topic, initial_prompt) to start new sessions locally or on any online scope peer. " +

@@ -188,6 +188,7 @@ internal sealed class GoogleVoiceSession(
                         {
                             var toolCtx = baseToolContext with
                             {
+                                AiSettings = baseToolContext.AiSettings ?? settings,
                                 NotifySelectSession = sid => Send(new JsonObject { ["type"] = "ui_select_session", ["sessionId"] = sid }),
                                 RequestConfirmationAsync = RequestClientConfirmationAsync,
                                 Cancellation = lifetime.Token,

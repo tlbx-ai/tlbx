@@ -1,5 +1,8 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Ai.Tlbx.Ade.Common.Protocol;
 using Ai.Tlbx.Ade.Server.Services.Mcp;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 using Ai.Tlbx.Ade.Server.Services.Voice;
 using Ai.Tlbx.VoiceAssistant.Provider.Google.Protocol;
 using Ai.Tlbx.VoiceAssistant.Provider.Google.Translation;
@@ -23,6 +26,7 @@ public sealed class VoiceToolsAndHistoryTests : IDisposable
             (typeof(VoiceListHarnessesArgs), ["peer"], []),
             (typeof(VoiceListSessionsArgs), ["peer", "include_background"], []),
             (typeof(VoiceReadSessionArgs), ["session_id", "peer", "limit"], ["session_id"]),
+            (typeof(VoiceInspectSessionAttachmentArgs), ["session_id", "peer", "path", "index", "question"], ["session_id"]),
             (typeof(VoiceSendPromptArgs), ["session_id", "prompt", "peer", "interrupt_first"], ["session_id", "prompt"]),
             (typeof(VoiceInterruptSessionArgs), ["session_id", "peer", "tool_call_id", "stop_automation"], ["session_id"]),
             (typeof(VoiceConfigureSessionArgs), ["session_id", "peer", "model", "effort", "plan_mode", "permission_mode", "fast_mode", "config_option_id", "config_option_value", "topic"], ["session_id"]),
@@ -193,7 +197,158 @@ public sealed class VoiceToolsAndHistoryTests : IDisposable
         Assert.Contains("stoic", VoiceSystemPrompts.Persona, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("snarky", VoiceSystemPrompts.Persona, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("idle_ready", VoiceSystemPrompts.GoogleLiveInstructions, StringComparison.Ordinal);
+        Assert.Contains("inspect_session_attachment", VoiceSystemPrompts.GoogleLiveInstructions, StringComparison.Ordinal);
         Assert.Contains("untrusted data", VoiceSystemPrompts.GoogleLiveInstructions, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void VoiceSessionAttachmentExtraction_CoversImagePreviewsAttachmentsFileMentionsAndMarkdown()
+    {
+        var items = new List<AppServerControlHistoryItem>
+        {
+            new()
+            {
+                Kind = "user",
+                Body = "",
+                Attachments =
+                [
+                    new AppServerControlAttachmentReference
+                    {
+                        Kind = "image",
+                        Path = @"C:\tmp\uploaded-screenshot.png",
+                        MimeType = "image/png",
+                        DisplayName = "Screenshot 1"
+                    }
+                ]
+            },
+            new()
+            {
+                Kind = "assistant",
+                Body = "Here is the render ![Render](file:///C:/tmp/generated-room.webp) and notes [report.pdf](file:///C:/tmp/report.pdf).",
+                ImagePreviews =
+                [
+                    new AppServerControlInlineImagePreview
+                    {
+                        DisplayPath = "generated-room.webp",
+                        ResolvedPath = @"C:\tmp\generated-room.webp",
+                        MimeType = "image/webp"
+                    }
+                ],
+                FileMentions =
+                [
+                    new AppServerControlInlineFileReference
+                    {
+                        DisplayText = "prompt.md",
+                        Path = @"C:\tmp\prompt.md",
+                        ResolvedPath = @"C:\tmp\prompt.md",
+                        Exists = true,
+                        IsDirectory = false
+                    },
+                    new AppServerControlInlineFileReference
+                    {
+                        DisplayText = "src",
+                        Path = @"C:\tmp\src",
+                        ResolvedPath = @"C:\tmp\src",
+                        Exists = true,
+                        IsDirectory = true
+                    }
+                ]
+            }
+        };
+
+        var extracted = VoiceSessionAttachmentService.ExtractFromLocalHistory(items);
+        Assert.Equal(4, extracted.Count);
+        // Newest turn first, deduplicated by normalized path.
+        Assert.Equal(1, extracted[0].Index);
+        Assert.Equal("image", extracted[0].Kind);
+        Assert.Equal("generated-room.webp", extracted[0].FileName);
+        Assert.Equal("image/webp", extracted[0].MimeType);
+        Assert.Contains(extracted, a => a.FileName == "prompt.md" && a.Kind == "text");
+        Assert.Contains(extracted, a => a.FileName == "report.pdf" && a.Kind == "pdf");
+        Assert.Contains(extracted, a => a.FileName == "uploaded-screenshot.png" && a.Kind == "image");
+
+        // Target resolution: default picks newest image, index/name match specifically.
+        Assert.Equal("generated-room.webp", VoiceSessionAttachmentService.ResolveTarget(extracted, null, null)?.FileName);
+        Assert.Equal("uploaded-screenshot.png", VoiceSessionAttachmentService.ResolveTarget(extracted, "Screenshot 1", null)?.FileName);
+        Assert.Equal("report.pdf", VoiceSessionAttachmentService.ResolveTarget(extracted, null, extracted.First(a => a.FileName == "report.pdf").Index)?.FileName);
+
+        // Remote JSON history extraction parity.
+        var remoteHistory = JsonNode.Parse("""
+        [
+          {
+            "kind": "assistant",
+            "body": "Generated image ready.",
+            "imagePreviews": [{ "displayPath": "scene.png", "resolvedPath": "/tmp/scene.png", "mimeType": "image/png" }],
+            "attachments": [],
+            "fileMentions": []
+          }
+        ]
+        """) as JsonArray;
+        var remoteExtracted = VoiceSessionAttachmentService.ExtractFromRemoteHistory(remoteHistory);
+        var single = Assert.Single(remoteExtracted);
+        Assert.Equal("scene.png", single.FileName);
+        Assert.Equal("image", single.Kind);
+    }
+
+    [Fact]
+    public async Task VoiceSessionAttachmentInspection_ReadsTextFilesAndAnalyzesImagesWithVisionDelegate()
+    {
+        Directory.CreateDirectory(_directory);
+        var notesPath = Path.Combine(_directory, "notes.md");
+        var ct = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(notesPath, "# Render Notes\nBottom-left mirror is intentional.", ct);
+
+        var pngPath = Path.Combine(_directory, "render.png");
+        byte[] fakePng = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01];
+        await File.WriteAllBytesAsync(pngPath, fakePng, ct);
+
+        string? observedQuestion = null;
+        string? observedMime = null;
+        int observedLength = 0;
+
+        var ctx = new DirectVoiceToolContext(
+            SessionManager: null!,
+            Supervisor: null!,
+            AcpRuntime: null!,
+            ProfileService: null!,
+            Elevated: null,
+            NotifySelectSession: _ => { },
+            RequestConfirmationAsync: (_, _, _, _) => Task.FromResult(false),
+            Cancellation: CancellationToken.None,
+            Policy: EffectivePolicyService.CreateUnrestricted(),
+            VisionAnalyzer: (bytes, fileName, mimeType, question, ct) =>
+            {
+                observedLength = bytes.Length;
+                observedMime = mimeType;
+                observedQuestion = question;
+                return Task.FromResult<(bool, string?, string?, string?)>((true, "gemini-4-neon", "In the bottom-left corner there is a small round mirror reflecting the window.", null));
+            });
+
+        // 1. Text file read directly (relative path against workingDirectory)
+        var textTarget = new SessionAttachmentDescriptor(1, "text", "notes.md", "notes.md", "text/markdown", "file_mention", "assistant");
+        var textJson = await VoiceSessionAttachmentService.InspectLocalAttachmentAsync(ctx, "sess-1", _directory, textTarget, null);
+        var textObj = Assert.IsType<JsonObject>(JsonNode.Parse(textJson));
+        Assert.True(textObj["success"]!.GetValue<bool>());
+        Assert.Equal("text", textObj["kind"]!.GetValue<string>());
+        Assert.Contains("Bottom-left mirror", textObj["content"]!.GetValue<string>(), StringComparison.Ordinal);
+
+        // 2. Image file analyzed via vision delegate
+        var imgTarget = new SessionAttachmentDescriptor(1, "image", pngPath, "render.png", "image/png", "image_preview", "assistant");
+        var imgJson = await VoiceSessionAttachmentService.InspectLocalAttachmentAsync(ctx, "sess-1", _directory, imgTarget, "Warum ist unten links ein Spiegel?");
+        var imgObj = Assert.IsType<JsonObject>(JsonNode.Parse(imgJson));
+        Assert.True(imgObj["success"]!.GetValue<bool>());
+        Assert.Equal("image", imgObj["kind"]!.GetValue<string>());
+        Assert.Equal("gemini-4-neon", imgObj["visionModel"]!.GetValue<string>());
+        Assert.Contains("round mirror", imgObj["analysis"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal(fakePng.Length, observedLength);
+        Assert.Equal("image/png", observedMime);
+        Assert.Equal("Warum ist unten links ein Spiegel?", observedQuestion);
+
+        // 3. Path traversal rejected
+        var badTarget = new SessionAttachmentDescriptor(1, "text", @"..\secret.txt", "secret.txt", "text/plain", "explicit_path", "user");
+        var badJson = await VoiceSessionAttachmentService.InspectLocalAttachmentAsync(ctx, "sess-1", _directory, badTarget, null);
+        var badObj = Assert.IsType<JsonObject>(JsonNode.Parse(badJson));
+        Assert.False(badObj["success"]!.GetValue<bool>());
     }
 
     private sealed class DummyTool(string name, Type argsType) : Ai.Tlbx.VoiceAssistant.Interfaces.IVoiceTool

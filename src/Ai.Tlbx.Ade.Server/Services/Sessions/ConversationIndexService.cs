@@ -496,6 +496,7 @@ public sealed class ConversationIndexService : IDisposable
 
                 var hasCached = _providerModels.TryGetValue(inst.Profile, out var cached) && cached.Count > 0;
                 var profileHome = ProviderResumeCatalogService.ResolveProviderProfileDirectory(settings, inst.Profile);
+                var localModels = ReadLocalProviderModels(inst.Profile, profileHome, configuredCodexHome);
                 var models = hasCached
                     ? cached!.Select(static x => new AgentHarnessModelOptionDto
                     {
@@ -503,7 +504,18 @@ public sealed class ConversationIndexService : IDisposable
                         Label = x.Label,
                         Description = x.Description
                     }).ToList()
-                    : ReadLocalProviderModels(inst.Profile, profileHome, configuredCodexHome);
+                    : localModels;
+
+                if (hasCached && localModels.Count > 0)
+                {
+                    var cachedIds = new HashSet<string>(models.Select(static x => x.Id), StringComparer.OrdinalIgnoreCase);
+                    // Prepend newly discovered local-cache models (e.g. after `grok update` adds grok-5) without requiring a server restart.
+                    var newlyDiscovered = localModels.Where(m => cachedIds.Add(m.Id)).ToList();
+                    if (newlyDiscovered.Count > 0)
+                    {
+                        models.InsertRange(0, newlyDiscovered);
+                    }
+                }
 
                 if (models.Count > 0 && !hasCached)
                 {

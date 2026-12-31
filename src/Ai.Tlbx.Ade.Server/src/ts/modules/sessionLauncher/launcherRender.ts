@@ -120,6 +120,7 @@ const TERMINAL_AGENT_MATCHERS: ReadonlyArray<[RegExp, () => string]> = [
   [/codex/, () => `${t('sessionLauncher.codexTitle')} in Terminal`],
   [/claude/, () => `${t('sessionLauncher.claudeTitle')} in Terminal`],
   [/antigravity|\bagy\b/, () => 'Antigravity in Terminal'],
+  [/\bgrok\b/, () => 'Grok Build in Terminal'],
   [/opencode/, () => 'OpenCode in Terminal'],
   [/gemini/, () => 'Gemini CLI in Terminal'],
 ];
