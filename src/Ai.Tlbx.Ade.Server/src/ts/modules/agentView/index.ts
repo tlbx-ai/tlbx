@@ -2,7 +2,15 @@ import { syncRequestInteractionState } from './historyRequestDom';
 import { dismissBtwCard } from './btwOverlay';
 import { requireNativeAgentConsent } from '../appServerControl/nativeAiConsent';
 import { isRemoteSessionUnavailable } from '../sidebar/remotePeersState';
-import { retainHistoryWheelOverflow } from './historyWheel';
+import {
+  applyHistoryWheelStep,
+  cancelDiscreteHistoryWheelAnimation,
+  classifyHistoryWheelInput,
+  hasScrollableVerticalAncestor,
+  queueDiscreteHistoryWheelDelta,
+  resolveDiscreteHistoryWheelDeltaPx,
+  retainHistoryWheelOverflow,
+} from './historyWheel';
 import { syncAppServerControlGoal } from '../appServerControl/goals';
 /* eslint-disable max-lines -- AppServerControl activation/runtime orchestration remains consolidated here until the active path is split into smaller modules. */
 import { createLogger } from '../logging';
@@ -707,6 +715,7 @@ export function destroyAgentView(sessionId: string, detachRuntime = true): void 
   const state = viewStates.get(sessionId);
   if (state) {
     state.activationRunId += 1;
+    cancelDiscreteHistoryWheelAnimation(state);
     cancelHistoryNavigation(state);
     state.historyWindowRevision = null;
     clearPendingHistoryRenderBatch(state);
@@ -902,6 +911,7 @@ export async function switchAppServerControlSessionHarness(
 
 export function resetAgentViewRuntimeForTests(): void {
   for (const [sessionId, state] of viewStates) {
+    cancelDiscreteHistoryWheelAnimation(state);
     clearPendingHistoryRenderBatch(state);
     clearPendingHistoryViewportRender(state);
     if (state.historyRenderScheduled !== null) {
@@ -1529,6 +1539,121 @@ function resolveHistoryWheelDeltaYPx(event: WheelEvent, viewport: HTMLDivElement
   return event.deltaY;
 }
 
+function prefersReducedHistoryWheelMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function scheduleDiscreteHistoryWheelAnimation(
+  sessionId: string,
+  viewport: HTMLDivElement,
+  onScrollStep: () => void,
+): void {
+  const current = viewStates.get(sessionId);
+  if (!current || current.historyViewport !== viewport || current.historyWheelAnimFrame != null) {
+    return;
+  }
+
+  const stepFrame = (timestampMs: number) => {
+    const active = viewStates.get(sessionId);
+    if (!active || active.historyViewport !== viewport) return;
+    active.historyWheelAnimFrame = null;
+    const remaining = active.historyWheelRemainingPx ?? 0;
+    if (remaining === 0) {
+      active.historyWheelLastFrameAt = 0;
+      return;
+    }
+
+    const lastAt = active.historyWheelLastFrameAt ?? 0;
+    const dtMs = lastAt > 0 ? timestampMs - lastAt : 16.67;
+    active.historyWheelLastFrameAt = timestampMs;
+    active.historyLastUserScrollIntentAt = Date.now();
+
+    const step = applyHistoryWheelStep({
+      viewport,
+      remainingPx: remaining,
+      dtMs,
+      reducedMotion: prefersReducedHistoryWheelMotion(),
+      hasOlderHistory: active.snapshot?.hasOlderHistory === true,
+      hasNewerHistory: active.snapshot?.hasNewerHistory === true,
+    });
+    active.historyWheelRemainingPx = step.nextRemainingPx;
+    if (step.overflowDeltaPx !== 0) {
+      active.historyPendingWheelDeltaPx = step.overflowDeltaPx;
+    }
+    if (step.appliedPx !== 0 || step.overflowDeltaPx !== 0) {
+      onScrollStep();
+    }
+    if (!step.done && (active.historyWheelRemainingPx ?? 0) !== 0) {
+      active.historyWheelAnimFrame = window.requestAnimationFrame(stepFrame);
+    } else {
+      active.historyWheelLastFrameAt = 0;
+    }
+  };
+
+  current.historyWheelLastFrameAt = 0;
+  current.historyWheelAnimFrame = window.requestAnimationFrame(stepFrame);
+}
+
+function resolveHistoryWheelAction(
+  event: WheelEvent,
+  viewport: HTMLDivElement,
+  current: SessionAppServerControlViewState | undefined,
+): { useDiscretePixelWheel: boolean; deltaYPx: number } | null {
+  if (
+    event.shiftKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.defaultPrevented ||
+    event.deltaY === 0
+  ) {
+    return null;
+  }
+  const classification = classifyHistoryWheelInput(
+    event,
+    Date.now(),
+    current?.historyWheelLastTrackpadAt ?? 0,
+  );
+  if (current) {
+    current.historyWheelLastTrackpadAt = classification.nextLastTrackpadAtMs;
+  }
+  const useDiscretePixelWheel =
+    classification.mode === 'discrete' &&
+    current !== undefined &&
+    !hasScrollableVerticalAncestor(event.target, viewport, event.deltaY);
+  const deltaYPx = useDiscretePixelWheel
+    ? resolveDiscreteHistoryWheelDeltaPx(event, viewport.clientHeight)
+    : resolveHistoryWheelDeltaYPx(event, viewport);
+  return deltaYPx === 0 ? null : { useDiscretePixelWheel, deltaYPx };
+}
+
+function traceFastHistoryWheel(
+  sessionId: string,
+  viewport: HTMLDivElement,
+  deltaYPx: number,
+): void {
+  const fastWheelThresholdPx = Math.max(
+    HISTORY_FAST_WHEEL_DELTA_MIN_PX,
+    Math.round(Math.max(1, viewport.clientHeight) * 0.75),
+  );
+  if (Math.abs(deltaYPx) < fastWheelThresholdPx) return;
+  const snapshot = viewStates.get(sessionId)?.snapshot;
+  traceAppServerControlHistoryScroll({
+    sessionId,
+    reason: 'fast-wheel',
+    scrollTop: viewport.scrollTop,
+    clientHeight: viewport.clientHeight,
+    scrollHeight: viewport.scrollHeight,
+    deltaYPx,
+    historyWindowStart: snapshot?.historyWindowStart,
+    historyWindowEnd: snapshot?.historyWindowEnd,
+    historyCount: snapshot?.historyCount,
+  });
+}
+
 function resolveHistoryJumpAlign(
   state: SessionAppServerControlViewState,
   absoluteIndex: number,
@@ -1807,6 +1932,7 @@ function scheduleHistoryNavigatorHydration(
 }
 
 function enterHistoryFollowLive(sessionId: string, state: SessionAppServerControlViewState): void {
+  cancelDiscreteHistoryWheelAnimation(state);
   state.historyPendingWheelDeltaPx = 0;
   cancelHistoryNavigation(state);
   state.historyViewportSyncPending = false;
@@ -1978,40 +2104,33 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
     'wheel',
     (event) => {
       // Shift+wheel pans wide code and tables horizontally in the browser.
-      if (event.shiftKey) return;
-      if (event.ctrlKey || event.metaKey || event.defaultPrevented || event.deltaY === 0) return;
-      const deltaYPx = resolveHistoryWheelDeltaYPx(event, viewport);
-      markUserScrollIntent(deltaYPx < 0 ? -1 : deltaYPx > 0 ? 1 : 0, true, true);
       const current = viewStates.get(sessionId);
-      if (current) retainHistoryWheelOverflow(current, deltaYPx);
-      const fastWheelThresholdPx = Math.max(
-        HISTORY_FAST_WHEEL_DELTA_MIN_PX,
-        Math.round(Math.max(1, viewport.clientHeight) * 0.75),
-      );
-      if (Math.abs(deltaYPx) >= fastWheelThresholdPx) {
-        const snapshot = viewStates.get(sessionId)?.snapshot;
-        traceAppServerControlHistoryScroll({
-          sessionId,
-          reason: 'fast-wheel',
-          scrollTop: viewport.scrollTop,
-          clientHeight: viewport.clientHeight,
-          scrollHeight: viewport.scrollHeight,
+      const action = resolveHistoryWheelAction(event, viewport, current);
+      if (!action) return;
+      const { useDiscretePixelWheel, deltaYPx } = action;
+      if (useDiscretePixelWheel) event.preventDefault();
+      else cancelDiscreteHistoryWheelAnimation(current);
+      markUserScrollIntent(deltaYPx < 0 ? -1 : 1, true, true);
+      if (current && !useDiscretePixelWheel) retainHistoryWheelOverflow(current, deltaYPx);
+      traceFastHistoryWheel(sessionId, viewport, deltaYPx);
+      if (deltaYPx < 0) detachFollowForExplicitBrowseIntent();
+      if (useDiscretePixelWheel && current) {
+        current.historyWheelRemainingPx = queueDiscreteHistoryWheelDelta(
+          current.historyWheelRemainingPx ?? 0,
           deltaYPx,
-          historyWindowStart: snapshot?.historyWindowStart,
-          historyWindowEnd: snapshot?.historyWindowEnd,
-          historyCount: snapshot?.historyCount,
-        });
-      }
-      if (deltaYPx < 0) {
-        detachFollowForExplicitBrowseIntent();
+          viewport.clientHeight,
+        );
+        scheduleDiscreteHistoryWheelAnimation(sessionId, viewport, handleViewportScroll);
+        return;
       }
       queueViewportFrame();
     },
-    { passive: true },
+    { passive: false },
   );
   viewport.addEventListener(
     'touchstart',
     (event) => {
+      cancelDiscreteHistoryWheelAnimation(viewStates.get(sessionId));
       markUserScrollIntent();
       lastTouchClientY = event.touches[0]?.clientY ?? null;
     },
@@ -2058,6 +2177,7 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
   viewport.addEventListener(
     'pointerdown',
     () => {
+      cancelDiscreteHistoryWheelAnimation(viewStates.get(sessionId));
       markUserScrollIntent();
     },
     { passive: true },
@@ -2078,6 +2198,7 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
           ? 1
           : 0;
     if (navigationDirection === 0) return;
+    cancelDiscreteHistoryWheelAnimation(viewStates.get(sessionId));
     markUserScrollIntent(navigationDirection);
     event.preventDefault();
     const style = getComputedStyle(viewport);
@@ -2254,6 +2375,7 @@ function bindHistoryViewport(sessionId: string, state: SessionAppServerControlVi
       activeHistoryNavigatorPointerId = event.pointerId;
       const current = viewStates.get(sessionId);
       if (current) {
+        cancelDiscreteHistoryWheelAnimation(current);
         cancelHistoryNavigation(current);
         current.historyNavigatorDragMapping = readHistoryNavigatorMapping(current);
       }
@@ -2732,6 +2854,7 @@ function suspendHiddenAppServerControlRenderState(
 }
 
 function pauseAppServerControlRendering(state: SessionAppServerControlViewState): void {
+  cancelDiscreteHistoryWheelAnimation(state);
   state.historyPendingWheelDeltaPx = 0;
   clearPendingHistoryRenderBatch(state);
   clearPendingHistoryViewportRender(state);
@@ -3444,6 +3567,7 @@ function completePendingHistoryViewportCommit(
 function handleAgentVisibilityChange(): void {
   if (document.hidden) {
     for (const state of viewStates.values()) {
+      cancelDiscreteHistoryWheelAnimation(state);
       state.historyPendingWheelDeltaPx = 0;
       cancelHistoryNavigation(state);
       suspendHistoryViewport(state);

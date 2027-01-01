@@ -19,6 +19,9 @@ const AUTO_SCROLL_BOTTOM_THRESHOLD_PX = 1;
 export const HISTORY_VIRTUALIZE_AFTER = 50;
 export const APP_SERVER_CONTROL_HISTORY_OVERSCAN_ITEMS =
   DEFAULT_APP_SERVER_CONTROL_HISTORY_VIRTUALIZER_CONFIG.overscanItems;
+// Pixel-bounded overscan needs enough item slots so short rows (~35px) still get
+// a full viewport of pre-measured runway instead of re-reconciling every scroll frame.
+const APP_SERVER_CONTROL_HISTORY_MAX_OVERSCAN_ITEMS = 24;
 export const APP_SERVER_CONTROL_HISTORY_INDEX_SCROLL_STEP_PX = 4;
 
 type HistoryHeightResolver = (entry: AppServerControlHistoryEntry, index: number) => number;
@@ -147,7 +150,7 @@ export function computeHistoryVirtualWindow(
     layout,
     scrollTop,
     clientHeight,
-    overscanItems: APP_SERVER_CONTROL_HISTORY_OVERSCAN_ITEMS,
+    overscanItems: APP_SERVER_CONTROL_HISTORY_MAX_OVERSCAN_ITEMS,
     overscanPx: Math.max(0, clientHeight),
     resolveItemSize: (entry, index) => resolveHeight(entry, index),
   });
