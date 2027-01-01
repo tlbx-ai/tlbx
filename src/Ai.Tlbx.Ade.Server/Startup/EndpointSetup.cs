@@ -1004,6 +1004,18 @@ Start-Service -Name $serviceName -ErrorAction Stop
                 return;
             }
 
+            if (path == "/ws/computer/rdp-proxy")
+            {
+                await Services.ComputerUse.ComputerUseEndpoints.HandleRdpProxyWebSocketAsync(context, authService, connectV3Service, peerSessionService);
+                return;
+            }
+
+            if (path == "/ws/computer/rdp-bridge")
+            {
+                await Services.ComputerUse.ComputerUseEndpoints.HandleRdpBridgeWebSocketAsync(context, authService, connectV3Service, peerSessionService);
+                return;
+            }
+
             if (path == "/ws/device-stream")
             {
                 var deviceStreamHandler = context.RequestServices.GetRequiredService<Services.Android.DeviceStreamWebSocketHandler>();

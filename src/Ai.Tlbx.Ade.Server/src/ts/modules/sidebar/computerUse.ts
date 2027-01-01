@@ -1,6 +1,26 @@
+import { ASSET_VERSION } from '../../constants';
+import { createWsUrl } from '../../utils/websocket';
 import { getCurrentLocale, t } from '../i18n';
+import { wrapConnectWorkspaceUrl } from '../web/connectPreview';
+import type {
+  ComputerUseRdpBridgeHandle,
+  ComputerUseRdpBridgeOptions,
+} from './computerUseRdpBridge';
 
-/** Session-scoped approval and stop controls, including remote Link peers. */
+export interface ComputerUseRemoteTarget {
+  protocol: 'vnc' | 'rdp';
+  host: string | null;
+  port: number;
+  peer: string | null;
+  peerName: string | null;
+  suggestedUsername: string | null;
+  suggestedDomain: string | null;
+  width: number;
+  height: number;
+  displayTarget: string;
+}
+
+/** Session-scoped approval and stop controls, including remote Link peers and VNC/RDP targets. */
 export interface ComputerUseSessionState {
   approvalState: 'disabled' | 'unapproved' | 'pending' | 'approved';
   isExecuting: boolean;
@@ -9,6 +29,8 @@ export interface ComputerUseSessionState {
   requestText: string | null;
   preferredMonitorIndex: number | null;
   protectSensitiveWindows: boolean;
+  remoteTarget: ComputerUseRemoteTarget | null;
+  remoteConnected: boolean;
   originPeerName: string | null;
   originPeerNodeId: string | null;
   originPeerPlatform: string | null;
@@ -24,8 +46,20 @@ interface ComputerMonitorOption {
 }
 
 const sessionStates = new Map<string, ComputerUseSessionState>();
+const activeRdpBridges = new Map<string, ComputerUseRdpBridgeHandle>();
 let globalEnabled = false;
 const CHANGED_EVENT = 'tlbx:computer-use-state-changed';
+
+function closeRdpBridge(sessionId: string): void {
+  const handle = activeRdpBridges.get(sessionId);
+  if (!handle) return;
+  activeRdpBridges.delete(sessionId);
+  try {
+    handle.close();
+  } catch {
+    // Ignore bridge teardown errors.
+  }
+}
 
 function dispatchChanged(): void {
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
@@ -44,6 +78,9 @@ export interface ComputerUseWsMessage {
   requestText?: string | null;
   preferredMonitorIndex?: number | null;
   protectSensitiveWindows?: boolean;
+  remoteTarget?: unknown;
+  remoteConnected?: boolean;
+  remoteBridgeToken?: string | null;
   originPeerName?: string | null;
   originPeerNodeId?: string | null;
   originPeerPlatform?: string | null;
@@ -64,18 +101,56 @@ function pickOptionalString(value: unknown, fallback?: string | null): string | 
   return parseOptionalString(value) ?? fallback ?? null;
 }
 
+function parsePositiveInt(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+function parseRemoteTarget(value: unknown): ComputerUseRemoteTarget | null {
+  if (!value || typeof value !== 'object') return null;
+  const obj = value as Record<string, unknown>;
+  const protocol = obj.protocol === 'vnc' || obj.protocol === 'rdp' ? obj.protocol : null;
+  if (!protocol) return null;
+  const defaultPort = protocol === 'rdp' ? 3389 : 5900;
+  const port = parsePositiveInt(obj.port, defaultPort);
+  const host = parseOptionalString(obj.host);
+  const peer = parseOptionalString(obj.peer);
+  const peerName = parseOptionalString(obj.peerName);
+  const fallbackDisplay = peer ? `peer:${peerName ?? peer}` : `${host ?? 'remote'}:${port}`;
+  return {
+    protocol,
+    host,
+    port,
+    peer,
+    peerName,
+    suggestedUsername: parseOptionalString(obj.suggestedUsername),
+    suggestedDomain: parseOptionalString(obj.suggestedDomain),
+    width: parsePositiveInt(obj.width, 1280),
+    height: parsePositiveInt(obj.height, 800),
+    displayTarget: parseOptionalString(obj.displayTarget) ?? fallbackDisplay,
+  };
+}
+
 function parseComputerUseStateRecord(
   item: Record<string, unknown>,
   prev?: ComputerUseSessionState,
 ): ComputerUseSessionState {
+  const approvalState = normalizeApprovalState(item.approvalState);
+  const remoteTarget =
+    item.remoteTarget !== undefined
+      ? parseRemoteTarget(item.remoteTarget)
+      : approvalState === 'unapproved' || approvalState === 'disabled'
+        ? null
+        : (prev?.remoteTarget ?? null);
   return {
-    approvalState: normalizeApprovalState(item.approvalState),
+    approvalState,
     isExecuting: Boolean(item.isExecuting),
     actionCount: typeof item.actionCount === 'number' ? item.actionCount : (prev?.actionCount ?? 0),
     requestText: parseOptionalString(item.requestText),
     lastAction: typeof item.lastAction === 'string' ? item.lastAction : null,
     preferredMonitorIndex: parseMonitorIndex(item.preferredMonitorIndex),
     protectSensitiveWindows: item.protectSensitiveWindows !== false,
+    remoteTarget,
+    remoteConnected: Boolean(item.remoteConnected),
     originPeerName: pickOptionalString(item.originPeerName, prev?.originPeerName),
     originPeerNodeId: pickOptionalString(item.originPeerNodeId, prev?.originPeerNodeId),
     originPeerPlatform: pickOptionalString(item.originPeerPlatform, prev?.originPeerPlatform),
@@ -88,6 +163,7 @@ function disableLocalComputerUseSessions(): void {
   for (const [key, existing] of sessionStates.entries()) {
     // Never wipe remote peer Computer Use bars when local Computer Use is toggled off.
     if (existing.originPeerNodeId) continue;
+    closeRdpBridge(key);
     sessionStates.set(key, {
       ...existing,
       approvalState: 'disabled',
@@ -95,8 +171,24 @@ function disableLocalComputerUseSessions(): void {
       lastAction: null,
       preferredMonitorIndex: null,
       protectSensitiveWindows: true,
+      remoteTarget: null,
+      remoteConnected: false,
     });
   }
+}
+
+function applyComputerUseSnapshot(enabled: unknown, items: unknown): void {
+  globalEnabled = Boolean(enabled);
+  sessionStates.clear();
+  const list = Array.isArray(items) ? items : [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    const sid = typeof item.sessionId === 'string' ? item.sessionId : '';
+    if (!sid) continue;
+    sessionStates.set(sid, parseComputerUseStateRecord(item));
+  }
+  dispatchChanged();
 }
 
 export function handleComputerUseWsMessage(data: {
@@ -110,6 +202,8 @@ export function handleComputerUseWsMessage(data: {
   requestText?: unknown;
   preferredMonitorIndex?: unknown;
   protectSensitiveWindows?: unknown;
+  remoteTarget?: unknown;
+  remoteConnected?: unknown;
   originPeerName?: unknown;
   originPeerNodeId?: unknown;
   originPeerPlatform?: unknown;
@@ -118,33 +212,27 @@ export function handleComputerUseWsMessage(data: {
   items?: unknown;
 }): void {
   if (data.type === 'computer-use-snapshot') {
-    globalEnabled = Boolean(data.globalEnabled);
-    sessionStates.clear();
-    const list = Array.isArray(data.items) ? data.items : [];
-    for (const raw of list) {
-      if (!raw || typeof raw !== 'object') continue;
-      const item = raw as Record<string, unknown>;
-      const sid = typeof item.sessionId === 'string' ? item.sessionId : '';
-      if (!sid) continue;
-      sessionStates.set(sid, parseComputerUseStateRecord(item));
-    }
-    dispatchChanged();
+    applyComputerUseSnapshot(data.globalEnabled, data.items);
     return;
   }
 
-  if (data.type === 'computer-use-state') {
-    const isRemote = parseOptionalString(data.originPeerNodeId) !== null;
-    if (!isRemote) {
-      globalEnabled = Boolean(data.globalEnabled);
-    }
-    const sid = typeof data.sessionId === 'string' ? data.sessionId : '';
-    if (sid) {
-      sessionStates.set(sid, parseComputerUseStateRecord(data, sessionStates.get(sid)));
-    } else if (!isRemote && !globalEnabled) {
-      disableLocalComputerUseSessions();
-    }
-    dispatchChanged();
+  if (data.type !== 'computer-use-state') return;
+
+  const isRemote = parseOptionalString(data.originPeerNodeId) !== null;
+  if (!isRemote) {
+    globalEnabled = Boolean(data.globalEnabled);
   }
+  const sid = typeof data.sessionId === 'string' ? data.sessionId : '';
+  if (sid) {
+    const next = parseComputerUseStateRecord(data, sessionStates.get(sid));
+    sessionStates.set(sid, next);
+    if (next.approvalState !== 'pending' && next.approvalState !== 'approved') {
+      closeRdpBridge(sid);
+    }
+  } else if (!isRemote && !globalEnabled) {
+    disableLocalComputerUseSessions();
+  }
+  dispatchChanged();
 }
 
 function normalizeApprovalState(value: unknown): ComputerUseSessionState['approvalState'] {
@@ -170,6 +258,8 @@ function emptyState(
     lastAction: null,
     preferredMonitorIndex: null,
     protectSensitiveWindows: true,
+    remoteTarget: null,
+    remoteConnected: false,
     originPeerName: null,
     originPeerNodeId: null,
     originPeerPlatform: null,
@@ -192,10 +282,13 @@ export function getComputerUseSessionState(sessionId: string | null): ComputerUs
   return existing ?? emptyState('unapproved');
 }
 
-async function postComputerUseAction(url: string, body?: Record<string, unknown>): Promise<void> {
+async function postComputerUseAction(
+  url: string,
+  body?: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
   const init: RequestInit = {
     method: 'POST',
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(30000),
     credentials: 'same-origin',
   };
   if (body) {
@@ -203,9 +296,54 @@ async function postComputerUseAction(url: string, body?: Record<string, unknown>
     init.body = JSON.stringify(body);
   }
   const response = await fetch(url, init);
-  if (!response.ok) throw new Error('Computer Use request failed');
+  if (!response.ok) {
+    let message = 'Computer Use request failed';
+    try {
+      const errBody = (await response.json()) as { error?: unknown };
+      if (typeof errBody.error === 'string' && errBody.error.trim()) {
+        message = errBody.error.trim();
+      }
+    } catch {
+      // Fall back to generic message.
+    }
+    throw new Error(message);
+  }
   const payload = (await response.json()) as Record<string, unknown>;
   handleComputerUseWsMessage(payload);
+  return payload;
+}
+
+async function startBrowserRdpBridge(
+  sid: string,
+  bridgeToken: string,
+  target: ComputerUseRemoteTarget,
+  credentials: { username: string; password: string; domain?: string },
+): Promise<void> {
+  closeRdpBridge(sid);
+  const mod = (await import(
+    /* @vite-ignore */
+    wrapConnectWorkspaceUrl(`/js/desktop-rdp.js?v=${encodeURIComponent(ASSET_VERSION)}`)
+  )) as {
+    connectComputerUseRdp?: (
+      options: ComputerUseRdpBridgeOptions,
+    ) => Promise<ComputerUseRdpBridgeHandle>;
+  };
+  if (typeof mod.connectComputerUseRdp !== 'function') {
+    throw new Error('RDP client module is unavailable.');
+  }
+  const qs = `sessionId=${encodeURIComponent(sid)}&token=${encodeURIComponent(bridgeToken)}`;
+  const handle = await mod.connectComputerUseRdp({
+    proxyUrl: createWsUrl(`/ws/computer/rdp-proxy?${qs}`),
+    bridgeUrl: createWsUrl(`/ws/computer/rdp-bridge?${qs}`),
+    target,
+    credentials,
+    onClosed: () => {
+      if (activeRdpBridges.get(sid) === handle) {
+        activeRdpBridges.delete(sid);
+      }
+    },
+  });
+  activeRdpBridges.set(sid, handle);
 }
 
 async function fetchMonitors(sessionId: string): Promise<ComputerMonitorOption[]> {
@@ -272,6 +410,7 @@ export function initializeComputerUseSidebar(args: {
     for (const [id, row] of rows) {
       const state = getComputerUseSessionState(id);
       if (state.approvalState !== 'pending' && state.approvalState !== 'approved') {
+        closeRdpBridge(id);
         row.bar.remove();
         rows.delete(id);
       }
@@ -367,6 +506,27 @@ function createComputerUseRow(sid: string): {
     });
   };
 
+  const remoteCreds = document.createElement('div');
+  remoteCreds.className = 'computer-use-remote-creds';
+  remoteCreds.hidden = true;
+
+  const remoteUserInput = document.createElement('input');
+  remoteUserInput.type = 'text';
+  remoteUserInput.className = 'computer-use-cred-input';
+  remoteUserInput.autocomplete = 'username';
+  remoteUserInput.setAttribute('aria-label', 'Remote desktop username');
+
+  const remotePassInput = document.createElement('input');
+  remotePassInput.type = 'password';
+  remotePassInput.className = 'computer-use-cred-input';
+  remotePassInput.autocomplete = 'off';
+  remotePassInput.placeholder = t('computerUse.remotePassword', 'Password');
+  remotePassInput.setAttribute('aria-label', 'Remote desktop password');
+
+  remoteCreds.append(remoteUserInput, remotePassInput);
+
+  let lastCredTargetKey = '';
+
   const error = document.createElement('span');
   error.className = 'computer-use-error';
   error.setAttribute('role', 'alert');
@@ -376,18 +536,54 @@ function createComputerUseRow(sid: string): {
   allowBtn.type = 'button';
   allowBtn.className = 'agent-view-btn agent-view-btn-primary computer-use-allow-btn';
   allowBtn.textContent = t('appServerControl.request.approveOnce', 'Allow');
-  allowBtn.addEventListener('click', () => {
-    void submit('approve', {
-      approved: true,
-      preferredMonitorIndex: monitorSelect.value === '' ? null : Number(monitorSelect.value),
-      protectSensitiveWindows: protectCheckbox.checked,
-    });
-  });
+
+  const handleAllow = (): void => {
+    const state = getComputerUseSessionState(sid);
+    const remote = state.remoteTarget;
+    if (!remote) {
+      void submit('approve', {
+        approved: true,
+        preferredMonitorIndex: monitorSelect.value === '' ? null : Number(monitorSelect.value),
+        protectSensitiveWindows: protectCheckbox.checked,
+      });
+      return;
+    }
+
+    const username = remoteUserInput.value.trim();
+    const password = remotePassInput.value;
+    remotePassInput.value = '';
+
+    if (remote.protocol === 'vnc') {
+      void submit('approve', {
+        approved: true,
+        remoteCredentials: {
+          username: username || null,
+          password,
+        },
+      });
+      return;
+    }
+
+    void submitRdpApprove(remote, username, password);
+  };
+
+  allowBtn.addEventListener('click', handleAllow);
+  const submitOnEnter = (event: KeyboardEvent): void => {
+    if (event.key === 'Enter' && !allowBtn.disabled) {
+      event.preventDefault();
+      handleAllow();
+    }
+  };
+  remoteUserInput.addEventListener('keydown', submitOnEnter);
+  remotePassInput.addEventListener('keydown', submitOnEnter);
+
   const denyBtn = document.createElement('button');
   denyBtn.type = 'button';
   denyBtn.className = 'agent-view-btn computer-use-deny-btn';
   denyBtn.textContent = t('appServerControl.request.decline', 'Decline');
   denyBtn.addEventListener('click', () => {
+    remotePassInput.value = '';
+    closeRdpBridge(sid);
     void submit('approve', { approved: false });
   });
   const killBtn = document.createElement('button');
@@ -395,30 +591,73 @@ function createComputerUseRow(sid: string): {
   killBtn.className = 'agent-view-btn computer-use-kill-btn';
   killBtn.textContent = t('commands.stop', 'Stop');
   killBtn.addEventListener('click', () => {
+    closeRdpBridge(sid);
     void submit('kill');
   });
+
+  async function submitRdpApprove(
+    remote: ComputerUseRemoteTarget,
+    username: string,
+    password: string,
+  ): Promise<void> {
+    const controls = [allowBtn, denyBtn, remoteUserInput, remotePassInput];
+    for (const c of controls) c.disabled = true;
+    error.hidden = true;
+    try {
+      const payload = await postComputerUseAction(
+        `/api/computer/sessions/${encodeURIComponent(sid)}/approve`,
+        {
+          approved: true,
+          rdpBridgePending: true,
+        },
+      );
+      const token = typeof payload.remoteBridgeToken === 'string' ? payload.remoteBridgeToken : '';
+      if (!token) {
+        throw new Error('Server did not issue an RDP bridge token.');
+      }
+      await startBrowserRdpBridge(sid, token, remote, {
+        username,
+        password,
+        ...(remote.suggestedDomain ? { domain: remote.suggestedDomain } : {}),
+      });
+    } catch (err) {
+      error.textContent =
+        err instanceof Error && err.message
+          ? err.message
+          : t('computerUse.failed', 'Request failed. Retry.');
+      error.hidden = false;
+    } finally {
+      for (const c of controls) c.disabled = false;
+    }
+  }
 
   async function submit(action: 'approve' | 'kill', body?: Record<string, unknown>): Promise<void> {
     const buttons = action === 'kill' ? [killBtn] : [allowBtn, denyBtn];
     for (const button of buttons) button.disabled = true;
+    remoteUserInput.disabled = true;
+    remotePassInput.disabled = true;
     error.hidden = true;
     try {
       await postComputerUseAction(
         `/api/computer/sessions/${encodeURIComponent(sid)}/${action}`,
         body,
       );
-    } catch {
+    } catch (err) {
       error.textContent =
-        action === 'kill'
-          ? t('computerUse.stopFailed', 'Stop not confirmed. Retry.')
-          : t('computerUse.failed', 'Request failed. Retry.');
+        err instanceof Error && err.message && err.message !== 'Computer Use request failed'
+          ? err.message
+          : action === 'kill'
+            ? t('computerUse.stopFailed', 'Stop not confirmed. Retry.')
+            : t('computerUse.failed', 'Request failed. Retry.');
       error.hidden = false;
     } finally {
       for (const button of buttons) button.disabled = false;
+      remoteUserInput.disabled = false;
+      remotePassInput.disabled = false;
     }
   }
 
-  actions.append(monitorSelect, protectLabel, allowBtn, denyBtn, killBtn);
+  actions.append(monitorSelect, protectLabel, remoteCreds, allowBtn, denyBtn, killBtn);
   const request = document.createElement('div');
   request.className = 'computer-use-request';
   const counter = document.createElement('span');
@@ -447,6 +686,72 @@ function createComputerUseRow(sid: string): {
     return owner;
   }
 
+  function formatRemotePrefill(remote: ComputerUseRemoteTarget): string {
+    if (remote.suggestedDomain && remote.suggestedUsername) {
+      return `${remote.suggestedDomain}\\${remote.suggestedUsername}`;
+    }
+    return remote.suggestedUsername ?? '';
+  }
+
+  function syncRemoteCredentialsUi(
+    isPending: boolean,
+    remote: ComputerUseRemoteTarget | null,
+  ): void {
+    if (remote) {
+      bar.dataset.remoteProtocol = remote.protocol;
+    } else {
+      delete bar.dataset.remoteProtocol;
+    }
+
+    const showLocal = isPending && !remote;
+    monitorSelect.hidden = !showLocal;
+    protectLabel.hidden = !showLocal;
+    remoteCreds.hidden = !(isPending && remote);
+    allowBtn.textContent = remote
+      ? t('computerUse.remoteConnect', 'Allow & Connect')
+      : t('appServerControl.request.approveOnce', 'Allow');
+
+    if (!remote) {
+      lastCredTargetKey = '';
+      remotePassInput.value = '';
+      return;
+    }
+    if (!isPending) return;
+
+    const targetKey = `${remote.protocol}:${remote.displayTarget}:${remote.suggestedDomain ?? ''}:${remote.suggestedUsername ?? ''}`;
+    if (targetKey !== lastCredTargetKey) {
+      lastCredTargetKey = targetKey;
+      remoteUserInput.value = formatRemotePrefill(remote);
+      remotePassInput.value = '';
+    }
+    remoteUserInput.placeholder =
+      remote.protocol === 'rdp'
+        ? t('computerUse.rdpUsername', 'DOMAIN\\user or username')
+        : t('computerUse.vncUsername', 'Username (optional)');
+  }
+
+  function formatStatusTitle(
+    owner: string,
+    remoteTitle: string | null,
+    isPending: boolean,
+    detached: boolean,
+  ): string {
+    if (isPending) return remoteTitle ?? 'Computer Use';
+    if (remoteTitle) return detached ? `${owner} · ${remoteTitle}` : remoteTitle;
+    return detached ? owner : 'Computer Use';
+  }
+
+  function formatRequestSummary(
+    owner: string,
+    state: ComputerUseSessionState,
+    detached: boolean,
+  ): string {
+    const prompt = state.remoteTarget
+      ? t('computerUse.remoteRequest', 'Enter credentials to allow remote access:')
+      : t('computerUse.request', 'Allow desktop access for this session?');
+    return [detached ? owner : '', prompt, state.requestText].filter(Boolean).join(' · ');
+  }
+
   const sync = (name?: string, detached = false): void => {
     const state = getComputerUseSessionState(sid);
     const isPending = state.approvalState === 'pending';
@@ -455,34 +760,29 @@ function createComputerUseRow(sid: string): {
     if (bar.hidden) return;
 
     const owner = updateOwner(state, name);
+    const remote = state.remoteTarget;
     bar.dataset.state = state.approvalState;
     bar.dataset.executing = String(state.isExecuting);
 
-    monitorSelect.hidden = !isPending;
-    protectLabel.hidden = !isPending;
+    syncRemoteCredentialsUi(isPending, remote);
     allowBtn.hidden = !isPending;
     denyBtn.hidden = !isPending;
     killBtn.hidden = !isApproved;
 
-    const details = [owner, state.lastAction];
-    if (state.preferredMonitorIndex !== null)
+    const remoteTitle = remote
+      ? `${remote.protocol.toUpperCase()} · ${remote.displayTarget}`
+      : null;
+    const details = [owner, remoteTitle, state.lastAction];
+    if (!remote && state.preferredMonitorIndex !== null)
       details.push(`Monitor ${state.preferredMonitorIndex}`);
-    if (!state.protectSensitiveWindows)
+    if (!remote && !state.protectSensitiveWindows)
       details.push(t('computerUse.unprotected', 'Protection off'));
-    if (isPending) ensureMonitorsLoaded();
-    const title = detached ? owner : 'Computer Use';
-    label.textContent = isPending ? 'Computer Use' : title;
+    if (isPending && !remote) ensureMonitorsLoaded();
+
+    label.textContent = formatStatusTitle(owner, remoteTitle, isPending, detached);
     label.title = details.filter(Boolean).join(' · ');
     request.hidden = !isPending;
-    request.textContent = isPending
-      ? [
-          detached ? owner : '',
-          t('computerUse.request', 'Allow desktop access for this session?'),
-          state.requestText,
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : '';
+    request.textContent = isPending ? formatRequestSummary(owner, state, detached) : '';
     counter.hidden = !isApproved;
     counter.textContent = state.actionCount.toLocaleString(getCurrentLocale());
     counter.title =

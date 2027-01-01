@@ -446,6 +446,67 @@ public sealed class ComputerWindowsResponse
     public List<ComputerWindowInfo> Windows { get; set; } = [];
 }
 
+public sealed class ComputerRemoteTarget
+{
+    /// <summary>Protocol: "vnc" or "rdp".</summary>
+    public string Protocol { get; set; } = string.Empty;
+    public string? Host { get; set; }
+    public int Port { get; set; }
+    public string? Peer { get; set; }
+    public string? PeerName { get; set; }
+    public string? SuggestedUsername { get; set; }
+    public string? SuggestedDomain { get; set; }
+    public int Width { get; set; } = 1280;
+    public int Height { get; set; } = 800;
+    public string DisplayTarget { get; set; } = string.Empty;
+}
+
+public sealed class ComputerRemoteCredentials
+{
+    public string? Username { get; set; }
+    public string? Password { get; set; }
+    public string? Domain { get; set; }
+    public int? Width { get; set; }
+    public int? Height { get; set; }
+}
+
+public sealed class ComputerRemoteRequest
+{
+    public string? SessionId { get; set; }
+    /// <summary>Action: connect (default), disconnect, or status.</summary>
+    public string Action { get; set; } = "connect";
+    /// <summary>Remote protocol: vnc or rdp (required for connect).</summary>
+    public string? Protocol { get; set; }
+    /// <summary>Remote hostname or IP address (mutually exclusive with peer).</summary>
+    public string? Host { get; set; }
+    /// <summary>Optional TCP port (defaults to 5900 for VNC, 3389 for RDP).</summary>
+    public int? Port { get; set; }
+    /// <summary>Optional tlbx Link v3 peer name or nodeId (mutually exclusive with host).</summary>
+    public string? Peer { get; set; }
+    /// <summary>Optional suggested username hint displayed in the user approval form (agent never supplies a password).</summary>
+    public string? Username { get; set; }
+    /// <summary>Optional suggested RDP domain hint.</summary>
+    public string? Domain { get; set; }
+    /// <summary>Optional RDP desktop width (800-2560, default 1280).</summary>
+    public int? Width { get; set; }
+    /// <summary>Optional RDP desktop height (600-1440, default 800).</summary>
+    public int? Height { get; set; }
+    /// <summary>Short explanation shown in the sidebar approval bar.</summary>
+    public string? Reason { get; set; }
+}
+
+public sealed class ComputerRemoteResponse
+{
+    public bool Connected { get; set; }
+    public string ApprovalState { get; set; } = "unapproved";
+    public string? Protocol { get; set; }
+    public string? Target { get; set; }
+    public string? DesktopName { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public string? Message { get; set; }
+}
+
 public sealed class ComputerStatusResponse
 {
     public bool GlobalEnabled { get; set; }
@@ -462,6 +523,8 @@ public sealed class ComputerStatusResponse
     public bool OcrAvailable { get; set; }
     public string? TesseractPath { get; set; }
     public List<ComputerMonitorInfo> Monitors { get; set; } = [];
+    public ComputerRemoteTarget? RemoteTarget { get; set; }
+    public bool RemoteConnected { get; set; }
 }
 
 public sealed class ComputerApprovalRequest
@@ -469,6 +532,8 @@ public sealed class ComputerApprovalRequest
     public bool Approved { get; set; }
     public int? PreferredMonitorIndex { get; set; }
     public bool? ProtectSensitiveWindows { get; set; }
+    public ComputerRemoteCredentials? RemoteCredentials { get; set; }
+    public bool RdpBridgePending { get; set; }
 }
 
 public sealed class ComputerSessionStateItem
@@ -487,6 +552,8 @@ public sealed class ComputerSessionStateItem
     public string? OriginPeerPlatform { get; set; }
     public string? RemoteSessionId { get; set; }
     public string? SessionLabel { get; set; }
+    public ComputerRemoteTarget? RemoteTarget { get; set; }
+    public bool RemoteConnected { get; set; }
 }
 
 public sealed class ComputerSessionStateMessage
@@ -507,6 +574,10 @@ public sealed class ComputerSessionStateMessage
     public string? OriginPeerPlatform { get; set; }
     public string? RemoteSessionId { get; set; }
     public string? SessionLabel { get; set; }
+    public ComputerRemoteTarget? RemoteTarget { get; set; }
+    public bool RemoteConnected { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RemoteBridgeToken { get; set; }
 }
 
 public sealed class ComputerSessionSnapshotMessage

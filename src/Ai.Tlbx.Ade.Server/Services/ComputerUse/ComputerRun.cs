@@ -27,6 +27,11 @@ public sealed partial class ComputerUseService
     {
         if (string.IsNullOrWhiteSpace(sessionId)) throw new ArgumentException("Session required.");
         var state = await EnsureAuthorizedAsync(sessionId, true, "Run a terminal command", request.Reason, ct).ConfigureAwait(false);
+        lock (state.Sync)
+        {
+            if (state.RemoteBackend is not null)
+                throw new InvalidOperationException("computer_run launches a local desktop terminal and is not available while connected to a remote VNC/RDP session. Use hotkeys or GUI actions via computer_do on the remote desktop.");
+        }
         var slot = request.Window;
         if (string.IsNullOrEmpty(slot) || slot.Length > 24 || slot.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_') ||
             request.Seconds is < 1 or > 600 || request.WaitMs is < 0 or > 30000)

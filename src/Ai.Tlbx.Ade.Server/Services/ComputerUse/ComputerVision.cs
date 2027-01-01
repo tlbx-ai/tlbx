@@ -60,16 +60,17 @@ public sealed partial class ComputerUseService
     private async Task<RawScreenCapture> ObservePixelsAsync(SessionComputerState state, string? window,
         int? monitor, ComputerRect? region, CancellationToken ct)
     {
-        await EnsureWindowNotProtectedAsync(state, window, ct).ConfigureAwait(false);
-        var raw = await _backend.CaptureAsync(monitor, window, false, region, ct).ConfigureAwait(false);
-        await RedactProtectedWindowsIfNeededAsync(state, raw, window, ct).ConfigureAwait(false);
+        var backend = ResolveBackend(state);
+        await EnsureWindowNotProtectedAsync(state, backend, window, ct).ConfigureAwait(false);
+        var raw = await backend.CaptureAsync(monitor, window, false, region, ct).ConfigureAwait(false);
+        await RedactProtectedWindowsIfNeededAsync(state, backend, raw, window, ct).ConfigureAwait(false);
         return raw;
     }
 
-    private async Task<List<ComputerUiNode>> ControlsAsync(string? window, CancellationToken ct)
+    private static async Task<List<ComputerUiNode>> ControlsAsync(IComputerUseBackend backend, string? window, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(window)) return [];
-        try { return await _backend.GetUiTreeAsync(window, 80, ct).ConfigureAwait(false); }
+        try { return await backend.GetUiTreeAsync(window, 80, ct).ConfigureAwait(false); }
         catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or NotSupportedException) { return []; }
     }
 
@@ -118,7 +119,7 @@ public sealed partial class ComputerUseService
             new ComputerRect { Width = raw.Width, Y = top, Height = bottom - top };
     }
 
-    private async Task<VisionFrame> AnalyzeAsync(RawScreenCapture raw, ComputerSeeRequest request,
+    private async Task<VisionFrame> AnalyzeAsync(IComputerUseBackend backend, RawScreenCapture raw, ComputerSeeRequest request,
         VisionFrame? previous, CancellationToken ct)
     {
         var hash = Strips(raw);
@@ -128,7 +129,7 @@ public sealed partial class ComputerUseService
             DateTimeOffset.UtcNow - previous.Created > TimeSpan.FromSeconds(60))) previous = null;
         if (previous is not null && hash.AsSpan().SequenceEqual(previous.Hash)) return previous;
 
-        var controls = ControlsAsync(request.WindowId, ct);
+        var controls = ControlsAsync(backend, request.WindowId, ct);
         var crop = ChangedLines(raw, hash, previous);
         var bounds = new ComputerRect { X = raw.ScreenBounds.X, Y = raw.ScreenBounds.Y + crop.Y, Width = crop.Width, Height = crop.Height };
         var pixels = ComputerUseImageProcessor.CropRgba(raw.Rgba, raw.Width, raw.Height, crop);
@@ -155,7 +156,7 @@ public sealed partial class ComputerUseService
         VisionFrame? previous;
         lock (state.Sync) previous = state.Latest;
         var raw = await ObservePixelsAsync(state, request.WindowId, request.MonitorIndex, request.Region(), exec.Token).ConfigureAwait(false);
-        var frame = await AnalyzeAsync(raw, request, previous, exec.Token).ConfigureAwait(false);
+        var frame = await AnalyzeAsync(ResolveBackend(state), raw, request, previous, exec.Token).ConfigureAwait(false);
         var fail = MatchText(frame, request.Fail);
         var success = MatchText(frame, request.Expect);
         var status = fail is not null ? "failed" : success is not null ? "matched" :
@@ -220,13 +221,14 @@ public sealed partial class ComputerUseService
             }
         }
         var raw = await ObservePixelsAsync(state, window, request.MonitorIndex, request.Region(), ct).ConfigureAwait(false);
-        var frame = await AnalyzeAsync(raw, request, old, ct).ConfigureAwait(false);
+        var backend = ResolveBackend(state);
+        var frame = await AnalyzeAsync(backend, raw, request, old, ct).ConfigureAwait(false);
         var matches = frame.Nodes.Where(n => string.Equals(n.Name.Trim(), target.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
         var hit = original is not null && ReferenceEquals(frame, old) ? original :
             matches.Count == 1 ? matches[0] : throw new InvalidOperationException("Anchor absent or ambiguous. Refresh computer_see.");
         if (!hit.IsEnabled || (original is not null && original.ControlType != hit.ControlType))
             throw new InvalidOperationException("Anchor disabled or changed.");
-        if (!string.IsNullOrEmpty(window) && !string.Equals(window, await _backend.GetFocusedWindowIdAsync(ct).ConfigureAwait(false), StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrEmpty(window) && !string.Equals(window, await backend.GetFocusedWindowIdAsync(ct).ConfigureAwait(false), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Target lost focus.");
         return hit;
     }
@@ -293,7 +295,7 @@ public sealed partial class ComputerUseService
             {
                 exec.Token.ThrowIfCancellationRequested();
                 var raw = await ObservePixelsAsync(state, view.WindowId, null, view.Region(), exec.Token).ConfigureAwait(false);
-                var frame = await AnalyzeAsync(raw, view, last, exec.Token).ConfigureAwait(false);
+                var frame = await AnalyzeAsync(ResolveBackend(state), raw, view, last, exec.Token).ConfigureAwait(false);
                 var fail = MatchText(frame, request.Fail);
                 var match = fail ?? MatchText(frame, request.Until);
                 if (match is not null)
@@ -349,7 +351,7 @@ public sealed partial class ComputerUseService
                 lastHash = hash;
                 if (!stable)
                 {
-                    var controls = await ControlsAsync(window, ct).ConfigureAwait(false);
+                    var controls = await ControlsAsync(ResolveBackend(state), window, ct).ConfigureAwait(false);
                     if (controls.Exists(n => Inside(raw.ScreenBounds, n.CenterX, n.CenterY) && n.Name.Contains(target!, StringComparison.OrdinalIgnoreCase))) return;
                     var text = await RunOcrOnRgbaAsync(raw.Rgba, raw.Width, raw.Height, raw.ScreenBounds, step.OcrLanguage, 11, ct).ConfigureAwait(false);
                     if (text.Error is not null) throw new InvalidOperationException(text.Error);

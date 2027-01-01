@@ -138,7 +138,8 @@ public static class ConnectV3PeerProxyMiddleware
                     || string.Equals(path, "/api/computer/see", StringComparison.Ordinal)
                     || string.Equals(path, "/api/computer/watch", StringComparison.Ordinal)
                     || string.Equals(path, "/api/computer/ui-tree", StringComparison.Ordinal)
-                    || string.Equals(path, "/api/computer/clipboard", StringComparison.Ordinal))
+                    || string.Equals(path, "/api/computer/clipboard", StringComparison.Ordinal)
+                    || string.Equals(path, "/api/computer/remote", StringComparison.Ordinal))
                 && context.Request.HasJsonContentType())
             {
                 context.Request.EnableBuffering();
