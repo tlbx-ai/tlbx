@@ -1433,4 +1433,167 @@ rl.on('line', (line) => {
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public async Task GrokAcpModelsUpdateAndModelChangedExposeGrok5AndPerModelReasoningEfforts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Path.Combine(Path.GetTempPath(), "tlbx-grok-acp-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var scriptPath = Path.Combine(tempDir, "fake-grok-acp.mjs");
+        var fakeServerJs = """
+import readline from 'node:readline';
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+function send(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
+
+const grok5Efforts = [
+  { id: 'xhigh', value: 'xhigh', label: 'Extra High', description: 'Maximum reasoning', default: false },
+  { id: 'high', value: 'high', label: 'High', description: 'Thorough reasoning', default: true },
+  { id: 'low', value: 'low', label: 'Low', description: 'Fastest', default: false }
+];
+
+let currentModel = 'grok-4.7';
+let currentEffort = 'high';
+
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, resume: {}, close: {} } },
+        _meta: {
+          agentVersion: '1.0.124',
+          modelState: {
+            currentModelId: 'grok-4.7',
+            availableModels: [
+              { modelId: 'grok-4.7', name: 'Grok 4.7', description: 'Current flagship', _meta: { reasoningEfforts: grok5Efforts } }
+            ]
+          }
+        }
+      }
+    });
+  } else if (msg.method === 'session/new') {
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        sessionId: 'grok-ses-1',
+        configOptions: [
+          { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: currentModel, options: [{ value: 'grok-4.7', name: 'Grok 4.7' }] },
+          { id: 'reasoning_effort', name: 'Reasoning Effort', category: 'thought_level', type: 'select', currentValue: currentEffort, options: [{ value: 'xhigh', name: 'Extra High' }, { value: 'high', name: 'High' }, { value: 'low', name: 'Low' }] }
+        ]
+      }
+    });
+    // Async model refresh introducing Grok 5
+    send({
+      jsonrpc: '2.0',
+      method: '_x.ai/models/update',
+      params: {
+        currentModelId: 'grok-4.7',
+        availableModels: [
+          { modelId: 'grok-5', name: 'Grok 5', description: 'Next-gen frontier model', _meta: { reasoningEfforts: grok5Efforts } },
+          { modelId: 'grok-4.7', name: 'Grok 4.7', description: 'Current flagship', _meta: { reasoningEfforts: grok5Efforts } }
+        ]
+      }
+    });
+  } else if (msg.method === 'session/set_config_option') {
+    if (msg.params.configId === 'model') currentModel = msg.params.value;
+    if (msg.params.configId === 'reasoning_effort') currentEffort = msg.params.value;
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        configOptions: [
+          { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: currentModel, options: [{ value: 'grok-5', name: 'Grok 5' }, { value: 'grok-4.7', name: 'Grok 4.7' }] },
+          { id: 'reasoning_effort', name: 'Reasoning Effort', category: 'thought_level', type: 'select', currentValue: currentEffort, options: [{ value: 'xhigh', name: 'Extra High' }, { value: 'high', name: 'High' }, { value: 'low', name: 'Low' }] }
+        ]
+      }
+    });
+    send({
+      jsonrpc: '2.0',
+      method: '_x.ai/session_notification',
+      params: {
+        sessionId: 'grok-ses-1',
+        update: { sessionUpdate: 'model_changed', model_id: currentModel, reasoning_effort: 'xhigh' }
+      }
+    });
+  }
+});
+""";
+        await File.WriteAllTextAsync(scriptPath, fakeServerJs, Encoding.UTF8, ct);
+
+        try
+        {
+            var node = ResolveNodeExecutable();
+            var events = new ConcurrentQueue<AppServerControlProviderEvent>();
+            await using var runtime = new AcpAppServerControlAgentRuntime("grok", "Grok Build", [scriptPath], events.Enqueue);
+            await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
+            {
+                CommandId = "g-attach",
+                SessionId = "s-grok",
+                Type = "runtime.attach",
+                AttachRuntime = new AppServerControlAttachRuntimeRequest
+                {
+                    SessionId = "s-grok",
+                    Provider = "grok",
+                    RuntimeKind = "acp-v1",
+                    WorkingDirectory = tempDir,
+                    ExecutablePath = node,
+                    ExecutableArguments = [scriptPath]
+                }
+            }, ct);
+
+            // Wait for async _x.ai/models/update to expose grok-5 with description + per-model reasoningEfforts
+            await WaitUntilAsync(() => events.Any(e =>
+                e.Type == "quick-settings.updated" &&
+                e.QuickSettingsUpdated?.ModelOptions?.Any(m => m.Value == "grok-5") == true), ct);
+
+            var updateEvent = events.Last(e =>
+                e.Type == "quick-settings.updated" &&
+                e.QuickSettingsUpdated?.ModelOptions?.Any(m => m.Value == "grok-5") == true);
+            var grok5 = Assert.Single(updateEvent.QuickSettingsUpdated!.ModelOptions!, m => m.Value == "grok-5");
+            Assert.Equal("Grok 5", grok5.Label);
+            Assert.Equal("Next-gen frontier model", grok5.Description);
+            Assert.NotNull(grok5.EffortOptions);
+            Assert.Contains(grok5.EffortOptions!, o => o.Value == "xhigh");
+
+            // Switching to grok-5 must succeed and model_changed notification must sync effort to xhigh
+            await runtime.ExecuteAsync(new AppServerControlHostCommandEnvelope
+            {
+                CommandId = "g-cfg",
+                SessionId = "s-grok",
+                Type = "runtime.configure",
+                Configure = new AppServerControlConfigureRequest
+                {
+                    ExpectedThreadId = "grok-ses-1",
+                    Settings = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                    {
+                        ["model"] = JsonSerializer.SerializeToElement("grok-5")
+                    }
+                }
+            }, ct);
+
+            try
+            {
+                await WaitUntilAsync(() => events.Any(e =>
+                    e.Type == "quick-settings.updated" &&
+                    e.QuickSettingsUpdated?.Model == "grok-5" &&
+                    e.QuickSettingsUpdated?.Effort == "xhigh"), ct, TimeSpan.FromSeconds(3));
+            }
+            catch (TimeoutException)
+            {
+                var afterLog = string.Join(" | ", events.Select(e => $"{e.Type}:m={e.QuickSettingsUpdated?.Model},e={e.QuickSettingsUpdated?.Effort}"));
+                Assert.Fail($"Expected grok-5 + xhigh. Events: {afterLog}");
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 }

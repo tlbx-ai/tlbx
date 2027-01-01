@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Ai.Tlbx.Ade.Common.Logging;
 using Ai.Tlbx.Ade.Common.Protocol;
 using Ai.Tlbx.Ade.Server.Models.Git;
+using Ai.Tlbx.Ade.Server.Models.Sessions;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
 
 namespace Ai.Tlbx.Ade.Server.Services.Git;
@@ -45,6 +46,27 @@ public sealed class SessionGitMetadataService
             await _gitWatcher.ReplaceSessionExtraReposAsync(sessionId, repos).ConfigureAwait(false);
             return SessionGitMetadataResult.Success(_gitWatcher.GetRepoBindings(sessionId));
         }, ct).ConfigureAwait(false);
+    }
+
+    public async Task<Dictionary<string, GitRepoBinding[]>> GetBindingsForSessionsAsync(
+        IReadOnlyList<SessionInfoDto> sessions,
+        CancellationToken ct = default)
+    {
+        var tasks = sessions.Select(async session =>
+        {
+            var result = await GetAsync(session.Id, ct).ConfigureAwait(false);
+            var bindings = result.IsSuccess ? result.Repos : _gitWatcher.GetRepoBindings(session.Id);
+            return (session.Id, bindings);
+        }).ToArray();
+
+        var resolved = await Task.WhenAll(tasks).ConfigureAwait(false);
+        var map = new Dictionary<string, GitRepoBinding[]>(resolved.Length, StringComparer.Ordinal);
+        foreach (var (sessionId, bindings) in resolved)
+        {
+            map[sessionId] = bindings;
+        }
+
+        return map;
     }
 
     public async Task<SessionGitMetadataResult> AddAsync(

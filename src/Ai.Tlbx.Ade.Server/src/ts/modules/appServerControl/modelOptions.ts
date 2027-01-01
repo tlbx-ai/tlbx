@@ -9,11 +9,11 @@ export interface AppServerControlModelOption {
 
 const CLAUDE_MODEL_PRESETS = ['sonnet', 'opus', 'claude-sonnet-4-6', 'claude-opus-4-6'] as const;
 const GROK_MODEL_PRESETS = [
-  'grok-4.20-0309-non-reasoning',
-  'grok-4.20-0309-reasoning',
-  'grok-4.20-multi-agent-0309',
-  'grok-4.3',
-  'grok-build-0.1',
+  'grok-5',
+  'grok-4.7',
+  'grok-4.7-build-fast',
+  'grok-4.6',
+  'grok-4.5',
 ] as const;
 
 export function getAppServerControlDefaultModelLabel(provider: string | null | undefined): string {

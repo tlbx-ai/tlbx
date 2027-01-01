@@ -49,6 +49,7 @@ export interface VirtualizerMeasuredItemChange {
   absoluteIndex: number;
   previousSize: number;
   nextSize: number;
+  wasUnmeasured?: boolean;
 }
 
 type SizeResolver<TItem> = (item: TItem, index: number) => number;

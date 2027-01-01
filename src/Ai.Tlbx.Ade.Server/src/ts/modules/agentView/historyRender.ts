@@ -187,15 +187,74 @@ function toHistoryViewportAnchor(
   };
 }
 
+function hasMeasuredHeightAtWidth(
+  state: SessionAppServerControlViewState,
+  entryId: string,
+  width: number,
+): boolean {
+  const activeBucket = resolveHistoryMeasurementWidthBucket(width);
+  if (state.historyMeasuredWidthBucket !== activeBucket) {
+    return false;
+  }
+  return state.historyMeasuredHeights.has(entryId) || state.historyObservedHeights.has(entryId);
+}
+
+function findMeasuredVisibleReader(
+  state: SessionAppServerControlViewState,
+  layout: ReturnType<typeof historyLayout>,
+  startIndex: number,
+  top: number,
+  bottom: number,
+  width: number,
+) {
+  for (let candidateIndex = startIndex; candidateIndex < layout.entries.length; candidateIndex++) {
+    const candidateTop = layout.prefixSizes[candidateIndex] ?? 0;
+    if (candidateTop >= bottom) break;
+    const candidate = layout.entries[candidateIndex];
+    if (
+      candidate &&
+      state.historyRenderedNodes.has(candidate.id) &&
+      hasMeasuredHeightAtWidth(state, candidate.id, width)
+    ) {
+      return {
+        entryId: candidate.id,
+        absoluteIndex: Math.max(0, (layout.orders.get(candidate.id) ?? candidate.order) - 1),
+        topOffsetPx: candidateTop - top,
+      };
+    }
+  }
+  return null;
+}
+
 // Before ResizeObserver commits a batch, newly expanded rows can overlap
 // the reader. Locate the row using the last positioned layout, not its new box.
-function positionedReader(state: SessionAppServerControlViewState, viewport: HTMLDivElement) {
+function positionedReader(
+  state: SessionAppServerControlViewState,
+  viewport: HTMLDivElement,
+  preferMeasuredOnScrollUp = false,
+) {
   if (!state.historyCanvas || !state.historyEntries.length) return null;
-  const layout = historyLayout(state, resolveHistoryLayoutWidth(viewport, state));
+  const width = resolveHistoryLayoutWidth(viewport, state);
+  const layout = historyLayout(state, width);
   const top = viewport.scrollTop - layout.paddingTop;
   const index = findFirstIntersectingIndex(layout.prefixSizes, top);
   const entry = layout.entries[index];
   if (!entry || !state.historyRenderedNodes.has(entry.id)) return null;
+  if (
+    preferMeasuredOnScrollUp &&
+    state.historyLastUserScrollDirection < 0 &&
+    !hasMeasuredHeightAtWidth(state, entry.id, width)
+  ) {
+    const measured = findMeasuredVisibleReader(
+      state,
+      layout,
+      index + 1,
+      top,
+      top + viewport.clientHeight,
+      width,
+    );
+    if (measured) return measured;
+  }
   return {
     entryId: entry.id,
     absoluteIndex: Math.max(0, (layout.orders.get(entry.id) ?? entry.order) - 1),
@@ -203,10 +262,13 @@ function positionedReader(state: SessionAppServerControlViewState, viewport: HTM
   };
 }
 
-function readHistoryReaderAnchor(state: SessionAppServerControlViewState) {
+function readHistoryReaderAnchor(
+  state: SessionAppServerControlViewState,
+  preferMeasuredOnScrollUp = false,
+) {
   const viewport = state.historyViewport;
   if (!viewport || viewport.clientWidth <= 0 || viewport.clientHeight <= 0) return null;
-  const reader = positionedReader(state, viewport);
+  const reader = positionedReader(state, viewport, preferMeasuredOnScrollUp);
   if (reader) return reader;
   return toHistoryViewportAnchor(
     captureViewportAnchor({
@@ -525,16 +587,105 @@ function syncPositionedHistoryRows(state: SessionAppServerControlViewState): voi
   if (canvas.style.height !== height) canvas.style.height = height;
 }
 
+function collectNewlyMeasuredIndicesAtOrAfter(
+  changes: readonly VirtualizerMeasuredItemChange[],
+  baseAnchorIndex: number,
+): Set<number> {
+  const indices = new Set<number>();
+  for (const change of changes) {
+    if (change.wasUnmeasured && change.absoluteIndex >= baseAnchorIndex) {
+      indices.add(change.absoluteIndex);
+    }
+  }
+  return indices;
+}
+
+function resolveLayoutEntryAbsoluteIndex(
+  layout: ReturnType<typeof historyLayout>,
+  entry: AppServerControlHistoryEntry,
+): number {
+  return Math.max(0, (layout.orders.get(entry.id) ?? entry.order) - 1);
+}
+
+function findStableVisibleAnchorIndex(args: {
+  state: SessionAppServerControlViewState;
+  layout: ReturnType<typeof historyLayout>;
+  firstIndex: number;
+  bottom: number;
+  baseAnchorIndex: number;
+  newlyMeasuredIndices: ReadonlySet<number>;
+}): number {
+  let lastVisibleAbsIndex = args.baseAnchorIndex;
+  for (let index = args.firstIndex; index < args.layout.entries.length; index += 1) {
+    if ((args.layout.prefixSizes[index] ?? 0) >= args.bottom) {
+      break;
+    }
+    const entry = args.layout.entries[index];
+    if (!entry) continue;
+    const absIndex = resolveLayoutEntryAbsoluteIndex(args.layout, entry);
+    lastVisibleAbsIndex = absIndex;
+    if (!args.newlyMeasuredIndices.has(absIndex) && args.state.historyRenderedNodes.has(entry.id)) {
+      return absIndex;
+    }
+  }
+  return lastVisibleAbsIndex + 1;
+}
+
+function resolveEffectiveMeasurementAnchorIndex(args: {
+  state: SessionAppServerControlViewState;
+  viewport: HTMLDivElement;
+  baseAnchorIndex: number | null;
+  layout: ReturnType<typeof historyLayout>;
+  changes: readonly VirtualizerMeasuredItemChange[];
+}): number | null {
+  const { state, viewport, baseAnchorIndex, layout, changes } = args;
+  if (baseAnchorIndex === null || changes.length === 0 || !layout.entries.length) {
+    return baseAnchorIndex;
+  }
+
+  const newlyMeasuredIndices = collectNewlyMeasuredIndicesAtOrAfter(changes, baseAnchorIndex);
+  if (newlyMeasuredIndices.size === 0) {
+    return baseAnchorIndex;
+  }
+
+  const top = viewport.scrollTop - layout.paddingTop;
+  const firstIndex = findFirstIntersectingIndex(layout.prefixSizes, top);
+  const firstEntry = layout.entries[firstIndex];
+  const firstTopOffsetPx = (layout.prefixSizes[firstIndex] ?? 0) - top;
+  const firstAbsIndex = firstEntry
+    ? resolveLayoutEntryAbsoluteIndex(layout, firstEntry)
+    : baseAnchorIndex;
+  const topRowEnteredFromAbove = newlyMeasuredIndices.has(firstAbsIndex) && firstTopOffsetPx < 0;
+
+  // When scrolling upward or revealing the bottom of a previously unmeasured row
+  // whose top sits above the viewport, anchor to the first stable visible row below
+  // it instead of the newly measured row's offscreen top edge. Otherwise one wheel
+  // notch inherits the row's full estimate error as a downward jump.
+  if (state.historyLastUserScrollDirection >= 0 && !topRowEnteredFromAbove) {
+    return baseAnchorIndex;
+  }
+
+  return findStableVisibleAnchorIndex({
+    state,
+    layout,
+    firstIndex,
+    bottom: top + viewport.clientHeight,
+    baseAnchorIndex,
+    newlyMeasuredIndices,
+  });
+}
+
 function collectHistoryMeasurementChanges(args: {
   state: SessionAppServerControlViewState;
   viewport: HTMLDivElement;
   records: readonly ResizeObserverEntry[];
+  preMeasureLayout: ReturnType<typeof historyLayout>;
 }): VirtualizerMeasuredItemChange[] {
-  const { state, viewport, records } = args;
+  const { state, viewport, records, preMeasureLayout } = args;
   const changes: VirtualizerMeasuredItemChange[] = [];
   const layoutWidth = resolveHistoryLayoutWidth(viewport, state);
 
-  const positions = historyLayout(state, layoutWidth).orders;
+  const positions = preMeasureLayout.orders;
   for (const record of records) {
     const target = record.target as HTMLElement;
     const entryId = target.dataset.appServerControlEntryId;
@@ -545,6 +696,7 @@ function collectHistoryMeasurementChanges(args: {
     const rendered = state.historyRenderedNodes.get(entryId);
     if (!rendered || rendered.node !== target || !target.isConnected) continue;
     const entry = rendered.entry;
+    const wasUnmeasured = !hasMeasuredHeightAtWidth(state, entryId, layoutWidth);
     const previousSize = resolveHistoryViewportEntryHeight(entry, state, layoutWidth);
     const sizeChanged = recordHistoryMeasuredHeight(
       state,
@@ -562,6 +714,7 @@ function collectHistoryMeasurementChanges(args: {
       absoluteIndex: Math.max(0, (positions.get(entryId) ?? Math.round(entry.order)) - 1),
       previousSize,
       nextSize,
+      wasUnmeasured,
     });
   }
 
@@ -586,6 +739,7 @@ function commitHistoryMeasurementChanges(args: {
   measurementChanges: readonly VirtualizerMeasuredItemChange[];
   bucketChanged: boolean;
   browseAnchorIndex: number | null;
+  preMeasureLayout: ReturnType<typeof historyLayout>;
   beforeScrollTop: number;
   scheduleHistoryRender: (sessionId: string) => void;
 }): void {
@@ -596,6 +750,7 @@ function commitHistoryMeasurementChanges(args: {
     measurementChanges,
     bucketChanged,
     browseAnchorIndex,
+    preMeasureLayout,
     beforeScrollTop,
     scheduleHistoryRender,
   } = args;
@@ -609,9 +764,16 @@ function commitHistoryMeasurementChanges(args: {
     return;
   }
 
+  const effectiveAnchorIndex = resolveEffectiveMeasurementAnchorIndex({
+    state: current,
+    viewport,
+    baseAnchorIndex: browseAnchorIndex,
+    layout: preMeasureLayout,
+    changes: measurementChanges,
+  });
   const compensationDelta = resolveScrollCompensationDelta({
     changes: measurementChanges,
-    anchorAbsoluteIndex: browseAnchorIndex ?? undefined,
+    anchorAbsoluteIndex: effectiveAnchorIndex ?? undefined,
   });
   if (current.historyAutoScrollPinned) {
     suppressViewportWindowSync(current);
@@ -673,9 +835,11 @@ function reconcileMeasuredHistoryRowNode(args: {
   const { current, viewport, entryId, rendered, measuredHeight } = target;
   const layoutWidth = resolveHistoryLayoutWidth(viewport, current);
   const previousWidthBucket = current.historyMeasuredWidthBucket;
+  const preMeasureLayout = historyLayout(current, layoutWidth);
   const browseAnchorIndex = resolveMeasurementBrowseAnchorIndex(current, viewport);
   const beforeScrollTop = viewport.scrollTop;
-  const positions = historyLayout(current, layoutWidth).orders;
+  const positions = preMeasureLayout.orders;
+  const wasUnmeasured = !hasMeasuredHeightAtWidth(current, entryId, layoutWidth);
   const previousSize = resolveHistoryViewportEntryHeight(rendered.entry, current, layoutWidth);
   const sizeChanged = recordHistoryMeasuredHeight(current, entryId, measuredHeight, layoutWidth);
   rendered.lastMeasuredWidthBucket = current.historyMeasuredWidthBucket;
@@ -696,11 +860,13 @@ function reconcileMeasuredHistoryRowNode(args: {
             ),
             previousSize,
             nextSize,
+            wasUnmeasured,
           },
         ]
       : [],
     bucketChanged,
     browseAnchorIndex,
+    preMeasureLayout,
     beforeScrollTop,
     scheduleHistoryRender: args.scheduleHistoryRender,
   });
@@ -730,13 +896,16 @@ export function syncHistoryMeasurementObserver(args: {
     }
     prepareHistoryReaderResize(current);
     restoreHistoryReaderBeforePaint(current);
+    const layoutWidth = resolveHistoryLayoutWidth(viewport, current);
     const previousWidthBucket = current.historyMeasuredWidthBucket;
+    const preMeasureLayout = historyLayout(current, layoutWidth);
     const browseAnchorIndex = resolveMeasurementBrowseAnchorIndex(current, viewport);
     const before = viewport.scrollTop;
     const measurementChanges = collectHistoryMeasurementChanges({
       state: current,
       viewport,
       records,
+      preMeasureLayout,
     });
     const bucketChanged = current.historyMeasuredWidthBucket !== previousWidthBucket;
     if (measurementChanges.length === 0 && !bucketChanged) {
@@ -750,6 +919,7 @@ export function syncHistoryMeasurementObserver(args: {
       measurementChanges,
       bucketChanged,
       browseAnchorIndex,
+      preMeasureLayout,
       beforeScrollTop: before,
       scheduleHistoryRender: args.scheduleHistoryRender,
     });
@@ -1560,7 +1730,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       typeof viewport.getBoundingClientRect === 'function' &&
       state.pendingHistoryPrependAnchor === null &&
       state.pendingHistoryLayoutAnchor === null
-        ? readHistoryReaderAnchor(state)
+        ? readHistoryReaderAnchor(state, true)
         : null;
     state.historyViewport = viewport;
     if (renderAnchor) state.pendingHistoryLayoutAnchor = renderAnchor;
@@ -1593,6 +1763,54 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     });
   }
 
+  function compensateSynchronousHistoryMeasurements(args: {
+    viewport: HTMLDivElement;
+    state: SessionAppServerControlViewState;
+    renderPlan: HistoryRenderPlan;
+    preMeasureLayout: ReturnType<typeof historyLayout> | null;
+    browseAnchorIndex: number | null;
+    beforeScrollTop: number;
+    measurementChanges: readonly VirtualizerMeasuredItemChange[];
+  }): void {
+    const {
+      viewport,
+      state,
+      renderPlan,
+      preMeasureLayout,
+      browseAnchorIndex,
+      beforeScrollTop,
+      measurementChanges,
+    } = args;
+    if (
+      measurementChanges.length === 0 ||
+      !preMeasureLayout ||
+      state.historyAutoScrollPinned ||
+      state.historyPendingJumpTargetIndex != null ||
+      state.pendingHistoryPrependAnchor !== null ||
+      state.pendingHistoryLayoutAnchor !== null ||
+      state.historyReaderResizeMeasurementPending ||
+      renderPlan.wheelAnchor !== undefined
+    ) {
+      return;
+    }
+    const effectiveAnchorIndex = resolveEffectiveMeasurementAnchorIndex({
+      state,
+      viewport,
+      baseAnchorIndex: browseAnchorIndex,
+      layout: preMeasureLayout,
+      changes: measurementChanges,
+    });
+    const compensationDelta = resolveScrollCompensationDelta({
+      changes: measurementChanges,
+      anchorAbsoluteIndex: effectiveAnchorIndex ?? undefined,
+    });
+    if (compensationDelta === 0) return;
+    suppressViewportWindowSync(state);
+    syncViewportScrollPosition(viewport, beforeScrollTop + compensationDelta);
+    state.historyLastScrollMetrics = readHistoryScrollMetrics(viewport, state);
+    confirmHistoryReaderAnchor(state);
+  }
+
   function measureHistoryPlan(
     sessionId: string,
     viewport: HTMLDivElement,
@@ -1615,14 +1833,23 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       !state.historyReaderResizeMeasurementPending &&
       !hasStaleObservedRows &&
       (viewportOnly || canUseObserverBeforeReconcile);
-    const measurementChanged = !observerMeasurements
+    const preMeasureLayout = !observerMeasurements
+      ? historyLayout(state, postReconcileWidth)
+      : null;
+    const browseAnchorIndex = !observerMeasurements
+      ? resolveMeasurementBrowseAnchorIndex(state, viewport)
+      : null;
+    const beforeScrollTop = viewport.scrollTop;
+    const measurementChanges = !observerMeasurements
       ? measureRenderedHistoryHeights(
           sessionId,
           state,
           renderPlan.visibleEntries,
           postReconcileWidth,
+          preMeasureLayout ?? undefined,
         )
-      : false;
+      : [];
+    const measurementChanged = measurementChanges.length > 0;
     if (observerMeasurements) {
       // ResizeObserver supplies post-layout sizes before paint. Scrolling must
       // not force a synchronous measure followed by a second anchor layout.
@@ -1635,6 +1862,15 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       });
     }
     if (measurementChanged || hasStaleObservedRows) syncPositionedHistoryRows(state);
+    compensateSynchronousHistoryMeasurements({
+      viewport,
+      state,
+      renderPlan,
+      preMeasureLayout,
+      browseAnchorIndex,
+      beforeScrollTop,
+      measurementChanges,
+    });
     if (renderPlan.wheelAnchor !== undefined) {
       settleHistoryWheelMotion(viewport, state, renderPlan.wheelAnchor, postReconcileWidth);
     }
@@ -2374,9 +2610,11 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     state: SessionAppServerControlViewState,
     visibleEntries: readonly HistoryVisibleEntry[],
     clientWidth: number,
-  ): boolean {
-    let changed = false;
+    preMeasureLayout?: ReturnType<typeof historyLayout>,
+  ): VirtualizerMeasuredItemChange[] {
+    const changes: VirtualizerMeasuredItemChange[] = [];
     const widthBucket = resolveHistoryMeasurementWidthBucket(clientWidth);
+    const positions = (preMeasureLayout ?? historyLayout(state, clientWidth)).orders;
     for (const visibleEntry of visibleEntries) {
       const rendered = state.historyRenderedNodes.get(visibleEntry.key);
       if (!rendered?.node || typeof rendered.node.getBoundingClientRect !== 'function') {
@@ -2390,14 +2628,29 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
         continue;
       }
 
-      changed =
-        recordHistoryMeasuredHeight(
-          state,
-          visibleEntry.key,
-          rendered.node.getBoundingClientRect().height,
-          clientWidth,
-        ) || changed;
+      const wasUnmeasured = !hasMeasuredHeightAtWidth(state, visibleEntry.key, clientWidth);
+      const previousSize = resolveHistoryViewportEntryHeight(rendered.entry, state, clientWidth);
+      const sizeChanged = recordHistoryMeasuredHeight(
+        state,
+        visibleEntry.key,
+        rendered.node.getBoundingClientRect().height,
+        clientWidth,
+      );
       rendered.lastMeasuredWidthBucket = state.historyMeasuredWidthBucket;
+      if (!sizeChanged) {
+        continue;
+      }
+
+      const nextSize = resolveHistoryViewportEntryHeight(rendered.entry, state, clientWidth);
+      changes.push({
+        absoluteIndex: Math.max(
+          0,
+          (positions.get(visibleEntry.key) ?? Math.round(rendered.entry.order)) - 1,
+        ),
+        previousSize,
+        nextSize,
+        wasUnmeasured,
+      });
     }
 
     syncHistoryMeasurementObserver({
@@ -2407,7 +2660,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       getState: deps.getState,
       scheduleHistoryRender: deps.scheduleHistoryRender,
     });
-    return changed;
+    return changes;
   }
 
   function captureHistoryViewportAnchor(
@@ -2429,7 +2682,7 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
       }
       return true;
     }
-    const anchor = readHistoryReaderAnchor(state);
+    const anchor = readHistoryReaderAnchor(state, true);
     state[key] = anchor;
     return anchor !== null;
   }
@@ -2540,10 +2793,10 @@ export function createAgentHistoryRender(deps: HistoryRenderDeps) {
     const layout = historyLayout(state, metrics.clientWidth);
     const top = metrics.scrollTop - layout.paddingTop;
     const range = layout.mounted;
-    // Keep the overscan until the reader approaches its edge. Scrolling by
-    // a line should not continuously mount/detach rows on both sides.
+    // Keep the overscan until the reader approaches its edge, leaving multiple
+    // wheel clicks of runway so rows are measured offscreen before entering view.
     if (range && state.historyLastVirtualWindowKey !== null) {
-      const margin = Math.min(64, metrics.clientHeight / 8);
+      const margin = Math.min(320, Math.round(metrics.clientHeight * 0.5));
       if (
         (range.start === 0 || top >= range.topSpacerPx + margin) &&
         (range.end === layout.entries.length ||

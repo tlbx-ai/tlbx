@@ -250,6 +250,7 @@ public static class VoiceEndpoints
                 var conversationIndex = context.RequestServices.GetService<ConversationIndexService>();
                 var installations = context.RequestServices.GetService<AgentControllerInstallationService>();
                 var queueService = context.RequestServices.GetService<ManagerBarQueueService>();
+                var policyService = context.RequestServices.GetService<Policy.EffectivePolicyService>();
                 if (sessionManager is not null && supervisor is not null && acpRuntime is not null && profileService is not null)
                 {
                     toolContext = new DirectVoiceToolContext(
@@ -266,7 +267,9 @@ public static class VoiceEndpoints
                         ConversationIndex: conversationIndex,
                         Installations: installations,
                         SettingsService: settingsService,
-                        QueueService: queueService);
+                        QueueService: queueService,
+                        AiSettings: settings,
+                        Policy: policyService);
                 }
                 using var googleSession = new GoogleVoiceSession(socket, settings, toolContext, history);
                 await googleSession.RunAsync(context.RequestAborted);

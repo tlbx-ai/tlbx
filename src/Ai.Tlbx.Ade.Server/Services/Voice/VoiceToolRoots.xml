@@ -5,6 +5,7 @@
     <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceListHarnessesArgs" preserve="all" />
     <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceListSessionsArgs" preserve="all" />
     <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceReadSessionArgs" preserve="all" />
+    <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceInspectSessionAttachmentArgs" preserve="all" />
     <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceSendPromptArgs" preserve="all" />
     <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceInterruptSessionArgs" preserve="all" />
     <type fullname="Ai.Tlbx.Ade.Server.Services.Voice.VoiceConfigureSessionArgs" preserve="all" />

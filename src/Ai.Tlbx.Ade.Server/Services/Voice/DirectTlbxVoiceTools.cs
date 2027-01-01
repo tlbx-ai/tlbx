@@ -8,6 +8,7 @@ using Ai.Tlbx.Ade.Common.Protocol;
 using Ai.Tlbx.Ade.Server.Models.Sessions;
 using Ai.Tlbx.Ade.Server.Services.Connect;
 using Ai.Tlbx.Ade.Server.Services.Elevated;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
 using Ai.Tlbx.Ade.Server.Settings;
 using Ai.Tlbx.VoiceAssistant.Interfaces;
@@ -30,7 +31,10 @@ internal sealed record DirectVoiceToolContext(
     ConversationIndexService? ConversationIndex = null,
     AgentControllerInstallationService? Installations = null,
     SettingsService? SettingsService = null,
-    ManagerBarQueueService? QueueService = null);
+    ManagerBarQueueService? QueueService = null,
+    AiProviderSettings? AiSettings = null,
+    EffectivePolicyService? Policy = null,
+    VoiceVisionAnalyzer? VisionAnalyzer = null);
 
 // Top-level Args DTOs rooted in VoiceToolRoots.xml so NativeAOT (PublishAot + IlcTrimMetadata)
 // preserves all property metadata, [Required], and [Description] attributes for ToolSchemaInferrer.
@@ -75,6 +79,25 @@ internal sealed class VoiceReadSessionArgs
 
     [Description("Maximum recent conversation entries (ACP, default 10, max 25) or tail lines (terminal, default 50, max 150).")]
     public int? Limit { get; set; }
+}
+
+internal sealed class VoiceInspectSessionAttachmentArgs
+{
+    [Required]
+    [Description("Target session ID from list_sessions.")]
+    public string SessionId { get; set; } = "";
+
+    [Description("Optional Link v3 scope peer name/nodeId if this session runs on a remote device.")]
+    public string? Peer { get; set; }
+
+    [Description("Optional file path, file name, or substring from read_session.attachments. Omit both path and index to automatically inspect the newest image or attachment in the session.")]
+    public string? Path { get; set; }
+
+    [Description("Optional 1-based attachment index from read_session.attachments (1 = newest).")]
+    public int? Index { get; set; }
+
+    [Description("Optional specific question to answer about an image or PDF attachment (e.g. 'Why is there a mirror in the bottom left?').")]
+    public string? Question { get; set; }
 }
 
 internal sealed class VoiceSendPromptArgs
@@ -149,7 +172,7 @@ internal sealed class VoiceCreateAcpSessionArgs
     [Description("Optional Link v3 scope peer name/nodeId (from list_peers) to launch the session on a remote device in the scope. Omit for local host.")]
     public string? Peer { get; set; }
 
-    [Description("Agent provider profile: codex, claude, antigravity, opencode, or copilot. Defaults to bookmark profile or codex.")]
+    [Description("Agent provider profile: codex, claude, antigravity, grok, opencode, gemini, or copilot. Defaults to bookmark profile or codex.")]
     public string? Profile { get; set; }
 
     [Description("Optional bookmark ID, label, or path fragment (from list_bookmarks) to automatically resolve working_directory and default profile.")]
@@ -264,6 +287,7 @@ internal static class DirectTlbxVoiceTools
         new ListHarnessesTool(ctx),
         new ListSessionsTool(ctx),
         new ReadSessionTool(ctx),
+        new InspectSessionAttachmentTool(ctx),
         new SendPromptTool(ctx),
         new InterruptSessionTool(ctx),
         new ConfigureSessionTool(ctx),
@@ -758,7 +782,7 @@ internal static class DirectTlbxVoiceTools
     private sealed class ReadSessionTool(DirectVoiceToolContext ctx) : IVoiceTool
     {
         public string Name => "read_session";
-        public string Description => "Read the live conversation turns, streaming assistant output, current agent settings (model/effort/planMode/permissionMode/fastMode), and pending approvals/questions of an ACP session, or clean recent terminal output of a shell session. Supports local and remote Link v3 peer sessions.";
+        public string Description => "Read the live conversation turns, attached images/files (with index and path), streaming assistant output, current agent settings (model/effort/planMode/permissionMode/fastMode), and pending approvals/questions of an ACP session, or clean recent terminal output of a shell session. Supports local and remote Link v3 peer sessions.";
 
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)]
         public Type ArgsType => typeof(VoiceReadSessionArgs);
@@ -774,32 +798,42 @@ internal static class DirectTlbxVoiceTools
             {
                 var escapedId = DirectTlbxVoiceHelpers.EscapeSegment(sessionId);
                 var count = Math.Clamp(GetInt(args, 10, "limit", "count"), 1, 25);
+                var fetchCount = Math.Max(count * 2, 24);
                 var acpRes = await DirectTlbxVoiceHelpers.CallPeerAsync(
                     ctx.ConnectV3,
                     peer,
                     "GET",
-                    $"/api/sessions/{escapedId}/agent-control/history?count={DirectTlbxVoiceHelpers.FormatInt(count * 2)}&order=newestFirst&includeCommands=false",
+                    $"/api/sessions/{escapedId}/agent-control/history?count={DirectTlbxVoiceHelpers.FormatInt(fetchCount)}&order=newestFirst&includeCommands=false",
                     null,
                     ctx.Cancellation).ConfigureAwait(false);
 
                 if (acpRes.Ok && acpRes.Json is JsonObject win)
                 {
                     var turns = new JsonArray();
-                    if (win["history"] is JsonArray hist)
+                    var hist = win["history"] as JsonArray;
+                    var allAttachments = VoiceSessionAttachmentService.ExtractFromRemoteHistory(hist);
+                    if (hist is not null)
                     {
-                        foreach (var h in hist.Reverse().Take(count))
+                        foreach (var h in hist.Reverse().TakeLast(count * 2))
                         {
+                            if (turns.Count >= count) break;
                             if (h is not JsonObject item) continue;
                             var kind = (item["kind"]?.GetValue<string>() ?? "").ToLowerInvariant();
                             var body = DirectTlbxVoiceHelpers.Truncate(item["body"]?.GetValue<string>() ?? item["commandText"]?.GetValue<string>(), 1200);
-                            if (body.Length == 0 && string.IsNullOrWhiteSpace(item["title"]?.GetValue<string>())) continue;
-                            turns.Add((JsonNode)new JsonObject
+                            var turnAttachments = VoiceSessionAttachmentService.ExtractForRemoteTurn(item);
+                            if (body.Length == 0 && string.IsNullOrWhiteSpace(item["title"]?.GetValue<string>()) && turnAttachments.Count == 0) continue;
+                            var turnObj = new JsonObject
                             {
                                 ["role"] = kind,
                                 ["title"] = item["title"]?.GetValue<string>(),
                                 ["text"] = body,
                                 ["status"] = item["status"]?.GetValue<string>()
-                            });
+                            };
+                            if (turnAttachments.Count > 0)
+                            {
+                                turnObj["attachments"] = VoiceSessionAttachmentService.ToJsonArray(turnAttachments);
+                            }
+                            turns.Add((JsonNode)turnObj);
                         }
                     }
 
@@ -818,6 +852,9 @@ internal static class DirectTlbxVoiceTools
                         ["quickSettings"] = win["quickSettings"]?.DeepClone(),
                         ["streamingText"] = DirectTlbxVoiceHelpers.Truncate(win["streams"]?["assistantText"]?.GetValue<string>(), 1800),
                         ["pendingRequests"] = win["requests"]?.DeepClone(),
+                        ["attachmentCount"] = allAttachments.Count,
+                        ["imageCount"] = allAttachments.Count(a => a.Kind == "image"),
+                        ["attachments"] = VoiceSessionAttachmentService.ToJsonArray(allAttachments),
                         ["recentTurns"] = turns
                     }.ToJsonString();
                 }
@@ -853,35 +890,48 @@ internal static class DirectTlbxVoiceTools
             if (isAcp)
             {
                 var count = Math.Clamp(GetInt(args, 10, "limit", "count"), 1, 25);
-                var win = await ctx.AcpRuntime.GetHistoryWindowAsync(sessionId, count: count * 2, ct: ctx.Cancellation).ConfigureAwait(false);
+                var fetchCount = Math.Max(count * 2, 24);
+                var win = await ctx.AcpRuntime.GetHistoryWindowAsync(sessionId, count: fetchCount, ct: ctx.Cancellation).ConfigureAwait(false);
                 if (win is null) return ErrorJson($"ACP history unavailable for session '{sessionId}'.");
 
+                var allAttachments = VoiceSessionAttachmentService.ExtractFromLocalHistory(win.History);
                 var turns = new JsonArray();
                 foreach (var item in win.History.TakeLast(count * 2))
                 {
                     if (turns.Count >= count) break;
                     var kind = item.Kind.ToLowerInvariant();
+                    var turnAttachments = VoiceSessionAttachmentService.ExtractForLocalTurn(item);
                     if (kind is "user" or "assistant")
                     {
                         var body = DirectTlbxVoiceHelpers.Truncate(item.Body, 1400);
-                        if (body.Length == 0) continue;
-                        turns.Add((JsonNode)new JsonObject
+                        if (body.Length == 0 && turnAttachments.Count == 0) continue;
+                        var turnObj = new JsonObject
                         {
                             ["role"] = kind,
                             ["text"] = body,
                             ["status"] = item.Status
-                        });
+                        };
+                        if (turnAttachments.Count > 0)
+                        {
+                            turnObj["attachments"] = VoiceSessionAttachmentService.ToJsonArray(turnAttachments);
+                        }
+                        turns.Add((JsonNode)turnObj);
                     }
-                    else if (kind == "error" || !string.IsNullOrWhiteSpace(item.Title))
+                    else if (kind == "error" || !string.IsNullOrWhiteSpace(item.Title) || turnAttachments.Count > 0)
                     {
                         var detail = DirectTlbxVoiceHelpers.Truncate(string.IsNullOrWhiteSpace(item.Body) ? item.CommandText : item.Body, 400);
-                        turns.Add((JsonNode)new JsonObject
+                        var turnObj = new JsonObject
                         {
                             ["role"] = kind,
                             ["title"] = item.Title,
                             ["status"] = item.Status,
                             ["detail"] = detail
-                        });
+                        };
+                        if (turnAttachments.Count > 0)
+                        {
+                            turnObj["attachments"] = VoiceSessionAttachmentService.ToJsonArray(turnAttachments);
+                        }
+                        turns.Add((JsonNode)turnObj);
                     }
                 }
 
@@ -909,6 +959,9 @@ internal static class DirectTlbxVoiceTools
                     ["quickSettings"] = DirectTlbxVoiceHelpers.FormatQuickSettings(win.QuickSettings),
                     ["streamingText"] = DirectTlbxVoiceHelpers.Truncate(win.Streams.AssistantText, 1800),
                     ["pendingRequests"] = pending,
+                    ["attachmentCount"] = allAttachments.Count,
+                    ["imageCount"] = allAttachments.Count(a => a.Kind == "image"),
+                    ["attachments"] = VoiceSessionAttachmentService.ToJsonArray(allAttachments),
                     ["recentTurns"] = turns
                 }.ToJsonString();
             }
@@ -931,6 +984,94 @@ internal static class DirectTlbxVoiceTools
                 ["workingDirectory"] = dto.CurrentDirectory,
                 ["tail"] = DirectTlbxVoiceHelpers.Truncate(tail, 6000)
             }.ToJsonString();
+        });
+    }
+
+    // ---- 5b. inspect_session_attachment ----
+    private sealed class InspectSessionAttachmentTool(DirectVoiceToolContext ctx) : IVoiceTool
+    {
+        public string Name => "inspect_session_attachment";
+        public string Description => "Inspect an image, screenshot, PDF, or text/code file attached to or referenced in a live local or remote ACP session. Omit path and index to automatically inspect the newest image or attachment in that session. Pass a specific question for targeted visual analysis.";
+
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)]
+        public Type ArgsType => typeof(VoiceInspectSessionAttachmentArgs);
+
+        public Task<string> ExecuteAsync(string argumentsJson) => RunLoggedAsync(ctx, Name, argumentsJson, async () =>
+        {
+            var args = ParseArgs(argumentsJson);
+            var sessionId = GetString(args, "session_id", "sessionId", "id")?.Trim();
+            var peer = DirectTlbxVoiceHelpers.NormalizePeer(GetString(args, "peer", "device", "host"));
+            var requestedPath = GetString(args, "path", "file", "file_path", "filePath", "attachment")?.Trim();
+            var requestedIndex = GetInt(args, 0, "index", "attachment_index", "attachmentIndex");
+            var question = GetString(args, "question", "prompt", "query")?.Trim();
+
+            if (string.IsNullOrWhiteSpace(sessionId))
+            {
+                return ErrorJson("session_id is required (pass the id from list_sessions).");
+            }
+
+            if (peer is not null)
+            {
+                var escapedId = DirectTlbxVoiceHelpers.EscapeSegment(sessionId);
+                var acpRes = await DirectTlbxVoiceHelpers.CallPeerAsync(
+                    ctx.ConnectV3,
+                    peer,
+                    "GET",
+                    $"/api/sessions/{escapedId}/agent-control/history?count=40&order=newestFirst&includeCommands=false",
+                    null,
+                    ctx.Cancellation).ConfigureAwait(false);
+
+                var remoteAttachments = acpRes.Ok && acpRes.Json is JsonObject win
+                    ? VoiceSessionAttachmentService.ExtractFromRemoteHistory(win["history"] as JsonArray)
+                    : [];
+
+                var targetRemote = VoiceSessionAttachmentService.ResolveTarget(
+                    remoteAttachments,
+                    requestedPath,
+                    requestedIndex > 0 ? requestedIndex : null);
+
+                if (targetRemote is null)
+                {
+                    return ErrorJson($"No images or file attachments found in remote session '{sessionId}' on peer '{peer}'.");
+                }
+
+                return await VoiceSessionAttachmentService.InspectRemoteAttachmentAsync(
+                    ctx,
+                    peer,
+                    sessionId,
+                    targetRemote,
+                    question).ConfigureAwait(false);
+            }
+
+            var dto = ctx.SessionManager.GetVisibleSessionDto(sessionId);
+            if (dto is null) return ErrorJson($"Session '{sessionId}' not found.");
+
+            List<SessionAttachmentDescriptor> localAttachments = [];
+            if (IsAcpSession(dto, ctx.AcpRuntime))
+            {
+                var win = await ctx.AcpRuntime.GetHistoryWindowAsync(sessionId, count: 40, ct: ctx.Cancellation).ConfigureAwait(false);
+                if (win is not null)
+                {
+                    localAttachments = VoiceSessionAttachmentService.ExtractFromLocalHistory(win.History);
+                }
+            }
+
+            var targetLocal = VoiceSessionAttachmentService.ResolveTarget(
+                localAttachments,
+                requestedPath,
+                requestedIndex > 0 ? requestedIndex : null);
+
+            if (targetLocal is null)
+            {
+                return ErrorJson($"No images or file attachments found in session '{sessionId}'.");
+            }
+
+            return await VoiceSessionAttachmentService.InspectLocalAttachmentAsync(
+                ctx,
+                sessionId,
+                dto.CurrentDirectory,
+                targetLocal,
+                question).ConfigureAwait(false);
         });
     }
 
