@@ -446,6 +446,7 @@ namespace Ai.Tlbx.Ade.Server.Services;
 [JsonSerializable(typeof(Services.ComputerUse.ComputerBatchResponse))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerWindowsResponse))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerRemoteTarget))]
+[JsonSerializable(typeof(Services.ComputerUse.ComputerPendingSecretRequest))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerRemoteCredentials))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerRemoteRequest))]
 [JsonSerializable(typeof(Services.ComputerUse.ComputerRemoteResponse))]

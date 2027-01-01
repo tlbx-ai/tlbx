@@ -510,6 +510,7 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
                     ProtectSensitiveWindows = item.ProtectSensitiveWindows,
                     RemoteTarget = item.RemoteTarget,
                     RemoteConnected = item.RemoteConnected,
+                    PendingSecretRequest = item.PendingSecretRequest,
                     UpdatedAt = item.UpdatedAt,
                     OriginPeerNodeId = peerNodeId,
                     OriginPeerName = peerName,
@@ -725,6 +726,8 @@ public sealed class ConnectV3PeerSessionService : IHostedService, IDisposable
               .Append(item.RemoteTarget?.Protocol).Append('|')
               .Append(item.RemoteTarget?.DisplayTarget).Append('|')
               .Append(item.RemoteConnected ? '1' : '0').Append('|')
+              .Append(item.PendingSecretRequest?.SecretName).Append('|')
+              .Append(item.PendingSecretRequest?.Field).Append('|')
               .Append(item.OriginPeerName).Append('|')
               .Append(item.SessionLabel).Append(';');
         }

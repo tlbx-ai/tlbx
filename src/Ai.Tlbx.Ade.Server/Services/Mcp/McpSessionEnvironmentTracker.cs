@@ -177,10 +177,10 @@ public sealed class McpSessionEnvironmentTracker
             if (restoredRepos.Length > 0)
             {
                 var arr = new JsonArray();
-                foreach (var repo in restoredRepos) arr.Add(repo);
+                foreach (var repo in restoredRepos) arr.Add((JsonNode?)JsonValue.Create(repo));
                 notice["restoredRepos"] = arr;
             }
-            notice["recheck"] = new JsonArray("context_get", "repos_list");
+            notice["recheck"] = new JsonArray((JsonNode?)JsonValue.Create("context_get"), (JsonNode?)JsonValue.Create("repos_list"));
         }
 
         if (emitTopicMissing)
@@ -205,7 +205,7 @@ public sealed class McpSessionEnvironmentTracker
                 if (!string.IsNullOrWhiteSpace(child.BackgroundTask)) item["task"] = child.BackgroundTask;
                 if (!string.IsNullOrWhiteSpace(child.BackgroundSummary)) item["summary"] = child.BackgroundSummary;
                 if (!string.IsNullOrWhiteSpace(child.BackgroundQuestion)) item["question"] = child.BackgroundQuestion;
-                childArray.Add(item);
+                childArray.Add((JsonNode)item);
             }
             if (childArray.Count > 0)
             {

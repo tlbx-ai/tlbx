@@ -25,6 +25,11 @@ public sealed class BackgroundSessionAndEnvTrackerTests
         Assert.Equal("session_resumed", notice["reason"]!.GetValue<string>());
         Assert.Equal(@"Q:\repos\tlbx-1", notice["restoredRepos"]![0]!.GetValue<string>());
 
+        // Must serialize cleanly via source-generated McpJsonContext (no reflection fallback for NativeAOT).
+        var element = System.Text.Json.JsonSerializer.SerializeToElement(notice, McpJsonContext.Default.JsonObject);
+        Assert.Equal(@"Q:\repos\tlbx-1", element.GetProperty("restoredRepos")[0].GetString());
+        Assert.Equal("context_get", element.GetProperty("recheck")[0].GetString());
+
         // Calling context_get acknowledges the new epoch; subsequent calls return null again.
         Assert.Null(tracker.BuildNoticeIfRelevant("sess-1", "context_get", sessionManager, gitWatcher));
         Assert.Null(tracker.BuildNoticeIfRelevant("sess-1", "terminal_tail", sessionManager, gitWatcher));

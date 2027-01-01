@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using Ai.Tlbx.Ade.Server.Services.ComputerUse;
+using Ai.Tlbx.Ade.Server.Services.Secrets;
 using Ai.Tlbx.Ade.Server.Settings;
 using Xunit;
 
@@ -483,5 +484,184 @@ public sealed class ComputerUseRemoteTests
 
         service.KillSession("sess-rdp");
         await Assert.ThrowsAsync<ComputerUseAccessException>(() => connectTask);
+    }
+
+    private sealed class InMemorySecretStorage : ISecretStorage
+    {
+        private readonly Dictionary<string, string> _store = new(StringComparer.Ordinal);
+        public bool LoadFailed => false;
+        public string? LoadError => null;
+        public string? GetSecret(string key) => _store.TryGetValue(key, out var val) ? val : null;
+        public void SetSecret(string key, string value) => _store[key] = value;
+        public void DeleteSecret(string key) => _store.Remove(key);
+    }
+
+    [Fact]
+    public void SecretRefParsingAndComputerDoExpansionWorkCorrectly()
+    {
+        Assert.True(ComputerUseService.TryParseSecretRef("secret://jomacneo-desktop/password", out var n1, out var f1));
+        Assert.Equal("jomacneo-desktop", n1);
+        Assert.Equal("password", f1);
+
+        Assert.True(ComputerUseService.TryParseSecretRef("secret://VNC%2Fnode123%2Faccount/password", out var n2, out var f2));
+        Assert.Equal("VNC/node123/account", n2);
+        Assert.Equal("password", f2);
+
+        Assert.True(ComputerUseService.TryParseSecretRef("secret://VNC/node123/account/password", out var n3, out var f3));
+        Assert.Equal("VNC/node123/account", n3);
+        Assert.Equal("password", f3);
+
+        Assert.False(ComputerUseService.TryParseSecretRef("plain-text", out _, out _));
+        Assert.False(ComputerUseService.TryParseSecretRef("secret://onlyname", out _, out _));
+        Assert.False(ComputerUseService.TryParseSecretRef("secret:///field", out _, out _));
+
+        var expanded = new ComputerDoRequest
+        {
+            Ops = ["secret secret://jomacneo-desktop/password", "secret secret://jomacneo-desktop/password enter"]
+        }.Expand(mac: true);
+
+        Assert.Equal(2, expanded.Actions.Count);
+        Assert.Equal("secret_input", expanded.Actions[0].Action);
+        Assert.Equal("secret://jomacneo-desktop/password", expanded.Actions[0].SecretRef);
+        Assert.False(expanded.Actions[0].PressEnter);
+        Assert.Equal("secret_input", expanded.Actions[1].Action);
+        Assert.True(expanded.Actions[1].PressEnter);
+    }
+
+    [Fact]
+    public async Task ComputerUseServiceRemoteVncUsesVaultSecretAndTypesSecretWithoutExposure()
+    {
+        await using var server = new MockRfbServer(securityType: 2, password: "vault-pw", width: 32, height: 24, useZlib: false);
+        var settings = CreateTempSettings(computerUseEnabled: true);
+        var vaultDir = Path.GetDirectoryName(settings.SettingsDirectory) is not null ? settings.SettingsDirectory : Path.GetTempPath();
+        var vault = new SecretVault(vaultDir, new InMemorySecretStorage());
+        vault.Set(new VaultEntry
+        {
+            Name = "VNC/127.0.0.1/account",
+            Description = "127.0.0.1",
+            Tags = ["vnc"],
+            Fields = new(StringComparer.Ordinal) { ["username"] = "johannes", ["password"] = "vault-pw" },
+            BinaryFields = []
+        }, originalName: null);
+        vault.Set(new VaultEntry
+        {
+            Name = "sudo-login",
+            Description = "Extra admin password",
+            Tags = [],
+            Fields = new(StringComparer.Ordinal) { ["password"] = "ab" },
+            BinaryFields = []
+        }, originalName: null);
+
+        using var service = new ComputerUseService(settings, new StubLocalBackend(), TimeSpan.FromSeconds(10), ownsBackend: false, secretVault: vault);
+
+        var connectTask = service.HandleRemoteAsync(
+            "sess-vault",
+            new ComputerRemoteRequest
+            {
+                Action = "connect",
+                Protocol = "vnc",
+                Host = "127.0.0.1",
+                Port = server.Port,
+                Reason = "Vault VNC test"
+            },
+            linkService: null,
+            policyService: null,
+            CancellationToken.None);
+
+        ComputerSessionStateItem? pending = null;
+        for (var i = 0; i < 40; i++)
+        {
+            pending = service.GetSnapshot(["sess-vault"]).Items.FirstOrDefault(item => item.SessionId == "sess-vault" && item.ApprovalState == "pending");
+            if (pending is not null) break;
+            await Task.Delay(25, TestContext.Current.CancellationToken);
+        }
+
+        Assert.NotNull(pending);
+        Assert.Equal("VNC/127.0.0.1/account", pending!.RemoteTarget?.SuggestedSecretName);
+        Assert.Contains("VNC/127.0.0.1/account", pending.RemoteTarget?.AvailableSecrets ?? [], StringComparer.Ordinal);
+        Assert.Contains("sudo-login", pending.RemoteTarget?.AvailableSecrets ?? [], StringComparer.Ordinal);
+
+        // User approves by picking the Vault secret name (no plaintext in approval request!)
+        var approvalMsg = await service.SetSessionApprovalAsync(
+            "sess-vault",
+            new ComputerApprovalRequest { Approved = true, SecretName = "VNC/127.0.0.1/account" },
+            linkService: null,
+            CancellationToken.None);
+        Assert.Equal("approved", approvalMsg.ApprovalState);
+        Assert.True(approvalMsg.RemoteConnected);
+
+        var connectResult = await connectTask;
+        Assert.True(connectResult.Connected);
+        Assert.Equal("VNC/127.0.0.1/account", connectResult.ApprovedSecret);
+
+        // Typing a field from the already-approved secret succeeds immediately with zero exposure!
+        var batchResult = await service.ExecuteBatchAsync(
+            "sess-vault",
+            new ComputerBatchRequest
+            {
+                CaptureAfter = false,
+                Actions =
+                [
+                    new ComputerActionStep
+                    {
+                        Action = "secret_input",
+                        SecretRef = "secret://VNC/127.0.0.1/account/password",
+                        PressEnter = true
+                    }
+                ]
+            },
+            requireApproval: true,
+            CancellationToken.None);
+        Assert.True(batchResult.Success);
+        Assert.DoesNotContain("vault-pw", batchResult.Steps[0].Detail ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("Typed secret (VNC/127.0.0.1/account/password)", batchResult.Steps[0].Detail ?? string.Empty, StringComparison.Ordinal);
+
+        await Task.Delay(80, TestContext.Current.CancellationToken);
+        Assert.Contains(server.KeyEvents, k => k.Down && k.KeySym == (uint)'v');
+        Assert.Contains(server.KeyEvents, k => k.Down && k.KeySym == 0xFF0Du); // Return
+
+        // Typing a DIFFERENT secret prompts user approval via PendingSecretRequest without dropping the VNC session
+        var secondSecretTask = service.ExecuteBatchAsync(
+            "sess-vault",
+            new ComputerBatchRequest
+            {
+                Reason = "Unlock sudo prompt",
+                CaptureAfter = false,
+                Actions =
+                [
+                    new ComputerActionStep
+                    {
+                        Action = "secret_input",
+                        SecretRef = "secret://sudo-login/password"
+                    }
+                ]
+            },
+            requireApproval: true,
+            CancellationToken.None);
+
+        ComputerSessionStateItem? secretPending = null;
+        for (var i = 0; i < 40; i++)
+        {
+            secretPending = service.GetSnapshot(["sess-vault"]).Items.FirstOrDefault(item => item.SessionId == "sess-vault" && item.PendingSecretRequest is not null);
+            if (secretPending is not null) break;
+            await Task.Delay(25, TestContext.Current.CancellationToken);
+        }
+
+        Assert.NotNull(secretPending);
+        Assert.Equal("sudo-login", secretPending!.PendingSecretRequest?.SecretName);
+        Assert.Equal("password", secretPending.PendingSecretRequest?.Field);
+        Assert.Equal("approved", secretPending.ApprovalState);
+
+        await service.SetSessionApprovalAsync(
+            "sess-vault",
+            new ComputerApprovalRequest { Approved = true, ApproveSecretName = "sudo-login" },
+            linkService: null,
+            CancellationToken.None);
+
+        var secondResult = await secondSecretTask;
+        Assert.True(secondResult.Success);
+        Assert.DoesNotContain("ab", secondResult.Steps[0].Detail ?? string.Empty, StringComparison.Ordinal);
+
+        service.KillSession("sess-vault");
     }
 }
