@@ -688,6 +688,7 @@ internal sealed class VncComputerUseBackend : IComputerUseBackend, IDisposable
         await _stream.ReadExactlyAsync(hdr, ct).ConfigureAwait(false);
         var rectCount = BinaryPrimitives.ReadUInt16BigEndian(hdr.AsSpan(1, 2));
         var rectHdr = new byte[12];
+        var receivedPixels = false;
 
         for (var i = 0; i < rectCount; i++)
         {
@@ -702,6 +703,7 @@ internal sealed class VncComputerUseBackend : IComputerUseBackend, IDisposable
             {
                 case EncodingDesktopSize:
                     ResizeFramebuffer(w, h);
+                    receivedPixels = false;
                     break;
 
                 case EncodingExtendedDesktopSize:
@@ -711,6 +713,7 @@ internal sealed class VncComputerUseBackend : IComputerUseBackend, IDisposable
                     var numScreens = extHdr[0];
                     if (numScreens > 0) await SkipExactAsync(numScreens * 16, ct).ConfigureAwait(false);
                     ResizeFramebuffer(w, h);
+                    receivedPixels = false;
                     break;
                 }
 
@@ -720,6 +723,7 @@ internal sealed class VncComputerUseBackend : IComputerUseBackend, IDisposable
                     var raw = new byte[byteLen];
                     await _stream.ReadExactlyAsync(raw, ct).ConfigureAwait(false);
                     BlitRgba(x, y, w, h, raw);
+                    receivedPixels = true;
                     break;
                 }
 
@@ -730,6 +734,7 @@ internal sealed class VncComputerUseBackend : IComputerUseBackend, IDisposable
                     var srcX = BinaryPrimitives.ReadUInt16BigEndian(srcPos.AsSpan(0, 2));
                     var srcY = BinaryPrimitives.ReadUInt16BigEndian(srcPos.AsSpan(2, 2));
                     CopyRect(srcX, srcY, x, y, w, h);
+                    receivedPixels = true;
                     break;
                 }
 
@@ -744,6 +749,7 @@ internal sealed class VncComputerUseBackend : IComputerUseBackend, IDisposable
                     await _stream.ReadExactlyAsync(compressed, ct).ConfigureAwait(false);
                     var raw = DecompressZlibRectangle(compressed, w * h * 4);
                     BlitRgba(x, y, w, h, raw);
+                    receivedPixels = true;
                     break;
                 }
 
@@ -752,14 +758,17 @@ internal sealed class VncComputerUseBackend : IComputerUseBackend, IDisposable
             }
         }
 
-        TaskCompletionSource<long>? waiter;
-        long version;
+        TaskCompletionSource<long>? waiter = null;
+        long version = 0;
         lock (_fbLock)
         {
-            _hasFirstFrame = true;
-            version = ++_frameVersion;
-            waiter = _frameWaiter;
-            _frameWaiter = null;
+            if (receivedPixels)
+            {
+                _hasFirstFrame = true;
+                version = ++_frameVersion;
+                waiter = _frameWaiter;
+                _frameWaiter = null;
+            }
         }
         waiter?.TrySetResult(version);
     }

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using Ai.Tlbx.Ade.Server.Services.Secrets;
 using Ai.Tlbx.Ade.Server.Settings;
 
 namespace Ai.Tlbx.Ade.Server.Services.ComputerUse;
@@ -24,6 +25,7 @@ public sealed partial class ComputerUseService : IDisposable
     ];
 
     private readonly SettingsService _settingsService;
+    private readonly SecretVault? _secretVault;
 #pragma warning disable IDISP008 // Ownership is tracked explicitly via _ownsBackend
     private readonly IComputerUseBackend _backend;
 #pragma warning restore IDISP008
@@ -37,8 +39,9 @@ public sealed partial class ComputerUseService : IDisposable
     internal event Action<ComputerSessionStateMessage>? OnStateChanged;
 
     public ComputerUseService(
-        SettingsService settingsService)
-        : this(settingsService, CreatePlatformBackend(settingsService), TimeSpan.FromMinutes(2), ownsBackend: true)
+        SettingsService settingsService,
+        SecretVault? secretVault = null)
+        : this(settingsService, CreatePlatformBackend(settingsService), TimeSpan.FromMinutes(2), ownsBackend: true, secretVault: secretVault)
     {
     }
 
@@ -46,9 +49,11 @@ public sealed partial class ComputerUseService : IDisposable
         SettingsService settingsService,
         IComputerUseBackend backend,
         TimeSpan? approvalWaitTimeout = null,
-        bool ownsBackend = false)
+        bool ownsBackend = false,
+        SecretVault? secretVault = null)
     {
         _settingsService = settingsService;
+        _secretVault = secretVault;
         _backend = backend;
         _ownsBackend = ownsBackend;
         _approvalWaitTimeout = approvalWaitTimeout ?? TimeSpan.FromMinutes(2);
@@ -188,6 +193,7 @@ public sealed partial class ComputerUseService : IDisposable
                     ProtectSensitiveWindows = state.ProtectSensitiveWindows,
                     RemoteTarget = state.RemoteTarget,
                     RemoteConnected = state.RemoteBackend is not null,
+                    PendingSecretRequest = state.PendingSecretRequest,
                     UpdatedAt = state.UpdatedAt,
                     SessionLabel = labelResolver?.Invoke(sessionId)
                 });
@@ -272,6 +278,7 @@ public sealed partial class ComputerUseService : IDisposable
         int? effectiveMonitor;
         bool effectiveProtect;
         TaskCompletionSource<bool>? waiter;
+        TaskCompletionSource<bool>? secretWaiter = null;
         IComputerUseBackend? disposedRemote = null;
         lock (state.Sync)
         {
@@ -280,6 +287,11 @@ public sealed partial class ComputerUseService : IDisposable
             state.ApprovalWaiter = null;
             if (!approved)
             {
+                secretWaiter = state.SecretApprovalWaiter;
+                state.SecretApprovalWaiter = null;
+                state.PendingSecretRequest = null;
+                state.ApprovedSecrets.Clear();
+                state.LastApprovedSecretName = null;
                 state.ResetVision();
                 disposedRemote = state.RemoteBackend;
                 state.RemoteBackend = null;
@@ -307,6 +319,7 @@ public sealed partial class ComputerUseService : IDisposable
         }
 
         waiter?.TrySetResult(approved);
+        secretWaiter?.TrySetResult(false);
 
         if (!approved)
         {
@@ -343,6 +356,7 @@ public sealed partial class ComputerUseService : IDisposable
 
         ComputerRemoteTarget? remoteTarget = null;
         var remoteConnected = false;
+        ComputerPendingSecretRequest? pendingSecretRequest = null;
         SessionComputerState? current = null;
 
         if (globalEnabled)
@@ -360,6 +374,7 @@ public sealed partial class ComputerUseService : IDisposable
                     protectSensitiveWindows = state.ProtectSensitiveWindows;
                     remoteTarget = state.RemoteTarget;
                     remoteConnected = state.RemoteBackend is not null;
+                    pendingSecretRequest = state.PendingSecretRequest;
                 }
             }
         }
@@ -391,6 +406,7 @@ public sealed partial class ComputerUseService : IDisposable
             RequestText = current?.RequestText,
             RemoteTarget = remoteTarget,
             RemoteConnected = remoteConnected,
+            PendingSecretRequest = pendingSecretRequest,
             KillHotkey = activeBackend.PlatformName switch
             {
                 "vnc" or "rdp" => string.Empty,
@@ -575,6 +591,8 @@ public sealed partial class ComputerUseService : IDisposable
             throw new ArgumentException("At most 40 chained actions are allowed per computer_batch call.");
         }
 
+        await EnsureBatchSecretsAuthorizedAsync(sessionId, state, request.Actions, request.Reason, requireApproval, ct).ConfigureAwait(false);
+
         int? preferredMonitorIndex;
         lock (state.Sync)
         {
@@ -715,7 +733,7 @@ public sealed partial class ComputerUseService : IDisposable
                         }
                     }
 
-                    if (action is "text_input" or "hotkey" && !string.IsNullOrWhiteSpace(effectiveWindowId) &&
+                    if (action is "text_input" or "secret_input" or "hotkey" && !string.IsNullOrWhiteSpace(effectiveWindowId) &&
                         !string.Equals(effectiveWindowId, await backend.GetFocusedWindowIdAsync(exec.Token).ConfigureAwait(false), StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("Target lost focus. Refresh computer_windows before typing.");
 
@@ -1117,6 +1135,24 @@ public sealed partial class ComputerUseService : IDisposable
                                 await backend.ExecuteInputStepAsync(step, null, null, null, null, exec.Token).ConfigureAwait(false);
                                 stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Sent {text.Length} chars");
                             }
+                            break;
+                        }
+
+                        case "secret_input":
+                        {
+                            var (entryName, fieldName, secretValue) = ResolveSecretInputValue(step.SecretRef);
+                            // Always type secrets directly via keystrokes (never clipboard) so values are never left on the clipboard or echoed.
+                            var directStep = new ComputerActionStep
+                            {
+                                Action = "text_input",
+                                Text = secretValue,
+                                Mode = "type",
+                                PressEnter = step.PressEnter
+                            };
+                            await backend.ExecuteInputStepAsync(directStep, null, null, null, null, exec.Token).ConfigureAwait(false);
+                            stepResult.Detail = step.PressEnter
+                                ? $"Typed secret ({entryName}/{fieldName}) + Enter"
+                                : $"Typed secret ({entryName}/{fieldName})";
                             break;
                         }
 
@@ -1997,14 +2033,20 @@ public sealed partial class ComputerUseService : IDisposable
     private ComputerSessionStateMessage CancelAndRevoke(string sessionId, SessionComputerState state, bool broadcast, string reason = "Killed by user")
     {
         TaskCompletionSource<bool>? waiter;
+        TaskCompletionSource<bool>? secretWaiter;
         int? preferredMonitor;
         bool protectSensitive;
         IComputerUseBackend? disposedRemote;
         lock (state.Sync)
         {
             waiter = state.ApprovalWaiter;
+            secretWaiter = state.SecretApprovalWaiter;
             state.RequestText = null;
             state.ApprovalWaiter = null;
+            state.SecretApprovalWaiter = null;
+            state.PendingSecretRequest = null;
+            state.ApprovedSecrets.Clear();
+            state.LastApprovedSecretName = null;
             state.ResetVision();
             disposedRemote = state.RemoteBackend;
             state.RemoteBackend = null;
@@ -2018,6 +2060,7 @@ public sealed partial class ComputerUseService : IDisposable
             protectSensitive = state.ProtectSensitiveWindows;
         }
         waiter?.TrySetResult(false);
+        secretWaiter?.TrySetResult(false);
         if (disposedRemote is not null)
         {
             try { disposedRemote.ReleaseAllInput(); } catch { }
@@ -2069,6 +2112,7 @@ public sealed partial class ComputerUseService : IDisposable
                 msg.RequestText = current.RequestText;
                 msg.RemoteTarget = current.RemoteTarget;
                 msg.RemoteConnected = current.RemoteBackend is not null;
+                msg.PendingSecretRequest = current.PendingSecretRequest;
             }
         }
         SyncKillHotkey();
@@ -2095,6 +2139,10 @@ public sealed partial class ComputerUseService : IDisposable
         public ComputerRemoteTarget? RemoteTarget;
         public IComputerUseBackend? RemoteBackend;
         public string? RemoteBridgeToken;
+        public readonly HashSet<string> ApprovedSecrets = new(StringComparer.Ordinal);
+        public string? LastApprovedSecretName;
+        public ComputerPendingSecretRequest? PendingSecretRequest;
+        public TaskCompletionSource<bool>? SecretApprovalWaiter;
         public List<ComputerUiNode> LastUiNodes = [];
         public DateTimeOffset UpdatedAt = DateTimeOffset.UtcNow;
         public readonly HashSet<CancellationTokenSource> Active = [];

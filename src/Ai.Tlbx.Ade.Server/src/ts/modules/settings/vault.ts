@@ -23,35 +23,40 @@ interface ImportResult {
   renamed: number;
 }
 
-const label = (key: string): string => t('settings.vault.' + key);
-let current: AbortController | undefined;
+interface AuthPayload {
+  password?: string;
+  passkey?: VaultPasskeyAssertion;
+}
 
-function element<K extends keyof HTMLElementTagNameMap>(
+interface FieldReader {
+  key: string;
+  value: string;
+  binary: boolean;
+}
+
+const label = (key: string): string => t('settings.vault.' + key);
+let viewController: AbortController | undefined;
+
+function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className = '',
   text = '',
 ): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
-  node.className = className;
-  node.textContent = text;
+  if (className) node.className = className;
+  if (text) node.textContent = text;
   return node;
 }
 
-function button(text: string, handler: () => void, style = 'btn-secondary'): HTMLButtonElement {
-  const node = element('button', style, text);
+function btn(text: string, onClick: () => void, style = 'btn-secondary'): HTMLButtonElement {
+  const node = el('button', style, text);
   node.type = 'button';
-  node.onclick = handler;
+  node.onclick = onClick;
   return node;
 }
 
-function actions(...nodes: HTMLElement[]): HTMLDivElement {
-  const row = element('div', 'vault-actions');
-  row.append(...nodes);
-  return row;
-}
-
-function input(caption: string, value = '', type = 'text'): HTMLInputElement {
-  const node = element('input');
+function textInput(caption: string, value = '', type = 'text'): HTMLInputElement {
+  const node = el('input');
   node.type = type;
   node.autocomplete = 'off';
   node.spellcheck = false;
@@ -61,15 +66,9 @@ function input(caption: string, value = '', type = 'text'): HTMLInputElement {
   return node;
 }
 
-function labeled(caption: string, control: HTMLElement): HTMLLabelElement {
-  const node = element('label', '', caption);
-  node.append(control);
-  return node;
-}
-
-function download(archive: unknown): void {
+function downloadArchive(archive: unknown): void {
   const blob = new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' });
-  const a = element('a');
+  const a = el('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'tlbx-secrets-' + new Date().toISOString().slice(0, 10) + '.json';
   a.click();
@@ -82,151 +81,41 @@ function download(archive: unknown): void {
 // Remove controls and cancel in-flight reads on every navigation. Never keep
 // credentials in settings state, history, logs or a reusable unlock token.
 export function setVaultVisible(visible: boolean): void {
-  current?.abort();
-  current = undefined;
+  viewController?.abort();
+  viewController = undefined;
   const root = document.getElementById('vault-content');
   if (!root) return;
   root.replaceChildren();
-  if (visible) showList(root);
+  if (visible) renderVaultView(root);
 }
 
-function renderPasskeyCard(
-  root: HTMLElement,
-  container: HTMLElement,
-  status: VaultPasskeyStatus,
-): void {
-  container.replaceChildren();
-  const header = element('div', 'vault-passkey-header');
-  const titleWrap = element('div', 'vault-passkey-title-wrap');
-  titleWrap.append(
-    element('strong', '', label('passkeyTitle')),
-    element('div', 'setting-hint', label('passkeyDesc')),
-  );
-  header.append(titleWrap);
-  if (status.supported) {
-    header.append(
-      button(
-        label('passkeyAdd'),
-        () => {
-          showPasskeyRegisterForm(root);
-        },
-        'btn-secondary',
-      ),
-    );
-  }
-  container.append(header);
-
-  if (!status.supported) {
-    container.append(element('div', 'setting-hint', label('passkeyUnsupported')));
-  }
-
-  if (status.allCredentials.length > 0) {
-    const credList = element('div', 'api-key-list');
-    for (const cred of status.allCredentials) {
-      const row = element('div', 'api-key-item');
-      const info = element('div', 'api-key-item-main');
-      info.append(element('strong', 'api-key-item-name', cred.label));
-      const metaParts = [cred.rpId];
-      if (cred.lastUsedAt) {
-        metaParts.push(new Date(cred.lastUsedAt).toLocaleDateString());
-      } else {
-        metaParts.push(new Date(cred.createdAt).toLocaleDateString());
-      }
-      info.append(element('span', 'api-key-item-meta', metaParts.join(' · ')));
-      row.append(
-        info,
-        actions(
-          button(
-            t('commands.delete'),
-            () => {
-              showPasskeyDeleteForm(root, cred, status.available);
-            },
-            'btn-danger',
-          ),
-        ),
-      );
-      credList.append(row);
-    }
-    container.append(credList);
-  }
+interface AuthBarOptions {
+  actionText: string;
+  danger?: boolean;
+  canUsePasskey: boolean;
+  signal: AbortSignal;
+  onCancel?: () => void;
+  onExecute: (auth: AuthPayload) => Promise<void>;
+  extraButtons?: HTMLElement[];
 }
 
-function showPasskeyRegisterForm(root: HTMLElement): void {
-  current?.abort();
-  current = new AbortController();
-  const { signal } = current;
-  const close = (message = ''): void => {
-    showList(root, message);
-  };
+function createAuthBar(opts: AuthBarOptions): {
+  bar: HTMLFormElement;
+  error: HTMLDivElement;
+  focusPrimary: () => void;
+} {
+  const bar = el('form', 'vault-auth-bar');
+  bar.autocomplete = 'off';
 
-  const error = element('div');
+  const error = el('div', 'vault-error');
   error.role = 'alert';
-  const form = element('form', 'api-key-list');
-  form.autocomplete = 'off';
-  const nameInput = input(label('passkeyLabelPlaceholder'), defaultPasskeyLabel());
-  const password = input(t('connect.setup.password'), '', 'password');
-  password.required = true;
-  const submit = element('button', 'btn-primary', label('passkeyAdd'));
-  submit.type = 'submit';
 
-  form.append(
-    labeled(label('passkeyLabel'), nameInput),
-    labeled(t('connect.setup.password'), password),
-    error,
-    actions(
-      submit,
-      button(t('dialog.cancel'), () => {
-        close();
-      }),
-    ),
-  );
+  const password = textInput(t('connect.setup.password'), '', 'password');
+  password.className = 'vault-auth-password';
+  password.required = !opts.canUsePasskey;
 
-  root.replaceChildren(
-    element('strong', '', label('passkeyTitle')),
-    element('div', 'setting-hint', label('passkeyRegisterHint')),
-    form,
-  );
-  password.focus();
-
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    if (submit.disabled) return;
-    submit.disabled = true;
-    error.textContent = '';
-    const pwd = password.value;
-    password.value = '';
-    try {
-      await registerVaultPasskey(pwd, nameInput.value, signal);
-      if (!signal.aborted) close(label('passkeyAdded'));
-    } catch (reason) {
-      if (signal.aborted) return;
-      error.textContent = vaultFailure(reason);
-      password.focus();
-    } finally {
-      submit.disabled = false;
-    }
-  };
-}
-
-function showPasskeyDeleteForm(
-  root: HTMLElement,
-  cred: VaultPasskeyInfo,
-  canUsePasskey: boolean,
-): void {
-  current?.abort();
-  current = new AbortController();
-  const { signal } = current;
-  const close = (message = ''): void => {
-    showList(root, message);
-  };
-
-  const error = element('div');
-  error.role = 'alert';
-  const form = element('form', 'api-key-list');
-  form.autocomplete = 'off';
-  const password = input(t('connect.setup.password'), '', 'password');
-  password.required = !canUsePasskey;
-  const submit = element('button', 'btn-danger', t('commands.delete'));
+  const submitStyle = opts.danger ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
+  const submit = el('button', submitStyle, opts.actionText);
   submit.type = 'submit';
 
   let passkeyBtn: HTMLButtonElement | null = null;
@@ -234,212 +123,83 @@ function showPasskeyDeleteForm(
   const setBusy = (next: boolean): void => {
     busy = next;
     submit.disabled = next;
+    password.disabled = next;
     if (passkeyBtn) passkeyBtn.disabled = next;
   };
 
-  if (canUsePasskey) {
-    passkeyBtn = element('button', 'btn-danger', label('passkeyUnlock'));
+  const run = async (auth: AuthPayload): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    error.textContent = '';
+    try {
+      await opts.onExecute(auth);
+    } catch (reason) {
+      if (opts.signal.aborted) return;
+      error.textContent = vaultFailure(reason);
+      if (!auth.passkey) password.focus();
+    } finally {
+      if (!opts.signal.aborted) setBusy(false);
+    }
+  };
+
+  const row = el('div', 'vault-auth-row');
+  if (opts.canUsePasskey) {
+    passkeyBtn = el('button', submitStyle, `${opts.actionText} · Passkey`);
     passkeyBtn.type = 'button';
     passkeyBtn.onclick = async () => {
       if (busy) return;
       setBusy(true);
       error.textContent = '';
       try {
-        const assertion = await authenticateVaultPasskey(signal);
-        await deleteVaultPasskey(cred.id, { passkey: assertion }, signal);
-        if (!signal.aborted) close(label('passkeyRemoved'));
+        const assertion = await authenticateVaultPasskey(opts.signal);
+        setBusy(false);
+        await run({ passkey: assertion });
       } catch (reason) {
-        if (signal.aborted) return;
+        if (opts.signal.aborted) return;
         error.textContent = vaultFailure(reason);
         setBusy(false);
       }
     };
-    form.append(actions(passkeyBtn), element('div', 'vault-auth-divider', label('orPassword')));
+    row.append(passkeyBtn, el('span', 'vault-auth-or', t('common.or', 'or')));
   }
 
-  form.append(
-    labeled(t('connect.setup.password'), password),
-    error,
-    actions(
-      submit,
-      button(t('dialog.cancel'), () => {
-        close();
-      }),
-    ),
-  );
+  row.append(password, submit);
+  if (opts.extraButtons) row.append(...opts.extraButtons);
+  if (opts.onCancel) {
+    row.append(btn(t('dialog.cancel'), opts.onCancel, 'btn-secondary btn-sm'));
+  }
 
-  root.replaceChildren(
-    element('strong', '', `${t('commands.delete')} · ${cred.label}`),
-    element('div', 'setting-hint', cred.rpId),
-    form,
-  );
-  if (passkeyBtn) passkeyBtn.focus();
-  else password.focus();
-
-  form.onsubmit = async (event) => {
+  bar.append(row, error);
+  bar.onsubmit = (event) => {
     event.preventDefault();
-    if (busy || !password.value) return;
-    setBusy(true);
-    error.textContent = '';
     const pwd = password.value;
-    password.value = '';
-    try {
-      await deleteVaultPasskey(cred.id, { password: pwd }, signal);
-      if (!signal.aborted) close(label('passkeyRemoved'));
-    } catch (reason) {
-      if (signal.aborted) return;
-      error.textContent = vaultFailure(reason);
-      setBusy(false);
+    if (!pwd) {
       password.focus();
+      return;
     }
+    password.value = '';
+    void run({ password: pwd });
+  };
+
+  return {
+    bar,
+    error,
+    focusPrimary: () => {
+      if (passkeyBtn) passkeyBtn.focus();
+      else password.focus();
+    },
   };
 }
 
-function showList(root: HTMLElement, message = ''): void {
-  current?.abort();
-  current = new AbortController();
-  const { signal } = current;
-  const search = input(t('appServerControl.activity.search'), '', 'search');
-  const passkeyCard = element('div', 'vault-passkey-card');
-  const list = element('div', 'api-key-list');
-  const status = element('div', 'api-key-empty', t('settings.general.loading'));
-  status.role = 'status';
-  const open = (action: Action, name?: string): void => {
-    showForm(root, action, name);
-  };
-  root.replaceChildren(
-    passkeyCard,
-    actions(
-      search,
-      button(
-        t('commands.create'),
-        () => {
-          open('set');
-        },
-        'btn-primary',
-      ),
-    ),
-    actions(
-      button(label('import'), () => {
-        open('import');
-      }),
-      button(label('export'), () => {
-        open('export');
-      }),
-      button(t('fileBrowser.refresh'), () => {
-        showList(root);
-      }),
-    ),
-    list,
-  );
-  if (message) {
-    const result = element('div', 'setting-info', message);
-    result.role = 'status';
-    root.prepend(result);
-  }
-  list.append(status);
-
-  void getVaultPasskeyStatus(signal).then((pkStatus) => {
-    if (!signal.aborted) renderPasskeyCard(root, passkeyCard, pkStatus);
-  });
-
-  void vaultRequest<VaultSummary[]>('list', signal)
-    .then((entries) => {
-      if (signal.aborted) return;
-      const render = (): void => {
-        const term = search.value.toLowerCase().trim();
-        list.replaceChildren();
-        for (const entry of entries) {
-          const { name, description, tags, fields } = entry;
-          if (![name, description, ...tags, ...fields].some((s) => s.toLowerCase().includes(term)))
-            continue;
-          const row = element('div', 'api-key-item');
-          const info = element('div', 'api-key-item-main');
-          info.append(element('strong', 'api-key-item-name', name));
-          if (description) info.append(element('span', '', description));
-          if (tags.length)
-            info.append(
-              element('span', 'api-key-item-meta', tags.map((tag) => '#' + tag).join(' ')),
-            );
-          info.append(
-            element(
-              'span',
-              'api-key-item-meta',
-              fields.map((field) => field + ' ••••').join('   '),
-            ),
-          );
-          row.append(
-            info,
-            actions(
-              button(t('fileBrowser.open'), () => {
-                open('get', name);
-              }),
-              button(
-                t('commands.delete'),
-                () => {
-                  open('delete', name);
-                },
-                'btn-danger',
-              ),
-            ),
-          );
-          list.append(row);
-        }
-        if (!list.childElementCount) list.append(element('div', 'api-key-empty', label('empty')));
-      };
-      search.oninput = render;
-      render();
-    })
-    .catch((error: unknown) => {
-      if (!signal.aborted)
-        status.textContent =
-          error instanceof VaultError ? error.message : t('connect.setup.requestFailed');
-    });
-}
-
-async function runImportAction(
-  root: HTMLElement,
-  archive: HTMLInputElement,
-  conflict: HTMLSelectElement,
-  auth: { password?: string; passkey?: VaultPasskeyAssertion },
+function attachIdleAutoClose(
+  container: HTMLElement,
   signal: AbortSignal,
-): Promise<void> {
-  const file = archive.files?.[0];
-  if (!file) return;
-  // Validate that the file is exactly one JSON value before embedding it.
-  // Preserve duplicate properties for the server to reject, including field names.
-  const raw = await file.text();
-  JSON.parse(raw);
-  const authField = auth.passkey
-    ? '"passkey":' + JSON.stringify(auth.passkey)
-    : '"password":' + JSON.stringify(auth.password ?? '');
-  const body =
-    '{' + authField + ',"conflict":' + JSON.stringify(conflict.value) + ',"archive":' + raw + '}';
-  const result = await vaultRequest<ImportResult>('import', signal, body);
-  if (!signal.aborted) {
-    showList(
-      root,
-      label('result')
-        .replace('{imported}', String(result.imported))
-        .replace('{skipped}', String(result.skipped))
-        .replace('{renamed}', String(result.renamed)),
-    );
-  }
-}
-
-type Action = 'get' | 'set' | 'delete' | 'import' | 'export';
-
-function showForm(root: HTMLElement, action: Action, name?: string, entry?: VaultEntry): void {
-  current?.abort();
-  current = new AbortController();
-  const { signal } = current;
-  const close = (): void => {
-    showList(root);
-  };
-  let timer: number;
+  onExpire: () => void,
+): void {
+  let timer = 0;
   const reset = (): void => {
     window.clearTimeout(timer);
-    timer = window.setTimeout(close, 120000);
+    timer = window.setTimeout(onExpire, 120_000);
   };
   reset();
   signal.addEventListener(
@@ -449,9 +209,330 @@ function showForm(root: HTMLElement, action: Action, name?: string, entry?: Vaul
     },
     { once: true },
   );
-  root.addEventListener('input', reset, { signal });
-  root.addEventListener('click', reset, { signal });
-  root.addEventListener('keydown', reset, { signal });
+  container.addEventListener('input', reset, { signal });
+  container.addEventListener('click', reset, { signal });
+  container.addEventListener('keydown', reset, { signal });
+}
+
+function createFieldRow(
+  key: string,
+  initial: string,
+  binary: boolean,
+  onRemove: (row: HTMLElement) => void,
+  onError: (msg: string) => void,
+): { row: HTMLElement; read: () => FieldReader } {
+  const row = el('div', 'vault-field-row');
+  const keyInput = textInput(label('field'), key);
+  keyInput.className = 'vault-field-key';
+  keyInput.required = true;
+
+  const isMultiline = !binary && initial.includes('\n');
+  let revealed = initial === '';
+
+  const valueWrap = el('div', 'vault-field-val-wrap');
+  const singleInput = textInput(
+    binary ? 'Base64' : label('value'),
+    initial,
+    revealed ? 'text' : 'password',
+  );
+  singleInput.className = 'vault-field-val';
+
+  const multiInput = el('textarea', 'vault-field-val vault-field-textarea');
+  multiInput.setAttribute('aria-label', label('value'));
+  multiInput.placeholder = label('value');
+  multiInput.rows = Math.min(6, Math.max(2, initial.split('\n').length));
+  multiInput.spellcheck = false;
+  multiInput.autocomplete = 'off';
+  multiInput.value = initial;
+
+  const normalizedMulti = multiInput.value;
+  let useMulti = isMultiline;
+
+  const readValue = (): string => {
+    if (useMulti) return multiInput.value === normalizedMulti ? initial : multiInput.value;
+    return singleInput.value;
+  };
+
+  const syncValueControl = (): void => {
+    if (useMulti) {
+      singleInput.hidden = true;
+      multiInput.hidden = !revealed;
+      maskHint.hidden = revealed;
+    } else {
+      multiInput.hidden = true;
+      maskHint.hidden = true;
+      singleInput.hidden = false;
+      singleInput.type = revealed ? 'text' : 'password';
+    }
+    revealBtn.textContent = revealed ? label('hide') : label('show');
+  };
+
+  const maskHint = el('span', 'vault-field-masked', '•••••••• (multiline)');
+  maskHint.hidden = true;
+
+  const kindSelect = el('select', 'vault-field-kind');
+  kindSelect.setAttribute('aria-label', label('value'));
+  kindSelect.add(new Option(label('text'), 'text'));
+  kindSelect.add(new Option('Base64', 'binary'));
+  kindSelect.value = binary ? 'binary' : 'text';
+
+  const fileInput = textInput(t('fileBrowser.file'), '', 'file');
+  fileInput.hidden = true;
+  const uploadBtn = btn(
+    t('fileBrowser.file'),
+    () => {
+      fileInput.click();
+    },
+    'btn-secondary btn-xs',
+  );
+  uploadBtn.hidden = !binary;
+
+  kindSelect.onchange = () => {
+    const isBin = kindSelect.value === 'binary';
+    uploadBtn.hidden = !isBin;
+    singleInput.placeholder = isBin ? 'Base64' : label('value');
+    if (isBin && useMulti) {
+      singleInput.value = readValue();
+      useMulti = false;
+      syncValueControl();
+    }
+  };
+
+  fileInput.onchange = () => {
+    const selected = fileInput.files?.[0];
+    if (!selected) return;
+    const reader = new FileReader();
+    fileInput.disabled = true;
+    uploadBtn.disabled = true;
+    reader.onload = () => {
+      const encoded = typeof reader.result === 'string' ? (reader.result.split(',')[1] ?? '') : '';
+      useMulti = false;
+      singleInput.value = encoded;
+      kindSelect.value = 'binary';
+      uploadBtn.hidden = false;
+      if (!keyInput.value.trim()) keyInput.value = selected.name;
+      revealed = false;
+      syncValueControl();
+    };
+    reader.onerror = () => {
+      onError(t('fileBrowser.operationFailed'));
+    };
+    reader.onloadend = () => {
+      fileInput.disabled = false;
+      uploadBtn.disabled = false;
+    };
+    reader.readAsDataURL(selected);
+  };
+
+  const revealBtn = btn(
+    revealed ? label('hide') : label('show'),
+    () => {
+      revealed = !revealed;
+      syncValueControl();
+      if (revealed) (useMulti ? multiInput : singleInput).focus();
+    },
+    'btn-secondary btn-xs',
+  );
+
+  const copyBtn = btn(
+    t('fileBrowser.copy'),
+    () => {
+      void navigator.clipboard
+        .writeText(readValue())
+        .then(() => {
+          copyBtn.textContent = t('git.copied');
+          window.setTimeout(() => {
+            copyBtn.textContent = t('fileBrowser.copy');
+          }, 1500);
+        })
+        .catch(() => {
+          onError(t('connect.setup.requestFailed'));
+        });
+    },
+    'btn-secondary btn-xs',
+  );
+
+  const removeBtn = btn(
+    '×',
+    () => {
+      onRemove(row);
+    },
+    'btn-secondary btn-xs vault-field-remove',
+  );
+  removeBtn.title = t('history.remove');
+  removeBtn.setAttribute('aria-label', t('history.remove'));
+
+  valueWrap.append(singleInput, multiInput, maskHint);
+  const controls = el('div', 'vault-field-controls');
+  controls.append(kindSelect, uploadBtn, fileInput, revealBtn, copyBtn, removeBtn);
+
+  row.append(keyInput, valueWrap, controls);
+  syncValueControl();
+
+  return {
+    row,
+    read: () => ({
+      key: keyInput.value.trim(),
+      value: readValue(),
+      binary: kindSelect.value === 'binary',
+    }),
+  };
+}
+
+function createCompactEditor(
+  onError: (msg: string) => void,
+  entry?: VaultEntry,
+): { container: HTMLElement; readEntry: () => VaultEntry; focusFirst: () => void } {
+  const container = el('div', 'vault-editor');
+
+  const nameInput = textInput(t('settings.security.apiKeyName'), entry?.name ?? '');
+  nameInput.required = true;
+  const tagsInput = textInput(label('tags'), entry?.tags.join(', ') ?? '');
+  const descInput = textInput(label('description'), entry?.description ?? '');
+  const originalTags = tagsInput.value;
+  const originalDesc = descInput.value;
+
+  const metaGrid = el('div', 'vault-meta-grid');
+  metaGrid.append(nameInput, tagsInput, descInput);
+  descInput.className = 'vault-meta-desc';
+
+  const fieldsList = el('div', 'vault-fields');
+  const readers = new Map<HTMLElement, () => FieldReader>();
+
+  const addField = (key = '', val = '', bin = false): void => {
+    const created = createFieldRow(
+      key,
+      val,
+      bin,
+      (rowEl) => {
+        readers.delete(rowEl);
+        rowEl.remove();
+      },
+      onError,
+    );
+    readers.set(created.row, created.read);
+    fieldsList.append(created.row);
+  };
+
+  if (entry) {
+    for (const [k, v] of Object.entries(entry.fields)) {
+      addField(k, v, entry.binaryFields.includes(k));
+    }
+  } else {
+    addField('username', '', false);
+    addField('password', '', false);
+  }
+
+  const addRow = el('div', 'vault-fields-footer');
+  addRow.append(
+    btn(
+      `+ ${label('add')}`,
+      () => {
+        addField();
+      },
+      'btn-secondary btn-xs',
+    ),
+  );
+
+  container.append(metaGrid, fieldsList, addRow);
+
+  return {
+    container,
+    focusFirst: () => {
+      nameInput.focus();
+    },
+    readEntry: () => {
+      if (fieldsList.querySelector('input[type="file"]:disabled')) {
+        throw new VaultError(t('settings.general.loading'));
+      }
+      const values = Array.from(readers.values(), (fn) => fn());
+      if (
+        !values.length ||
+        values.some((v) => !v.key) ||
+        new Set(values.map((v) => v.key)).size !== values.length
+      ) {
+        throw new VaultError(label('invalid'));
+      }
+      return {
+        name: nameInput.value.trim(),
+        description:
+          entry && descInput.value === originalDesc ? entry.description : descInput.value,
+        tags:
+          entry && tagsInput.value === originalTags
+            ? entry.tags
+            : tagsInput.value
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean),
+        fields: Object.fromEntries(values.map((v) => [v.key, v.value])),
+        binaryFields: values.filter((v) => v.binary).map((v) => v.key),
+      };
+    },
+  };
+}
+
+function renderPasskeyStrip(
+  strip: HTMLElement,
+  status: VaultPasskeyStatus,
+  onAdd: () => void,
+  onDelete: (cred: VaultPasskeyInfo) => void,
+): void {
+  strip.replaceChildren();
+  const title = el('span', 'vault-passkey-label', label('passkeyTitle'));
+  strip.append(title);
+
+  if (!status.supported) {
+    strip.append(el('span', 'vault-passkey-hint', label('passkeyUnsupported')));
+    return;
+  }
+
+  const chips = el('div', 'vault-passkey-chips');
+  for (const cred of status.allCredentials) {
+    const chip = el('span', 'vault-passkey-chip');
+    chip.append(el('span', '', cred.label));
+    const del = btn(
+      '×',
+      () => {
+        onDelete(cred);
+      },
+      'vault-chip-remove',
+    );
+    del.title = `${t('commands.delete')} · ${cred.label}`;
+    del.setAttribute('aria-label', del.title);
+    chip.append(del);
+    chips.append(chip);
+  }
+  if (chips.childElementCount > 0) strip.append(chips);
+  strip.append(btn(`+ ${label('passkeyAdd')}`, onAdd, 'btn-secondary btn-xs'));
+}
+
+async function runImportAction(
+  archive: HTMLInputElement,
+  conflict: HTMLSelectElement,
+  auth: AuthPayload,
+  signal: AbortSignal,
+): Promise<string> {
+  const file = archive.files?.[0];
+  if (!file) throw new VaultError(label('invalid'));
+  const raw = await file.text();
+  JSON.parse(raw);
+  const authField = auth.passkey
+    ? '"passkey":' + JSON.stringify(auth.passkey)
+    : '"password":' + JSON.stringify(auth.password ?? '');
+  const body =
+    '{' + authField + ',"conflict":' + JSON.stringify(conflict.value) + ',"archive":' + raw + '}';
+  const result = await vaultRequest<ImportResult>('import', signal, body);
+  return label('result')
+    .replace('{imported}', String(result.imported))
+    .replace('{skipped}', String(result.skipped))
+    .replace('{renamed}', String(result.renamed));
+}
+
+function renderVaultView(root: HTMLElement, bannerMessage = ''): void {
+  viewController?.abort();
+  viewController = new AbortController();
+  const { signal } = viewController;
+
   window.addEventListener(
     'pagehide',
     () => {
@@ -460,267 +541,364 @@ function showForm(root: HTMLElement, action: Action, name?: string, entry?: Vaul
     { signal },
   );
 
-  const titles = {
-    get: t('fileBrowser.open'),
-    set: t('modal.save'),
-    delete: t('commands.delete'),
-    import: label('import'),
-    export: label('export'),
-  };
-  const error = element('div');
-  error.role = 'alert';
-  const form = element('form', 'api-key-list');
-  form.autocomplete = 'off';
-  const password = input(t('connect.setup.password'), '', 'password');
-  password.required = true;
-  const submit = element(
-    'button',
-    action === 'delete' ? 'btn-danger' : 'btn-primary',
-    titles[action],
-  );
-  submit.type = 'submit';
-  const archive = input(label('import'), '', 'file');
-  const conflict = element('select');
-  const readEntry = action === 'set' ? editor(form, error, entry) : undefined;
-  if (action === 'import') {
-    archive.accept = '.json,application/json';
-    archive.required = true;
-    for (const key of ['skip', 'overwrite', 'rename']) conflict.add(new Option(label(key), key));
-    form.append(archive, labeled(label('conflict'), conflict));
-  }
-  if (action === 'export') form.append(element('strong', 'setting-info', label('warning')));
+  let passkeyAvailable = false;
+  let activeInlineAbort: AbortController | null = null;
+  let activeExpandedRow: HTMLElement | null = null;
 
-  const passkeyHost = element('div', 'vault-passkey-inline');
-  const passwordLabel = labeled(t('connect.setup.password'), password);
-
-  form.append(
-    passkeyHost,
-    passwordLabel,
-    error,
-    actions(submit, button(t('dialog.cancel'), close)),
-  );
-  root.replaceChildren(
-    element('strong', '', name ?? (action === 'set' ? t('commands.create') : titles[action])),
-    element('div', 'setting-hint', label('timeout')),
-    form,
-  );
-  root.scrollIntoView({ block: 'nearest' });
-  form.querySelector('input')?.focus();
-
-  let passkeyBtn: HTMLButtonElement | null = null;
-  let busy = false;
-  const setBusy = (next: boolean): void => {
-    busy = next;
-    submit.disabled = next;
-    if (passkeyBtn) passkeyBtn.disabled = next;
-  };
-
-  const runWithAuth = async (auth: {
-    password?: string;
-    passkey?: VaultPasskeyAssertion;
-  }): Promise<void> => {
-    if (busy) return;
-    setBusy(true);
-    error.textContent = '';
-    try {
-      if (action === 'get') {
-        const value = await vaultRequest<VaultEntry>('get', signal, { ...auth, name });
-        if (!signal.aborted) showForm(root, 'set', name, value);
-        return;
+  const closeInline = (): void => {
+    activeInlineAbort?.abort();
+    activeInlineAbort = null;
+    if (activeExpandedRow) {
+      delete activeExpandedRow.dataset.expanded;
+      const body = activeExpandedRow.querySelector<HTMLElement>('.vault-item-body');
+      if (body) {
+        body.hidden = true;
+        body.replaceChildren();
       }
-      if (action === 'import') {
-        await runImportAction(root, archive, conflict, auth, signal);
-        return;
-      }
-      if (action === 'export') {
-        const value = await vaultRequest<unknown>('export', signal, { ...auth, name });
-        if (!signal.aborted) download(value);
-      } else {
-        await vaultRequest<unknown>(action, signal, { ...auth, name, entry: readEntry?.() });
-      }
-      if (!signal.aborted) close();
-    } catch (reason) {
-      if (signal.aborted) return;
-      error.textContent = vaultFailure(reason);
-      if (!auth.passkey) password.focus();
-    } finally {
-      setBusy(false);
+      activeExpandedRow = null;
     }
+    drawer.hidden = true;
+    drawer.replaceChildren();
   };
 
-  void getVaultPasskeyStatus(signal).then((pkStatus) => {
-    if (signal.aborted || !pkStatus.available) return;
-    password.required = false;
-    passkeyBtn = element(
-      'button',
-      action === 'delete' ? 'btn-danger' : 'btn-primary',
-      `${titles[action]} · ${label('passkeyUnlock')}`,
-    );
-    passkeyBtn.type = 'button';
-    passkeyBtn.onclick = async () => {
-      if (busy) return;
-      if (action === 'import' && !archive.files?.[0]) {
-        archive.reportValidity();
-        return;
-      }
-      setBusy(true);
-      error.textContent = '';
-      try {
-        const assertion = await authenticateVaultPasskey(signal);
-        setBusy(false);
-        await runWithAuth({ passkey: assertion });
-      } catch (reason) {
-        if (signal.aborted) return;
-        error.textContent = vaultFailure(reason);
-        setBusy(false);
-      }
-    };
-    passkeyHost.replaceChildren(
-      actions(passkeyBtn),
-      element('div', 'vault-auth-divider', label('orPassword')),
-    );
-    if (action !== 'set' && action !== 'import') passkeyBtn.focus();
-  });
+  const passkeyStrip = el('div', 'vault-passkey-strip');
+  const search = textInput(t('appServerControl.activity.search'), '', 'search');
+  search.className = 'vault-search';
 
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    const pwd = password.value;
-    if (!pwd) {
-      password.focus();
-      return;
-    }
-    password.value = '';
-    void runWithAuth({ password: pwd });
+  const drawer = el('div', 'vault-drawer');
+  drawer.hidden = true;
+
+  const list = el('div', 'vault-list');
+  const loading = el('div', 'api-key-empty', t('settings.general.loading'));
+  loading.role = 'status';
+  list.append(loading);
+
+  const openDrawer = (renderFn: (host: HTMLElement, drawerSignal: AbortSignal) => void): void => {
+    closeInline();
+    activeInlineAbort = new AbortController();
+    const drawerSignal = AbortSignal.any([signal, activeInlineAbort.signal]);
+    drawer.hidden = false;
+    attachIdleAutoClose(drawer, drawerSignal, closeInline);
+    renderFn(drawer, drawerSignal);
   };
-}
 
-function editor(form: HTMLFormElement, error: HTMLElement, entry?: VaultEntry): () => VaultEntry {
-  const name = input(t('settings.security.apiKeyName'), entry?.name);
-  name.required = true;
-  const description = input(label('description'), entry?.description);
-  const tags = input(label('tags'), entry?.tags.join(', '));
-  const originalTags = tags.value;
-  const originalDescription = description.value;
-  const fields = element('div', 'api-key-list');
-  const rows = new Map<HTMLElement, () => { key: string; value: string; binary: boolean }>();
-  const add = (key = '', initial = '', binary = false): void => {
-    const row = element('div', 'vault-field');
-    const field = input(label('field'), key);
-    field.required = true;
-    const value = element('textarea');
-    value.setAttribute('aria-label', label('value'));
-    value.placeholder = binary ? 'Base64' : label('value');
-    value.rows = 3;
-    value.spellcheck = false;
-    value.autocomplete = 'off';
-    value.value = initial;
-    value.hidden = initial !== '';
-    const reveal = button(label('show'), () => {
-      value.hidden = !value.hidden;
-      reveal.textContent = value.hidden ? label('show') : label('hide');
-      if (!value.hidden) value.focus();
+  const openCreateDrawer = (): void => {
+    openDrawer((host, drawerSignal) => {
+      let setErr: (msg: string) => void = () => {};
+      const editor = createCompactEditor((msg) => {
+        setErr(msg);
+      });
+      const auth = createAuthBar({
+        actionText: t('modal.save'),
+        canUsePasskey: passkeyAvailable,
+        signal: drawerSignal,
+        onCancel: closeInline,
+        onExecute: async (payload) => {
+          await vaultRequest('set', drawerSignal, { ...payload, entry: editor.readEntry() });
+          if (!drawerSignal.aborted) renderVaultView(root);
+        },
+      });
+      setErr = (msg) => {
+        auth.error.textContent = msg;
+      };
+      host.append(
+        el('div', 'vault-drawer-title', t('commands.create')),
+        editor.container,
+        auth.bar,
+      );
+      editor.focusFirst();
     });
-    if (!value.hidden) reveal.textContent = label('hide');
-    const copy = button(t('fileBrowser.copy'), () => {
-      void navigator.clipboard
-        .writeText(read())
-        .then(() => {
-          copy.textContent = t('git.copied');
-        })
-        .catch(() => {
-          error.textContent = t('connect.setup.requestFailed');
-        });
-    });
-    const kind = element('select');
-    kind.setAttribute('aria-label', label('value'));
-    kind.add(new Option(label('text'), 'text'));
-    kind.add(new Option('Base64', 'binary'));
-    kind.value = binary ? 'binary' : 'text';
-    const file = input(t('fileBrowser.file'), '', 'file');
-    file.onchange = () => {
-      file.setCustomValidity('');
-      const selected = file.files?.[0];
-      if (!selected) return;
-      const reader = new FileReader();
-      file.disabled = true;
-      file.setCustomValidity(label('invalid'));
-      reader.onload = () => {
-        file.setCustomValidity('');
-        value.value = typeof reader.result === 'string' ? (reader.result.split(',')[1] ?? '') : '';
-        kind.value = 'binary';
-        if (!field.value) field.value = selected.name;
-        value.hidden = true;
-        reveal.textContent = label('show');
-      };
-      reader.onerror = () => {
-        error.textContent = t('fileBrowser.operationFailed');
-      };
-      reader.onloadend = () => {
-        file.disabled = false;
-      };
-      reader.readAsDataURL(selected);
-    };
-    // A textarea normalizes CRLF. Preserve untouched strings byte-for-byte.
-    const normalized = value.value;
-    const read = (): string => (value.value === normalized ? initial : value.value);
-    rows.set(row, () => ({
-      key: field.value.trim(),
-      value: read(),
-      binary: kind.value === 'binary',
-    }));
-    row.append(
-      actions(
-        field,
-        button(t('history.remove'), () => {
-          rows.delete(row);
-          row.remove();
-        }),
-      ),
-      kind,
-      value,
-      actions(reveal, copy),
-      file,
-    );
-    fields.append(row);
   };
-  if (entry) {
-    for (const [key, value] of Object.entries(entry.fields))
-      add(key, value, entry.binaryFields.includes(key));
-  } else add('value');
-  form.append(
-    labeled(t('settings.security.apiKeyName'), name),
-    labeled(label('description'), description),
-    labeled(label('tags'), tags),
-    fields,
-    actions(
-      button(label('add'), () => {
-        add();
-      }),
+
+  const openImportDrawer = (): void => {
+    openDrawer((host, drawerSignal) => {
+      const archive = textInput(label('import'), '', 'file');
+      archive.accept = '.json,application/json';
+      archive.required = true;
+      const conflict = el('select', 'vault-inline-select');
+      for (const key of ['skip', 'overwrite', 'rename']) {
+        conflict.add(new Option(label(key), key));
+      }
+      const controls = el('div', 'vault-drawer-controls');
+      controls.append(archive, conflict);
+      const auth = createAuthBar({
+        actionText: label('import'),
+        canUsePasskey: passkeyAvailable,
+        signal: drawerSignal,
+        onCancel: closeInline,
+        onExecute: async (payload) => {
+          const summary = await runImportAction(archive, conflict, payload, drawerSignal);
+          if (!drawerSignal.aborted) renderVaultView(root, summary);
+        },
+      });
+      host.append(el('div', 'vault-drawer-title', label('import')), controls, auth.bar);
+    });
+  };
+
+  const openExportDrawer = (): void => {
+    openDrawer((host, drawerSignal) => {
+      const auth = createAuthBar({
+        actionText: label('export'),
+        canUsePasskey: passkeyAvailable,
+        signal: drawerSignal,
+        onCancel: closeInline,
+        onExecute: async (payload) => {
+          const value = await vaultRequest<unknown>('export', drawerSignal, payload);
+          if (!drawerSignal.aborted) {
+            downloadArchive(value);
+            closeInline();
+          }
+        },
+      });
+      host.append(
+        el('div', 'vault-drawer-title', label('export')),
+        el('div', 'vault-drawer-hint', label('warning')),
+        auth.bar,
+      );
+      auth.focusPrimary();
+    });
+  };
+
+  const openPasskeyRegisterDrawer = (): void => {
+    openDrawer((host, drawerSignal) => {
+      const nameInput = textInput(label('passkeyLabelPlaceholder'), defaultPasskeyLabel());
+      const auth = createAuthBar({
+        actionText: label('passkeyAdd'),
+        canUsePasskey: false,
+        signal: drawerSignal,
+        onCancel: closeInline,
+        onExecute: async (payload) => {
+          await registerVaultPasskey(payload.password ?? '', nameInput.value, drawerSignal);
+          if (!drawerSignal.aborted) renderVaultView(root, label('passkeyAdded'));
+        },
+      });
+      host.append(
+        el('div', 'vault-drawer-title', label('passkeyTitle')),
+        el('div', 'vault-drawer-hint', label('passkeyRegisterHint')),
+        nameInput,
+        auth.bar,
+      );
+      auth.focusPrimary();
+    });
+  };
+
+  const openPasskeyDeleteDrawer = (cred: VaultPasskeyInfo): void => {
+    openDrawer((host, drawerSignal) => {
+      const auth = createAuthBar({
+        actionText: t('commands.delete'),
+        danger: true,
+        canUsePasskey: passkeyAvailable,
+        signal: drawerSignal,
+        onCancel: closeInline,
+        onExecute: async (payload) => {
+          await deleteVaultPasskey(cred.id, payload, drawerSignal);
+          if (!drawerSignal.aborted) renderVaultView(root, label('passkeyRemoved'));
+        },
+      });
+      host.append(
+        el('div', 'vault-drawer-title', `${t('commands.delete')} · ${cred.label}`),
+        auth.bar,
+      );
+      auth.focusPrimary();
+    });
+  };
+
+  const toolbar = el('div', 'vault-toolbar');
+  toolbar.append(
+    search,
+    btn(`+ ${t('commands.create')}`, openCreateDrawer, 'btn-primary btn-sm'),
+    btn(label('import'), openImportDrawer, 'btn-secondary btn-sm'),
+    btn(label('export'), openExportDrawer, 'btn-secondary btn-sm'),
+    btn(
+      t('fileBrowser.refresh'),
+      () => {
+        renderVaultView(root);
+      },
+      'btn-secondary btn-sm',
     ),
   );
-  return () => {
-    if (fields.querySelector('input[type="file"]:disabled'))
-      throw new VaultError(t('settings.general.loading'));
-    const values = Array.from(rows.values(), (read) => read());
-    if (
-      !values.length ||
-      values.some((v) => !v.key) ||
-      new Set(values.map((v) => v.key)).size !== values.length
-    )
-      throw new VaultError(label('invalid'));
-    return {
-      name: name.value.trim(),
-      description:
-        entry && description.value === originalDescription ? entry.description : description.value,
-      tags:
-        entry && tags.value === originalTags
-          ? entry.tags
-          : tags.value
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean),
-      fields: Object.fromEntries(values.map((v) => [v.key, v.value])),
-      binaryFields: values.filter((v) => v.binary).map((v) => v.key),
+
+  root.replaceChildren(passkeyStrip, toolbar, drawer, list);
+  if (bannerMessage) {
+    const info = el('div', 'setting-info', bannerMessage);
+    info.role = 'status';
+    root.prepend(info);
+  }
+
+  void getVaultPasskeyStatus(signal)
+    .then((pkStatus) => {
+      if (signal.aborted) return;
+      passkeyAvailable = pkStatus.available;
+      renderPasskeyStrip(
+        passkeyStrip,
+        pkStatus,
+        openPasskeyRegisterDrawer,
+        openPasskeyDeleteDrawer,
+      );
+    })
+    .catch(() => {
+      // Ignore passkey probe errors; installation password fallback remains active.
+    });
+
+  const expandEntry = (itemEl: HTMLElement, entryName: string, mode: 'unlock' | 'delete'): void => {
+    const isSame = activeExpandedRow === itemEl;
+    if (isSame && mode === 'unlock') {
+      closeInline();
+      return;
+    }
+    closeInline();
+
+    activeExpandedRow = itemEl;
+    itemEl.dataset.expanded = 'true';
+    const body = itemEl.querySelector<HTMLElement>('.vault-item-body');
+    if (!body) return;
+    body.hidden = false;
+
+    activeInlineAbort = new AbortController();
+    const rowSignal = AbortSignal.any([signal, activeInlineAbort.signal]);
+    attachIdleAutoClose(body, rowSignal, closeInline);
+
+    if (mode === 'delete') {
+      const auth = createAuthBar({
+        actionText: t('commands.delete'),
+        danger: true,
+        canUsePasskey: passkeyAvailable,
+        signal: rowSignal,
+        onCancel: closeInline,
+        onExecute: async (payload) => {
+          await vaultRequest('delete', rowSignal, { ...payload, name: entryName });
+          if (!rowSignal.aborted) renderVaultView(root);
+        },
+      });
+      body.replaceChildren(auth.bar);
+      auth.focusPrimary();
+      return;
+    }
+
+    const renderUnlockedEditor = (entry: VaultEntry): void => {
+      let setErr: (msg: string) => void = () => {};
+      const editor = createCompactEditor((msg) => {
+        setErr(msg);
+      }, entry);
+      const deleteBtn = btn(
+        t('commands.delete'),
+        () => {
+          expandEntry(itemEl, entryName, 'delete');
+        },
+        'btn-danger btn-sm',
+      );
+      const auth = createAuthBar({
+        actionText: t('modal.save'),
+        canUsePasskey: passkeyAvailable,
+        signal: rowSignal,
+        onCancel: closeInline,
+        extraButtons: [deleteBtn],
+        onExecute: async (payload) => {
+          await vaultRequest('set', rowSignal, {
+            ...payload,
+            name: entryName,
+            entry: editor.readEntry(),
+          });
+          if (!rowSignal.aborted) renderVaultView(root);
+        },
+      });
+      setErr = (msg) => {
+        auth.error.textContent = msg;
+      };
+      const hint = el('div', 'vault-timeout-hint', label('timeout'));
+      body.replaceChildren(editor.container, auth.bar, hint);
     };
+
+    const unlockAuth = createAuthBar({
+      actionText: t('fileBrowser.open'),
+      canUsePasskey: passkeyAvailable,
+      signal: rowSignal,
+      onCancel: closeInline,
+      onExecute: async (payload) => {
+        const entry = await vaultRequest<VaultEntry>('get', rowSignal, {
+          ...payload,
+          name: entryName,
+        });
+        if (!rowSignal.aborted) renderUnlockedEditor(entry);
+      },
+    });
+    body.replaceChildren(unlockAuth.bar);
+    unlockAuth.focusPrimary();
   };
+
+  void vaultRequest<VaultSummary[]>('list', signal)
+    .then((entries) => {
+      if (signal.aborted) return;
+      const renderRows = (): void => {
+        closeInline();
+        const term = search.value.toLowerCase().trim();
+        list.replaceChildren();
+        for (const summary of entries) {
+          const { name, description, tags, fields } = summary;
+          if (
+            term &&
+            ![name, description, ...tags, ...fields].some((s) => s.toLowerCase().includes(term))
+          ) {
+            continue;
+          }
+          const item = el('div', 'vault-item');
+          const header = el('div', 'vault-item-header');
+          header.tabIndex = 0;
+          header.setAttribute('role', 'button');
+          header.setAttribute('aria-label', name);
+
+          const chevron = el('span', 'vault-chevron', '▸');
+          const main = el('div', 'vault-item-main');
+          const titleLine = el('div', 'vault-item-title-line');
+          titleLine.append(el('span', 'vault-item-name', name));
+          if (description) titleLine.append(el('span', 'vault-item-desc', description));
+          main.append(titleLine);
+
+          const metaLine = el('div', 'vault-item-meta');
+          for (const tag of tags) metaLine.append(el('span', 'vault-tag', '#' + tag));
+          metaLine.append(el('span', 'vault-field-summary', fields.join(' · ')));
+          main.append(metaLine);
+
+          const delBtn = btn(
+            '×',
+            () => {
+              expandEntry(item, name, 'delete');
+            },
+            'vault-row-delete',
+          );
+          delBtn.title = t('commands.delete');
+          delBtn.setAttribute('aria-label', `${t('commands.delete')} ${name}`);
+          delBtn.onclick = (event) => {
+            event.stopPropagation();
+            expandEntry(item, name, 'delete');
+          };
+
+          header.onclick = () => {
+            expandEntry(item, name, 'unlock');
+          };
+          header.onkeydown = (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              expandEntry(item, name, 'unlock');
+            }
+          };
+
+          const body = el('div', 'vault-item-body');
+          body.hidden = true;
+
+          header.append(chevron, main, delBtn);
+          item.append(header, body);
+          list.append(item);
+        }
+        if (!list.childElementCount) list.append(el('div', 'api-key-empty', label('empty')));
+      };
+      search.oninput = renderRows;
+      renderRows();
+    })
+    .catch((err: unknown) => {
+      if (!signal.aborted) {
+        loading.textContent =
+          err instanceof VaultError ? err.message : t('connect.setup.requestFailed');
+      }
+    });
 }

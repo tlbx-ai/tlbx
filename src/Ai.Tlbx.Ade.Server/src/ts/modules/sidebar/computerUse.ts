@@ -1,3 +1,5 @@
+import { vaultRequest, type VaultEntry } from '../../api/vault';
+import { authenticateVaultPasskey, getVaultPasskeyStatus } from '../../api/vaultPasskey';
 import { ASSET_VERSION } from '../../constants';
 import { createWsUrl } from '../../utils/websocket';
 import { getCurrentLocale, t } from '../i18n';
@@ -13,11 +15,20 @@ export interface ComputerUseRemoteTarget {
   port: number;
   peer: string | null;
   peerName: string | null;
+  peerNodeId: string | null;
   suggestedUsername: string | null;
   suggestedDomain: string | null;
+  suggestedSecretName: string | null;
+  availableSecrets: string[];
   width: number;
   height: number;
   displayTarget: string;
+}
+
+export interface ComputerUsePendingSecretRequest {
+  secretName: string;
+  field: string;
+  reason: string | null;
 }
 
 /** Session-scoped approval and stop controls, including remote Link peers and VNC/RDP targets. */
@@ -31,6 +42,7 @@ export interface ComputerUseSessionState {
   protectSensitiveWindows: boolean;
   remoteTarget: ComputerUseRemoteTarget | null;
   remoteConnected: boolean;
+  pendingSecretRequest: ComputerUsePendingSecretRequest | null;
   originPeerName: string | null;
   originPeerNodeId: string | null;
   originPeerPlatform: string | null;
@@ -80,6 +92,7 @@ export interface ComputerUseWsMessage {
   protectSensitiveWindows?: boolean;
   remoteTarget?: unknown;
   remoteConnected?: boolean;
+  pendingSecretRequest?: unknown;
   remoteBridgeToken?: string | null;
   originPeerName?: string | null;
   originPeerNodeId?: string | null;
@@ -105,6 +118,28 @@ function parsePositiveInt(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+function parseStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item === 'string' && item.trim().length > 0) out.push(item.trim());
+  }
+  return out;
+}
+
+function parsePendingSecretRequest(value: unknown): ComputerUsePendingSecretRequest | null {
+  if (!value || typeof value !== 'object') return null;
+  const obj = value as Record<string, unknown>;
+  const secretName = parseOptionalString(obj.secretName);
+  const field = parseOptionalString(obj.field);
+  if (!secretName || !field) return null;
+  return {
+    secretName,
+    field,
+    reason: parseOptionalString(obj.reason),
+  };
+}
+
 function parseRemoteTarget(value: unknown): ComputerUseRemoteTarget | null {
   if (!value || typeof value !== 'object') return null;
   const obj = value as Record<string, unknown>;
@@ -122,12 +157,35 @@ function parseRemoteTarget(value: unknown): ComputerUseRemoteTarget | null {
     port,
     peer,
     peerName,
+    peerNodeId: parseOptionalString(obj.peerNodeId),
     suggestedUsername: parseOptionalString(obj.suggestedUsername),
     suggestedDomain: parseOptionalString(obj.suggestedDomain),
+    suggestedSecretName: parseOptionalString(obj.suggestedSecretName),
+    availableSecrets: parseStringArray(obj.availableSecrets),
     width: parsePositiveInt(obj.width, 1280),
     height: parsePositiveInt(obj.height, 800),
     displayTarget: parseOptionalString(obj.displayTarget) ?? fallbackDisplay,
   };
+}
+
+function resolveRemoteTarget(
+  raw: unknown,
+  approvalState: ComputerUseSessionState['approvalState'],
+  prev?: ComputerUseSessionState,
+): ComputerUseRemoteTarget | null {
+  if (raw !== undefined) return parseRemoteTarget(raw);
+  return approvalState === 'unapproved' || approvalState === 'disabled'
+    ? null
+    : (prev?.remoteTarget ?? null);
+}
+
+function resolvePendingSecret(
+  raw: unknown,
+  approvalState: ComputerUseSessionState['approvalState'],
+  prev?: ComputerUseSessionState,
+): ComputerUsePendingSecretRequest | null {
+  if (raw !== undefined) return parsePendingSecretRequest(raw);
+  return approvalState === 'approved' ? (prev?.pendingSecretRequest ?? null) : null;
 }
 
 function parseComputerUseStateRecord(
@@ -135,12 +193,6 @@ function parseComputerUseStateRecord(
   prev?: ComputerUseSessionState,
 ): ComputerUseSessionState {
   const approvalState = normalizeApprovalState(item.approvalState);
-  const remoteTarget =
-    item.remoteTarget !== undefined
-      ? parseRemoteTarget(item.remoteTarget)
-      : approvalState === 'unapproved' || approvalState === 'disabled'
-        ? null
-        : (prev?.remoteTarget ?? null);
   return {
     approvalState,
     isExecuting: Boolean(item.isExecuting),
@@ -149,8 +201,9 @@ function parseComputerUseStateRecord(
     lastAction: typeof item.lastAction === 'string' ? item.lastAction : null,
     preferredMonitorIndex: parseMonitorIndex(item.preferredMonitorIndex),
     protectSensitiveWindows: item.protectSensitiveWindows !== false,
-    remoteTarget,
+    remoteTarget: resolveRemoteTarget(item.remoteTarget, approvalState, prev),
     remoteConnected: Boolean(item.remoteConnected),
+    pendingSecretRequest: resolvePendingSecret(item.pendingSecretRequest, approvalState, prev),
     originPeerName: pickOptionalString(item.originPeerName, prev?.originPeerName),
     originPeerNodeId: pickOptionalString(item.originPeerNodeId, prev?.originPeerNodeId),
     originPeerPlatform: pickOptionalString(item.originPeerPlatform, prev?.originPeerPlatform),
@@ -173,6 +226,7 @@ function disableLocalComputerUseSessions(): void {
       protectSensitiveWindows: true,
       remoteTarget: null,
       remoteConnected: false,
+      pendingSecretRequest: null,
     });
   }
 }
@@ -204,6 +258,7 @@ export function handleComputerUseWsMessage(data: {
   protectSensitiveWindows?: unknown;
   remoteTarget?: unknown;
   remoteConnected?: unknown;
+  pendingSecretRequest?: unknown;
   originPeerName?: unknown;
   originPeerNodeId?: unknown;
   originPeerPlatform?: unknown;
@@ -260,6 +315,7 @@ function emptyState(
     protectSensitiveWindows: true,
     remoteTarget: null,
     remoteConnected: false,
+    pendingSecretRequest: null,
     originPeerName: null,
     originPeerNodeId: null,
     originPeerPlatform: null,
@@ -510,6 +566,11 @@ function createComputerUseRow(sid: string): {
   remoteCreds.className = 'computer-use-remote-creds';
   remoteCreds.hidden = true;
 
+  const remoteSecretSelect = document.createElement('select');
+  remoteSecretSelect.className = 'computer-use-secret-select';
+  remoteSecretSelect.setAttribute('aria-label', 'Vault secret for remote desktop');
+  remoteSecretSelect.hidden = true;
+
   const remoteUserInput = document.createElement('input');
   remoteUserInput.type = 'text';
   remoteUserInput.className = 'computer-use-cred-input';
@@ -523,7 +584,29 @@ function createComputerUseRow(sid: string): {
   remotePassInput.placeholder = t('computerUse.remotePassword', 'Password');
   remotePassInput.setAttribute('aria-label', 'Remote desktop password');
 
-  remoteCreds.append(remoteUserInput, remotePassInput);
+  const saveVaultLabel = document.createElement('label');
+  saveVaultLabel.className = 'computer-use-save-vault';
+  saveVaultLabel.hidden = true;
+  const saveVaultCheckbox = document.createElement('input');
+  saveVaultCheckbox.type = 'checkbox';
+  saveVaultCheckbox.checked = false;
+  const saveVaultText = document.createElement('span');
+  saveVaultText.textContent = t('computerUse.vaultSave', 'Save to Secret Vault');
+  saveVaultLabel.append(saveVaultCheckbox, saveVaultText);
+
+  const syncManualInputsVisibility = (protocol: 'vnc' | 'rdp'): void => {
+    const usingVault = !remoteSecretSelect.hidden && remoteSecretSelect.value !== '';
+    remoteUserInput.hidden = usingVault;
+    remotePassInput.hidden = usingVault;
+    saveVaultLabel.hidden = usingVault || protocol !== 'vnc';
+  };
+
+  remoteSecretSelect.addEventListener('change', () => {
+    const remote = getComputerUseSessionState(sid).remoteTarget;
+    if (remote) syncManualInputsVisibility(remote.protocol);
+  });
+
+  remoteCreds.append(remoteSecretSelect, remoteUserInput, remotePassInput, saveVaultLabel);
 
   let lastCredTargetKey = '';
 
@@ -549,22 +632,36 @@ function createComputerUseRow(sid: string): {
       return;
     }
 
-    const username = remoteUserInput.value.trim();
-    const password = remotePassInput.value;
-    remotePassInput.value = '';
-
+    const selectedSecret = !remoteSecretSelect.hidden ? remoteSecretSelect.value.trim() : '';
     if (remote.protocol === 'vnc') {
+      if (selectedSecret) {
+        remotePassInput.value = '';
+        void submit('approve', {
+          approved: true,
+          secretName: selectedSecret,
+        });
+        return;
+      }
+
+      const username = remoteUserInput.value.trim();
+      const password = remotePassInput.value;
+      const saveToVault = saveVaultCheckbox.checked;
+      remotePassInput.value = '';
       void submit('approve', {
         approved: true,
         remoteCredentials: {
           username: username || null,
           password,
         },
+        saveToVault,
       });
       return;
     }
 
-    void submitRdpApprove(remote, username, password);
+    const username = remoteUserInput.value.trim();
+    const password = remotePassInput.value;
+    remotePassInput.value = '';
+    void submitRdpApprove(remote, username, password, selectedSecret || null);
   };
 
   allowBtn.addEventListener('click', handleAllow);
@@ -576,6 +673,34 @@ function createComputerUseRow(sid: string): {
   };
   remoteUserInput.addEventListener('keydown', submitOnEnter);
   remotePassInput.addEventListener('keydown', submitOnEnter);
+
+  const allowSecretBtn = document.createElement('button');
+  allowSecretBtn.type = 'button';
+  allowSecretBtn.className = 'agent-view-btn agent-view-btn-primary computer-use-allow-secret-btn';
+  allowSecretBtn.textContent = t('computerUse.secretAllow', 'Allow Secret');
+  allowSecretBtn.hidden = true;
+  allowSecretBtn.addEventListener('click', () => {
+    const pendingSecret = getComputerUseSessionState(sid).pendingSecretRequest;
+    if (!pendingSecret) return;
+    void submit('approve', {
+      approved: true,
+      approveSecretName: pendingSecret.secretName,
+    });
+  });
+
+  const denySecretBtn = document.createElement('button');
+  denySecretBtn.type = 'button';
+  denySecretBtn.className = 'agent-view-btn computer-use-deny-secret-btn';
+  denySecretBtn.textContent = t('appServerControl.request.decline', 'Decline');
+  denySecretBtn.hidden = true;
+  denySecretBtn.addEventListener('click', () => {
+    const pendingSecret = getComputerUseSessionState(sid).pendingSecretRequest;
+    if (!pendingSecret) return;
+    void submit('approve', {
+      approved: false,
+      approveSecretName: pendingSecret.secretName,
+    });
+  });
 
   const denyBtn = document.createElement('button');
   denyBtn.type = 'button';
@@ -595,20 +720,65 @@ function createComputerUseRow(sid: string): {
     void submit('kill');
   });
 
+  async function resolveRdpVaultCredentials(
+    secretName: string,
+  ): Promise<{ username: string; password: string; domain?: string }> {
+    const status = await getVaultPasskeyStatus(AbortSignal.timeout(3000));
+    if (!status.available) {
+      throw new Error(
+        t(
+          'computerUse.rdpVaultPasskeyRequired',
+          'RDP vault unlock requires a Passkey, or choose manual credentials.',
+        ),
+      );
+    }
+    const assertion = await authenticateVaultPasskey(AbortSignal.timeout(60000));
+    const entry = await vaultRequest<VaultEntry>('get', AbortSignal.timeout(10000), {
+      passkey: assertion,
+      name: secretName,
+    });
+    const password = entry.fields.password ?? entry.fields.Password ?? '';
+    const username = entry.fields.username ?? entry.fields.Username ?? entry.fields.user ?? '';
+    const domain = entry.fields.domain ?? entry.fields.Domain ?? undefined;
+    if (!password) {
+      throw new Error(`Vault secret '${secretName}' has no password field.`);
+    }
+    return { username, password, ...(domain ? { domain } : {}) };
+  }
+
   async function submitRdpApprove(
     remote: ComputerUseRemoteTarget,
     username: string,
     password: string,
+    selectedSecret: string | null,
   ): Promise<void> {
-    const controls = [allowBtn, denyBtn, remoteUserInput, remotePassInput];
+    const controls = [
+      allowBtn,
+      denyBtn,
+      remoteSecretSelect,
+      remoteUserInput,
+      remotePassInput,
+      saveVaultCheckbox,
+    ];
     for (const c of controls) c.disabled = true;
     error.hidden = true;
     try {
+      let effectiveUser = username;
+      let effectivePass = password;
+      let effectiveDomain = remote.suggestedDomain ?? undefined;
+      if (selectedSecret) {
+        const resolved = await resolveRdpVaultCredentials(selectedSecret);
+        effectiveUser = resolved.username;
+        effectivePass = resolved.password;
+        if (resolved.domain) effectiveDomain = resolved.domain;
+      }
+
       const payload = await postComputerUseAction(
         `/api/computer/sessions/${encodeURIComponent(sid)}/approve`,
         {
           approved: true,
           rdpBridgePending: true,
+          ...(selectedSecret ? { secretName: selectedSecret } : {}),
         },
       );
       const token = typeof payload.remoteBridgeToken === 'string' ? payload.remoteBridgeToken : '';
@@ -616,9 +786,9 @@ function createComputerUseRow(sid: string): {
         throw new Error('Server did not issue an RDP bridge token.');
       }
       await startBrowserRdpBridge(sid, token, remote, {
-        username,
-        password,
-        ...(remote.suggestedDomain ? { domain: remote.suggestedDomain } : {}),
+        username: effectiveUser,
+        password: effectivePass,
+        ...(effectiveDomain ? { domain: effectiveDomain } : {}),
       });
     } catch (err) {
       error.textContent =
@@ -632,10 +802,13 @@ function createComputerUseRow(sid: string): {
   }
 
   async function submit(action: 'approve' | 'kill', body?: Record<string, unknown>): Promise<void> {
-    const buttons = action === 'kill' ? [killBtn] : [allowBtn, denyBtn];
+    const buttons =
+      action === 'kill' ? [killBtn] : [allowBtn, denyBtn, allowSecretBtn, denySecretBtn];
     for (const button of buttons) button.disabled = true;
+    remoteSecretSelect.disabled = true;
     remoteUserInput.disabled = true;
     remotePassInput.disabled = true;
+    saveVaultCheckbox.disabled = true;
     error.hidden = true;
     try {
       await postComputerUseAction(
@@ -652,12 +825,23 @@ function createComputerUseRow(sid: string): {
       error.hidden = false;
     } finally {
       for (const button of buttons) button.disabled = false;
+      remoteSecretSelect.disabled = false;
       remoteUserInput.disabled = false;
       remotePassInput.disabled = false;
+      saveVaultCheckbox.disabled = false;
     }
   }
 
-  actions.append(monitorSelect, protectLabel, remoteCreds, allowBtn, denyBtn, killBtn);
+  actions.append(
+    monitorSelect,
+    protectLabel,
+    remoteCreds,
+    allowBtn,
+    denyBtn,
+    allowSecretBtn,
+    denySecretBtn,
+    killBtn,
+  );
   const request = document.createElement('div');
   request.className = 'computer-use-request';
   const counter = document.createElement('span');
@@ -693,6 +877,29 @@ function createComputerUseRow(sid: string): {
     return remote.suggestedUsername ?? '';
   }
 
+  function populateSecretOptions(remote: ComputerUseRemoteTarget): void {
+    remoteSecretSelect.replaceChildren();
+    if (remote.availableSecrets.length === 0) {
+      remoteSecretSelect.value = '';
+      remoteSecretSelect.hidden = true;
+      return;
+    }
+    const manualOpt = document.createElement('option');
+    manualOpt.value = '';
+    manualOpt.textContent = t('computerUse.vaultManual', 'Manual credentials…');
+    remoteSecretSelect.append(manualOpt);
+    for (const secretName of remote.availableSecrets) {
+      const opt = document.createElement('option');
+      opt.value = secretName;
+      opt.textContent = `Vault: ${secretName}`;
+      remoteSecretSelect.append(opt);
+    }
+    const suggested = remote.suggestedSecretName;
+    remoteSecretSelect.value =
+      suggested && remote.availableSecrets.includes(suggested) ? suggested : '';
+    remoteSecretSelect.hidden = false;
+  }
+
   function syncRemoteCredentialsUi(
     isPending: boolean,
     remote: ComputerUseRemoteTarget | null,
@@ -714,15 +921,20 @@ function createComputerUseRow(sid: string): {
     if (!remote) {
       lastCredTargetKey = '';
       remotePassInput.value = '';
+      remoteSecretSelect.hidden = true;
+      saveVaultLabel.hidden = true;
       return;
     }
     if (!isPending) return;
 
-    const targetKey = `${remote.protocol}:${remote.displayTarget}:${remote.suggestedDomain ?? ''}:${remote.suggestedUsername ?? ''}`;
+    const targetKey = `${remote.protocol}:${remote.displayTarget}:${remote.suggestedDomain ?? ''}:${remote.suggestedUsername ?? ''}:${remote.suggestedSecretName ?? ''}|${remote.availableSecrets.join(',')}`;
     if (targetKey !== lastCredTargetKey) {
       lastCredTargetKey = targetKey;
       remoteUserInput.value = formatRemotePrefill(remote);
       remotePassInput.value = '';
+      saveVaultCheckbox.checked = false;
+      populateSecretOptions(remote);
+      syncManualInputsVisibility(remote.protocol);
     }
     remoteUserInput.placeholder =
       remote.protocol === 'rdp'
@@ -746,16 +958,37 @@ function createComputerUseRow(sid: string): {
     state: ComputerUseSessionState,
     detached: boolean,
   ): string {
+    if (state.approvalState === 'approved' && state.pendingSecretRequest) {
+      const pending = state.pendingSecretRequest;
+      const prompt = `${t('computerUse.secretRequest', 'Allow typing secret')} ${pending.secretName}/${pending.field}?`;
+      return [detached ? owner : '', prompt, pending.reason].filter(Boolean).join(' · ');
+    }
     const prompt = state.remoteTarget
       ? t('computerUse.remoteRequest', 'Enter credentials to allow remote access:')
       : t('computerUse.request', 'Allow desktop access for this session?');
     return [detached ? owner : '', prompt, state.requestText].filter(Boolean).join(' · ');
   }
 
+  function buildDetailsTooltip(
+    owner: string,
+    remoteTitle: string | null,
+    state: ComputerUseSessionState,
+  ): string {
+    const details = [owner, remoteTitle, state.lastAction];
+    if (!state.remoteTarget && state.preferredMonitorIndex !== null) {
+      details.push(`Monitor ${state.preferredMonitorIndex}`);
+    }
+    if (!state.remoteTarget && !state.protectSensitiveWindows) {
+      details.push(t('computerUse.unprotected', 'Protection off'));
+    }
+    return details.filter(Boolean).join(' · ');
+  }
+
   const sync = (name?: string, detached = false): void => {
     const state = getComputerUseSessionState(sid);
     const isPending = state.approvalState === 'pending';
     const isApproved = state.approvalState === 'approved';
+    const hasPendingSecret = isApproved && state.pendingSecretRequest !== null;
     bar.hidden = !isPending && !isApproved;
     if (bar.hidden) return;
 
@@ -763,26 +996,29 @@ function createComputerUseRow(sid: string): {
     const remote = state.remoteTarget;
     bar.dataset.state = state.approvalState;
     bar.dataset.executing = String(state.isExecuting);
+    if (hasPendingSecret) {
+      bar.dataset.secretPending = 'true';
+    } else {
+      delete bar.dataset.secretPending;
+    }
 
     syncRemoteCredentialsUi(isPending, remote);
     allowBtn.hidden = !isPending;
     denyBtn.hidden = !isPending;
+    allowSecretBtn.hidden = !hasPendingSecret;
+    denySecretBtn.hidden = !hasPendingSecret;
     killBtn.hidden = !isApproved;
 
     const remoteTitle = remote
       ? `${remote.protocol.toUpperCase()} · ${remote.displayTarget}`
       : null;
-    const details = [owner, remoteTitle, state.lastAction];
-    if (!remote && state.preferredMonitorIndex !== null)
-      details.push(`Monitor ${state.preferredMonitorIndex}`);
-    if (!remote && !state.protectSensitiveWindows)
-      details.push(t('computerUse.unprotected', 'Protection off'));
     if (isPending && !remote) ensureMonitorsLoaded();
 
     label.textContent = formatStatusTitle(owner, remoteTitle, isPending, detached);
-    label.title = details.filter(Boolean).join(' · ');
-    request.hidden = !isPending;
-    request.textContent = isPending ? formatRequestSummary(owner, state, detached) : '';
+    label.title = buildDetailsTooltip(owner, remoteTitle, state);
+    request.hidden = !isPending && !hasPendingSecret;
+    request.textContent =
+      isPending || hasPendingSecret ? formatRequestSummary(owner, state, detached) : '';
     counter.hidden = !isApproved;
     counter.textContent = state.actionCount.toLocaleString(getCurrentLocale());
     counter.title =

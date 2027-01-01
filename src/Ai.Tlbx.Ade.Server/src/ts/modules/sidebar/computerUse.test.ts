@@ -22,6 +22,7 @@ interface FakeNode {
   listeners: Record<string, Array<() => void>>;
   prepend: (node: FakeNode) => void;
   append: (...nodes: FakeNode[]) => void;
+  replaceChildren: (...nodes: FakeNode[]) => void;
   remove: () => void;
   addEventListener: (event: string, listener: () => void) => void;
   setAttribute: (name: string, value: string) => void;
@@ -50,6 +51,11 @@ function makeFakeElement(tag: string): FakeNode {
         child.parent = node;
         node.children.push(child);
       }
+    },
+    replaceChildren(...nodes) {
+      for (const existing of node.children) existing.parent = null;
+      node.children = [];
+      node.append(...nodes);
     },
     remove() {
       if (!node.parent) return;
@@ -277,8 +283,10 @@ describe('computerUse', () => {
     expect(protectLabel.hidden).toBe(true);
     expect(remoteCreds.hidden).toBe(false);
 
-    const userInput = remoteCreds.children[0]!;
-    const passInput = remoteCreds.children[1]!;
+    const secretSelect = remoteCreds.children[0]!;
+    const userInput = remoteCreds.children[1]!;
+    const passInput = remoteCreds.children[2]!;
+    expect(secretSelect.hidden).toBe(true);
     expect(userInput.value).toBe('ops');
 
     passInput.value = 'top-secret-pw';
@@ -294,8 +302,120 @@ describe('computerUse', () => {
     expect(JSON.parse(String(init.body))).toEqual({
       approved: true,
       remoteCredentials: { username: 'ops', password: 'top-secret-pw' },
+      saveToVault: false,
     });
     expect(getComputerUseSessionState('sess-vnc').approvalState).toBe('approved');
     expect(getComputerUseSessionState('sess-vnc').remoteConnected).toBe(true);
+  });
+
+  it('pre-selects matching Vault secret for VNC and supports pending secret typing approval', async () => {
+    stubDom();
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        type: 'computer-use-state',
+        globalEnabled: true,
+        sessionId: 'sess-vault',
+        approvalState: 'approved',
+        isExecuting: false,
+        remoteConnected: true,
+        remoteTarget: {
+          protocol: 'vnc',
+          peer: 'jomacneo',
+          peerName: 'jomacneo',
+          displayTarget: 'peer:jomacneo',
+          suggestedSecretName: 'VNC/abc/account',
+          availableSecrets: ['VNC/abc/account', 'jomacneo-desktop'],
+        },
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    handleComputerUseWsMessage({
+      type: 'computer-use-snapshot',
+      globalEnabled: true,
+      items: [],
+    });
+
+    const host = makeFakeElement('div');
+    const session = makeFakeElement('div');
+    const sync = initializeComputerUseSidebar({
+      fallback: host as unknown as HTMLElement,
+      sessionHost: (id) => (id === 'sess-vault' ? (session as unknown as HTMLElement) : null),
+    });
+
+    handleComputerUseWsMessage({
+      type: 'computer-use-state',
+      globalEnabled: true,
+      sessionId: 'sess-vault',
+      approvalState: 'pending',
+      isExecuting: false,
+      requestText: 'Connect to jomacneo',
+      remoteTarget: {
+        protocol: 'vnc',
+        peer: 'jomacneo',
+        peerName: 'jomacneo',
+        displayTarget: 'peer:jomacneo',
+        suggestedSecretName: 'VNC/abc/account',
+        availableSecrets: ['VNC/abc/account', 'jomacneo-desktop'],
+      },
+    });
+    sync();
+
+    const bar = session.children[0]!;
+    const actions = bar.children[5]!;
+    const remoteCreds = actions.children[2]!;
+    const allowBtn = actions.children[3]!;
+    const allowSecretBtn = actions.children[5]!;
+    const secretSelect = remoteCreds.children[0]!;
+    const userInput = remoteCreds.children[1]!;
+    const passInput = remoteCreds.children[2]!;
+
+    expect(secretSelect.hidden).toBe(false);
+    expect(secretSelect.value).toBe('VNC/abc/account');
+    expect(userInput.hidden).toBe(true);
+    expect(passInput.hidden).toBe(true);
+
+    for (const fn of allowBtn.listeners.click ?? []) fn();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, firstInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(firstInit.body))).toEqual({
+      approved: true,
+      secretName: 'VNC/abc/account',
+    });
+
+    // Now simulate a pending secret typing request on the active session
+    handleComputerUseWsMessage({
+      type: 'computer-use-state',
+      globalEnabled: true,
+      sessionId: 'sess-vault',
+      approvalState: 'approved',
+      isExecuting: false,
+      remoteConnected: true,
+      pendingSecretRequest: {
+        secretName: 'sudo-login',
+        field: 'password',
+        reason: 'Unlock sudo',
+      },
+    });
+    sync();
+
+    expect(bar.dataset.secretPending).toBe('true');
+    expect(allowSecretBtn.hidden).toBe(false);
+
+    for (const fn of allowSecretBtn.listeners.click ?? []) fn();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [, secondInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(JSON.parse(String(secondInit.body))).toEqual({
+      approved: true,
+      approveSecretName: 'sudo-login',
+    });
   });
 });

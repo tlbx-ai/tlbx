@@ -90,6 +90,12 @@ public sealed class ComputerDoRequest
                 case ["text", _, ..] when op.Length > 5:
                     actions.Add(new() { Action = "text_input", Text = Payload(op[5..], row, allowSpaces: true) });
                     break;
+                case ["secret", var secretRef] when secretRef.StartsWith("secret://", StringComparison.Ordinal):
+                    actions.Add(new() { Action = "secret_input", SecretRef = Payload(secretRef, row) });
+                    break;
+                case ["secret", var secretRef, "enter"] when secretRef.StartsWith("secret://", StringComparison.Ordinal):
+                    actions.Add(new() { Action = "secret_input", SecretRef = Payload(secretRef, row), PressEnter = true });
+                    break;
                 case ["set", var fx, var fy, var value] when value.Length > 0:
                     actions.Add(new() { Action = "click", X = Number(fx), Y = Number(fy) });
                     ReplaceField(value);

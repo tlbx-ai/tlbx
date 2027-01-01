@@ -222,7 +222,7 @@ public sealed class ComputerActionStep
 {
     /// <summary>
     /// Action type: click, double_click, right_click, middle_click, move, drag,
-    /// mousewheel, text_input, hotkey, activate_window, launch_app, ocr, click_text,
+    /// mousewheel, text_input, secret_input, hotkey, activate_window, launch_app, ocr, click_text,
     /// click_mark, ui_tree, clipboard_read, clipboard_write, wait_for_text, wait_for_screen_change,
     /// capture, wait.
     /// </summary>
@@ -256,6 +256,9 @@ public sealed class ComputerActionStep
 
     /// <summary>Text to type (text_input), search via OCR (click_text / wait_for_text), or write to clipboard.</summary>
     public string? Text { get; set; }
+
+    /// <summary>Vault secret reference (secret://name/field) for secret_input; resolved server-side without exposing plaintext to the agent.</summary>
+    public string? SecretRef { get; set; }
 
     /// <summary>Input mode for text_input: auto (default; paste when &gt; 40 chars), type, or paste.</summary>
     public string? Mode { get; set; }
@@ -454,11 +457,21 @@ public sealed class ComputerRemoteTarget
     public int Port { get; set; }
     public string? Peer { get; set; }
     public string? PeerName { get; set; }
+    public string? PeerNodeId { get; set; }
     public string? SuggestedUsername { get; set; }
     public string? SuggestedDomain { get; set; }
+    public string? SuggestedSecretName { get; set; }
+    public string[]? AvailableSecrets { get; set; }
     public int Width { get; set; } = 1280;
     public int Height { get; set; } = 800;
     public string DisplayTarget { get; set; } = string.Empty;
+}
+
+public sealed class ComputerPendingSecretRequest
+{
+    public string SecretName { get; set; } = string.Empty;
+    public string Field { get; set; } = string.Empty;
+    public string? Reason { get; set; }
 }
 
 public sealed class ComputerRemoteCredentials
@@ -487,6 +500,8 @@ public sealed class ComputerRemoteRequest
     public string? Username { get; set; }
     /// <summary>Optional suggested RDP domain hint.</summary>
     public string? Domain { get; set; }
+    /// <summary>Optional tlbx Secret Vault entry name to pre-select in the user approval bar (e.g. from secrets_list).</summary>
+    public string? SecretName { get; set; }
     /// <summary>Optional RDP desktop width (800-2560, default 1280).</summary>
     public int? Width { get; set; }
     /// <summary>Optional RDP desktop height (600-1440, default 800).</summary>
@@ -504,6 +519,8 @@ public sealed class ComputerRemoteResponse
     public string? DesktopName { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ApprovedSecret { get; set; }
     public string? Message { get; set; }
 }
 
@@ -525,6 +542,8 @@ public sealed class ComputerStatusResponse
     public List<ComputerMonitorInfo> Monitors { get; set; } = [];
     public ComputerRemoteTarget? RemoteTarget { get; set; }
     public bool RemoteConnected { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ComputerPendingSecretRequest? PendingSecretRequest { get; set; }
 }
 
 public sealed class ComputerApprovalRequest
@@ -533,6 +552,9 @@ public sealed class ComputerApprovalRequest
     public int? PreferredMonitorIndex { get; set; }
     public bool? ProtectSensitiveWindows { get; set; }
     public ComputerRemoteCredentials? RemoteCredentials { get; set; }
+    public string? SecretName { get; set; }
+    public bool SaveToVault { get; set; }
+    public string? ApproveSecretName { get; set; }
     public bool RdpBridgePending { get; set; }
 }
 
@@ -554,6 +576,8 @@ public sealed class ComputerSessionStateItem
     public string? SessionLabel { get; set; }
     public ComputerRemoteTarget? RemoteTarget { get; set; }
     public bool RemoteConnected { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ComputerPendingSecretRequest? PendingSecretRequest { get; set; }
 }
 
 public sealed class ComputerSessionStateMessage
@@ -576,6 +600,8 @@ public sealed class ComputerSessionStateMessage
     public string? SessionLabel { get; set; }
     public ComputerRemoteTarget? RemoteTarget { get; set; }
     public bool RemoteConnected { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ComputerPendingSecretRequest? PendingSecretRequest { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RemoteBridgeToken { get; set; }
 }
