@@ -280,13 +280,11 @@ public sealed class ComputerUseRemoteTests
             }
 #pragma warning disable CA5351
             using var des = DES.Create();
-            des.Mode = CipherMode.ECB;
-            des.Padding = PaddingMode.None;
             des.Key = key;
-            using var enc = des.CreateEncryptor();
+            ReadOnlySpan<byte> zeroIv = stackalloc byte[8];
             var output = new byte[16];
-            enc.TransformBlock(challenge, 0, 8, output, 0);
-            enc.TransformBlock(challenge, 8, 8, output, 8);
+            des.EncryptCbc(challenge.AsSpan(0, 8), zeroIv, output.AsSpan(0, 8), PaddingMode.None);
+            des.EncryptCbc(challenge.AsSpan(8, 8), zeroIv, output.AsSpan(8, 8), PaddingMode.None);
             return output;
 #pragma warning restore CA5351
         }

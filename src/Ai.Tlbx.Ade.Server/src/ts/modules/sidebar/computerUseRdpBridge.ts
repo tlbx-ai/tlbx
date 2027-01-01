@@ -454,20 +454,26 @@ async function dispatchRdpInputCommand(
     return;
   }
 
-  const handlers: Record<string, () => Promise<void> | void> = {
-    move: () => {
-      if (sx !== null && sy !== null) applyEvents([Backend.DeviceEvent.mouseMove(sx, sy)]);
-    },
-    drag: () => executeDragAction(applyEvents, step, sx, sy, cmd.toScreenX, cmd.toScreenY),
-    draw_path: () => executeDrawPathAction(applyEvents, step, sx ?? 0, sy ?? 0),
-    mousewheel: () => {
-      executeMouseWheelAction(applyEvents, step, sx, sy);
-    },
-    text_input: () => executeTextInputAction(applyEvents, step),
-    hotkey: () => executeHotkeyAction(applyEvents, step.keys),
-  };
+  const handlers = new Map<string, () => Promise<void> | void>([
+    [
+      'move',
+      () => {
+        if (sx !== null && sy !== null) applyEvents([Backend.DeviceEvent.mouseMove(sx, sy)]);
+      },
+    ],
+    ['drag', () => executeDragAction(applyEvents, step, sx, sy, cmd.toScreenX, cmd.toScreenY)],
+    ['draw_path', () => executeDrawPathAction(applyEvents, step, sx ?? 0, sy ?? 0)],
+    [
+      'mousewheel',
+      () => {
+        executeMouseWheelAction(applyEvents, step, sx, sy);
+      },
+    ],
+    ['text_input', () => executeTextInputAction(applyEvents, step)],
+    ['hotkey', () => executeHotkeyAction(applyEvents, step.keys)],
+  ]);
 
-  const handler = handlers[action];
+  const handler = handlers.get(action);
   if (!handler) {
     throw new Error(`Unsupported RDP Computer Use action '${action}'.`);
   }

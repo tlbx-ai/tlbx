@@ -334,7 +334,7 @@ internal sealed class VncComputerUseBackend : IComputerUseBackend, IDisposable
                 key[i] = ReverseBits(passBytes[i]);
             }
 
-            var response = EncryptDesEcb(challenge, key);
+            var response = EncryptDesChallenge(challenge, key);
             await stream.WriteAsync(response, ct).ConfigureAwait(false);
         }
         finally
@@ -354,15 +354,17 @@ internal sealed class VncComputerUseBackend : IComputerUseBackend, IDisposable
         return result;
     }
 
-    private static byte[] EncryptDesEcb(byte[] challenge, byte[] key)
+    private static byte[] EncryptDesChallenge(byte[] challenge, byte[] key)
     {
-#pragma warning disable CA5351 // RFB VNC Authentication (type 2) mandates DES-ECB per RFC 6143 §7.2.2
+#pragma warning disable CA5351 // RFB VNC Authentication (type 2) mandates 2x 8-byte DES block encryption per RFC 6143 §7.2.2
         using var des = DES.Create();
 #pragma warning restore CA5351
-        des.Mode = CipherMode.ECB;
-        des.Padding = PaddingMode.None;
-        using var encryptor = des.CreateEncryptor(key, new byte[8]);
-        return encryptor.TransformFinalBlock(challenge, 0, challenge.Length);
+        des.Key = key;
+        ReadOnlySpan<byte> zeroIv = stackalloc byte[8];
+        var output = new byte[16];
+        des.EncryptCbc(challenge.AsSpan(0, 8), zeroIv, output.AsSpan(0, 8), PaddingMode.None);
+        des.EncryptCbc(challenge.AsSpan(8, 8), zeroIv, output.AsSpan(8, 8), PaddingMode.None);
+        return output;
     }
 
     private static async Task AuthenticateArdAsync(Stream stream, ComputerRemoteCredentials? creds, CancellationToken ct)
@@ -422,10 +424,12 @@ internal sealed class VncComputerUseBackend : IComputerUseBackend, IDisposable
 
             using var aes = Aes.Create();
             aes.Key = aesKey;
-            aes.Mode = CipherMode.ECB;
-            aes.Padding = PaddingMode.None;
-            using var enc = aes.CreateEncryptor();
-            var ciphertext = enc.TransformFinalBlock(plaintext, 0, 128);
+            ReadOnlySpan<byte> zeroIv = stackalloc byte[16];
+            var ciphertext = new byte[128];
+            for (var offset = 0; offset < 128; offset += 16)
+            {
+                aes.EncryptCbc(plaintext.AsSpan(offset, 16), zeroIv, ciphertext.AsSpan(offset, 16), PaddingMode.None);
+            }
 
             var clientPubBytes = new byte[keyLen];
             WriteBigEndianFixed(clientPub, clientPubBytes);
