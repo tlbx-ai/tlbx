@@ -439,6 +439,36 @@ function executeMouseWheelAction(
 
 const CLICK_ACTIONS = new Set(['click', 'double_click', 'right_click', 'middle_click']);
 
+async function dispatchPointerAction(
+  applyEvents: (events: RdpDeviceEvent[]) => void,
+  action: string,
+  step: RdpActionStep,
+  cmd: RdpBridgeServerCommand,
+): Promise<boolean> {
+  const sx = cmd.screenX ?? null;
+  const sy = cmd.screenY ?? null;
+  if (CLICK_ACTIONS.has(action)) {
+    await executeClickAction(applyEvents, step, action, sx, sy);
+    return true;
+  }
+  switch (action) {
+    case 'move':
+      if (sx !== null && sy !== null) applyEvents([Backend.DeviceEvent.mouseMove(sx, sy)]);
+      return true;
+    case 'drag':
+      await executeDragAction(applyEvents, step, sx, sy, cmd.toScreenX, cmd.toScreenY);
+      return true;
+    case 'draw_path':
+      await executeDrawPathAction(applyEvents, step, sx ?? 0, sy ?? 0);
+      return true;
+    case 'mousewheel':
+      executeMouseWheelAction(applyEvents, step, sx, sy);
+      return true;
+    default:
+      return false;
+  }
+}
+
 async function dispatchRdpInputCommand(
   applyEvents: (events: RdpDeviceEvent[]) => void,
   cmd: RdpBridgeServerCommand,
@@ -446,38 +476,17 @@ async function dispatchRdpInputCommand(
   const step = cmd.step;
   if (!step) return;
   const action = (step.action ?? '').trim().toLowerCase();
-  const sx = cmd.screenX ?? null;
-  const sy = cmd.screenY ?? null;
 
-  if (CLICK_ACTIONS.has(action)) {
-    await executeClickAction(applyEvents, step, action, sx, sy);
+  if (await dispatchPointerAction(applyEvents, action, step, cmd)) return;
+  if (action === 'text_input') {
+    await executeTextInputAction(applyEvents, step);
     return;
   }
-
-  const handlers = new Map<string, () => Promise<void> | void>([
-    [
-      'move',
-      () => {
-        if (sx !== null && sy !== null) applyEvents([Backend.DeviceEvent.mouseMove(sx, sy)]);
-      },
-    ],
-    ['drag', () => executeDragAction(applyEvents, step, sx, sy, cmd.toScreenX, cmd.toScreenY)],
-    ['draw_path', () => executeDrawPathAction(applyEvents, step, sx ?? 0, sy ?? 0)],
-    [
-      'mousewheel',
-      () => {
-        executeMouseWheelAction(applyEvents, step, sx, sy);
-      },
-    ],
-    ['text_input', () => executeTextInputAction(applyEvents, step)],
-    ['hotkey', () => executeHotkeyAction(applyEvents, step.keys)],
-  ]);
-
-  const handler = handlers.get(action);
-  if (!handler) {
-    throw new Error(`Unsupported RDP Computer Use action '${action}'.`);
+  if (action === 'hotkey') {
+    await executeHotkeyAction(applyEvents, step.keys);
+    return;
   }
-  await handler();
+  throw new Error(`Unsupported RDP Computer Use action '${action}'.`);
 }
 
 function encodeBinaryFrame(
