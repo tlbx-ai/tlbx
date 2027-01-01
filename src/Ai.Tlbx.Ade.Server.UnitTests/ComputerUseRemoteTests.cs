@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
@@ -77,7 +78,7 @@ public sealed class ComputerUseRemoteTests
             _useZlib = useZlib;
             _listener = new TcpListener(IPAddress.Loopback, 0);
             _listener.Start();
-            _loop = Task.Run(() => AcceptLoopAsync(_cts.Token));
+            _loop = Task.Run(() => AcceptLoopAsync(_cts.Token), _cts.Token);
         }
 
         private async Task AcceptLoopAsync(CancellationToken ct)
@@ -87,13 +88,18 @@ public sealed class ComputerUseRemoteTests
                 TcpClient client;
                 try { client = await _listener.AcceptTcpClientAsync(ct).ConfigureAwait(false); }
                 catch { break; }
-                _ = Task.Run(() => HandleClientAsync(client, ct), ct);
+                _ = Task.Run(async () =>
+                {
+                    using (client)
+                    {
+                        await HandleClientAsync(client, ct).ConfigureAwait(false);
+                    }
+                }, ct);
             }
         }
 
         private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
         {
-            using (client)
             await using (var stream = client.GetStream())
             {
                 try
@@ -293,6 +299,7 @@ public sealed class ComputerUseRemoteTests
         {
             await _cts.CancelAsync().ConfigureAwait(false);
             _listener.Stop();
+            _listener.Dispose();
             try { await _loop.ConfigureAwait(false); } catch { }
             _cts.Dispose();
         }
@@ -319,7 +326,7 @@ public sealed class ComputerUseRemoteTests
             Protocol = "vnc",
             Host = "127.0.0.1",
             Port = server.Port,
-            DisplayTarget = $"127.0.0.1:{server.Port}"
+            DisplayTarget = string.Create(CultureInfo.InvariantCulture, $"127.0.0.1:{server.Port}")
         };
 
         // Wrong password must fail cleanly
@@ -347,11 +354,11 @@ public sealed class ComputerUseRemoteTests
         await backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Ctrl+C" }, null, null, null, null, CancellationToken.None);
         await backend.WriteClipboardTextAsync("hello-remote", CancellationToken.None);
 
-        await Task.Delay(100);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
         Assert.Contains(server.PointerEvents, p => p.X == 15 && p.Y == 10 && p.Mask == 1);
         Assert.Contains(server.KeyEvents, k => k.Down && k.KeySym == 0xFFE3u);
         Assert.Contains(server.KeyEvents, k => k.Down && k.KeySym == (uint)'c');
-        Assert.Contains("hello-remote", server.ReceivedClipboards);
+        Assert.Contains("hello-remote", server.ReceivedClipboards, StringComparer.Ordinal);
     }
 
     [Fact]
@@ -383,7 +390,7 @@ public sealed class ComputerUseRemoteTests
         {
             var snap = service.GetSnapshot(["sess-vnc"]);
             if (snap.Items.Any(item => item.SessionId == "sess-vnc" && item.ApprovalState == "pending")) break;
-            await Task.Delay(25);
+            await Task.Delay(25, TestContext.Current.CancellationToken);
         }
 
         // User approves in UI with credentials
@@ -451,7 +458,7 @@ public sealed class ComputerUseRemoteTests
         {
             var snap = service.GetSnapshot(["sess-rdp"]);
             if (snap.Items.Any(item => item.SessionId == "sess-rdp" && item.ApprovalState == "pending")) break;
-            await Task.Delay(25);
+            await Task.Delay(25, TestContext.Current.CancellationToken);
         }
 
         var approveReply = await service.SetSessionApprovalAsync(
