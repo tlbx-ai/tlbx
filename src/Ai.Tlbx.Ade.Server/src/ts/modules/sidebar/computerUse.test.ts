@@ -210,4 +210,92 @@ describe('computerUse', () => {
     reconcileComputerUseSessions(new Set(['local-1']), true);
     expect(getComputerUseSessionState('r1111111').approvalState).toBe('pending');
   });
+
+  it('renders inline remote VNC/RDP credential inputs and submits credentials while clearing password', async () => {
+    stubDom();
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        type: 'computer-use-state',
+        globalEnabled: true,
+        sessionId: 'sess-vnc',
+        approvalState: 'approved',
+        isExecuting: false,
+        lastAction: 'VNC connected (192.168.1.50:5900)',
+        remoteConnected: true,
+        remoteTarget: {
+          protocol: 'vnc',
+          host: '192.168.1.50',
+          port: 5900,
+          displayTarget: '192.168.1.50:5900',
+        },
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    handleComputerUseWsMessage({
+      type: 'computer-use-snapshot',
+      globalEnabled: true,
+      items: [],
+    });
+
+    const host = makeFakeElement('div');
+    const session = makeFakeElement('div');
+    const sync = initializeComputerUseSidebar({
+      fallback: host as unknown as HTMLElement,
+      sessionHost: (id) => (id === 'sess-vnc' ? (session as unknown as HTMLElement) : null),
+    });
+
+    handleComputerUseWsMessage({
+      type: 'computer-use-state',
+      globalEnabled: true,
+      sessionId: 'sess-vnc',
+      approvalState: 'pending',
+      isExecuting: false,
+      requestText: 'Inspect staging desktop',
+      remoteTarget: {
+        protocol: 'vnc',
+        host: '192.168.1.50',
+        port: 5900,
+        suggestedUsername: 'ops',
+        displayTarget: '192.168.1.50:5900',
+      },
+    });
+    sync();
+
+    const bar = session.children[0]!;
+    expect(bar.dataset.remoteProtocol).toBe('vnc');
+    expect(bar.children[2]!.textContent).toBe('VNC · 192.168.1.50:5900');
+
+    const actions = bar.children[5]!;
+    const monitorSelect = actions.children[0]!;
+    const protectLabel = actions.children[1]!;
+    const remoteCreds = actions.children[2]!;
+    const allowBtn = actions.children[3]!;
+    expect(monitorSelect.hidden).toBe(true);
+    expect(protectLabel.hidden).toBe(true);
+    expect(remoteCreds.hidden).toBe(false);
+
+    const userInput = remoteCreds.children[0]!;
+    const passInput = remoteCreds.children[1]!;
+    expect(userInput.value).toBe('ops');
+
+    passInput.value = 'top-secret-pw';
+    for (const fn of allowBtn.listeners.click ?? []) fn();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Password input must be cleared immediately on submit
+    expect(passInput.value).toBe('');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/computer/sessions/sess-vnc/approve');
+    expect(JSON.parse(String(init.body))).toEqual({
+      approved: true,
+      remoteCredentials: { username: 'ops', password: 'top-secret-pw' },
+    });
+    expect(getComputerUseSessionState('sess-vnc').approvalState).toBe('approved');
+    expect(getComputerUseSessionState('sess-vnc').remoteConnected).toBe(true);
+  });
 });

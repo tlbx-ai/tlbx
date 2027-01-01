@@ -1,5 +1,9 @@
+using Ai.Tlbx.Ade.Server.Services.Connect;
 using Ai.Tlbx.Ade.Server.Services.Mcp;
+using Ai.Tlbx.Ade.Server.Services.Policy;
 using Ai.Tlbx.Ade.Server.Services.Sessions;
+using Ai.Tlbx.Ade.Server.Services.WebSockets;
+using System.Net.WebSockets;
 
 namespace Ai.Tlbx.Ade.Server.Services.ComputerUse;
 
@@ -57,9 +61,9 @@ internal static partial class ComputerUseEndpoints
             }
         });
 
-        app.MapPost("/api/computer/sessions/{sessionId}/approve", (HttpContext ctx, string sessionId, ComputerApprovalRequest request) =>
+        app.MapPost("/api/computer/sessions/{sessionId}/approve", async (HttpContext ctx, string sessionId, ComputerApprovalRequest request, CancellationToken ct) =>
         {
-            if (ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem))
+            if (IsAgentCaller(ctx))
             {
                 return Results.Json(
                     new ComputerErrorResponse
@@ -74,11 +78,8 @@ internal static partial class ComputerUseEndpoints
             try
             {
                 var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
-                var msg = svc.SetSessionApproval(
-                    sessionId,
-                    request.Approved,
-                    request.PreferredMonitorIndex,
-                    request.ProtectSensitiveWindows);
+                var linkService = ctx.RequestServices.GetService<ConnectV3Service>();
+                var msg = await svc.SetSessionApprovalAsync(sessionId, request, linkService, ct).ConfigureAwait(false);
                 return Results.Json(msg, AppJsonContext.Default.ComputerSessionStateMessage);
             }
             catch (ComputerUseAccessException ex)
@@ -88,10 +89,51 @@ internal static partial class ComputerUseEndpoints
                     AppJsonContext.Default.ComputerErrorResponse,
                     statusCode: StatusCodes.Status403Forbidden);
             }
-            catch (ArgumentException ex)
+            catch (OperationCanceledException)
             {
                 return Results.Json(
-                    new ComputerErrorResponse { ErrorCode = "TLBX_COMPUTER_INVALID_ARGUMENT", Error = ex.Message },
+                    new ComputerErrorResponse { ErrorCode = "TLBX_COMPUTER_CANCELLED", Error = "Remote connection attempt was cancelled." },
+                    AppJsonContext.Default.ComputerErrorResponse,
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.IO.IOException or System.Net.Sockets.SocketException or System.Security.Authentication.AuthenticationException or TimeoutException)
+            {
+                return Results.Json(
+                    new ComputerErrorResponse { ErrorCode = "TLBX_COMPUTER_REMOTE_ERROR", Error = ex.Message },
+                    AppJsonContext.Default.ComputerErrorResponse,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        app.MapPost("/api/computer/remote", async (HttpContext ctx, ComputerRemoteRequest request, CancellationToken ct) =>
+        {
+            var effectiveSessionId = ResolveSessionId(ctx, request.SessionId);
+            var svc = ctx.RequestServices.GetRequiredService<ComputerUseService>();
+            var linkService = ctx.RequestServices.GetService<ConnectV3Service>();
+            var policyService = ctx.RequestServices.GetService<EffectivePolicyService>();
+            try
+            {
+                var response = await svc.HandleRemoteAsync(effectiveSessionId, request, linkService, policyService, ct).ConfigureAwait(false);
+                return Results.Json(response, AppJsonContext.Default.ComputerRemoteResponse);
+            }
+            catch (ComputerUseAccessException ex)
+            {
+                return Results.Json(
+                    new ComputerErrorResponse { ErrorCode = ex.ErrorCode, Error = ex.Message },
+                    AppJsonContext.Default.ComputerErrorResponse,
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+            catch (OperationCanceledException)
+            {
+                return Results.Json(
+                    new ComputerErrorResponse { ErrorCode = "TLBX_COMPUTER_CANCELLED", Error = "Remote Computer Use request was cancelled." },
+                    AppJsonContext.Default.ComputerErrorResponse,
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return Results.Json(
+                    new ComputerErrorResponse { ErrorCode = "TLBX_COMPUTER_ERROR", Error = ex.Message },
                     AppJsonContext.Default.ComputerErrorResponse,
                     statusCode: StatusCodes.Status400BadRequest);
             }
@@ -348,8 +390,173 @@ internal static partial class ComputerUseEndpoints
 
     private static bool RequiresApproval(HttpContext ctx)
     {
+        return IsAgentCaller(ctx);
+    }
+
+    private static bool IsAgentCaller(HttpContext ctx)
+    {
         return ctx.Items.ContainsKey(TlbxMcpEndpoints.SessionItem)
             || ctx.Request.Headers.ContainsKey("X-MidTerm-Session-Id")
             || ctx.Request.Headers.ContainsKey("X-API-Key");
+    }
+
+    internal static async Task HandleRdpProxyWebSocketAsync(
+        HttpContext context,
+        AuthService auth,
+        ConnectV3Service? link,
+        ConnectV3PeerSessionService? peerSessions)
+    {
+        var identity = auth.AuthenticateRequestWithContext(context.Request);
+        if (identity.Method == RequestAuthMethod.None)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        if (identity.Method == RequestAuthMethod.ApiKey || IsAgentCaller(context))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        var sessionId = context.Request.Query["sessionId"].ToString();
+        var token = context.Request.Query["token"].ToString();
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(token))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        if (peerSessions is not null && peerSessions.TryResolveAlias(sessionId, out var route) && link is not null)
+        {
+            await RelayPeerComputerWebSocketAsync(
+                context, auth, identity, link, route.PeerNodeId,
+                $"/ws/computer/rdp-proxy?sessionId={Uri.EscapeDataString(route.RemoteSessionId)}&token={Uri.EscapeDataString(token)}",
+                binaryOnly: true).ConfigureAwait(false);
+            return;
+        }
+
+        var policyService = context.RequestServices.GetService<EffectivePolicyService>();
+        if (policyService is not null && (!policyService.Policy.ComputerUse.Enabled || !policyService.Policy.Desktop.RdpEnabled))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        var svc = context.RequestServices.GetRequiredService<ComputerUseService>();
+        var target = svc.ValidateRdpBridgeToken(sessionId, token);
+        if (target is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+        using var lease = auth.TrackWebSocketAuthentication(identity, socket);
+        await RemoteRdpProxy.HandleAsync(socket, target, link, context.RequestAborted).ConfigureAwait(false);
+    }
+
+    internal static async Task HandleRdpBridgeWebSocketAsync(
+        HttpContext context,
+        AuthService auth,
+        ConnectV3Service? link,
+        ConnectV3PeerSessionService? peerSessions)
+    {
+        var identity = auth.AuthenticateRequestWithContext(context.Request);
+        if (identity.Method == RequestAuthMethod.None)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        if (identity.Method == RequestAuthMethod.ApiKey || IsAgentCaller(context))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        var sessionId = context.Request.Query["sessionId"].ToString();
+        var token = context.Request.Query["token"].ToString();
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(token))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        if (peerSessions is not null && peerSessions.TryResolveAlias(sessionId, out var route) && link is not null)
+        {
+            await RelayPeerComputerWebSocketAsync(
+                context, auth, identity, link, route.PeerNodeId,
+                $"/ws/computer/rdp-bridge?sessionId={Uri.EscapeDataString(route.RemoteSessionId)}&token={Uri.EscapeDataString(token)}",
+                binaryOnly: false).ConfigureAwait(false);
+            return;
+        }
+
+        var policyService = context.RequestServices.GetService<EffectivePolicyService>();
+        if (policyService is not null && (!policyService.Policy.ComputerUse.Enabled || !policyService.Policy.Desktop.RdpEnabled))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        var svc = context.RequestServices.GetRequiredService<ComputerUseService>();
+        if (svc.ValidateRdpBridgeToken(sessionId, token) is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+        using var lease = auth.TrackWebSocketAuthentication(identity, socket);
+        await svc.HandleRdpBridgeWebSocketAsync(sessionId, token, socket, context.RequestAborted).ConfigureAwait(false);
+    }
+
+    private static async Task RelayPeerComputerWebSocketAsync(
+        HttpContext context,
+        AuthService auth,
+        RequestAuthentication identity,
+        ConnectV3Service link,
+        string peerNodeId,
+        string peerPath,
+        bool binaryOnly)
+    {
+        using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+        using var lease = auth.TrackWebSocketAuthentication(identity, socket);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        var ct = lifetime.Token;
+        try
+        {
+            await using var peer = await link.OpenPeerWebSocketAsync(peerNodeId, peerPath, null, ct).ConfigureAwait(false);
+            var read = Task.Run(async () =>
+            {
+                await foreach (var message in peer.Incoming.ReadAllAsync(ct).ConfigureAwait(false))
+                {
+                    var msgType = message.IsBinary ? WebSocketMessageType.Binary : WebSocketMessageType.Text;
+                    await socket.SendAsync(message.Payload, msgType, true, ct).ConfigureAwait(false);
+                    await peer.AcknowledgeAsync(ct).ConfigureAwait(false);
+                }
+            }, ct);
+            var write = Task.Run(async () =>
+            {
+                var buffer = new byte[64 * 1024];
+                while (true)
+                {
+                    var (type, payload) = await WebSocketMessageReader.ReadAsync(socket, buffer, 16 * 1024 * 1024, ct).ConfigureAwait(false);
+                    if (type == WebSocketMessageType.Close) return;
+                    if (binaryOnly && type != WebSocketMessageType.Binary) return;
+                    if (payload.IsEmpty) continue;
+                    await peer.SendAsync(payload, type == WebSocketMessageType.Binary, ct).ConfigureAwait(false);
+                }
+            }, ct);
+            await Task.WhenAny(read, write).ConfigureAwait(false);
+            await lifetime.CancelAsync().ConfigureAwait(false);
+            try { await Task.WhenAll(read, write).ConfigureAwait(false); } catch { }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch { }
+        if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try { await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Closed", timeout.Token).ConfigureAwait(false); }
+            catch { }
+        }
     }
 }

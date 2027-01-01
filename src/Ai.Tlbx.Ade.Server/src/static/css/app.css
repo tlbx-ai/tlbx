@@ -31181,6 +31181,32 @@ button.tree-expand {
   accent-color: var(--accent-color, #2563eb);
 }
 
+.computer-use-remote-creds {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.computer-use-cred-input {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 2px 7px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-secondary, var(--bg-primary));
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.72rem;
+}
+
+.computer-use-cred-input:focus {
+  outline: none;
+  border-color: var(--accent-color, #60a5fa);
+}
+
 .session-origin-chip {
   flex: 0 0 auto;
   max-width: 110px;

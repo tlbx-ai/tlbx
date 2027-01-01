@@ -13,6 +13,8 @@ import type { DesktopClient } from './desktop';
 import { createRdpAudioPlayer, type RdpAudioPlayer } from './rdpAudio';
 import { computeRdpPerformanceFlags, loadRdpSettings } from './rdpSettings';
 
+export { connectComputerUseRdp } from './computerUseRdpBridge';
+
 let ready: Promise<void> | undefined;
 
 function stripIronDesktopBorder(element: HTMLElement): void {

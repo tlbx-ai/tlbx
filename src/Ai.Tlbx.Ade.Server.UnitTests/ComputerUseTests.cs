@@ -283,6 +283,8 @@ public sealed class ComputerUseTests
     {
         var ops = TlbxMcpApiTools.Operations().Where(static o => o.Name.StartsWith("computer_", StringComparison.Ordinal)).Select(static o => o.Name).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("computer_status", ops);
+        Assert.Contains("computer_remote", ops);
+        Assert.Equal("computer", TlbxMcpCatalog.ClassifyDomain("computer_remote"));
         Assert.Contains("computer_windows", ops);
         Assert.Contains("computer_capture", ops);
         Assert.Contains("computer_ocr", ops);

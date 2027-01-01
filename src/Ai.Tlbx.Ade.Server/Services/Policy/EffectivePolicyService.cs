@@ -126,12 +126,20 @@ public sealed class EffectivePolicyService
                 : PolicyDecision.Deny("share.enabled", "Session sharing is disabled by organization policy.");
         }
 
-        // Computer use (screen capture + OS input synthesis)
-        if (MatchesPrefix(path, "/api/computer-use") || MatchesPrefix(path, "/ws/computer-use"))
+        // Computer use (screen capture + OS input synthesis + remote VNC/RDP)
+        if (MatchesPrefix(path, "/api/computer-use") || MatchesPrefix(path, "/ws/computer-use")
+            || MatchesPrefix(path, "/api/computer") || MatchesPrefix(path, "/ws/computer"))
         {
-            return Policy.ComputerUse.Enabled
-                ? PolicyDecision.Allow
-                : PolicyDecision.Deny("computerUse.enabled", "Computer Use is disabled by organization policy.");
+            if (!Policy.ComputerUse.Enabled)
+            {
+                return PolicyDecision.Deny("computerUse.enabled", "Computer Use is disabled by organization policy.");
+            }
+            if ((MatchesPrefix(path, "/ws/computer/rdp-proxy") || MatchesPrefix(path, "/ws/computer/rdp-bridge"))
+                && !Policy.Desktop.RdpEnabled)
+            {
+                return PolicyDecision.Deny("desktop.rdpEnabled", "RDP sessions are disabled by organization policy.");
+            }
+            return PolicyDecision.Allow;
         }
 
         // Elevated / sudo execution

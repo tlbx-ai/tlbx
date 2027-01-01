@@ -138,7 +138,7 @@ internal static class DesktopRdp
         return packet;
     }
 
-    internal static byte[] WriteResponse(byte[] confirm, byte[] certificate)
+    internal static byte[] WriteResponse(byte[] confirm, byte[] certificate, string serverAddress = "127.0.0.1:3389")
     {
         var writer = new AsnWriter(AsnEncodingRules.DER);
         using (writer.PushSequence())
@@ -148,7 +148,7 @@ internal static class DesktopRdp
             using (writer.PushSequence(Tag(7)))
             using (writer.PushSequence()) writer.WriteOctetString(certificate);
             using (writer.PushSequence(Tag(9)))
-                writer.WriteCharacterString(UniversalTagNumber.UTF8String, "127.0.0.1:3389");
+                writer.WriteCharacterString(UniversalTagNumber.UTF8String, serverAddress);
         }
         return writer.Encode();
     }

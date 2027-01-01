@@ -78,7 +78,18 @@ public sealed partial class ComputerUseService : IDisposable
             disposableBackend.Dispose();
         }
         foreach (var state in _sessions.Values)
-            lock (state.Sync) state.ResetVision();
+        {
+            IComputerUseBackend? remote = null;
+            lock (state.Sync)
+            {
+                state.ResetVision();
+                remote = state.RemoteBackend;
+                state.RemoteBackend = null;
+                state.RemoteTarget = null;
+                state.RemoteBridgeToken = null;
+            }
+            DisposeRemoteBackend(remote);
+        }
         _ocr.Dispose();
         _executionLock.Dispose();
     }
@@ -145,7 +156,18 @@ public sealed partial class ComputerUseService : IDisposable
             if (!validSet.Contains(key))
             {
                 if (_sessions.TryRemove(key, out var removed))
-                    lock (removed.Sync) removed.ResetVision();
+                {
+                    IComputerUseBackend? remote = null;
+                    lock (removed.Sync)
+                    {
+                        removed.ResetVision();
+                        remote = removed.RemoteBackend;
+                        removed.RemoteBackend = null;
+                        removed.RemoteTarget = null;
+                        removed.RemoteBridgeToken = null;
+                    }
+                    DisposeRemoteBackend(remote);
+                }
             }
         }
 
@@ -164,6 +186,8 @@ public sealed partial class ComputerUseService : IDisposable
                     RequestText = state.RequestText,
                     PreferredMonitorIndex = state.PreferredMonitorIndex,
                     ProtectSensitiveWindows = state.ProtectSensitiveWindows,
+                    RemoteTarget = state.RemoteTarget,
+                    RemoteConnected = state.RemoteBackend is not null,
                     UpdatedAt = state.UpdatedAt,
                     SessionLabel = labelResolver?.Invoke(sessionId)
                 });
@@ -248,6 +272,7 @@ public sealed partial class ComputerUseService : IDisposable
         int? effectiveMonitor;
         bool effectiveProtect;
         TaskCompletionSource<bool>? waiter;
+        IComputerUseBackend? disposedRemote = null;
         lock (state.Sync)
         {
             waiter = state.ApprovalWaiter;
@@ -256,6 +281,10 @@ public sealed partial class ComputerUseService : IDisposable
             if (!approved)
             {
                 state.ResetVision();
+                disposedRemote = state.RemoteBackend;
+                state.RemoteBackend = null;
+                state.RemoteTarget = null;
+                state.RemoteBridgeToken = null;
                 state.ApprovalState = "unapproved";
                 state.IsExecuting = false;
                 state.LastAction = "Approval revoked";
@@ -281,6 +310,11 @@ public sealed partial class ComputerUseService : IDisposable
 
         if (!approved)
         {
+            if (disposedRemote is not null)
+            {
+                try { disposedRemote.ReleaseAllInput(); } catch { }
+                DisposeRemoteBackend(disposedRemote);
+            }
             _backend.ReleaseAllInput();
         }
 
@@ -307,11 +341,16 @@ public sealed partial class ComputerUseService : IDisposable
         int? preferredMonitorIndex = null;
         var protectSensitiveWindows = true;
 
+        ComputerRemoteTarget? remoteTarget = null;
+        var remoteConnected = false;
+        SessionComputerState? current = null;
+
         if (globalEnabled)
         {
             approvalState = "unapproved";
             if (!string.IsNullOrWhiteSpace(sessionId) && _sessions.TryGetValue(sessionId, out var state))
             {
+                current = state;
                 lock (state.Sync)
                 {
                     approvalState = state.ApprovalState;
@@ -319,14 +358,17 @@ public sealed partial class ComputerUseService : IDisposable
                     lastAction = state.LastAction;
                     preferredMonitorIndex = state.PreferredMonitorIndex;
                     protectSensitiveWindows = state.ProtectSensitiveWindows;
+                    remoteTarget = state.RemoteTarget;
+                    remoteConnected = state.RemoteBackend is not null;
                 }
             }
         }
 
+        var activeBackend = ResolveBackend(current);
         List<ComputerMonitorInfo> monitors = [];
         try
         {
-            monitors = await _backend.GetMonitorsAsync(ct).ConfigureAwait(false);
+            monitors = await activeBackend.GetMonitorsAsync(ct).ConfigureAwait(false);
         }
         catch
         {
@@ -335,9 +377,8 @@ public sealed partial class ComputerUseService : IDisposable
 
         var tessPath = _ocr.FindTesseractPath();
         var hints = new List<string>();
-        _backend.AddSetupHints(hints);
+        activeBackend.AddSetupHints(hints);
         if (string.IsNullOrEmpty(tessPath)) hints.Add("Install Tesseract for OCR.");
-        _sessions.TryGetValue(sessionId ?? string.Empty, out var current);
         return new ComputerStatusResponse
         {
             GlobalEnabled = globalEnabled,
@@ -348,15 +389,18 @@ public sealed partial class ComputerUseService : IDisposable
             ProtectSensitiveWindows = protectSensitiveWindows,
             ActionCount = current is null ? 0 : Interlocked.Read(ref current.ActionCount),
             RequestText = current?.RequestText,
-            KillHotkey = _backend.PlatformName switch
+            RemoteTarget = remoteTarget,
+            RemoteConnected = remoteConnected,
+            KillHotkey = activeBackend.PlatformName switch
             {
-                "linux-wayland" when _backend is LinuxComputerUseBackend linux => linux.KillHotkeyDescription,
-                "linux-x11" when _backend is LinuxComputerUseBackend { KillHotkeyArmed: false } => string.Empty,
-                "macos" when OperatingSystem.IsMacOS() && _backend is MacOsComputerUseBackend { KillHotkeyArmed: true } => "Ctrl+Option+Esc",
+                "vnc" or "rdp" => string.Empty,
+                "linux-wayland" when activeBackend is LinuxComputerUseBackend linux => linux.KillHotkeyDescription,
+                "linux-x11" when activeBackend is LinuxComputerUseBackend { KillHotkeyArmed: false } => string.Empty,
+                "macos" when OperatingSystem.IsMacOS() && activeBackend is MacOsComputerUseBackend { KillHotkeyArmed: true } => "Ctrl+Option+Esc",
                 "macos" => string.Empty,
                 _ => "Ctrl+Alt+Esc"
             },
-            Platform = _backend.PlatformName,
+            Platform = activeBackend.PlatformName,
             SetupHints = hints.ToArray(),
             OcrAvailable = !string.IsNullOrWhiteSpace(tessPath),
             TesseractPath = tessPath,
@@ -375,7 +419,8 @@ public sealed partial class ComputerUseService : IDisposable
     {
         var state = await EnsureAuthorizedAsync(sessionId, requireApproval, "List desktop windows", reason, ct).ConfigureAwait(false);
         using var exec = BeginExecution(sessionId, state, "windows", ct);
-        var response = await _backend.ListWindowsAsync(titleContains, processName, includeMinimized, exec.Token).ConfigureAwait(false);
+        var backend = ResolveBackend(state);
+        var response = await backend.ListWindowsAsync(titleContains, processName, includeMinimized, exec.Token).ConfigureAwait(false);
         foreach (var w in response.Windows)
         {
             w.IsProtected = IsProtectedWindow(w.Title, w.ProcessName);
@@ -394,15 +439,16 @@ public sealed partial class ComputerUseService : IDisposable
         await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
         try
         {
-            await EnsureWindowNotProtectedAsync(state, request.WindowId, exec.Token).ConfigureAwait(false);
-            var nodes = await _backend.GetUiTreeAsync(request.WindowId, request.MaxNodes, exec.Token).ConfigureAwait(false);
+            var backend = ResolveBackend(state);
+            await EnsureWindowNotProtectedAsync(state, backend, request.WindowId, exec.Token).ConfigureAwait(false);
+            var nodes = await backend.GetUiTreeAsync(request.WindowId, request.MaxNodes, exec.Token).ConfigureAwait(false);
             lock (state.Sync)
             {
                 state.LastUiNodes = nodes;
             }
             return new ComputerUiTreeResponse
             {
-                Platform = _backend.PlatformName,
+                Platform = backend.PlatformName,
                 WindowId = request.WindowId,
                 CompactTree = ComputerUseImageProcessor.FormatCompactUiTree(nodes),
                 Nodes = nodes
@@ -426,13 +472,14 @@ public sealed partial class ComputerUseService : IDisposable
         await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
         try
         {
+            var backend = ResolveBackend(state);
             if (string.Equals(action, "write", StringComparison.Ordinal))
             {
-                await _backend.WriteClipboardTextAsync(request.Text ?? string.Empty, exec.Token).ConfigureAwait(false);
+                await backend.WriteClipboardTextAsync(request.Text ?? string.Empty, exec.Token).ConfigureAwait(false);
                 return new ComputerClipboardResponse { Action = "write", Text = request.Text ?? string.Empty };
             }
 
-            var text = await _backend.ReadClipboardTextAsync(exec.Token).ConfigureAwait(false);
+            var text = await backend.ReadClipboardTextAsync(exec.Token).ConfigureAwait(false);
             return new ComputerClipboardResponse { Action = "read", Text = text };
         }
         finally
@@ -489,14 +536,15 @@ public sealed partial class ComputerUseService : IDisposable
         if (request.ActivateWindow) await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
         try
         {
-            await EnsureWindowNotProtectedAsync(state, request.WindowId, exec.Token).ConfigureAwait(false);
-            var raw = await _backend.CaptureAsync(
+            var backend = ResolveBackend(state);
+            await EnsureWindowNotProtectedAsync(state, backend, request.WindowId, exec.Token).ConfigureAwait(false);
+            var raw = await backend.CaptureAsync(
                 request.MonitorIndex,
                 request.WindowId,
                 request.ActivateWindow,
                 request.Region,
                 exec.Token).ConfigureAwait(false);
-            await RedactProtectedWindowsIfNeededAsync(state, raw, request.WindowId, exec.Token).ConfigureAwait(false);
+            await RedactProtectedWindowsIfNeededAsync(state, backend, raw, request.WindowId, exec.Token).ConfigureAwait(false);
 
             var (localCrop, _) = ComputerUseImageProcessor.ResolveSectionCrop(raw.Width, raw.Height, request.Section, request.Grid);
             var cropped = ComputerUseImageProcessor.CropRgba(raw.Rgba, raw.Width, raw.Height, localCrop);
@@ -545,16 +593,17 @@ public sealed partial class ComputerUseService : IDisposable
         string? savedFocusWindowId = null;
         var humanTakeoverDetected = false;
 
+        var backend = ResolveBackend(state);
         await _executionLock.WaitAsync(exec.Token).ConfigureAwait(false);
         try
         {
             if (shouldRestoreCursor)
             {
-                try { savedCursor = await _backend.GetCursorPositionAsync(exec.Token).ConfigureAwait(false); } catch { }
+                try { savedCursor = await backend.GetCursorPositionAsync(exec.Token).ConfigureAwait(false); } catch { }
             }
             if (shouldRestoreFocus)
             {
-                try { savedFocusWindowId = await _backend.GetFocusedWindowIdAsync(exec.Token).ConfigureAwait(false); } catch { }
+                try { savedFocusWindowId = await backend.GetFocusedWindowIdAsync(exec.Token).ConfigureAwait(false); } catch { }
             }
 
             ComputerWindowInfo? scopedWindow = null;
@@ -562,18 +611,18 @@ public sealed partial class ComputerUseService : IDisposable
             string? scopedProcessQuery = null;
             if (!string.IsNullOrWhiteSpace(request.WindowId))
             {
-                await EnsureWindowNotProtectedAsync(state, request.WindowId, exec.Token).ConfigureAwait(false);
+                await EnsureWindowNotProtectedAsync(state, backend, request.WindowId, exec.Token).ConfigureAwait(false);
                 if (request.ActivateWindow)
                 {
-                    scopedWindow = await _backend.ActivateWindowAsync(request.WindowId, restore: true, maximize: false, bounds: null, exec.Token).ConfigureAwait(false);
+                    scopedWindow = await backend.ActivateWindowAsync(request.WindowId, restore: true, maximize: false, bounds: null, exec.Token).ConfigureAwait(false);
                     if (scopedWindow is not null && BatchHasWriteActions(request.Actions))
                     {
-                        scopedWindow = await MoveWindowToPreferredMonitorIfNeededAsync(scopedWindow, preferredMonitorIndex, exec.Token).ConfigureAwait(false);
+                        scopedWindow = await MoveWindowToPreferredMonitorIfNeededAsync(backend, scopedWindow, preferredMonitorIndex, exec.Token).ConfigureAwait(false);
                     }
                 }
                 else
                 {
-                    var list = await _backend.ListWindowsAsync(null, null, includeMinimized: true, exec.Token).ConfigureAwait(false);
+                    var list = await backend.ListWindowsAsync(null, null, includeMinimized: true, exec.Token).ConfigureAwait(false);
                     scopedWindow = list.Windows.FirstOrDefault(w => string.Equals(w.Id, request.WindowId.Trim(), StringComparison.OrdinalIgnoreCase));
                 }
             }
@@ -583,7 +632,7 @@ public sealed partial class ComputerUseService : IDisposable
             {
                 try
                 {
-                    beforeCaptureRaw = await _backend.CaptureAsync(
+                    beforeCaptureRaw = await backend.CaptureAsync(
                         request.MonitorIndex,
                         request.WindowId ?? scopedWindow?.Id,
                         activateFirst: false,
@@ -615,7 +664,7 @@ public sealed partial class ComputerUseService : IDisposable
                     if (lastAgentCursor is { } expectedCursor && IsPointerAction(action))
                     {
                         (int X, int Y) currentCursor;
-                        try { currentCursor = await _backend.GetCursorPositionAsync(exec.Token).ConfigureAwait(false); }
+                        try { currentCursor = await backend.GetCursorPositionAsync(exec.Token).ConfigureAwait(false); }
                         catch (NotSupportedException) { currentCursor = expectedCursor; }
                         if (Math.Abs(currentCursor.X - expectedCursor.X) > 80 || Math.Abs(currentCursor.Y - expectedCursor.Y) > 80)
                         {
@@ -631,10 +680,10 @@ public sealed partial class ComputerUseService : IDisposable
                     var offsetY = 0;
                     if (!string.IsNullOrWhiteSpace(effectiveWindowId))
                     {
-                        await EnsureWindowNotProtectedAsync(state, effectiveWindowId, exec.Token).ConfigureAwait(false);
+                        await EnsureWindowNotProtectedAsync(state, backend, effectiveWindowId, exec.Token).ConfigureAwait(false);
                         var win = scopedWindow is not null && string.Equals(scopedWindow.Id, effectiveWindowId.Trim(), StringComparison.OrdinalIgnoreCase)
                             ? scopedWindow
-                            : (await _backend.ListWindowsAsync(null, null, includeMinimized: true, exec.Token).ConfigureAwait(false))
+                            : (await backend.ListWindowsAsync(null, null, includeMinimized: true, exec.Token).ConfigureAwait(false))
                                 .Windows.FirstOrDefault(w => string.Equals(w.Id, effectiveWindowId.Trim(), StringComparison.OrdinalIgnoreCase));
                         if (IsPointerAction(action) || action is "scroll_to_text" or "scroll_to_control")
                         {
@@ -667,7 +716,7 @@ public sealed partial class ComputerUseService : IDisposable
                     }
 
                     if (action is "text_input" or "hotkey" && !string.IsNullOrWhiteSpace(effectiveWindowId) &&
-                        !string.Equals(effectiveWindowId, await _backend.GetFocusedWindowIdAsync(exec.Token).ConfigureAwait(false), StringComparison.OrdinalIgnoreCase))
+                        !string.Equals(effectiveWindowId, await backend.GetFocusedWindowIdAsync(exec.Token).ConfigureAwait(false), StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("Target lost focus. Refresh computer_windows before typing.");
 
                     switch (action)
@@ -676,7 +725,7 @@ public sealed partial class ComputerUseService : IDisposable
                         {
                             var hit = await ResolveAnchorAsync(state, effectiveWindowId, request.Frame,
                                 step.Text ?? throw new ArgumentException("Anchor required."), exec.Token).ConfigureAwait(false);
-                            await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "click" },
+                            await backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "click" },
                                 hit.CenterX, hit.CenterY, null, null, exec.Token).ConfigureAwait(false);
                             lastAgentCursor = (hit.CenterX, hit.CenterY);
                             stepResult.ClickedX = hit.CenterX;
@@ -704,6 +753,7 @@ public sealed partial class ComputerUseService : IDisposable
                                 (!string.IsNullOrWhiteSpace(step.TitleContains) || !string.IsNullOrWhiteSpace(step.ProcessName)))
                             {
                                 var found = await WaitForMatchingWindowAsync(
+                                    backend,
                                     step.TitleContains,
                                     step.ProcessName,
                                     Math.Clamp(step.WaitTimeoutMs ?? 3000, 100, 30000),
@@ -714,13 +764,13 @@ public sealed partial class ComputerUseService : IDisposable
                             {
                                 throw new ArgumentException("activate_window requires windowId, titleContains, or processName.");
                             }
-                            await EnsureWindowNotProtectedAsync(state, targetWinId, exec.Token).ConfigureAwait(false);
-                            var activated = await _backend.ActivateWindowAsync(targetWinId, step.Restore, step.Maximize, step.Bounds, exec.Token).ConfigureAwait(false);
+                            await EnsureWindowNotProtectedAsync(state, backend, targetWinId, exec.Token).ConfigureAwait(false);
+                            var activated = await backend.ActivateWindowAsync(targetWinId, step.Restore, step.Maximize, step.Bounds, exec.Token).ConfigureAwait(false);
                             if (activated is not null)
                             {
                                 if (step.Bounds is null)
                                 {
-                                    activated = await MoveWindowToPreferredMonitorIfNeededAsync(activated, preferredMonitorIndex, exec.Token).ConfigureAwait(false);
+                                    activated = await MoveWindowToPreferredMonitorIfNeededAsync(backend, activated, preferredMonitorIndex, exec.Token).ConfigureAwait(false);
                                 }
                                 scopedWindow = activated;
                                 if (!string.IsNullOrWhiteSpace(step.TitleContains)) scopedTitleQuery = step.TitleContains;
@@ -743,24 +793,25 @@ public sealed partial class ComputerUseService : IDisposable
                             {
                                 throw new ArgumentException("launch_app requires command.");
                             }
-                            await _backend.LaunchAppAsync(step.Command, step.Arguments, step.WorkingDirectory, exec.Token).ConfigureAwait(false);
+                            await backend.LaunchAppAsync(step.Command, step.Arguments, step.WorkingDirectory, exec.Token).ConfigureAwait(false);
                             if (!string.IsNullOrWhiteSpace(step.TitleContains) || !string.IsNullOrWhiteSpace(step.ProcessName))
                             {
                                 var found = await WaitForMatchingWindowAsync(
+                                    backend,
                                     step.TitleContains,
                                     step.ProcessName,
                                     Math.Clamp(step.WaitTimeoutMs ?? 5000, 200, 30000),
                                     exec.Token).ConfigureAwait(false);
                                 if (found is not null)
                                 {
-                                    await EnsureWindowNotProtectedAsync(state, found.Id, exec.Token).ConfigureAwait(false);
-                                    var activated = await _backend.ActivateWindowAsync(found.Id, restore: true, maximize: step.Maximize, bounds: step.Bounds, exec.Token).ConfigureAwait(false);
+                                    await EnsureWindowNotProtectedAsync(state, backend, found.Id, exec.Token).ConfigureAwait(false);
+                                    var activated = await backend.ActivateWindowAsync(found.Id, restore: true, maximize: step.Maximize, bounds: step.Bounds, exec.Token).ConfigureAwait(false);
                                     scopedWindow = activated ?? found;
                                     scopedTitleQuery = step.TitleContains;
                                     scopedProcessQuery = step.ProcessName ?? scopedWindow.ProcessName;
                                     if (step.Bounds is null)
                                     {
-                                        scopedWindow = await MoveWindowToPreferredMonitorIfNeededAsync(scopedWindow, preferredMonitorIndex, exec.Token).ConfigureAwait(false);
+                                        scopedWindow = await MoveWindowToPreferredMonitorIfNeededAsync(backend, scopedWindow, preferredMonitorIndex, exec.Token).ConfigureAwait(false);
                                     }
                                     stepResult.Detail = $"Launched '{step.Command}' and focused '{scopedWindow.Title}' ({scopedWindow.Id})";
                                 }
@@ -778,7 +829,7 @@ public sealed partial class ComputerUseService : IDisposable
 
                         case "ui_tree":
                         {
-                            var nodes = await _backend.GetUiTreeAsync(effectiveWindowId, 60, exec.Token).ConfigureAwait(false);
+                            var nodes = await backend.GetUiTreeAsync(effectiveWindowId, 60, exec.Token).ConfigureAwait(false);
                             lock (state.Sync)
                             {
                                 state.LastUiNodes = nodes;
@@ -798,7 +849,7 @@ public sealed partial class ComputerUseService : IDisposable
                             }
                             if (nodes.Count == 0)
                             {
-                                nodes = await _backend.GetUiTreeAsync(effectiveWindowId, 60, exec.Token).ConfigureAwait(false);
+                                nodes = await backend.GetUiTreeAsync(effectiveWindowId, 60, exec.Token).ConfigureAwait(false);
                                 lock (state.Sync)
                                 {
                                     state.LastUiNodes = nodes;
@@ -809,7 +860,7 @@ public sealed partial class ComputerUseService : IDisposable
 
                             if (step.PreferNoCursor && node.CanInvoke)
                             {
-                                var invoked = await _backend.InvokeUiNodeAsync(effectiveWindowId, node, exec.Token).ConfigureAwait(false);
+                                var invoked = await backend.InvokeUiNodeAsync(effectiveWindowId, node, exec.Token).ConfigureAwait(false);
                                 if (invoked)
                                 {
                                     stepResult.MatchedText = node.Name;
@@ -827,7 +878,7 @@ public sealed partial class ComputerUseService : IDisposable
                                 Clicks = step.Clicks ?? 1,
                                 Modifiers = step.Modifiers
                             };
-                            await _backend.ExecuteInputStepAsync(clickStep, node.CenterX, node.CenterY, null, null, exec.Token).ConfigureAwait(false);
+                            await backend.ExecuteInputStepAsync(clickStep, node.CenterX, node.CenterY, null, null, exec.Token).ConfigureAwait(false);
                             lastAgentCursor = (node.CenterX, node.CenterY);
                             stepResult.MatchedText = node.Name;
                             stepResult.ClickedX = node.CenterX;
@@ -838,7 +889,7 @@ public sealed partial class ComputerUseService : IDisposable
 
                         case "clipboard_read":
                         {
-                            var text = await _backend.ReadClipboardTextAsync(exec.Token).ConfigureAwait(false);
+                            var text = await backend.ReadClipboardTextAsync(exec.Token).ConfigureAwait(false);
                             stepResult.ClipboardText = text;
                             stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Read {text.Length} chars from clipboard");
                             break;
@@ -847,7 +898,7 @@ public sealed partial class ComputerUseService : IDisposable
                         case "clipboard_write":
                         {
                             var text = step.Text ?? string.Empty;
-                            await _backend.WriteClipboardTextAsync(text, exec.Token).ConfigureAwait(false);
+                            await backend.WriteClipboardTextAsync(text, exec.Token).ConfigureAwait(false);
                             stepResult.ClipboardText = text;
                             stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Wrote {text.Length} chars to clipboard");
                             break;
@@ -855,13 +906,13 @@ public sealed partial class ComputerUseService : IDisposable
 
                         case "ocr":
                         {
-                            var raw = await _backend.CaptureAsync(
+                            var raw = await backend.CaptureAsync(
                                 step.MonitorIndex ?? request.MonitorIndex,
                                 effectiveWindowId,
                                 activateFirst: false,
                                 step.Region ?? request.Region,
                                 exec.Token).ConfigureAwait(false);
-                            await RedactProtectedWindowsIfNeededAsync(state, raw, effectiveWindowId, exec.Token).ConfigureAwait(false);
+                            await RedactProtectedWindowsIfNeededAsync(state, backend, raw, effectiveWindowId, exec.Token).ConfigureAwait(false);
                             var (localCrop, _) = ComputerUseImageProcessor.ResolveSectionCrop(raw.Width, raw.Height, step.Section ?? request.Section, step.Grid ?? request.Grid);
                             var cropped = ComputerUseImageProcessor.CropRgba(raw.Rgba, raw.Width, raw.Height, localCrop);
                             var bounds = new ComputerRect
@@ -887,13 +938,13 @@ public sealed partial class ComputerUseService : IDisposable
                             {
                                 throw new ArgumentException("click_text requires text.");
                             }
-                            var raw = await _backend.CaptureAsync(
+                            var raw = await backend.CaptureAsync(
                                 step.MonitorIndex ?? request.MonitorIndex,
                                 effectiveWindowId,
                                 activateFirst: false,
                                 step.Region ?? request.Region,
                                 exec.Token).ConfigureAwait(false);
-                            await RedactProtectedWindowsIfNeededAsync(state, raw, effectiveWindowId, exec.Token).ConfigureAwait(false);
+                            await RedactProtectedWindowsIfNeededAsync(state, backend, raw, effectiveWindowId, exec.Token).ConfigureAwait(false);
                             var (localCrop, _) = ComputerUseImageProcessor.ResolveSectionCrop(raw.Width, raw.Height, step.Section ?? request.Section, step.Grid ?? request.Grid);
                             var cropped = ComputerUseImageProcessor.CropRgba(raw.Rgba, raw.Width, raw.Height, localCrop);
                             var bounds = new ComputerRect
@@ -919,7 +970,7 @@ public sealed partial class ComputerUseService : IDisposable
                                 Clicks = step.Clicks ?? 1,
                                 Modifiers = step.Modifiers
                             };
-                            await _backend.ExecuteInputStepAsync(clickStep, match.CenterX, match.CenterY, null, null, exec.Token).ConfigureAwait(false);
+                            await backend.ExecuteInputStepAsync(clickStep, match.CenterX, match.CenterY, null, null, exec.Token).ConfigureAwait(false);
                             lastAgentCursor = (match.CenterX, match.CenterY);
                             stepResult.MatchedText = match.MatchedText;
                             stepResult.ClickedX = match.CenterX;
@@ -941,13 +992,13 @@ public sealed partial class ComputerUseService : IDisposable
                             while (waitSw.ElapsedMilliseconds <= timeoutMs)
                             {
                                 exec.Token.ThrowIfCancellationRequested();
-                                var raw = await _backend.CaptureAsync(
+                                var raw = await backend.CaptureAsync(
                                     step.MonitorIndex ?? request.MonitorIndex,
                                     effectiveWindowId,
                                     activateFirst: false,
                                     step.Region ?? request.Region,
                                     exec.Token).ConfigureAwait(false);
-                                await RedactProtectedWindowsIfNeededAsync(state, raw, effectiveWindowId, exec.Token).ConfigureAwait(false);
+                                await RedactProtectedWindowsIfNeededAsync(state, backend, raw, effectiveWindowId, exec.Token).ConfigureAwait(false);
                                 var (localCrop, _) = ComputerUseImageProcessor.ResolveSectionCrop(raw.Width, raw.Height, step.Section ?? request.Section, step.Grid ?? request.Grid);
                                 var cropped = ComputerUseImageProcessor.CropRgba(raw.Rgba, raw.Width, raw.Height, localCrop);
                                 var bounds = new ComputerRect
@@ -985,7 +1036,7 @@ public sealed partial class ComputerUseService : IDisposable
                         {
                             var timeoutMs = Math.Clamp(step.WaitTimeoutMs ?? 5000, 200, 30000);
                             var waitSw = Stopwatch.StartNew();
-                            var initialRaw = await _backend.CaptureAsync(
+                            var initialRaw = await backend.CaptureAsync(
                                 step.MonitorIndex ?? request.MonitorIndex,
                                 effectiveWindowId,
                                 activateFirst: false,
@@ -997,7 +1048,7 @@ public sealed partial class ComputerUseService : IDisposable
                             while (waitSw.ElapsedMilliseconds <= timeoutMs)
                             {
                                 await Task.Delay(200, exec.Token).ConfigureAwait(false);
-                                var nextRaw = await _backend.CaptureAsync(
+                                var nextRaw = await backend.CaptureAsync(
                                     step.MonitorIndex ?? request.MonitorIndex,
                                     effectiveWindowId,
                                     activateFirst: false,
@@ -1053,17 +1104,17 @@ public sealed partial class ComputerUseService : IDisposable
                         {
                             var text = step.Text ?? string.Empty;
                             var mode = (step.Mode ?? "auto").Trim().ToLowerInvariant();
-                            // Windows Unicode input avoids racing clipboard restoration in busy editors.
+                            // Windows / VNC / RDP Unicode input avoids racing clipboard restoration in busy editors.
                             // Keep multiline paste to avoid emitting Enter in the target application.
-                            var direct = _backend.PlatformName == "windows" && text.Length <= 256 && !text.AsSpan().ContainsAny('\n', '\r');
+                            var direct = backend.PlatformName is "windows" or "vnc" or "rdp" && text.Length <= 256 && !text.AsSpan().ContainsAny('\n', '\r');
                             if (mode == "paste" || (mode != "type" && text.Length > 40 && !direct))
                             {
-                                await PasteTextViaClipboardAsync(text, step.PressEnter, exec.Token).ConfigureAwait(false);
+                                await PasteTextViaClipboardAsync(backend, text, step.PressEnter, exec.Token).ConfigureAwait(false);
                                 stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Sent paste shortcut for {text.Length} chars");
                             }
                             else
                             {
-                                await _backend.ExecuteInputStepAsync(step, null, null, null, null, exec.Token).ConfigureAwait(false);
+                                await backend.ExecuteInputStepAsync(step, null, null, null, null, exec.Token).ConfigureAwait(false);
                                 stepResult.Detail = string.Create(CultureInfo.InvariantCulture, $"Sent {text.Length} chars");
                             }
                             break;
@@ -1072,6 +1123,7 @@ public sealed partial class ComputerUseService : IDisposable
                         case "click_control":
                         {
                             var node = await FindUiControlAsync(
+                                backend,
                                 effectiveWindowId,
                                 step.NameContains ?? step.Text,
                                 step.AutomationId,
@@ -1082,7 +1134,7 @@ public sealed partial class ComputerUseService : IDisposable
 
                             if (step.PreferNoCursor && node.CanInvoke)
                             {
-                                var invoked = await _backend.InvokeUiNodeAsync(effectiveWindowId, node, exec.Token).ConfigureAwait(false);
+                                var invoked = await backend.InvokeUiNodeAsync(effectiveWindowId, node, exec.Token).ConfigureAwait(false);
                                 if (invoked)
                                 {
                                     stepResult.MatchedText = node.Name;
@@ -1100,7 +1152,7 @@ public sealed partial class ComputerUseService : IDisposable
                                 Clicks = step.Clicks ?? 1,
                                 Modifiers = step.Modifiers
                             };
-                            await _backend.ExecuteInputStepAsync(clickStep, node.CenterX, node.CenterY, null, null, exec.Token).ConfigureAwait(false);
+                            await backend.ExecuteInputStepAsync(clickStep, node.CenterX, node.CenterY, null, null, exec.Token).ConfigureAwait(false);
                             lastAgentCursor = (node.CenterX, node.CenterY);
                             stepResult.MatchedText = node.Name;
                             stepResult.ClickedX = node.CenterX;
@@ -1112,6 +1164,7 @@ public sealed partial class ComputerUseService : IDisposable
                         case "fill_control":
                         {
                             var node = await FindUiControlAsync(
+                                backend,
                                 effectiveWindowId,
                                 step.NameContains,
                                 step.AutomationId,
@@ -1124,20 +1177,20 @@ public sealed partial class ComputerUseService : IDisposable
                             var setDirectly = false;
                             if (step.PreferNoCursor && node.CanSetValue)
                             {
-                                setDirectly = await _backend.SetUiNodeValueAsync(effectiveWindowId, node, textVal, exec.Token).ConfigureAwait(false);
+                                setDirectly = await backend.SetUiNodeValueAsync(effectiveWindowId, node, textVal, exec.Token).ConfigureAwait(false);
                             }
 
                             if (!setDirectly)
                             {
-                                await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "click" }, node.CenterX, node.CenterY, null, null, exec.Token).ConfigureAwait(false);
+                                await backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "click" }, node.CenterX, node.CenterY, null, null, exec.Token).ConfigureAwait(false);
                                 lastAgentCursor = (node.CenterX, node.CenterY);
-                                var selectAll = string.Equals(_backend.PlatformName, "macos", StringComparison.Ordinal) ? "Cmd+A" : "Ctrl+A";
-                                await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = selectAll }, null, null, null, null, exec.Token).ConfigureAwait(false);
-                                await PasteTextViaClipboardAsync(textVal, step.PressEnter, exec.Token).ConfigureAwait(false);
+                                var selectAll = string.Equals(backend.PlatformName, "macos", StringComparison.Ordinal) ? "Cmd+A" : "Ctrl+A";
+                                await backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = selectAll }, null, null, null, null, exec.Token).ConfigureAwait(false);
+                                await PasteTextViaClipboardAsync(backend, textVal, step.PressEnter, exec.Token).ConfigureAwait(false);
                             }
                             else if (step.PressEnter)
                             {
-                                await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Enter" }, null, null, null, null, exec.Token).ConfigureAwait(false);
+                                await backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Enter" }, null, null, null, null, exec.Token).ConfigureAwait(false);
                             }
 
                             stepResult.MatchedText = node.Name;
@@ -1152,6 +1205,7 @@ public sealed partial class ComputerUseService : IDisposable
                         case "read_control":
                         {
                             var node = await FindUiControlAsync(
+                                backend,
                                 effectiveWindowId,
                                 step.NameContains,
                                 step.AutomationId,
@@ -1174,11 +1228,11 @@ public sealed partial class ComputerUseService : IDisposable
                             for (var attempt = 0; attempt <= maxScrolls; attempt++)
                             {
                                 exec.Token.ThrowIfCancellationRequested();
-                                foundNode = await FindUiControlAsync(effectiveWindowId, step.NameContains ?? step.Text, step.AutomationId, step.ControlType, 0, exec.Token).ConfigureAwait(false);
+                                foundNode = await FindUiControlAsync(backend, effectiveWindowId, step.NameContains ?? step.Text, step.AutomationId, step.ControlType, 0, exec.Token).ConfigureAwait(false);
                                 if (foundNode is not null) break;
                                 if (attempt < maxScrolls)
                                 {
-                                    await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "mousewheel", DeltaY = dy }, step.X.HasValue ? step.X.Value + offsetX : null, step.Y.HasValue ? step.Y.Value + offsetY : null, null, null, exec.Token).ConfigureAwait(false);
+                                    await backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "mousewheel", DeltaY = dy }, step.X.HasValue ? step.X.Value + offsetX : null, step.Y.HasValue ? step.Y.Value + offsetY : null, null, null, exec.Token).ConfigureAwait(false);
                                     await Task.Delay(180, exec.Token).ConfigureAwait(false);
                                 }
                             }
@@ -1188,10 +1242,10 @@ public sealed partial class ComputerUseService : IDisposable
                             }
                             if (step.ClickAfter)
                             {
-                                var invoked = step.PreferNoCursor && foundNode.CanInvoke && await _backend.InvokeUiNodeAsync(effectiveWindowId, foundNode, exec.Token).ConfigureAwait(false);
+                                var invoked = step.PreferNoCursor && foundNode.CanInvoke && await backend.InvokeUiNodeAsync(effectiveWindowId, foundNode, exec.Token).ConfigureAwait(false);
                                 if (!invoked)
                                 {
-                                    await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "click" }, foundNode.CenterX, foundNode.CenterY, null, null, exec.Token).ConfigureAwait(false);
+                                    await backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "click" }, foundNode.CenterX, foundNode.CenterY, null, null, exec.Token).ConfigureAwait(false);
                                     lastAgentCursor = (foundNode.CenterX, foundNode.CenterY);
                                 }
                             }
@@ -1214,8 +1268,8 @@ public sealed partial class ComputerUseService : IDisposable
                             for (var attempt = 0; attempt <= maxScrolls; attempt++)
                             {
                                 exec.Token.ThrowIfCancellationRequested();
-                                var raw = await _backend.CaptureAsync(step.MonitorIndex ?? request.MonitorIndex, effectiveWindowId, activateFirst: false, step.Region ?? request.Region, exec.Token).ConfigureAwait(false);
-                                await RedactProtectedWindowsIfNeededAsync(state, raw, effectiveWindowId, exec.Token).ConfigureAwait(false);
+                                var raw = await backend.CaptureAsync(step.MonitorIndex ?? request.MonitorIndex, effectiveWindowId, activateFirst: false, step.Region ?? request.Region, exec.Token).ConfigureAwait(false);
+                                await RedactProtectedWindowsIfNeededAsync(state, backend, raw, effectiveWindowId, exec.Token).ConfigureAwait(false);
                                 var (localCrop, _) = ComputerUseImageProcessor.ResolveSectionCrop(raw.Width, raw.Height, step.Section ?? request.Section, step.Grid ?? request.Grid);
                                 var cropped = ComputerUseImageProcessor.CropRgba(raw.Rgba, raw.Width, raw.Height, localCrop);
                                 var bounds = new ComputerRect { X = raw.ScreenBounds.X + localCrop.X, Y = raw.ScreenBounds.Y + localCrop.Y, Width = localCrop.Width, Height = localCrop.Height };
@@ -1224,7 +1278,7 @@ public sealed partial class ComputerUseService : IDisposable
                                 if (foundText is not null) break;
                                 if (attempt < maxScrolls)
                                 {
-                                    await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "mousewheel", DeltaY = dy }, step.X.HasValue ? step.X.Value + offsetX : null, step.Y.HasValue ? step.Y.Value + offsetY : null, null, null, exec.Token).ConfigureAwait(false);
+                                    await backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "mousewheel", DeltaY = dy }, step.X.HasValue ? step.X.Value + offsetX : null, step.Y.HasValue ? step.Y.Value + offsetY : null, null, null, exec.Token).ConfigureAwait(false);
                                     await Task.Delay(200, exec.Token).ConfigureAwait(false);
                                 }
                             }
@@ -1234,7 +1288,7 @@ public sealed partial class ComputerUseService : IDisposable
                             }
                             if (step.ClickAfter)
                             {
-                                await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "click" }, foundText.Value.CenterX, foundText.Value.CenterY, null, null, exec.Token).ConfigureAwait(false);
+                                await backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "click" }, foundText.Value.CenterX, foundText.Value.CenterY, null, null, exec.Token).ConfigureAwait(false);
                                 lastAgentCursor = (foundText.Value.CenterX, foundText.Value.CenterY);
                             }
                             stepResult.MatchedText = foundText.Value.MatchedText;
@@ -1250,13 +1304,14 @@ public sealed partial class ComputerUseService : IDisposable
                             if (string.Equals(op, "wait_for_window", StringComparison.Ordinal))
                             {
                                 var found = await WaitForMatchingWindowAsync(
+                                    backend,
                                     step.TitleContains,
                                     step.ProcessName,
                                     Math.Clamp(step.WaitTimeoutMs ?? 5000, 100, 30000),
                                     exec.Token).ConfigureAwait(false)
                                     ?? throw new InvalidOperationException($"Timed out waiting for window '{step.TitleContains ?? step.ProcessName}'.");
-                                await EnsureWindowNotProtectedAsync(state, found.Id, exec.Token).ConfigureAwait(false);
-                                scopedWindow = await _backend.ActivateWindowAsync(found.Id, restore: true, maximize: step.Maximize, bounds: step.Bounds, exec.Token).ConfigureAwait(false) ?? found;
+                                await EnsureWindowNotProtectedAsync(state, backend, found.Id, exec.Token).ConfigureAwait(false);
+                                scopedWindow = await backend.ActivateWindowAsync(found.Id, restore: true, maximize: step.Maximize, bounds: step.Bounds, exec.Token).ConfigureAwait(false) ?? found;
                                 stepResult.Detail = $"Window '{scopedWindow.Title}' ({scopedWindow.Id}) appeared and activated";
                             }
                             else
@@ -1265,7 +1320,7 @@ public sealed partial class ComputerUseService : IDisposable
                                 {
                                     throw new ArgumentException($"window_action '{op}' requires windowId or an active scoped window.");
                                 }
-                                var ok = await _backend.WindowActionAsync(effectiveWindowId, op, exec.Token).ConfigureAwait(false);
+                                var ok = await backend.WindowActionAsync(effectiveWindowId, op, exec.Token).ConfigureAwait(false);
                                 stepResult.Detail = ok ? $"window_action '{op}' applied to {effectiveWindowId}" : $"window_action '{op}' had no effect on {effectiveWindowId}";
                             }
                             break;
@@ -1277,7 +1332,7 @@ public sealed partial class ComputerUseService : IDisposable
                             {
                                 throw new ArgumentException("draw_path requires at least 2 points [[x,y],...].");
                             }
-                            await _backend.ExecuteInputStepAsync(step, offsetX, offsetY, null, null, exec.Token).ConfigureAwait(false);
+                            await backend.ExecuteInputStepAsync(step, offsetX, offsetY, null, null, exec.Token).ConfigureAwait(false);
                             var lastPt = step.Points[^1];
                             lastAgentCursor = (lastPt[0] + offsetX, lastPt[1] + offsetY);
                             stepResult.ClickedX = lastPt[0] + offsetX;
@@ -1298,7 +1353,7 @@ public sealed partial class ComputerUseService : IDisposable
                             int? tx = step.ToX.HasValue ? step.ToX.Value + offsetX : null;
                             int? ty = step.ToY.HasValue ? step.ToY.Value + offsetY : null;
 
-                            await _backend.ExecuteInputStepAsync(step, sx, sy, tx, ty, exec.Token).ConfigureAwait(false);
+                            await backend.ExecuteInputStepAsync(step, sx, sy, tx, ty, exec.Token).ConfigureAwait(false);
                             if (isDrag && tx.HasValue && ty.HasValue)
                             {
                                 lastAgentCursor = (tx.Value, ty.Value);
@@ -1362,11 +1417,11 @@ public sealed partial class ComputerUseService : IDisposable
 
             if (scopedWindow is not null && string.IsNullOrWhiteSpace(request.WindowId) && (request.CaptureAfter || request.UiTreeAfter))
             {
-                var currentWins = await _backend.ListWindowsAsync(null, null, includeMinimized: true, exec.Token).ConfigureAwait(false);
+                var currentWins = await backend.ListWindowsAsync(null, null, includeMinimized: true, exec.Token).ConfigureAwait(false);
                 var stillExists = currentWins.Windows.Any(w => string.Equals(w.Id, scopedWindow.Id, StringComparison.OrdinalIgnoreCase));
                 if (!stillExists && (!string.IsNullOrWhiteSpace(scopedTitleQuery) || !string.IsNullOrWhiteSpace(scopedProcessQuery)))
                 {
-                    var replacement = await WaitForMatchingWindowAsync(scopedTitleQuery, scopedProcessQuery, 2000, exec.Token).ConfigureAwait(false);
+                    var replacement = await WaitForMatchingWindowAsync(backend, scopedTitleQuery, scopedProcessQuery, 2000, exec.Token).ConfigureAwait(false);
                     if (replacement is not null)
                     {
                         scopedWindow = replacement;
@@ -1410,7 +1465,7 @@ public sealed partial class ComputerUseService : IDisposable
             string? finalCompactTree = null;
             if (request.UiTreeAfter)
             {
-                var allNodes = await _backend.GetUiTreeAsync(request.WindowId ?? scopedWindow?.Id, 80, exec.Token).ConfigureAwait(false);
+                var allNodes = await backend.GetUiTreeAsync(request.WindowId ?? scopedWindow?.Id, 80, exec.Token).ConfigureAwait(false);
                 lock (state.Sync)
                 {
                     state.LastUiNodes = allNodes;
@@ -1452,11 +1507,11 @@ public sealed partial class ComputerUseService : IDisposable
             {
                 if (savedCursor is { } cur)
                 {
-                    try { await _backend.SetCursorPositionAsync(cur.X, cur.Y, CancellationToken.None).ConfigureAwait(false); } catch { }
+                    try { await backend.SetCursorPositionAsync(cur.X, cur.Y, CancellationToken.None).ConfigureAwait(false); } catch { }
                 }
                 if (!string.IsNullOrWhiteSpace(savedFocusWindowId))
                 {
-                    try { await _backend.ActivateWindowAsync(savedFocusWindowId, restore: false, maximize: false, bounds: null, CancellationToken.None).ConfigureAwait(false); } catch { }
+                    try { await backend.ActivateWindowAsync(savedFocusWindowId, restore: false, maximize: false, bounds: null, CancellationToken.None).ConfigureAwait(false); } catch { }
                 }
             }
             _executionLock.Release();
@@ -1474,6 +1529,7 @@ public sealed partial class ComputerUseService : IDisposable
         });
 
     private async Task<ComputerUiNode?> FindUiControlAsync(
+        IComputerUseBackend backend,
         string? windowId,
         string? nameContains,
         string? automationId,
@@ -1495,7 +1551,7 @@ public sealed partial class ComputerUseService : IDisposable
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            var nodes = await _backend.GetUiTreeAsync(windowId, 120, ct).ConfigureAwait(false);
+            var nodes = await backend.GetUiTreeAsync(windowId, 120, ct).ConfigureAwait(false);
             foreach (var n in nodes)
             {
                 if (!string.IsNullOrWhiteSpace(controlType) &&
@@ -1525,19 +1581,19 @@ public sealed partial class ComputerUseService : IDisposable
         }
     }
 
-    private async Task PasteTextViaClipboardAsync(string text, bool pressEnter, CancellationToken ct)
+    private async Task PasteTextViaClipboardAsync(IComputerUseBackend backend, string text, bool pressEnter, CancellationToken ct)
     {
         string? previousClip = null;
-        try { previousClip = await _backend.ReadClipboardTextAsync(ct).ConfigureAwait(false); } catch { }
+        try { previousClip = await backend.ReadClipboardTextAsync(ct).ConfigureAwait(false); } catch { }
         try
         {
-            await _backend.WriteClipboardTextAsync(text, ct).ConfigureAwait(false);
-            var pasteKey = string.Equals(_backend.PlatformName, "macos", StringComparison.Ordinal) ? "Cmd+V" : "Ctrl+V";
-            await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = pasteKey }, null, null, null, null, ct).ConfigureAwait(false);
+            await backend.WriteClipboardTextAsync(text, ct).ConfigureAwait(false);
+            var pasteKey = string.Equals(backend.PlatformName, "macos", StringComparison.Ordinal) ? "Cmd+V" : "Ctrl+V";
+            await backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = pasteKey }, null, null, null, null, ct).ConfigureAwait(false);
             await Task.Delay(350, ct).ConfigureAwait(false);
             if (pressEnter)
             {
-                await _backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Enter" }, null, null, null, null, ct).ConfigureAwait(false);
+                await backend.ExecuteInputStepAsync(new ComputerActionStep { Action = "hotkey", Keys = "Enter" }, null, null, null, null, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -1546,22 +1602,22 @@ public sealed partial class ComputerUseService : IDisposable
             {
                 try
                 {
-                    if (await _backend.ReadClipboardTextAsync(CancellationToken.None).ConfigureAwait(false) == text)
-                        await _backend.WriteClipboardTextAsync(previousClip, CancellationToken.None).ConfigureAwait(false);
+                    if (await backend.ReadClipboardTextAsync(CancellationToken.None).ConfigureAwait(false) == text)
+                        await backend.WriteClipboardTextAsync(previousClip, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch { }
             }
         }
     }
 
-    private async Task EnsureWindowNotProtectedAsync(SessionComputerState state, string? windowId, CancellationToken ct)
+    private async Task EnsureWindowNotProtectedAsync(SessionComputerState state, IComputerUseBackend backend, string? windowId, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(windowId)) return;
         bool protect;
         lock (state.Sync) { protect = state.ProtectSensitiveWindows; }
         if (!protect) return;
 
-        var list = await _backend.ListWindowsAsync(null, null, includeMinimized: true, ct).ConfigureAwait(false);
+        var list = await backend.ListWindowsAsync(null, null, includeMinimized: true, ct).ConfigureAwait(false);
         var target = list.Windows.FirstOrDefault(w => string.Equals(w.Id, windowId.Trim(), StringComparison.OrdinalIgnoreCase));
         if (target is null) throw new InvalidOperationException("Window not found. Refresh computer_windows.");
         if (IsProtectedWindow(target.Title, target.ProcessName))
@@ -1572,8 +1628,9 @@ public sealed partial class ComputerUseService : IDisposable
         }
     }
 
-    private async Task RedactProtectedWindowsIfNeededAsync(SessionComputerState state, RawScreenCapture raw, string? windowId, CancellationToken ct)
+    private async Task RedactProtectedWindowsIfNeededAsync(SessionComputerState state, IComputerUseBackend backend, RawScreenCapture raw, string? windowId, CancellationToken ct)
     {
+        if (backend is VncComputerUseBackend or RdpComputerUseBackend) return;
         if (!string.IsNullOrWhiteSpace(windowId) && OperatingSystem.IsWindows()) return;
         bool protect;
         lock (state.Sync) { protect = state.ProtectSensitiveWindows; }
@@ -1581,7 +1638,7 @@ public sealed partial class ComputerUseService : IDisposable
 
         try
         {
-            var list = await _backend.ListWindowsAsync(null, null, includeMinimized: false, ct).ConfigureAwait(false);
+            var list = await backend.ListWindowsAsync(null, null, includeMinimized: false, ct).ConfigureAwait(false);
             var protectedRects = list.Windows
                 .Where(static w => !w.IsMinimized && IsProtectedWindow(w.Title, w.ProcessName))
                 .Select(static w => w.Bounds)
@@ -1600,6 +1657,7 @@ public sealed partial class ComputerUseService : IDisposable
     }
 
     private async Task<ComputerWindowInfo> MoveWindowToPreferredMonitorIfNeededAsync(
+        IComputerUseBackend backend,
         ComputerWindowInfo win,
         int? preferredMonitorIndex,
         CancellationToken ct)
@@ -1611,7 +1669,7 @@ public sealed partial class ComputerUseService : IDisposable
 
         try
         {
-            var monitors = await _backend.GetMonitorsAsync(ct).ConfigureAwait(false);
+            var monitors = await backend.GetMonitorsAsync(ct).ConfigureAwait(false);
             var targetMon = monitors.FirstOrDefault(m => m.Index == prefIdx);
             if (targetMon is null)
             {
@@ -1631,10 +1689,10 @@ public sealed partial class ComputerUseService : IDisposable
                 Height = height
             };
 
-            var moved = await _backend.ActivateWindowAsync(win.Id, restore: true, maximize: false, bounds: destBounds, ct).ConfigureAwait(false);
+            var moved = await backend.ActivateWindowAsync(win.Id, restore: true, maximize: false, bounds: destBounds, ct).ConfigureAwait(false);
             if (win.IsMaximized)
             {
-                moved = await _backend.ActivateWindowAsync(win.Id, restore: false, maximize: true, bounds: null, ct).ConfigureAwait(false);
+                moved = await backend.ActivateWindowAsync(win.Id, restore: false, maximize: true, bounds: null, ct).ConfigureAwait(false);
             }
             return moved ?? win;
         }
@@ -1704,9 +1762,10 @@ public sealed partial class ComputerUseService : IDisposable
         CancellationToken ct,
         RawScreenCapture? diffBeforeRaw = null)
     {
-        await EnsureWindowNotProtectedAsync(state, windowId, ct).ConfigureAwait(false);
-        var raw = await _backend.CaptureAsync(monitorIndex, windowId, activateFirst, region, ct).ConfigureAwait(false);
-        await RedactProtectedWindowsIfNeededAsync(state, raw, windowId, ct).ConfigureAwait(false);
+        var backend = ResolveBackend(state);
+        await EnsureWindowNotProtectedAsync(state, backend, windowId, ct).ConfigureAwait(false);
+        var raw = await backend.CaptureAsync(monitorIndex, windowId, activateFirst, region, ct).ConfigureAwait(false);
+        await RedactProtectedWindowsIfNeededAsync(state, backend, raw, windowId, ct).ConfigureAwait(false);
 
         if (diffBeforeRaw is not null &&
             diffBeforeRaw.Width == raw.Width &&
@@ -1746,7 +1805,7 @@ public sealed partial class ComputerUseService : IDisposable
         List<ComputerUiNode>? marks = null;
         if (drawMarks)
         {
-            marks = await _backend.GetUiTreeAsync(windowId, 60, ct).ConfigureAwait(false);
+            marks = await backend.GetUiTreeAsync(windowId, 60, ct).ConfigureAwait(false);
             lock (state.Sync)
             {
                 state.LastUiNodes = marks;
@@ -1763,7 +1822,7 @@ public sealed partial class ComputerUseService : IDisposable
         {
             try
             {
-                var (cx, cy) = await _backend.GetCursorPositionAsync(ct).ConfigureAwait(false);
+                var (cx, cy) = await backend.GetCursorPositionAsync(ct).ConfigureAwait(false);
                 ComputerUseImageProcessor.DrawCursorCrosshair(raw.Rgba, raw.Width, raw.Height, cx - raw.ScreenBounds.X, cy - raw.ScreenBounds.Y);
             }
             catch { }
@@ -1803,6 +1862,7 @@ public sealed partial class ComputerUseService : IDisposable
     }
 
     private async Task<ComputerWindowInfo?> WaitForMatchingWindowAsync(
+        IComputerUseBackend backend,
         string? titleContains,
         string? processName,
         int timeoutMs,
@@ -1816,7 +1876,7 @@ public sealed partial class ComputerUseService : IDisposable
         while (deadline.ElapsedMilliseconds <= timeoutMs)
         {
             ct.ThrowIfCancellationRequested();
-            var list = await _backend.ListWindowsAsync(null, processName, includeMinimized: true, ct).ConfigureAwait(false);
+            var list = await backend.ListWindowsAsync(null, processName, includeMinimized: true, ct).ConfigureAwait(false);
             foreach (var win in list.Windows)
             {
                 if (titleAlts.Length == 0 ||
@@ -1939,12 +1999,17 @@ public sealed partial class ComputerUseService : IDisposable
         TaskCompletionSource<bool>? waiter;
         int? preferredMonitor;
         bool protectSensitive;
+        IComputerUseBackend? disposedRemote;
         lock (state.Sync)
         {
             waiter = state.ApprovalWaiter;
             state.RequestText = null;
             state.ApprovalWaiter = null;
             state.ResetVision();
+            disposedRemote = state.RemoteBackend;
+            state.RemoteBackend = null;
+            state.RemoteTarget = null;
+            state.RemoteBridgeToken = null;
             state.ApprovalState = "unapproved";
             state.IsExecuting = false;
             state.LastAction = reason;
@@ -1953,6 +2018,11 @@ public sealed partial class ComputerUseService : IDisposable
             protectSensitive = state.ProtectSensitiveWindows;
         }
         waiter?.TrySetResult(false);
+        if (disposedRemote is not null)
+        {
+            try { disposedRemote.ReleaseAllInput(); } catch { }
+            DisposeRemoteBackend(disposedRemote);
+        }
         _backend.ReleaseAllInput();
         if (broadcast)
         {
@@ -1997,6 +2067,8 @@ public sealed partial class ComputerUseService : IDisposable
             {
                 msg.ActionCount = current.ActionCount;
                 msg.RequestText = current.RequestText;
+                msg.RemoteTarget = current.RemoteTarget;
+                msg.RemoteConnected = current.RemoteBackend is not null;
             }
         }
         SyncKillHotkey();
@@ -2020,6 +2092,9 @@ public sealed partial class ComputerUseService : IDisposable
         public string? RequestText;
         public int? PreferredMonitorIndex;
         public bool ProtectSensitiveWindows = true;
+        public ComputerRemoteTarget? RemoteTarget;
+        public IComputerUseBackend? RemoteBackend;
+        public string? RemoteBridgeToken;
         public List<ComputerUiNode> LastUiNodes = [];
         public DateTimeOffset UpdatedAt = DateTimeOffset.UtcNow;
         public readonly HashSet<CancellationTokenSource> Active = [];
