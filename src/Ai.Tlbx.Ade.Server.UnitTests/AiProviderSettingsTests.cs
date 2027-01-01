@@ -155,7 +155,8 @@ public sealed class AiProviderSettingsTests : IDisposable
             Cancellation: CancellationToken.None);
 
         var tools = DirectTlbxVoiceTools.CreateTools(ctx);
-        Assert.Equal(13, tools.Count);
+        Assert.Equal(14, tools.Count);
+        Assert.Contains(tools, t => t.Name == "inspect_session_attachment");
         foreach (var tool in tools)
         {
             var schema = Ai.Tlbx.VoiceAssistant.Reflection.ToolSchemaInferrer.InferSchema(tool.ArgsType);
